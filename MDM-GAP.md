@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：约 110 个差距项，其中 ✅≈35、⚠️≈40、❌≈45。全部对齐约 **80–120 人日**（单人 + AI 辅助）；「P0 核心对齐」（阶段 0–2 + 阶段 4 必需项）约 **8–12 周**。
+3. **体量估算**：矩阵共 167 个对比项，其中 ✅≈58、⚠️≈56、❌≈50，另有 2 项标注「不做」、1 项平台不适用。全部对齐约 **80–120 人日**（单人 + AI 辅助）；「P0 核心对齐」（阶段 0–2 + 阶段 4 必需项）约 **8–12 周**。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -43,18 +43,18 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| A1 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue（`app.rs` 工具栏数组） | 新建 / Link grabber / 「更多」ellipsis / 恢复全部 / 暂停全部 / 进度窗；无 Add Torrent、无 Start/Stop Queue | ❌ | P0 | Swift 原生 |
-| A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | SwiftUI `Table` 仅 **10 列**，Peers/Share ratio/Upload speed/Save To 折叠进 Details（`TaskListView.swift:187-252`） | ⚠️ | P0 | 需 AppKit NSTableView 或自绘表格 |
-| A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 无列过滤、无 Columns 窗口 | ❌ | P0 | Swift 原生 |
+| A1 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue（`app.rs` 工具栏数组） | 11 项全部直达（`ContentView.swift` 的 `toolbarContent`）；Add Torrent 走 `.torrent`/`.metalink`/`.meta4` 文件选择器；无「更多」折叠 | ✅ | — | — |
+| A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | AppKit `NSTableView` 实装 14 列：排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（`TaskTableView.swift`） | ✅ | — | — |
+| A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 表头右键「过滤…」逐列过滤；「显示 → 显示列…」打开 14 列显隐窗口，均写入同一布局 | ✅ | — | — |
 | A4 | Find 窗口 | 独立 Find + Find Next（`find.rs`） | 已有 `.searchable` + 查找下一个对话框 | ✅ | — | — |
 | A5 | 预览窗格 Alt+P | 缩略图预览侧栏（`preview.rs`） | 有 Quick Look（⌘Y）与检查器，无预览窗格 | ⚠️ | P1 | Swift 原生 |
 | A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、剪贴板单条 ✅；无 MDM 的批量对话框（星号/数字/字母序列）与剪贴板批量导入 | ⚠️ | P1 | Swift 原生 |
 | A7 | Recent 应用内视图 | 弹窗“最近下载”数据 + `info/OnDisk`（`recent.rs`） | 仅 `GET /recent`，App 内无 Recent 菜单/视图 | ⚠️ | P2 | Swift 原生 |
 | A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 每任务单独通知 | ⚠️ | P2 | Swift 原生 |
-| A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 已有同名 5 菜单，但动作集合与 MDM 不一致 | ⚠️ | P0 | Swift 原生 |
+| A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 五菜单齐全，工具栏 11 项动作均有菜单入口，常用项带快捷键（`SiphonCommands`） | ✅ | — | — |
 | A10 | 快捷键表 | 完整表（`docs/keyboard-shortcuts.md`） | 有常用快捷键，未对齐全表 | ⚠️ | P1 | Swift 原生 |
-| A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | ellipsis 仍在（`ContentView.swift:275-288`），且 README §7.3 声称已移除 | ⚠️ | P0 | Swift 原生 |
-| A12 | 顶部筛选 | MDM 用列过滤 + 分类树 | `filter` 恒为 `.all`，README §7.4 声称有筛选标签 | ⚠️ | P1 | Swift 原生（可并入 A3） |
+| A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | 工具栏无 ellipsis，11 项动作直达；README §7.3 已同步 | ✅ | — | — |
+| A12 | 顶部筛选 | MDM 用列过滤 + 分类树 | 无顶部筛选标签；分类树（All/Unfinished/Finished/Queues）+ 每列过滤承担筛选，恒为 `.all` 的死状态已移除 | ✅ | — | — |
 | A13 | 窗口行为 | 固定像素布局 + 立即 viewport 对话框 | 原生窗口，布局已基本对齐 | ✅ | — | — |
 
 ### B. 进度窗口（7 项）

@@ -36,7 +36,7 @@ struct TaskTableRepresentable: NSViewRepresentable {
     }
 }
 
-private enum TaskTableColumn: String, CaseIterable {
+enum TaskTableColumn: String, CaseIterable {
     case fileName, queue, size, status, timeLeft, transferRate, lastTry
     case description, added, source, peers, shareRatio, uploadSpeed, saveTo
 
@@ -79,7 +79,7 @@ private enum TaskTableColumn: String, CaseIterable {
     }
 }
 
-private struct TaskTableLayout: Codable {
+struct TaskTableLayout: Codable {
     var order: [String] = TaskTableColumn.allCases.map(\.rawValue)
     var widths: [String: Double] = [:]
     var hidden: [String] = []
@@ -89,6 +89,26 @@ private struct TaskTableLayout: Codable {
     var filters: [String: String]?
     var sortColumn: String? = TaskTableColumn.added.rawValue
     var sortAscending = false
+}
+
+/// Single source of truth for the persisted 14-column layout, shared by the
+/// list and the 「显示列…」dialog.
+enum TaskTableLayoutStore {
+    static let defaultsKey = "Siphon.mdm.taskTable.layout.v1"
+
+    static func load() -> TaskTableLayout {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode(TaskTableLayout.self, from: data) else {
+            return TaskTableLayout()
+        }
+        return decoded
+    }
+
+    static func save(_ layout: TaskTableLayout) {
+        if let data = try? JSONEncoder().encode(layout) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
 }
 
 /// The header is a single compact strip: clicking a column title sorts by it,
@@ -244,7 +264,7 @@ extension TaskTableRepresentable {
         private var onOpen: ((DownloadTask) -> Void)?
         private let theme = MDMThemeStore.shared
 
-        private var layoutState = Coordinator.loadLayout()
+        private var layoutState = TaskTableLayoutStore.load()
         private var sortColumn: TaskTableColumn = .added
         private var sortAscending = false
         private var filters: [String: String] = [:]
@@ -341,6 +361,12 @@ extension TaskTableRepresentable {
                 }
                 observers.append(observer)
             }
+            let columnsObserver = NotificationCenter.default.addObserver(
+                forName: .mdmTaskColumnsChanged, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.reloadColumnVisibility() }
+            }
+            observers.append(columnsObserver)
             applyTheme()
             return scroll
         }
@@ -386,16 +412,6 @@ extension TaskTableRepresentable {
             return result
         }
 
-        private static func loadLayout() -> TaskTableLayout {
-            guard let data = UserDefaults.standard.data(forKey: layoutDefaultsKey),
-                  let decoded = try? JSONDecoder().decode(TaskTableLayout.self, from: data) else {
-                return TaskTableLayout()
-            }
-            return decoded
-        }
-
-        private static let layoutDefaultsKey = "Siphon.mdm.taskTable.layout.v1"
-
         private func saveLayout() {
             guard let tableView else { return }
             layoutState.order = tableView.tableColumns.map { $0.identifier.rawValue }
@@ -408,9 +424,7 @@ extension TaskTableRepresentable {
             layoutState.sortColumn = sortColumn.rawValue
             layoutState.sortAscending = sortAscending
             layoutState.filters = filters
-            if let data = try? JSONEncoder().encode(layoutState) {
-                UserDefaults.standard.set(data, forKey: Self.layoutDefaultsKey)
-            }
+            TaskTableLayoutStore.save(layoutState)
         }
 
         @objc private func columnGeometryChanged() {
@@ -419,6 +433,19 @@ extension TaskTableRepresentable {
             if let tableView {
                 headerView?.sync(columns: tableView.tableColumns, theme: theme)
             }
+        }
+
+        /// Applies a layout written by the 「显示列…」dialog without echoing our
+        /// own column state back to disk.
+        private func reloadColumnVisibility() {
+            guard let tableView else { return }
+            layoutState = TaskTableLayoutStore.load()
+            let hidden = Set(layoutState.hidden)
+            for column in tableView.tableColumns {
+                column.isHidden = hidden.contains(column.identifier.rawValue)
+            }
+            applyTheme()
+            refreshRows()
         }
 
         private func makeHeaderMenu(clickedColumn: Int) -> NSMenu {
@@ -447,6 +474,11 @@ extension TaskTableRepresentable {
                 guard let kind = TaskTableColumn(rawValue: column.identifier.rawValue) else { continue }
                 let item = TaskActionMenuItem(title: kind.title) { [weak self, weak column] in
                     guard let self, let column else { return }
+                    let visibleCount = tableView.tableColumns.filter { !$0.isHidden }.count
+                    if !column.isHidden && visibleCount <= 1 {
+                        NSSound.beep()
+                        return
+                    }
                     column.isHidden.toggle()
                     self.saveLayout()
                     self.applyTheme()
@@ -462,6 +494,10 @@ extension TaskTableRepresentable {
                     self?.clearFilters()
                 })
             }
+            menu.addItem(.separator())
+            menu.addItem(TaskActionMenuItem(title: "显示列…") {
+                NotificationCenter.default.post(name: .mdmShowColumns, object: nil)
+            })
             return menu
         }
 

@@ -4,13 +4,12 @@ import UniformTypeIdentifiers
 
 /// MDM/IDM window layout: menu bar (in `SiphonCommands`), a 143pt category
 /// tree, the 14-column download list, a status strip, and an optional preview
-/// column. The four legacy filter tabs are represented by the category tree;
-/// the `filter` state stays plumbed for the store's existing contract.
+/// column. MDM has no top filter tabs: All/Unfinished/Finished live in the
+/// category tree, and per-column filters live in the table header.
 struct ContentView: View {
     @Environment(DownloadStore.self) private var store
     @Binding var showingAdd: Bool
     @Binding var showingInspector: Bool
-    @State private var filter: TaskFilter = .all
     // Optional so a custom category (not representable by MDMCategory) can be
     // the active tree selection with no built-in node highlighted.
     @State private var category: MDMCategory? = .all
@@ -24,6 +23,7 @@ struct ContentView: View {
     @State private var showingOptions = false
     @State private var showingProperties = false
     @State private var showingVerify = false
+    @State private var showingColumns = false
     @State private var network = NetworkMonitor.shared
     @ObservedObject private var theme = MDMThemeStore.shared
 
@@ -39,6 +39,82 @@ struct ContentView: View {
     }
 
     var body: some View {
+        dialogChain
+    }
+
+    /// Dialog sheets are split off from the layout chain so the compiler does
+    /// not have to type-check every `.sheet` plus every `.onReceive` at once.
+    private var dialogChain: some View {
+        interactionChain
+            .sheet(isPresented: $showingAdd) { AddTaskView().environmentObject(theme) }
+            .sheet(isPresented: $showingAddURL) {
+                MDMAddURLDialog(isPresented: $showingAddURL).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingLinkGrabber) {
+                MDMLinkGrabberDialog(isPresented: $showingLinkGrabber).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingFind) {
+                MDMFindDialog(isPresented: $showingFind, query: $searchText) {
+                    findNext()
+                }
+                .environmentObject(theme)
+            }
+            .sheet(isPresented: $showingScheduler) {
+                MDMSchedulerDialog(isPresented: $showingScheduler).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingOptions) {
+                MDMOptionsView(isPresented: $showingOptions).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingProperties) {
+                if let task = selectedTask {
+                    MDMPropertiesDialog(task: task, isPresented: $showingProperties)
+                        .environmentObject(theme)
+                }
+            }
+            .sheet(isPresented: $showingVerify) {
+                MDMVerifyChecksumDialog(isPresented: $showingVerify).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingColumns) {
+                TaskColumnsDialog(isPresented: $showingColumns).environmentObject(theme)
+            }
+    }
+
+    private var interactionChain: some View {
+        baseLayer
+            .fileImporter(isPresented: $showingTorrentImporter,
+                          allowedContentTypes: torrentContentTypes,
+                          allowsMultipleSelection: true,
+                          onCompletion: handleTorrentImport)
+            .task {
+                await store.start()
+                store.handleNetworkChange(NetworkMonitor.shared.status)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .siphonOpenAddSheet)) { _ in
+                showingAddURL = true
+            }
+            // Menu-bar commands post notifications because the dialog state lives
+            // in the window: every toolbar command stays reachable from the menu,
+            // without duplicating @State in two scenes.
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddURL)) { _ in showingAddURL = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenLinkGrabber)) { _ in showingLinkGrabber = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenOptions)) { _ in showingOptions = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenFind)) { _ in showingFind = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenScheduler)) { _ in showingScheduler = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenProperties)) { _ in showingProperties = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenVerify)) { _ in showingVerify = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmShowColumns)) { _ in showingColumns = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddTorrent)) { _ in showingTorrentImporter = true }
+            .alert("无法添加任务", isPresented: Binding(
+                get: { store.lastError != nil },
+                set: { if !$0 { store.lastError = nil } }
+            )) {
+                Button("好", role: .cancel) { }
+            } message: {
+                Text(store.lastError ?? "")
+            }
+    }
+
+    private var baseLayer: some View {
         // HSplitView lays out at its subviews' ideal height (~135pt) and
         // ignores a maxHeight:.infinity proposal, collapsing the whole
         // three-pane layout into a thin centred strip. Pin it to the real
@@ -51,64 +127,6 @@ struct ContentView: View {
         .background(theme.color(.listBackground))
         .searchable(text: $searchText, prompt: MDMI18n.t("dialog.find"))
         .toolbar { toolbarContent }
-        .sheet(isPresented: $showingAdd) { AddTaskView().environmentObject(theme) }
-        .sheet(isPresented: $showingAddURL) {
-            MDMAddURLDialog(isPresented: $showingAddURL).environmentObject(theme)
-        }
-        .sheet(isPresented: $showingLinkGrabber) {
-            MDMLinkGrabberDialog(isPresented: $showingLinkGrabber).environmentObject(theme)
-        }
-        .sheet(isPresented: $showingFind) {
-            MDMFindDialog(isPresented: $showingFind, query: $searchText) {
-                findNext()
-            }
-            .environmentObject(theme)
-        }
-        .sheet(isPresented: $showingScheduler) {
-            MDMSchedulerDialog(isPresented: $showingScheduler).environmentObject(theme)
-        }
-        .sheet(isPresented: $showingOptions) {
-            MDMOptionsView(isPresented: $showingOptions).environmentObject(theme)
-        }
-        .sheet(isPresented: $showingProperties) {
-            if let task = selectedTask {
-                MDMPropertiesDialog(task: task, isPresented: $showingProperties)
-                    .environmentObject(theme)
-            }
-        }
-        .sheet(isPresented: $showingVerify) {
-            MDMVerifyChecksumDialog(isPresented: $showingVerify).environmentObject(theme)
-        }
-        .fileImporter(isPresented: $showingTorrentImporter,
-                      allowedContentTypes: torrentContentTypes,
-                      allowsMultipleSelection: true,
-                      onCompletion: handleTorrentImport)
-        .task {
-            await store.start()
-            store.handleNetworkChange(NetworkMonitor.shared.status)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .siphonOpenAddSheet)) { _ in
-            showingAddURL = true
-        }
-        // Menu-bar commands post notifications because the dialog state lives
-        // in the window: every toolbar command stays reachable from the menu,
-        // without duplicating @State in two scenes.
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddURL)) { _ in showingAddURL = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenLinkGrabber)) { _ in showingLinkGrabber = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenOptions)) { _ in showingOptions = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenFind)) { _ in showingFind = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenScheduler)) { _ in showingScheduler = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenProperties)) { _ in showingProperties = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenVerify)) { _ in showingVerify = true }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddTorrent)) { _ in showingTorrentImporter = true }
-        .alert("无法添加任务", isPresented: Binding(
-            get: { store.lastError != nil },
-            set: { if !$0 { store.lastError = nil } }
-        )) {
-            Button("好", role: .cancel) { }
-        } message: {
-            Text(store.lastError ?? "")
-        }
         // No min-only frame here: in a Window scene a min-only frame makes the
         // root view size to its ideal height (~135pt) and centre it. The window
         // scene (SiphonApp) already supplies min 700x450 and max:.infinity.
@@ -152,8 +170,7 @@ struct ContentView: View {
     // MARK: - List
 
     private var taskList: some View {
-        TaskListView(filter: filter,
-                     searchText: searchText,
+        TaskListView(searchText: searchText,
                      category: category,
                      selectedQueue: selectedQueue,
                      onSelect: { task in
@@ -394,29 +411,6 @@ struct ContentView: View {
     private var selectedTask: DownloadTask? {
         guard let id = store.selectedTaskID else { return nil }
         return store.tasks.first { $0.id == id }
-    }
-}
-
-// MARK: - Task filter
-
-enum TaskFilter: String, CaseIterable, Identifiable {
-    case all, active, paused, completed
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .all: return MDMI18n.t("category.all")
-        case .active: return MDMI18n.t("category.unfinished")
-        case .paused: return MDMI18n.t("status.stopped")
-        case .completed: return MDMI18n.t("category.finished")
-        }
-    }
-    func count(_ tasks: [DownloadTask]) -> Int {
-        switch self {
-        case .all: return tasks.count
-        case .active: return tasks.filter { $0.state == .active || $0.state == .pending }.count
-        case .paused: return tasks.filter { $0.state == .paused }.count
-        case .completed: return tasks.filter { $0.state == .completed }.count
-        }
     }
 }
 

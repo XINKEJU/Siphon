@@ -62,6 +62,8 @@ extension Notification.Name {
     static let mdmOpenScheduler = Notification.Name("mdm.openScheduler")
     static let mdmOpenProperties = Notification.Name("mdm.openProperties")
     static let mdmOpenVerify = Notification.Name("mdm.openVerify")
+    static let mdmShowColumns = Notification.Name("mdm.showColumns")
+    static let mdmTaskColumnsChanged = Notification.Name("mdm.taskColumnsChanged")
 }
 
 /// MDM's menu bar: Tasks / File / Downloads / View / Help. The order and
@@ -195,6 +197,12 @@ struct SiphonCommands: Commands {
                 MDMProgressPanelController.shared.show(taskID: id, store: store)
             }
             .disabled(store.selectedTaskID == nil)
+
+            Divider()
+
+            Button("显示列…") {
+                NotificationCenter.default.post(name: .mdmShowColumns, object: nil)
+            }
 
             Divider()
 

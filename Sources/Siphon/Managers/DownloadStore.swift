@@ -26,7 +26,6 @@ public final class DownloadStore: EngineDelegate {
     }
     /// 等待二次确认的批量删除目标（菜单和列表都能触发同一个确认框）。
     public var pendingDeleteIDs: Set<UUID> = []
-    public var filter: TaskFilter = .all
     /// Selected custom-category key (MDM custom categories are not representable
     /// by the `MDMCategory` enum). When set, the list filters to tasks whose
     /// resolved category key matches; selecting a built-in/root node clears it.
@@ -169,11 +168,6 @@ public final class DownloadStore: EngineDelegate {
     public var speedHistory: [Int64] = []
     private var speedTimer: AnyCancellable?
     private let speedHistoryMax = 120
-
-    public enum TaskFilter: String, CaseIterable, Identifiable {
-        case all = "全部", active = "进行中", completed = "已完成", paused = "已暂停"
-        public var id: String { rawValue }
-    }
 
     public init() {
         load()
@@ -2080,15 +2074,6 @@ public func setKeepPrivateDownloads(_ on: Bool) {
     }
 
     // MARK: - derived
-    public var filteredTasks: [DownloadTask] {
-        switch filter {
-        case .all: return tasks
-        case .active: return tasks.filter { $0.state == .active || $0.state == .pending }
-        case .completed: return tasks.filter { $0.state == .completed }
-        case .paused: return tasks.filter { $0.state == .paused }
-        }
-    }
-
     public var aggregateSpeed: Int64 {
         tasks.filter { $0.state == .active }.reduce(0) { $0 + $1.progress.speedBytesPerSec }
     }

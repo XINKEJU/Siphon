@@ -330,21 +330,20 @@ vtool -show-build build/Siphon.app/Contents/MacOS/Siphon | grep -E 'minos|sdk'
 | 滚动边缘柔化 | `.scrollEdgeEffectStyle(.soft, for: .top)` |
 | 微小元素不用玻璃 | 协议徽章保留彩色胶囊，避免失去对比度 |
 
-### 7.3 顶部统一工具栏（HIG 分组）
+### 7.3 顶部统一工具栏（MDM 11 项，全部直达）
 
-所有全局操作从原来的**底部悬浮命令条**收回到窗口顶部 —— macOS 没有底部工具栏这一惯例：
+工具栏只保留 MDM 的 11 个动作，按用途分四类（`ToolbarItemGroup(placement: .primaryAction)`；macOS 26+ 在队列组前加 `ToolbarSpacer(.fixed)` 分隔）：
 
-- **传输控制**：`[恢复全部][全部暂停]` 放在同一个 `ToolbarItemGroup(.primaryAction)`，形成一组；两者用 `bordered` + `tint` 着色区分（恢复 = 绿色、暂停 = 橙色），一眼可辨
-- **主操作**：`[+ 新建下载]` 是唯一 `.borderedProminent` + `tint` 的蓝色胶囊
-- **更多**：`ellipsis.circle` 菜单集中批量添加 / 稍后下载 / 计划任务 / 查找 / 属性 / 校验和 / 选项；不常用的操作不占主工具栏位置
-- **搜索**：系统 `.searchable`，不再是自绘字段；组间用 `ToolbarSpacer(.fixed, placement: .primaryAction)` 分隔（macOS 26+ API，必须与被分隔项同 placement 才生效）
-- `SiphonCommands` 让每个工具栏动作在菜单栏都有对应项（⌘N、「显示」菜单、「任务」菜单），因为工具栏可被隐藏或自定义
+- **添加**：`Add URL`（⌘N）、`Add Torrent`（`.torrent` / `.metalink` / `.meta4` 文件选择器）
+- **传输**：`Resume`、`Stop`、`Stop All`，按所选任务或全部任务执行；没有可操作任务时自动禁用
+- **列表与设置**：`Delete`（二次确认，可移到废纸篓或仅移出列表）、`Delete Completed`、`Options`（⌘,）、`Scheduler`
+- **队列**：`Start Queue`、`Stop Queue`；左侧分类树选中具体队列时只作用于该队列，否则作用于全部队列
 
-搜索按任务名 / 规范化后 URL / 原始专用链 / 协议名过滤。详情区不声明自己的 `.toolbar`，避免向窗口工具栏注入未分组的第四组。
+没有 `ellipsis`「更多」菜单：MDM 的工具栏不留折叠项，低频动作（Link grabber、稍后下载、查找、属性、校验和、批量添加）放在「任务」菜单。搜索仍是系统 `.searchable`，按任务名 / 规范化 URL / 原始专用链 / 协议名过滤；详情区不声明自己的 `.toolbar`，避免向窗口工具栏注入未分组的第四组。
 
 ### 7.4 详情呈现与侧边栏开关
 
-当前主窗口是 MDM 式三栏布局：左侧分类树、中间任务列表与底部状态栏、右侧可选详情列。**不再**使用 `NavigationSplitView`，也不再依赖系统 `.inspector(isPresented:)`；原顶部四筛选标签已由分类树取代。
+当前主窗口是 MDM 式三栏布局：左侧分类树、中间任务列表与底部状态栏、右侧可选详情列。**不再**使用 `NavigationSplitView`，也不再依赖系统 `.inspector(isPresented:)`。原顶部四筛选标签没有保留：MDM 用分类树 + 每列过滤，因此列表不再持有恒为 `.all` 的 `filter` 状态；All Downloads / Unfinished / Finished / Queues 由分类树切换，列级过滤在表头右键「过滤…」，列显隐在「显示 → 显示列…」。
 
 「菜单栏 → 显示 → 显示侧边栏」（⌘⌥I）由 `SiphonApp` 中的 `@AppStorage("Siphon.showInspector")` 驱动，控制面板显隐并跨启动保留，同一绑定下发给 `ContentView` 与 `SiphonCommands`：
 

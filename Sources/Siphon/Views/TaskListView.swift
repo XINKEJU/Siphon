@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 struct TaskListView: View {
     @Environment(DownloadStore.self) private var store
     @ObservedObject private var theme = MDMThemeStore.shared
-    let filter: TaskFilter
     let searchText: String
     var category: MDMCategory? = .all
     var selectedQueue: String? = nil
@@ -25,13 +24,7 @@ struct TaskListView: View {
     }
 
     private var visible: [DownloadTask] {
-        let base: [DownloadTask]
-        switch filter {
-        case .all: base = store.tasks
-        case .active: base = store.tasks.filter { $0.state == .active || $0.state == .pending }
-        case .paused: base = store.tasks.filter { $0.state == .paused }
-        case .completed: base = store.tasks.filter { $0.state == .completed }
-        }
+        let base = store.tasks
         var result: [DownloadTask]
         if let key = store.selectedCategoryKey {
             // A custom category is active: filter by resolved key so explicit
