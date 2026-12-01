@@ -37,3 +37,6 @@ dist/safari/
 # Python cache
 __pycache__/
 *.pyc
+
+# Self-hosted extension signing key: keep local, the signed CRX is committed
+tools/extension/*.pem

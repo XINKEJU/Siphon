@@ -78,6 +78,7 @@ options.accounts	Accounts
 options.sounds	Sounds
 options.regional	Regional
 options.archives	Archives
+options.browserExtension	Extensions
 theme.highContrast	High contrast
 dialog.addURL	Download File Info
 dialog.startDownload	Start Download

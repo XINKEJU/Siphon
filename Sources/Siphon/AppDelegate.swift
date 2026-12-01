@@ -15,6 +15,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// flock 由内核在进程退出时释放，两个方向都不会留残渣。
     private var instanceLockFD: Int32 = -1
 
+    /// IDM-style launch switches (`/d`, `/p`, `/f`, `/a`, `/n`, `/s`, `/exit`,
+    /// `/startup`) parsed from the process arguments. `nil` means a plain
+    /// Finder/dock launch with nothing to do.
+    private var pendingCLICommand: LaunchCommand?
+    private var launchArgs: [String] = []
+    /// Second instances hand their command to the running app over this name.
+    private static let cliHandoffName = Notification.Name("Siphon.cli.command")
+
+    struct LaunchCommand {
+        var urls: [String] = []
+        var directory: String?
+        var fileName: String?
+        var addOnly = false      // /a — add to the list but do not start
+        var silent = false       // /n — start without showing the window
+        var startMainQueue = false // /s — start the main queue
+        var exitAfter = false    // /exit — save and quit once done
+        var startupHidden = false // /startup — stay out of the way
+        var isEmpty: Bool {
+            urls.isEmpty && !startMainQueue && !exitAfter && !startupHidden
+        }
+
+        mutating func merge(_ other: LaunchCommand) {
+            urls += other.urls
+            directory = other.directory ?? directory
+            fileName = other.fileName ?? fileName
+            addOnly = addOnly || other.addOnly
+            silent = silent || other.silent
+            startMainQueue = startMainQueue || other.startMainQueue
+            exitAfter = exitAfter || other.exitAfter
+            startupHidden = startupHidden || other.startupHidden
+        }
+    }
+
+    /// Switches accept `/` or `-`, case-insensitive, matching MDM's contract.
+    static func parseLaunchCommand(_ args: [String]) -> LaunchCommand {
+        var cmd = LaunchCommand()
+        var i = 0
+        func value(after index: Int) -> String? {
+            index + 1 < args.count ? args[index + 1] : nil
+        }
+        while i < args.count {
+            let token = args[i]
+            let lower = token.lowercased()
+            switch lower {
+            case "/d", "-d":
+                if let v = value(after: i) { cmd.urls.append(v); i += 1 }
+            case "/p", "-p":
+                if let v = value(after: i) { cmd.directory = v; i += 1 }
+            case "/f", "-f":
+                if let v = value(after: i) { cmd.fileName = v; i += 1 }
+            case "/a", "-a": cmd.addOnly = true
+            case "/n", "-n": cmd.silent = true
+            case "/s", "-s": cmd.startMainQueue = true
+            case "/exit", "-exit": cmd.exitAfter = true
+            case "/startup", "-startup": cmd.startupHidden = true
+            default:
+                if token.contains("://") || lower.hasPrefix("magnet:")
+                    || lower.hasPrefix("ed2k:") {
+                    cmd.urls.append(token)
+                }
+            }
+            i += 1
+        }
+        return cmd
+    }
+
     override init() {
         super.init()
         // A download manager is a single-window app. Without this, macOS can
@@ -30,10 +96,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return !UserDefaults.standard.bool(forKey: "Siphon.backgroundRun")
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Arguments are only available before the app finishes launching; parse
+        // them here so a second instance can forward them while the first is
+        // still starting up.
+        launchArgs = Array(ProcessInfo.processInfo.arguments.dropFirst())
+        let cmd = Self.parseLaunchCommand(launchArgs)
+        pendingCLICommand = cmd.isEmpty ? nil : cmd
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.cliHandoffName, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self, let args = note.userInfo?["args"] as? [String] else { return }
+            Task { @MainActor in
+                let incoming = Self.parseLaunchCommand(args)
+                guard !incoming.isEmpty else { return }
+                if let existing = self.pendingCLICommand {
+                    var merged = existing
+                    merged.merge(incoming)
+                    self.pendingCLICommand = merged
+                } else {
+                    self.pendingCLICommand = incoming
+                }
+                self.flushPendingCLICommand()
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard acquireInstanceLock() else {
+        let hasCommand = !(pendingCLICommand?.isEmpty ?? true)
+        guard acquireInstanceLock(showAlert: !hasCommand) else {
+            // Another instance owns the task file. Hand the switches over and
+            // exit quietly — the same contract IDM uses on Windows.
+            if hasCommand {
+                Self.postLaunchCommand(args: launchArgs)
+            }
             NSApp.terminate(nil)
             return
+        }
+        // `/startup` is a hidden background launch: no Dock icon, no window.
+        if pendingCLICommand?.startupHidden == true {
+            NSApp.setActivationPolicy(.accessory)
         }
         if UserDefaults.standard.bool(forKey: "Siphon.menuBarOnly") {
             // Menu-bar-only mode keeps residency even without a Dock icon.
@@ -122,6 +224,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    // MARK: - IDM-style launch switches
+
+    /// Cold-start buffer: the store is attached from the SwiftUI scene's
+    /// `onAppear`, which runs after `applicationDidFinishLaunching`.
+    func flushPendingCLICommand() {
+        guard let cmd = pendingCLICommand, let store else { return }
+        pendingCLICommand = nil
+        execute(cmd, store: store)
+    }
+
+    private func execute(_ cmd: LaunchCommand, store: DownloadStore) {
+        // `/a` keeps the job in the list without starting it; `/n` starts it
+        // silently. Both are expressed through the same MDM command the REST
+        // and CLI entry points use, so there is one add path.
+        let later: Bool? = cmd.addOnly ? true : nil
+        Task { @MainActor in
+            for url in cmd.urls {
+                _ = await store.addMDMCommand(MDMCommand(url: url,
+                                                          dir: cmd.directory,
+                                                          name: cmd.fileName,
+                                                          later: later))
+            }
+            if cmd.startMainQueue { store.startQueue(nil) }
+            if !cmd.silent && !cmd.startupHidden {
+                NSApp.activate(ignoringOtherApps: true)
+                showMainWindow()
+            } else if cmd.startupHidden {
+                for window in NSApp.windows { window.orderOut(nil) }
+            }
+            if cmd.exitAfter {
+                // Give normalization a moment to persist the new tasks before
+                // terminate() tears the process down.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    /// Forward a second instance's switches to the running app.
+    private static func postLaunchCommand(args: [String]) {
+        DistributedNotificationCenter.default().postNotificationName(
+            cliHandoffName, object: nil,
+            userInfo: ["args": args], deliverImmediately: true)
+    }
+
     /// NSServices 入口。签名由 AppKit 约定：pasteboard + userData + 错误输出。
     @objc func downloadFromService(_ pasteboard: NSPasteboard,
                                    userData: String,
@@ -151,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 尝试获取单实例锁；已有实例运行时提示并返回 false。
-    private func acquireInstanceLock() -> Bool {
+    private func acquireInstanceLock(showAlert: Bool = true) -> Bool {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("Siphon", isDirectory: true)
@@ -178,11 +325,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             close(fd)
-            let alert = NSAlert()
-            alert.messageText = "Siphon 已在运行"
-            alert.informativeText = "同时运行两个实例会互相覆盖任务列表，请切换到已打开的窗口。"
-            alert.addButton(withTitle: "好")
-            alert.runModal()
+            if showAlert {
+                let alert = NSAlert()
+                alert.messageText = "Siphon 已在运行"
+                alert.informativeText = "同时运行两个实例会互相覆盖任务列表，请切换到已打开的窗口。"
+                alert.addButton(withTitle: "好")
+                alert.runModal()
+            }
             return false
         }
 

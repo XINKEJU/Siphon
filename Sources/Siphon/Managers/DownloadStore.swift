@@ -97,6 +97,7 @@ public final class DownloadStore: EngineDelegate {
     private func categorizedDirectory(for fileName: String) -> URL {
         var dir = downloadDirectory
         if UserDefaults.standard.bool(forKey: PrefKey.autoCategorize),
+           !UserDefaults.standard.bool(forKey: PrefKey.oneFolder),
            let sub = CategoryStore.shared.category(for: fileName)?.folderName, !sub.isEmpty {
             dir = dir.appendingPathComponent(sub, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -112,7 +113,8 @@ public final class DownloadStore: EngineDelegate {
                                       category: String?) -> URL {
         let root = (base ?? downloadDirectory).standardizedFileURL
         var dir = root
-        if UserDefaults.standard.bool(forKey: PrefKey.autoCategorize) {
+        if UserDefaults.standard.bool(forKey: PrefKey.autoCategorize),
+           !UserDefaults.standard.bool(forKey: PrefKey.oneFolder) {
             let sub = CategoryStore.shared.folderName(forKey: category)
                 ?? CategoryStore.shared.category(for: fileName)?.folderName
             if let sub, !sub.isEmpty {
@@ -136,6 +138,7 @@ public final class DownloadStore: EngineDelegate {
         static let hourlyQuotaMB = "Siphon.hourlyQuotaMB"
         static let downloadDirectory = "Siphon.downloadDirectory"
         static let keepPrivate = "Siphon.keepPrivateDownloads"
+        static let oneFolder = "Siphon.oneDownloadFolder"
     }
     /// Tasks already handed to an engine. Resuming these must call `resume(id)`,
     /// never `submit(task)` again (that would create a duplicate aria2 GID).
@@ -171,6 +174,12 @@ public final class DownloadStore: EngineDelegate {
 
     public init() {
         load()
+        // The automation contract was previously unreachable: no entry point
+        // assigned `store`, so the remote server always answered "store
+        // unavailable" and the idempotency cache was never loaded. Wire both
+        // once here; every adapter (REST/MCP/MDXP/remote) funnels through it.
+        AutomationService.shared.store = self
+        AutomationService.shared.loadIdempotency()
         clipboard.onURLDetected = { [weak self] url, isDefinite in
             Task { @MainActor in self?.handleDetectedURL(url, isDefinite: isDefinite) }
         }
@@ -787,8 +796,15 @@ public final class DownloadStore: EngineDelegate {
         // supplied an explicit User-Agent.
         var task = task
         if !task.options.keys.contains(where: { $0.lowercased() == "user-agent" }) {
-            task.options["User-Agent"] = BrowserUserAgent.current
+            task.options["User-Agent"] = DownloadDefaults.userAgent
         }
+        // New downloads inherit Options → Connection's default. The engine's
+        // historical default (8) is the sentinel, so an explicit 8 keeps 8.
+        if task.connections == 8 { task.connections = DownloadDefaults.connections }
+        // MDM's "only add files to the queue": the row starts paused and the
+        // progress panel does not pop for a download that is not starting.
+        let queueOnly = DownloadDefaults.addToQueueOnly
+        if queueOnly { task.state = .paused }
         // The same URL already in flight (pending/active/paused) in the same
         // folder: focus it instead of starting a duplicate connection set.
         let inFlight: Set<DownloadState> = [.pending, .active, .paused]
@@ -845,8 +861,10 @@ public final class DownloadStore: EngineDelegate {
         SystemPresence.shared.refresh(tasks: tasks)
         Task { await schedule() }
         // NDM 式反馈：新任务先弹紧凑浮窗（速度 / 总进度 / 分段），
-        // 而不是把整个主窗口翻到最前。
-        DownloadPopupController.shared.present(taskID: task.id, store: self)
+        // 而不是把整个主窗口翻到最前。仅加入队列时不弹。
+        if !queueOnly {
+            DownloadPopupController.shared.present(taskID: task.id, store: self)
+        }
     }
 
     /// Ask the server for `Content-Disposition` only when the URL path cannot
@@ -1068,6 +1086,17 @@ public final class DownloadStore: EngineDelegate {
         save()
         SystemPresence.shared.refresh(tasks: tasks)
         enforceBoost()
+    }
+
+    /// 删除任务的统一入口：Options → General 的「删除前确认」开启时先挂起
+    /// 等待确认，关闭时直接删除。所有菜单 / 工具栏 / 右键入口共用这里。
+    public func requestDelete(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        if DownloadDefaults.confirmBeforeDeleting {
+            pendingDeleteIDs = ids
+        } else {
+            deleteTasks(ids)
+        }
     }
 
     /// 移除任务并删除磁盘上的文件（成品、未完成的 .part、续传 sidecar）。
@@ -1498,6 +1527,10 @@ public final class DownloadStore: EngineDelegate {
 
     private func applyState(index i: Int, state: DownloadState, error: Error?) {
         tasks[i].state = state
+        // Recent ordering uses completion time, so a re-started task drops out
+        // of Recent until it finishes again.
+        if state == .completed { tasks[i].completedAt = Date() }
+        else if state == .pending || state == .active { tasks[i].completedAt = nil }
         if let error { tasks[i].errorDescription = error.localizedDescription }
         if state == .completed {
             // Flag the finished file as an internet download so Gatekeeper applies its
@@ -1695,10 +1728,11 @@ public final class DownloadStore: EngineDelegate {
         Task { await schedule() }
     }
 
-    /// 每任务并发连接数（1...32）。运行中的任务会在下一次续传/重试时采用新值。
+    /// 每任务并发连接数（1...128，默认上限 32；Options 可解锁到 128）。
+    /// 运行中的任务会在下一次续传/重试时采用新值。
     public func setTaskConnections(_ id: UUID, _ connections: Int) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
-        tasks[i].connections = min(32, max(1, connections))
+        tasks[i].connections = min(DownloadDefaults.maxAllowedConnections, max(1, connections))
         save()
         broadcastTask(tasks[i])
     }
@@ -1794,6 +1828,15 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             nativeMessaging = server
         }
         guard let server = nativeMessaging else { return }
+        // Torrent snapshots / yt-dlp resolution await real work; hand those
+        // paths to the async surface so the main actor is never blocked by the
+        // synchronous REST hop.
+        server.setAsyncAPIHandler { [weak self] method, path, body in
+            guard let self else { return nil }
+            return await self.handleAsyncREST(method: method, path: path, body: body)
+        }
+        // Retried POSTs with the same Idempotency-Key replay the first answer.
+        server.setIdempotency(AutomationService.shared.idempotency)
         // Attach or detach the MDXP handler + device-token verifier on every
         // refresh, so toggling MDXP off (while browser capture keeps the shared
         // server alive) actually closes the /mdxp surface.
@@ -1911,7 +1954,16 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         func reply(_ dict: [String: Any]) -> Data {
             (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(#"{"ok":false}"#.utf8)
         }
+        // Machine-readable code next to the legacy human string: existing
+        // clients keep reading `error`, new ones branch on `code`.
+        func fail(_ code: String, _ message: String) -> Data {
+            reply(["ok": false, "code": code, "error": message])
+        }
         switch (method, path) {
+        case ("GET", "/schema"):
+            // The versioned contract the CLI, REST, MCP and remote clients share.
+            return reply(["ok": true, "schema": AutomationSchema.document,
+                          "version": AutomationSchema.version])
         case ("POST", "/rules"), ("GET", "/rules"):
             // `hello` and `rules` ask the same question; `hello` additionally
             // proves the extension reached us (recorded for Settings).
@@ -1929,7 +1981,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
                 integrationOn: browserCaptureEnabled))
         case ("POST", "/browser/add"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-                return reply(["ok": false, "error": "malformed json"])
+                return fail("invalid_params", "malformed json")
             }
             return reply(mdmBrowserAdd(json))
         case ("POST", "/extension-seen"):
@@ -1966,7 +2018,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         case ("GET", let p) where p.hasPrefix("/tasks/"):
             guard let id = UUID(uuidString: String(p.dropFirst("/tasks/".count))),
                   let t = tasks.first(where: { $0.id == id }) else {
-                return reply(["ok": false, "error": "not found"])
+                return fail("not_found", "task not found")
             }
             return reply(["ok": true, "task": [
                 "id": t.id.uuidString, "name": t.name, "url": t.source.absoluteString,
@@ -2000,14 +2052,14 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             switch json["action"] as? String {
             case "start_queue": startQueue(name)
             case "stop_queue": stopQueue(name)
-            default: return reply(["ok": false, "error": "unknown queue action"])
+            default: return fail("invalid_params", "unknown queue action")
             }
             return reply(["ok": true])
         case ("GET", "/config"):
             return reply(configPayload())
         case ("POST", "/config"):
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-                return reply(["ok": false, "error": "malformed json"])
+                return fail("invalid_params", "malformed json")
             }
             if let n = json["globalConcurrent"] as? Int { queues.setGlobalConcurrent(n) }
             if let limit = json["speedLimit"] as? String { applySpeedLimit(limit) }
@@ -2023,7 +2075,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         case ("POST", "/pause"), ("POST", "/resume"), ("POST", "/remove"):
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString) else {
-                return reply(["ok": false, "error": "missing id"])
+                return fail("invalid_params", "missing id")
             }
             switch path {
             case "/pause": pause(id)
@@ -2037,12 +2089,110 @@ public func setKeepPrivateDownloads(_ on: Bool) {
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString),
                   let priority = json["priority"] as? Int,
                   tasks.contains(where: { $0.id == id }) else {
-                return reply(["ok": false, "error": "missing id or priority"])
+                return fail("invalid_params", "missing id or priority")
             }
             setTaskPriority(id, priority)
             return reply(["ok": true])
         default:
-            return reply(["ok": false, "error": "not found"])
+            return fail("not_found", "not found")
+        }
+    }
+
+    /// Async REST surface. Torrent snapshots and yt-dlp resolution cannot run
+    /// inside the synchronous `handleRESTAPI` hop without blocking the main
+    /// actor, so `NativeMessagingServer` routes these paths here instead.
+    /// Returns nil for any path it does not own (server answers 404).
+    @MainActor
+    public func handleAsyncREST(method: String, path: String, body: Data) async -> Data? {
+        func reply(_ dict: [String: Any]) -> Data {
+            (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(#"{"ok":false}"#.utf8)
+        }
+        func fail(_ code: String, _ message: String) -> Data {
+            reply(["ok": false, "code": code, "error": message])
+        }
+        func isTorrent(_ t: DownloadTask) -> Bool {
+            t.protocol == .bittorrent || t.protocol == .magnet
+        }
+
+        switch (method, path) {
+        case ("POST", "/video/info"):
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let urlString = json["url"] as? String, !urlString.isEmpty else {
+                return fail("invalid_params", "missing url")
+            }
+            let quality = (json["quality"] as? String)
+                .flatMap(YtDlpResolver.Quality.init(rawValue:)) ?? .auto
+            do {
+                let medias = try await YtDlpResolver.resolveForDownload(urlString,
+                                                                       quality: quality)
+                return reply(["ok": true, "media": medias.map { m -> [String: Any] in
+                    ["url": m.url, "title": m.title, "ext": m.ext ?? "",
+                     "pageUrl": m.pageURL ?? "", "selector": m.selector ?? ""]
+                }])
+            } catch {
+                return fail("upstream_failure", error.localizedDescription)
+            }
+        case ("GET", "/torrents"):
+            let list = tasks.filter(isTorrent).map { t -> [String: Any] in
+                ["id": t.id.uuidString, "name": t.name, "state": t.state.rawValue,
+                 "downloaded": t.progress.downloadedBytes, "total": t.progress.totalBytes,
+                 "speed": t.progress.speedBytesPerSec, "peers": t.progress.connectedPeers]
+            }
+            return reply(["ok": true, "torrents": list])
+        case ("GET", let p) where p.hasPrefix("/torrents/"):
+            guard let id = UUID(uuidString: String(p.dropFirst("/torrents/".count))),
+                  let task = tasks.first(where: { $0.id == id }), isTorrent(task) else {
+                return fail("not_found", "torrent not found")
+            }
+            let snap = await torrentSnapshot(for: id)
+            return reply(["ok": true, "torrent": [
+                "id": id.uuidString, "name": snap.name, "infoHash": snap.infoHash ?? "",
+                "totalSize": snap.totalSize, "downloaded": snap.downloaded,
+                "uploaded": snap.uploaded, "downloadSpeed": snap.downloadSpeed,
+                "uploadSpeed": snap.uploadSpeed, "seeders": snap.seeders,
+                "leechers": snap.leechers, "shareRatio": snap.shareRatio,
+                "isSequential": snap.isSequential,
+                "files": snap.files.map { f -> [String: Any] in
+                    ["index": f.index, "path": f.path, "length": f.length,
+                     "completed": f.completed, "selected": f.selected,
+                     "priority": f.priority]
+                },
+            ]])
+        case ("POST", "/torrent/select"):
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let idString = json["id"] as? String, let id = UUID(uuidString: idString),
+                  let indexes = json["indexes"] as? [Int], !indexes.isEmpty else {
+                return fail("invalid_params", "missing id or indexes")
+            }
+            let applied = await applyBTFileSelection(id, indexes: indexes)
+            return applied ? reply(["ok": true]) : fail("conflict", "selection rejected")
+        case ("POST", "/torrent/rename"):
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let idString = json["id"] as? String, let id = UUID(uuidString: idString),
+                  let index = json["index"] as? Int,
+                  let newPath = json["newPath"] as? String, !newPath.isEmpty else {
+                return fail("invalid_params", "missing id, index or newPath")
+            }
+            guard let backend = torrentBackend else { return fail("upstream_failure", "torrent backend unavailable") }
+            do {
+                try await backend.renameFile(taskID: id, index: index, newPath: newPath)
+                return reply(["ok": true])
+            } catch {
+                return fail("upstream_failure", error.localizedDescription)
+            }
+        case ("POST", "/torrent/recheck"):
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let idString = json["id"] as? String, let id = UUID(uuidString: idString) else {
+                return fail("invalid_params", "missing id")
+            }
+            do {
+                try await recheckTorrent(id)
+                return reply(["ok": true])
+            } catch {
+                return fail("upstream_failure", error.localizedDescription)
+            }
+        default:
+            return nil
         }
     }
 
@@ -2166,6 +2316,7 @@ private struct TaskRecord: Codable {
     var proto: String, state: String, queueName: String
     var downloaded: Int64, total: Int64, error: String?
     var lastAttemptAt: Date?
+    var completedAt: Date?
     var uploaded: Int64?
     var origin: String?
     var options: [String: String]?
@@ -2191,6 +2342,7 @@ private struct TaskRecord: Codable {
         proto = t.protocol.rawValue; state = t.state.rawValue; queueName = t.queueName
         downloaded = t.progress.downloadedBytes; total = t.progress.totalBytes
         lastAttemptAt = t.lastAttemptAt
+        completedAt = t.completedAt
         uploaded = t.progress.uploadedBytes
         error = t.errorDescription; origin = t.origin
         // Private-window cookies never reach disk, even when the row is kept.
@@ -2249,6 +2401,7 @@ private struct TaskRecord: Codable {
         t.progress.totalBytes = total
         t.progress.uploadedBytes = uploaded
         t.lastAttemptAt = lastAttemptAt
+        t.completedAt = completedAt
         t.errorDescription = error
         t.origin = origin
         return t

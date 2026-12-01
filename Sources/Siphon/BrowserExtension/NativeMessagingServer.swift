@@ -1,5 +1,73 @@
 import Foundation
 import Network
+import CryptoKit
+
+/// Thread-safe idempotency cache shared by the automation service and the
+/// loopback HTTP transport. Defined beside the transport so the transport tests
+/// (which compile this file alone) see the same type. `NSLock` instead of an
+/// actor so the server's private queue can consult it synchronously.
+public final class AutomationIdempotency: @unchecked Sendable {
+    public enum Lookup {
+        case miss
+        case conflict
+        case hit(Data)
+    }
+
+    private struct Record: Codable {
+        let principal: String
+        let key: String
+        let requestHash: String
+        let response: Data
+        let createdAt: Date
+    }
+
+    private var cache: [String: Record] = [:]
+    private let limit = 256
+    private let lock = NSLock()
+
+    public init() {}
+
+    /// Stable fingerprint for a request body.
+    public static func requestHash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Same key + same hash → the cached response. Same key + different hash →
+    /// conflict. Different/absent key → miss.
+    public func lookup(principal: String, key: String, requestHash: String) -> Lookup {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let record = cache["\(principal):\(key)"] else { return .miss }
+        return record.requestHash == requestHash ? .hit(record.response) : .conflict
+    }
+
+    public func record(principal: String, key: String, requestHash: String, response: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        cache["\(principal):\(key)"] = Record(principal: principal, key: key,
+                                              requestHash: requestHash,
+                                              response: response, createdAt: Date())
+        if cache.count > limit {
+            let sorted = cache.sorted { $0.value.createdAt < $1.value.createdAt }
+            for item in sorted.prefix(cache.count - limit) {
+                cache.removeValue(forKey: item.key)
+            }
+        }
+    }
+
+    func load(_ data: Data) {
+        guard let records = try? JSONDecoder().decode([Record].self, from: data) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        for r in records { cache["\(r.principal):\(r.key)"] = r }
+    }
+
+    func encoded() -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return try? JSONEncoder().encode(Array(cache.values))
+    }
+}
 
 /// Local HTTP control endpoint for browser extensions and scripts.
 ///
@@ -49,6 +117,12 @@ public final class NativeMessagingServer {
     private var apiHandler: ((String, String, Data) -> Data)?
     /// Optional MDXP JSON-RPC endpoint (`POST /mdxp`).
     private var mdxpHandler: ((Data) -> Data)?
+    /// Paths whose work is async (torrent snapshots, yt-dlp resolution). They
+    /// are answered off the main actor so a multi-second resolve never blocks UI.
+    private var asyncAPIHandler: (@Sendable (String, String, Data) async -> Data?)?
+    /// Shared idempotency cache. When set, a POST carrying `Idempotency-Key`
+    /// replays the first successful answer instead of re-executing.
+    private var idempotency: AutomationIdempotency?
     /// Paired-device tokens are accepted in addition to the local API token.
     private var additionalTokenVerifier: ((String) -> Bool)?
     /// Live `GET /events` subscribers. Mutated only on `queue`.
@@ -83,6 +157,16 @@ public final class NativeMessagingServer {
     /// Route `POST /mdxp` (+ `GET /mdxp/events`) through a JSON-RPC handler.
     public func setMDXPHandler(_ handler: ((Data) -> Data)?) {
         mdxpHandler = handler
+    }
+
+    /// Route async REST paths (torrents, video info) through an async handler.
+    public func setAsyncAPIHandler(_ handler: (@Sendable (String, String, Data) async -> Data?)?) {
+        asyncAPIHandler = handler
+    }
+
+    /// Enable `Idempotency-Key` replay on mutating requests.
+    public func setIdempotency(_ store: AutomationIdempotency?) {
+        idempotency = store
     }
 
     /// Test seam: install the handlers without binding the port, so `process`
@@ -153,6 +237,10 @@ public final class NativeMessagingServer {
                     serveEvents(conn, request: buffer)
                     return
                 }
+                if isAsyncRESTRequest(buffer) {
+                    serveAsyncREST(conn, request: buffer)
+                    return
+                }
                 let response = process(buffer)
                 conn.send(content: response, completion: .contentProcessed { _ in conn.cancel() })
             }
@@ -171,6 +259,100 @@ public final class NativeMessagingServer {
         // MDXP clients subscribe to the same stream under their own path.
         if path == "/mdxp/events" { return mdxpHandler != nil }
         return false
+    }
+
+    /// Paths handed to the async handler. Kept in one predicate so `handle` and
+    /// the tests agree on what bypasses the synchronous `process` hop.
+    private static func isAsyncPath(method: String, path: String) -> Bool {
+        if method == "POST" && path == "/video/info" { return true }
+        if method == "GET" && path == "/torrents" { return true }
+        if method == "GET" && path.hasPrefix("/torrents/") { return true }
+        if method == "POST"
+            && ["/torrent/select", "/torrent/rename", "/torrent/recheck"].contains(path) {
+            return true
+        }
+        return false
+    }
+
+    private func isAsyncRESTRequest(_ data: Data) -> Bool {
+        guard asyncAPIHandler != nil, let raw = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        let parts = (raw.components(separatedBy: "\r\n").first ?? "").split(separator: " ")
+        guard parts.count > 1 else { return false }
+        let method = String(parts[0])
+        let path = String(parts[1].split(separator: "?")[0])
+        return Self.isAsyncPath(method: method, path: path)
+    }
+
+    /// Async counterpart to `process` for paths whose work awaits a backend.
+    private func serveAsyncREST(_ conn: NWConnection, request: Data) {
+        guard let raw = String(data: request, encoding: .utf8) else { conn.cancel(); return }
+        let lines = raw.components(separatedBy: "\r\n")
+        guard isLocalHost(lines) else {
+            conn.send(content: http("403 Forbidden", #"{"ok":false,"error":"invalid host"}"#),
+                      completion: .contentProcessed { _ in conn.cancel() })
+            return
+        }
+        guard let auth = header(named: "Authorization", in: lines), authorized(auth) else {
+            conn.send(content: http("401 Unauthorized",
+                                    #"{"ok":false,"error":"missing or invalid token"}"#),
+                      completion: .contentProcessed { _ in conn.cancel() })
+            return
+        }
+        let parts = (lines.first ?? "").split(separator: " ")
+        guard parts.count > 1 else { conn.cancel(); return }
+        let method = String(parts[0])
+        let path = String(parts[1].split(separator: "?")[0])
+        let bodyStart = raw.range(of: "\r\n\r\n")?.upperBound ?? raw.endIndex
+        let bodyText = String(raw[bodyStart...])
+        let body = bodyText.data(using: .utf8) ?? Data()
+
+        // Idempotency applies to mutating async calls too (torrent select/rename).
+        let idemKey = header(named: "Idempotency-Key", in: lines)?
+            .trimmingCharacters(in: .whitespaces)
+        let hash = AutomationIdempotency.requestHash("\(method) \(path)\n\(bodyText)")
+        let usableKey = (method == "POST" && !(idemKey ?? "").isEmpty) ? idemKey : nil
+        if let usableKey, let store = idempotency {
+            switch store.lookup(principal: "loopback", key: usableKey, requestHash: hash) {
+            case .hit(let data):
+                conn.send(content: http("200 OK", String(data: data, encoding: .utf8) ?? "{}"),
+                          completion: .contentProcessed { _ in conn.cancel() })
+                return
+            case .conflict:
+                conn.send(content: http("409 Conflict",
+                                        #"{"ok":false,"code":"idempotency_conflict","error":"Idempotency key already used with a different request"}"#),
+                          completion: .contentProcessed { _ in conn.cancel() })
+                return
+            case .miss:
+                break
+            }
+        }
+
+        guard let handler = asyncAPIHandler else {
+            conn.send(content: http("404 Not Found",
+                                    #"{"ok":false,"code":"not_found","error":"not found"}"#),
+                      completion: .contentProcessed { _ in conn.cancel() })
+            return
+        }
+        Task { [weak self] in
+            let result = await handler(method, path, body)
+            guard let self else { conn.cancel(); return }
+            guard let result else {
+                conn.send(content: self.http("404 Not Found",
+                                             #"{"ok":false,"code":"not_found","error":"not found"}"#),
+                          completion: .contentProcessed { _ in conn.cancel() })
+                return
+            }
+            let text = String(data: result, encoding: .utf8) ?? "{}"
+            let ok = !text.contains("\"ok\":false")
+            if ok, let usableKey, let store = self.idempotency {
+                store.record(principal: "loopback", key: usableKey,
+                             requestHash: hash, response: result)
+            }
+            conn.send(content: self.http(ok ? "200 OK" : "400 Bad Request", text),
+                      completion: .contentProcessed { _ in conn.cancel() })
+        }
     }
 
     /// Server-Sent Events stream. The HTTP request never completes, so this
@@ -292,6 +474,36 @@ public final class NativeMessagingServer {
         guard let auth = header(named: "Authorization", in: lines), authorized(auth) else {
             return http("401 Unauthorized", #"{"ok":false,"error":"missing or invalid token"}"#)
         }
+
+        // Idempotency: a retried POST with the same key and body replays the
+        // first successful answer; same key with a different body is a 409.
+        let bodyStart = raw.range(of: "\r\n\r\n")?.upperBound ?? raw.endIndex
+        let bodyText = String(raw[bodyStart...])
+        let idemKey = header(named: "Idempotency-Key", in: lines)?
+            .trimmingCharacters(in: .whitespaces)
+        let idemHash = AutomationIdempotency.requestHash("\(method) \(path)\n\(bodyText)")
+        let usableKey = (method == "POST" && !(idemKey ?? "").isEmpty) ? idemKey : nil
+        if let usableKey, let store = idempotency {
+            switch store.lookup(principal: "loopback", key: usableKey, requestHash: idemHash) {
+            case .hit(let cached):
+                return http("200 OK", String(data: cached, encoding: .utf8) ?? "{}")
+            case .conflict:
+                return http("409 Conflict",
+                            #"{"ok":false,"code":"idempotency_conflict","error":"Idempotency key already used with a different request"}"#)
+            case .miss:
+                break
+            }
+        }
+        func finalized(_ data: Data) -> Data {
+            guard let usableKey, let store = idempotency,
+                  let text = String(data: data, encoding: .utf8),
+                  text.contains("\"ok\":true"),
+                  let sep = text.range(of: "\r\n\r\n") else { return data }
+            store.record(principal: "loopback", key: usableKey,
+                         requestHash: idemHash, response: Data(text[sep.upperBound...].utf8))
+            return data
+        }
+
         if method == "GET" && path == "/mdxp/ping" {
             return http("200 OK", #"{"ok":true,"app":"Siphon","protocol":"mdxp/1"}"#)
         }
@@ -328,13 +540,13 @@ public final class NativeMessagingServer {
                 for u in urls where !u.isEmpty {
                     onURL?(sanitized(u), options, checksum, mirrors.map(sanitized))
                 }
-                return http("200 OK", #"{"ok":true,"count":"# + "\(urls.count)}")
+                return finalized(http("200 OK", #"{"ok":true,"count":"# + "\(urls.count)}"))
             }
             guard let url = json["url"] as? String, !url.isEmpty else {
                 return http("400 Bad Request", #"{"ok":false,"error":"missing url"}"#)
             }
             onURL?(sanitized(url), options, checksum, mirrors.map(sanitized))
-            return http("200 OK", #"{"ok":true}"#)
+            return finalized(http("200 OK", #"{"ok":true}"#))
         }
         // Richer REST surface, handled by the store (GET /tasks, POST /pause, …).
         if let apiHandler {
@@ -343,7 +555,7 @@ public final class NativeMessagingServer {
             let response = apiHandler(method, path, body)
             let status = String(data: response, encoding: .utf8)!.contains("\"ok\":false")
                 ? "400 Bad Request" : "200 OK"
-            return http(status, String(data: response, encoding: .utf8) ?? "{}")
+            return finalized(http(status, String(data: response, encoding: .utf8) ?? "{}"))
         }
         return http("404 Not Found", #"{"ok":false,"error":"not found"}"#)
     }

@@ -258,6 +258,19 @@
     button.dataset.state = "idle";
     root.appendChild(style);
     root.appendChild(button);
+    // Options → General → Download panels: the app's scale for the button.
+    try {
+      const stored = api.storage && api.storage.local;
+      if (stored) {
+        stored.get("rules").then(result => {
+          const scale = Number(result && result.rules && result.rules.panelSize);
+          if (scale >= 0.7 && scale <= 1.6) {
+            button.style.transform = `scale(${scale})`;
+            button.style.transformOrigin = "right center";
+          }
+        }).catch(() => {});
+      }
+    } catch (_) {}
 
     const entry = { host, button, state: "idle", timer: 0 };
     const stop = event => event.stopPropagation();

@@ -836,7 +836,7 @@ extension TaskTableRepresentable {
             menu.addItem(priorityMenu(store: store, ids: ids))
             menu.addItem(.separator())
             menu.addItem(action("从列表移除（保留文件）") { store.removeTasks(ids) })
-            menu.addItem(action("删除任务及文件") { store.pendingDeleteIDs = ids })
+            menu.addItem(action("删除任务及文件") { store.requestDelete(ids) })
             menu.addItem(.separator())
             menu.addItem(action("取消选择") { store.clearSelection() })
             return menu
@@ -876,7 +876,7 @@ extension TaskTableRepresentable {
                 menu.addItem(action("取消选择") { store.clearSelection() })
             }
             menu.addItem(action("从列表移除（保留文件）") { store.remove(task.id) })
-            menu.addItem(action("删除任务及文件") { store.pendingDeleteIDs = [task.id] })
+            menu.addItem(action("删除任务及文件") { store.requestDelete([task.id]) })
             return menu
         }
 

@@ -14,6 +14,7 @@ struct AddTaskView: View {
     @State private var queueName = "Default"
     @State private var priority = 0
     @State private var showAdvanced = false
+    @State private var showBatch = false
     @State private var userAgent = ""
     @State private var referer = ""
     @State private var checksumText = ""
@@ -59,6 +60,10 @@ struct AddTaskView: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    DisclosureGroup("批量序列（星号 / 数字 / 字母）", isExpanded: $showBatch) {
+                        BatchSequencePanel(urlString: $urlString)
+                    }
 
                     TextField("文件名（可选）", text: $name)
                         .textFieldStyle(.roundedBorder)
@@ -197,5 +202,148 @@ struct AddTaskView: View {
         if panel.runModal() == .OK, let url = panel.url {
             store.downloadDirectory = url
         }
+    }
+}
+
+/// MDM's batch generator: a URL template with `*` plus a numeric, letter or
+/// custom sequence. The generated form uses the brace syntax the normaliser
+/// already understands (`{001..010}`, `{a,b,c}`), so one line yields many tasks.
+private struct BatchSequencePanel: View {
+    @Binding var urlString: String
+    @ObservedObject private var theme = MDMThemeStore.shared
+
+    @State private var template = "https://example.com/file_*.jpg"
+    @State private var mode: Mode = .number
+    @State private var start = "1"
+    @State private var end = "10"
+    @State private var step = "1"
+    @State private var padding = 0
+    @State private var letterStart = "a"
+    @State private var letterEnd = "z"
+    @State private var list = ""
+    @State private var message = ""
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case number, letter, list
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .number: return "数字"
+            case .letter: return "字母"
+            case .list: return "列表"
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("模板（用 * 代表序号）", text: $template,
+                      prompt: Text("https://example.com/file_*.jpg"))
+                .textFieldStyle(.roundedBorder)
+
+            Picker("序列", selection: $mode) {
+                ForEach(Mode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            controls
+
+            HStack {
+                Text(countText).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("生成到链接框") { apply() }
+                    .disabled(tokens.isEmpty)
+            }
+            if !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("生成的片段会追加到上方链接框；花括号由统一入口展开，最多 1000 条。")
+                .font(.caption2).foregroundStyle(.tertiary)
+        }
+        .font(theme.font(size: 12))
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        switch mode {
+        case .number:
+            HStack(spacing: 8) {
+                numberField("起", text: $start)
+                numberField("止", text: $end)
+                numberField("步长", text: $step)
+                Stepper("补零 \(padding)", value: $padding, in: 0...8)
+                    .fixedSize()
+            }
+        case .letter:
+            HStack(spacing: 8) {
+                TextField("a", text: $letterStart)
+                    .textFieldStyle(.roundedBorder).frame(width: 56)
+                Text("到").foregroundStyle(.secondary)
+                TextField("z", text: $letterEnd)
+                    .textFieldStyle(.roundedBorder).frame(width: 56)
+            }
+        case .list:
+            TextField("用逗号或空格分隔，如 hd,sd,原画", text: $list)
+                .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func numberField(_ title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            TextField("", text: text)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 58)
+        }
+    }
+
+    private var countText: String {
+        tokens.isEmpty ? "填写范围后显示数量" : "将生成 \(tokens.count) 个链接"
+    }
+
+    private var tokens: [String] {
+        switch mode {
+        case .number:
+            guard let s = Int(start), let e = Int(end) else { return [] }
+            let stride = max(1, Int(step) ?? 1)
+            let (lo, hi) = s <= e ? (s, e) : (e, s)
+            let format = padding > 0 ? "%0\(padding)d" : "%d"
+            var out: [String] = []
+            var n = lo
+            while n <= hi && out.count < 1000 {
+                out.append(String(format: format, n))
+                n += stride
+            }
+            return out
+        case .letter:
+            guard let a = letterStart.lowercased().first?.asciiValue.map(Int.init),
+                  let b = letterEnd.lowercased().first?.asciiValue.map(Int.init) else { return [] }
+            let (lo, hi) = a <= b ? (a, b) : (b, a)
+            return (lo...hi).map { code in
+                String(Character(UnicodeScalar(UInt8(code))))
+            }
+        case .list:
+            return list.split(whereSeparator: {
+                $0 == "," || $0.isWhitespace
+            }).map(String.init).prefix(1000).map { $0 }
+        }
+    }
+
+    private func apply() {
+        let values = tokens
+        guard !values.isEmpty, template.contains("*") else {
+            message = template.contains("*") ? "序号范围为空" : "模板需包含 *（* 会被替换为序号）"
+            return
+        }
+        let group = values.count == 1
+            ? values[0]
+            : "{" + values.joined(separator: ",") + "}"
+        let line = template.replacingOccurrences(of: "*", with: group)
+        if urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            urlString = line
+        } else {
+            urlString += "\n" + line
+        }
+        message = "已生成 \(values.count) 个链接"
     }
 }

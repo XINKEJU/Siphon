@@ -10,6 +10,7 @@ struct ContentView: View {
     @Environment(DownloadStore.self) private var store
     @Binding var showingAdd: Bool
     @Binding var showingInspector: Bool
+    @Binding var showingPreview: Bool
     // Optional so a custom category (not representable by MDMCategory) can be
     // the active tree selection with no built-in node highlighted.
     @State private var category: MDMCategory? = .all
@@ -24,6 +25,8 @@ struct ContentView: View {
     @State private var showingProperties = false
     @State private var showingVerify = false
     @State private var showingColumns = false
+    @State private var showingRecent = false
+    @State private var showingShortcuts = false
     @State private var network = NetworkMonitor.shared
     @ObservedObject private var theme = MDMThemeStore.shared
 
@@ -44,7 +47,30 @@ struct ContentView: View {
 
     /// Dialog sheets are split off from the layout chain so the compiler does
     /// not have to type-check every `.sheet` plus every `.onReceive` at once.
+    /// Kept in two groups: one long modifier chain times out the type checker.
     private var dialogChain: some View {
+        primaryDialogs
+            .sheet(isPresented: $showingProperties) {
+                if let task = selectedTask {
+                    MDMPropertiesDialog(task: task, isPresented: $showingProperties)
+                        .environmentObject(theme)
+                }
+            }
+            .sheet(isPresented: $showingVerify) {
+                MDMVerifyChecksumDialog(isPresented: $showingVerify).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingColumns) {
+                TaskColumnsDialog(isPresented: $showingColumns).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingRecent) {
+                MDMRecentDialog(isPresented: $showingRecent).environmentObject(theme)
+            }
+            .sheet(isPresented: $showingShortcuts) {
+                MDMShortcutsDialog(isPresented: $showingShortcuts).environmentObject(theme)
+            }
+    }
+
+    private var primaryDialogs: some View {
         interactionChain
             .sheet(isPresented: $showingAdd) { AddTaskView().environmentObject(theme) }
             .sheet(isPresented: $showingAddURL) {
@@ -65,22 +91,10 @@ struct ContentView: View {
             .sheet(isPresented: $showingOptions) {
                 MDMOptionsView(isPresented: $showingOptions).environmentObject(theme)
             }
-            .sheet(isPresented: $showingProperties) {
-                if let task = selectedTask {
-                    MDMPropertiesDialog(task: task, isPresented: $showingProperties)
-                        .environmentObject(theme)
-                }
-            }
-            .sheet(isPresented: $showingVerify) {
-                MDMVerifyChecksumDialog(isPresented: $showingVerify).environmentObject(theme)
-            }
-            .sheet(isPresented: $showingColumns) {
-                TaskColumnsDialog(isPresented: $showingColumns).environmentObject(theme)
-            }
     }
 
     private var interactionChain: some View {
-        baseLayer
+        menuNotificationChain
             .fileImporter(isPresented: $showingTorrentImporter,
                           allowedContentTypes: torrentContentTypes,
                           allowsMultipleSelection: true,
@@ -89,6 +103,12 @@ struct ContentView: View {
                 await store.start()
                 store.handleNetworkChange(NetworkMonitor.shared.status)
             }
+    }
+
+    /// Split into two short modifier chains: one chain carrying every
+    /// `.onReceive` exceeds the type checker's reasonable time budget.
+    private var menuNotificationChain: some View {
+        viewNotificationChain
             .onReceive(NotificationCenter.default.publisher(for: .siphonOpenAddSheet)) { _ in
                 showingAddURL = true
             }
@@ -100,10 +120,17 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenOptions)) { _ in showingOptions = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenFind)) { _ in showingFind = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenScheduler)) { _ in showingScheduler = true }
+    }
+
+    private var viewNotificationChain: some View {
+        baseLayer
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenProperties)) { _ in showingProperties = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenVerify)) { _ in showingVerify = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmShowColumns)) { _ in showingColumns = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddTorrent)) { _ in showingTorrentImporter = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmFindNext)) { _ in findNext() }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmShowRecent)) { _ in showingRecent = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmShowShortcuts)) { _ in showingShortcuts = true }
             .alert("无法添加任务", isPresented: Binding(
                 get: { store.lastError != nil },
                 set: { if !$0 { store.lastError = nil } }
@@ -153,12 +180,18 @@ struct ContentView: View {
             }
             .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
 
-            if showingInspector {
+            if showingPreview || showingInspector {
                 Divider()
-                inspectorPanel
-                    .frame(width: 300)
-                    .frame(maxHeight: .infinity)
-                    .background(theme.color(.surface))
+                Group {
+                    if showingPreview {
+                        MDMPreviewPane(task: selectedTask)
+                    } else {
+                        inspectorPanel
+                    }
+                }
+                .frame(width: 300)
+                .frame(maxHeight: .infinity)
+                .background(theme.color(.surface))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -358,7 +391,7 @@ struct ContentView: View {
     private var toolbarRunActions: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                store.pendingDeleteIDs = store.selectedTaskIDs
+                store.requestDelete(store.selectedTaskIDs)
             } label: {
                 Label("删除", systemImage: "trash")
             }
@@ -452,7 +485,7 @@ private struct BatchSelectionPanel: View {
                     }
                     HStack(spacing: 8) {
                         Button { _ = store.copyLinks(ids) } label: { Label("拷贝链接", systemImage: "link") }
-                        Button(role: .destructive) { store.pendingDeleteIDs = ids } label: {
+                        Button(role: .destructive) { store.requestDelete(ids) } label: {
                             Label("删除…", systemImage: "trash")
                         }
                     }
@@ -508,4 +541,162 @@ private func formatBytes(_ bytes: Int64) -> String {
     let fmt = ByteCountFormatter()
     fmt.countStyle = .binary
     return fmt.string(fromByteCount: bytes)
+}
+
+// MARK: - 预览窗格（Alt+P）
+
+/// MDM's preview pane: a thumbnail of the selected download plus its key
+/// numbers. Quick Look (⌘Y) still opens the full system preview; this column
+/// keeps the thumbnail visible while the list is being scanned.
+private struct MDMPreviewPane: View {
+    @Environment(DownloadStore.self) private var store
+    @ObservedObject private var theme = MDMThemeStore.shared
+    let task: DownloadTask?
+
+    @State private var thumbnail: NSImage?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Label("预览", systemImage: "eye")
+                    .font(theme.font(size: 13, weight: .semibold))
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Divider()
+
+            if let task {
+                content(task)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "eye.slash")
+                        .font(theme.font(size: 30))
+                        .foregroundStyle(.tertiary)
+                    Text("未选择任务")
+                        .font(theme.font(size: 12, weight: .semibold))
+                    Text("选中一个下载后在这里预览缩略图。")
+                        .font(theme.font(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(theme.color(.surface))
+        .foregroundStyle(theme.color(.text))
+        .task(id: task?.id) { await loadThumbnail() }
+    }
+
+    private func content(_ task: DownloadTask) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(theme.color(.surfaceRaised))
+                    if let thumbnail {
+                        Image(nsImage: thumbnail)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    } else {
+                        Image(systemName: placeholderSymbol(task))
+                            .font(theme.font(size: 48))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(height: 190)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(task.name)
+                        .font(theme.font(size: 13, weight: .semibold))
+                        .lineLimit(3)
+                    HStack(spacing: 6) {
+                        ProtocolBadge(proto: task.protocol)
+                        Text(task.state.displayName)
+                            .font(theme.font(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    infoRow("大小", Formatting.bytes(task.progress.totalBytes))
+                    infoRow("已下载", Formatting.bytes(task.progress.downloadedBytes))
+                    infoRow("进度", Formatting.percent(task.progress.percent))
+                    if let host = task.source.host {
+                        infoRow("来源", host)
+                    }
+                }
+
+                if task.state == .completed {
+                    HStack(spacing: 8) {
+                        Button {
+                            store.openWithDefaultApp(task)
+                        } label: {
+                            Label("打开", systemImage: "arrow.up.forward.app")
+                        }
+                        .disabled(!FileManager.default.fileExists(atPath: task.destination.path))
+
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([task.destination])
+                        } label: {
+                            Label("在访达中显示", systemImage: "folder")
+                        }
+                        .disabled(!FileManager.default.fileExists(atPath: task.destination.path))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else {
+                    Text("下载完成后可在此预览缩略图。")
+                        .font(theme.font(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(theme.font(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(theme.monoFont(size: 11))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private func placeholderSymbol(_ task: DownloadTask) -> String {
+        switch task.protocol {
+        case .hls, .dash: return "film"
+        case .bittorrent, .magnet, .metalink, .ed2k: return "arrow.triangle.2.circlepath"
+        default:
+            switch MDMCategory.categorize(fileName: task.name) {
+            case .video: return "film"
+            case .music: return "music.note"
+            case .compressed: return "archivebox"
+            case .documents: return "doc.text"
+            default: return "doc"
+            }
+        }
+    }
+
+    private func loadThumbnail() async {
+        thumbnail = nil
+        guard let task,
+              FileManager.default.fileExists(atPath: task.destination.path) else { return }
+        let url = task.destination
+        // Images preview in place; other types fall back to the Finder icon
+        // (Quick Look's full preview is still available via ⌘Y).
+        if UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .image) == true,
+           let image = NSImage(contentsOf: url) {
+            thumbnail = image
+        } else {
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 256, height: 256)
+            thumbnail = icon
+        }
+    }
 }

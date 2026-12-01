@@ -15,6 +15,7 @@ public enum BrowserCaptureRules {
     static let minKbKey = "Siphon.captureMinKB"
     static let torrentsKey = "Siphon.captureTorrents"
     static let browsersKey = "Siphon.captureBrowsersEnabled"
+    static let panelSizeKey = "Siphon.videoPanelSize"
     static let seenKey = "Siphon.extensionSeen"
 
     /// The usual types, matching MDM's shipped list. Stored as an uppercase,
@@ -84,6 +85,17 @@ public enum BrowserCaptureRules {
         set { UserDefaults.standard.set(newValue, forKey: browsersKey) }
     }
 
+    /// Scale of the floating "send to Siphon" button over videos (MDM's
+    /// Options → General → Download panels → size). The extension applies it
+    /// to the button it injects into the page.
+    public static var panelSize: Double {
+        get {
+            let raw = UserDefaults.standard.double(forKey: panelSizeKey)
+            return raw >= 0.7 && raw <= 1.6 ? raw : 1.0
+        }
+        set { UserDefaults.standard.set(min(max(newValue, 0.7), 1.6), forKey: panelSizeKey) }
+    }
+
     public static func browserEnabled(_ name: String) -> Bool {
         guard !name.isEmpty else { return true }
         return enabledBrowsers.contains(name)
@@ -115,6 +127,7 @@ public enum BrowserCaptureRules {
             "minKb": minKb,
             "torrents": takesTorrents,
             "videoLookup": false,
+            "panelSize": panelSize,
         ]
         if !capture {
             reply["captureOff"] = integrationOn ? "browser" : "integration-off"

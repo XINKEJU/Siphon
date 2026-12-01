@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，其中 ✅≈58、⚠️≈56、❌≈50，另有 2 项标注「不做」、1 项平台不适用。全部对齐约 **80–120 人日**（单人 + AI 辅助）；「P0 核心对齐」（阶段 0–2 + 阶段 4 必需项）约 **8–12 周**。
+3. **体量估算**：矩阵共 167 个对比项，其中 ✅≈75、⚠️≈44、❌≈45，另有 2 项标注「不做」、1 项平台不适用。全部对齐约 **80–120 人日**（单人 + AI 辅助）；「P0 核心对齐」（阶段 0–2 + 阶段 4 必需项）约 **8–12 周**。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -30,7 +30,7 @@
 | 下载内核 | 自研 Rust 引擎（probe/planner/稀疏盘/resume/修复）+ librqbit | 自研 Swift NativeHTTP + aria2 RPC + 9 引擎 | 各有胜负 |
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
-| 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | REST + SSE + MDXP + MCP(5) + siphon:// | 缺 CLI/远程/规范 |
+| 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(30) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
 | 国际化 | 87 语言 + RTL + CLDR 数字 | 中英 2 语言（97 key） | 最大单项差距 |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
@@ -47,12 +47,12 @@
 | A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | AppKit `NSTableView` 实装 14 列：排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（`TaskTableView.swift`） | ✅ | — | — |
 | A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 表头右键「过滤…」逐列过滤；「显示 → 显示列…」打开 14 列显隐窗口，均写入同一布局 | ✅ | — | — |
 | A4 | Find 窗口 | 独立 Find + Find Next（`find.rs`） | 已有 `.searchable` + 查找下一个对话框 | ✅ | — | — |
-| A5 | 预览窗格 Alt+P | 缩略图预览侧栏（`preview.rs`） | 有 Quick Look（⌘Y）与检查器，无预览窗格 | ⚠️ | P1 | Swift 原生 |
-| A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、剪贴板单条 ✅；无 MDM 的批量对话框（星号/数字/字母序列）与剪贴板批量导入 | ⚠️ | P1 | Swift 原生 |
-| A7 | Recent 应用内视图 | 弹窗“最近下载”数据 + `info/OnDisk`（`recent.rs`） | 仅 `GET /recent`，App 内无 Recent 菜单/视图 | ⚠️ | P2 | Swift 原生 |
-| A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 每任务单独通知 | ⚠️ | P2 | Swift 原生 |
+| A5 | 预览窗格 Alt+P | 缩略图预览侧栏（`preview.rs`） | 右侧预览窗格：图片原位缩略图、其他类型 Finder 图标 + 大小/进度/来源；⌥⌘P 或「显示 → 预览窗格」切换（`MDMPreviewPane` + `@AppStorage`） | ✅ | — | — |
+| A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、⌘B 剪贴板批量 ✅；「批量下载…」含星号/数字/字母序列生成器，输出 `{001..010}` / `{a,b,c}` 由统一入口展开（上限 1000） | ✅ | — | — |
+| A7 | Recent 应用内视图 | 弹窗“最近下载”数据 + `info/OnDisk`（`recent.rs`） | 下载 → 最近下载…：按 `completedAt` 倒序、显示大小/相对时间，支持打开与在访达中显示；`completedAt` 随 `tasks.json` 持久化 | ✅ | — | — |
+| A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 1.2 秒窗口内完成的任务合并为一条「下载完成 · N 个文件」；分组通知带「在访达中显示全部」动作 | ✅ | — | — |
 | A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 五菜单齐全，工具栏 11 项动作均有菜单入口，常用项带快捷键（`SiphonCommands`） | ✅ | — | — |
-| A10 | 快捷键表 | 完整表（`docs/keyboard-shortcuts.md`） | 有常用快捷键，未对齐全表 | ⚠️ | P1 | Swift 原生 |
+| A10 | 快捷键表 | 完整表（`docs/keyboard-shortcuts.md`） | Help → 键盘快捷键窗口列出四组、共 20 个快捷键；菜单补齐 ⌘F/⌘G/⌘B/⌥↩/⌘⌫/⌥⌘P，暂停与继续改为 ⌃⌘P/⌃⌘R | ✅ | — | — |
 | A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | 工具栏无 ellipsis，11 项动作直达；README §7.3 已同步 | ✅ | — | — |
 | A12 | 顶部筛选 | MDM 用列过滤 + 分类树 | 无顶部筛选标签；分类树（All/Unfinished/Finished/Queues）+ 每列过滤承担筛选，恒为 `.all` 的死状态已移除 | ✅ | — | — |
 | A13 | 窗口行为 | 固定像素布局 + 立即 viewport 对话框 | 原生窗口，布局已基本对齐 | ✅ | — | — |
@@ -73,9 +73,9 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| C1 | 用户自定义分类 | Add/Properties/Delete + 删除时迁移（`categories.rs`） | 固定枚举 7 类，无增删改（`ProductStatus.swift`） | ❌ | P0 | Swift 原生 |
-| C2 | 每分类独立文件夹 | Save to 页可配（`options.rs`） | 仅单一下载目录 | ❌ | P0 | Swift 原生 |
-| C3 | 文件类型映射可编辑 | 扩展名→类别映射（File types 页） | 只读硬编码清单（`MDMOptionsView.swift:105-128`） | ⚠️ | P0 | Swift 原生 |
+| C1 | 用户自定义分类 | Add/Properties/Delete + 删除时迁移（`categories.rs`） | `CategoryStore`：内置/自定义分类的新增、编辑、删除；删除时任务迁回通用，磁盘文件不动 | ✅ | — | — |
+| C2 | 每分类独立文件夹 | Save to 页可配（`options.rs`） | Save to 页为每个分类编辑子目录；「单一目录」可让全部下载落在通用目录 | ✅ | — | — |
+| C3 | 文件类型映射可编辑 | 扩展名→类别映射（File types 页） | 分类编辑对话框可增删扩展名映射（最长扩展优先）；File types 页管自动开始类型/排除站点/地址/最小体积 | ✅ | — | — |
 | C4 | 分类计数 | 树节点显示数量 | 有 | ✅ | — | — |
 | C5 | Torrents 独立分类 | 有 | 有 | ✅ | — | — |
 
@@ -83,11 +83,11 @@
 
 | # | 页 | MDM 关键内容 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| D1 | General | 托盘点击行为、全局热键、剪贴板、浏览器选择、按钮大小、Keys | 通用设置（下载位置/后台/菜单栏样式/冲突策略/系统集成…） | ⚠️ | P0 | Swift 原生 |
-| D2 | File types | 自动开始类别、扩展名映射、排除 | 只读清单 | ⚠️ | P0 | 见 C3 |
-| D3 | Save to | 默认/分类/临时目录、空间策略 | 仅下载目录 | ⚠️ | P0 | Swift 原生 |
-| D4 | Downloads | 默认连接/重试/UA/完成动作/进度窗行为 | 分散在“速度/通用”，缺重试与进度窗行为 | ⚠️ | P0 | Swift 原生 |
-| D5 | Connection | 1–32/128 连接、服务器例外、Site rules、超时、browser-like | 有每主机规则，缺例外表/超时/browser-like | ⚠️ | P0 | Swift 原生 |
+| D1 | General | 托盘点击行为、全局热键、剪贴板、浏览器选择、按钮大小、Keys | General 页：开机启动、后台/仅菜单栏、托盘点击行为、全局热键、剪贴板、接管浏览器与集成测试、Keys 表、浮钮大小、删除确认 | ✅ | — | — |
+| D2 | File types | 自动开始类别、扩展名映射、排除 | 自动开始类型、排除站点、排除地址列表、最小体积；写入 `BrowserCaptureRules`，由扩展 hello/rules 执行 | ✅ | — | Swift 原生 |
+| D3 | Save to | 默认/分类/临时目录、空间策略 | 分类下拉 + 新建/编辑；每类文件类型与子目录、单一目录、服务器创建日期、Gatekeeper 标记、临时目录说明、恢复内置分类；引擎写入前校验磁盘空间 | ✅ | — | Swift 原生 |
+| D4 | Downloads | 默认连接/重试/UA/完成动作/进度窗行为 | Downloads 页：进度面板三开关与预览、完成通知/动作、重复链接、UA 自动/自定义、仅入队；病毒扫描保留禁用态 | ⚠️ | P0 | 缺失败自动重试（现为手动/断点续传） |
+| D5 | Connection | 1–32/128 连接、服务器例外、Site rules、超时、browser-like | Connection 页：1–32/128 默认连接、服务器例外表（含引擎学习行）、每小时限额、超时（探测/分段共用）、站点规则入口；browser-like 标注不支持 | ✅ | — | browser-like 按既定取舍不做 |
 | D6 | Proxy / Socks | 手动/PAC/SOCKS/DNS(系统/DoH/DoT)/适配器绑定/例外 | 手动 HTTP/SOCKS5 + PAC；无 DoH/DoT、无 kill-switch | ⚠️ | P1 | Swift 原生 |
 | D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | ⚠️ | P1 | Swift 原生 |
 | D8 | Accounts | 5 家 debrid 登录 | 文案占位（`MDMOptionsView.swift:191-199`） | ❌ | P1 | 见 J 组 |
@@ -209,7 +209,7 @@
 | K11 | 表单重放 | 有 | `post`/`postType` 作为单流 POST 重发（不做 Range 续传） | ✅ | — | `HTTPDownloadEngine` |
 | K12 | 未接管/手动提示 | 有 | 失败系统通知、早期拦截失败自动回退浏览器下载、Option/Alt 放行、右键「用浏览器下载」 | ✅ | — | 对齐 |
 | K13 | Recent 列表 | 有 | 有 `/recent` | ✅ | — | — |
-| K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录 | ✅ | — | `repairIfNeeded` |
+| K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，展示状态、安装/修复/卸载与规则入口；固定扩展 ID + 签名 CRX，通过 Chromium External Extensions 实现一键安装（Firefox 仍需临时加载） | ✅ | — | `repairIfNeeded` / `offerExtensionToInstalledBrowsers` |
 | K15 | 自动绑定 | MDM 无此概念（安装器绑定） | 已改手动 | ⚠️ | P2 | 对齐 MDM 模式 |
 | K16 | 版本一致性 | — | App 0.5.0 = 扩展 0.5.0 | ✅ | P0 | 已统一 |
 | K17 | 交接字段 | referrer/cookies/UA/finalUrl/size/mime/post/proxy | 全量映射；finalUrl 一次性回退；按任务代理/PAC；私有窗口 Cookie 不落盘 | ✅ | — | `mdmBrowserAdd` |
@@ -219,11 +219,11 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | 无 CLI | ❌ | P1 | Swift 原生（手写参数解析） |
-| L2 | IDM 式启动开关 | `/d /p /f /a /n /s /exit /startup` | 无 | ❌ | P2 | Swift 原生 |
-| L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST 已有（/tasks、/add 等），无 schema/幂等契约 | ⚠️ | P1 | Swift 原生 |
-| L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 5 个 | ⚠️ | P1 | Swift 原生 |
-| L5 | MCP server card | `/.well-known/mcp/server-card.json` | 无 | ❌ | P2 | 静态文件 |
+| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*，图库能力本身缺） | ✅ | — | `Sources/SiphonCLI` |
+| L2 | IDM 式启动开关 | `/d /p /f /a /n /s /exit /startup` | `AppDelegate.parseLaunchCommand` 全支持，`/` 或 `-`、大小写不敏感；冷启动缓冲、第二实例经 DistributedNotificationCenter 交接后静默退出 | ✅ | — | `AppDelegate.swift` |
+| L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | ✅ | — | `AutomationService` / `AutomationSchema` |
+| L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | ✅ | — | `MCPServer.swift` |
+| L5 | MCP server card | `/.well-known/mcp/server-card.json` | 已有（17802，免鉴权静态元数据） | ✅ | — | `MCPServer.processServerCard` |
 | L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机；无 HTTPS 服务/页面/二维码 | ⚠️ | P1 | Swift 原生（Network.framework + CIQRCodeGenerator） |
 | L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | ❌ | P2 | 可选做（macOS 场景弱） |
 | L8 | 服务器环境变量 | `MDM_DATA_DIR` 等 | `SIPHON_DATA_DIR` 已有 | ✅ | — | — |
@@ -318,6 +318,7 @@
 - 分类：用户自定义分类 + 每分类文件夹 + 文件类型映射可编辑。
 - Options 12 页真实内容（D1–D5、D7、D9、D11 先行；D8/D12 待后续阶段）。
 - Find/Columns/Batch/Recent 对话框补齐。
+- ✅ 主窗口骨架 A5–A8/A10：预览窗格、批量序列生成器 + ⌘B 剪贴板批量、Recent 视图、完成分组通知、Help 快捷键表。
 - 验收：`swift build` + verify + 你按窗口逐项截图验收。
 
 ### 阶段 2 — 引擎/站点/抓取/归档/视频图库（约 20–30 天）

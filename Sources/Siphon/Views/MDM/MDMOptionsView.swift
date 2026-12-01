@@ -1,11 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// MDM's Options window: twelve pages in two rows of six tabs, with fixed
+/// MDM's Options window: thirteen pages in two rows of tabs, with fixed
 /// geometry rather than a macOS TabView. The content views are Siphon's real
 /// settings panes, so every control here changes live behaviour.
 enum MDMOptionsPage: Int, CaseIterable, Identifiable {
-    case general, fileTypes, saveTo, downloads, connection, remote
+    case general, browserExtension, fileTypes, saveTo, downloads, connection, remote
     case proxySocks, sitesLogins, accounts, sounds, regional, archives
 
     var id: Int { rawValue }
@@ -13,6 +13,7 @@ enum MDMOptionsPage: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return MDMI18n.t("options.general")
+        case .browserExtension: return MDMI18n.t("options.browserExtension")
         case .fileTypes: return MDMI18n.t("options.fileTypes")
         case .saveTo: return MDMI18n.t("options.saveTo")
         case .downloads: return MDMI18n.t("options.downloads")
@@ -34,7 +35,7 @@ struct MDMOptionsView: View {
     @State private var page: MDMOptionsPage = .general
     @ObservedObject private var theme = MDMThemeStore.shared
 
-    private let columns = Array(repeating: GridItem(.fixed(78), spacing: 2), count: 6)
+    private let columns = Array(repeating: GridItem(.fixed(78), spacing: 2), count: 7)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,10 +83,11 @@ struct MDMOptionsView: View {
     @ViewBuilder
     private var pageContent: some View {
         switch page {
-        case .general: GeneralSettingsView()
-        case .downloads: SpeedSettingsView()
-        case .connection: GatewaySettingsView()
-        case .sitesLogins: MDMSitesLoginsPage()
+        case .general: MDMGeneralPage()
+        case .browserExtension: MDMBrowserExtensionPage(onOpenFileTypes: { page = .fileTypes })
+        case .downloads: MDMDownloadsPage()
+        case .connection: MDMConnectionPage(onOpenSiteRules: { page = .sitesLogins })
+        case .sitesLogins: MDMSitesLoginsPage(onOpenExtension: { page = .browserExtension })
         case .archives: MDMArchivesPage()
         case .fileTypes: MDMFileTypesPage()
         case .saveTo: MDMSaveToPage()
@@ -98,170 +100,1059 @@ struct MDMOptionsView: View {
     }
 }
 
+/// MDM's File types page: the file types that start a download automatically,
+/// the sites/addresses that must not, and the minimum size worth taking.
+/// Every control writes to `BrowserCaptureRules`, the same answer the browser
+/// extension reads, so edits apply without restarting the browser.
 private struct MDMFileTypesPage: View {
-    @State private var newName = ""
-    @State private var newSymbol = "folder"
-    @State private var newFolder = ""
-    @State private var newExts = ""
+    @State private var types = BrowserCaptureRules.types
+    @State private var excludedSites = BrowserCaptureRules.excludedSites
+    @State private var addresses = BrowserCaptureRules.excludedAddresses
+    @State private var minKb = BrowserCaptureRules.minKb
+    @State private var editingAddresses = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("自动开始规则由浏览器扩展执行；改完后在扩展下次握手（打开浏览器或刷新扩展规则）时生效。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            MDMSection("自动开始下载以下文件类型") {
+                TextEditor(text: $types)
+                    .font(.caption.monospaced())
+                    .frame(height: 82)
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+                    .onChange(of: types) { _, new in BrowserCaptureRules.types = new }
+                HStack {
+                    Button("恢复默认") {
+                        types = BrowserCaptureRules.defaultTypes
+                        BrowserCaptureRules.types = types
+                    }
+                    Spacer()
+                    Text("空格分隔，扩展名大写").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+
+            MDMSection("以下站点不自动开始") {
+                TextField("example.com *.example.com", text: $excludedSites)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: excludedSites) { _, new in
+                        BrowserCaptureRules.excludedSites = new
+                    }
+                HStack {
+                    Button("清空") {
+                        excludedSites = ""
+                        BrowserCaptureRules.excludedSites = ""
+                    }
+                    Spacer()
+                    Text("空格分隔，子域一并生效").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+
+            MDMSection("以下完整地址不自动开始") {
+                HStack {
+                    Text(addresses.isEmpty ? "尚未添加地址" : "已添加 \(addresses.count) 条地址")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("编辑列表…") { editingAddresses = true }
+                }
+            }
+
+            MDMSection("最小文件大小") {
+                HStack {
+                    Text("小于")
+                    TextField("0", value: $minKb, format: .number)
+                        .textFieldStyle(.roundedBorder).frame(width: 86)
+                        .onChange(of: minKb) { _, new in BrowserCaptureRules.minKb = max(0, new) }
+                    Text("KB 的文件留给浏览器（0 = 全部接管）")
+                    Spacer()
+                }
+                Text("收据、图标这类小文件不弹下载面板。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .sheet(isPresented: $editingAddresses) {
+            MDMAddressListSheet(addresses: $addresses)
+        }
+    }
+}
+
+/// One address per line, like MDM's "Edit list ..." dialog.
+private struct MDMAddressListSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var addresses: [String]
+    @State private var text: String
+
+    init(addresses: Binding<[String]>) {
+        _addresses = addresses
+        _text = State(initialValue: addresses.wrappedValue.joined(separator: "\n"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("不自动开始的完整地址").font(.headline)
+            Text("每行一个完整 URL；匹配时忽略大小写。").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $text)
+                .font(.caption.monospaced())
+                .frame(height: 180)
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+            HStack {
+                Button("清空") {
+                    text = ""
+                    addresses = []
+                    BrowserCaptureRules.excludedAddresses = []
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                Button("保存") {
+                    addresses = text.split(whereSeparator: \.isNewline)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }
+                    BrowserCaptureRules.excludedAddresses = addresses
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 520)
+    }
+}
+
+/// Dedicated entry for the bundled browser extension: connection status,
+/// install/repair, and a shortcut to the capture rules. Previously this lived
+/// only inside the Sites / Logins page, where nobody looking for "browser
+/// extension" would find it.
+private struct MDMBrowserExtensionPage: View {
+    @Environment(DownloadStore.self) private var store
+    let onOpenFileTypes: () -> Void
+
+    @State private var gatewayStatus = ""
+    @State private var installLines: [String] = []
+    @State private var manifests = NativeMessagingHostInstaller.installedManifestSummary()
+    @State private var seen = BrowserCaptureRules.seenSummary()
+
+    private var gatewayInstalled: Bool { NativeMessagingHostInstaller.isInstalled }
+    private var connectedBrowsers: Int { BrowserCaptureRules.seen().count }
+    private var folder: URL? { NativeMessagingHostInstaller.extensionFolderURL() }
+    private var typeCount: Int {
+        BrowserCaptureRules.types.split(whereSeparator: \.isWhitespace).count
+    }
+    private var excludedSiteCount: Int {
+        BrowserCaptureRules.excludedSites.split(whereSeparator: \.isWhitespace).count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Chrome / Edge / Brave / Opera / Vivaldi / Chromium 与 Firefox 系浏览器的接管扩展。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            MDMSection("状态") {
+                Toggle("启用本地控制接口", isOn: Binding(
+                    get: { store.browserCaptureEnabled },
+                    set: { store.setBrowserCaptureEnabled($0) }))
+                statusLine(ok: gatewayInstalled,
+                           title: gatewayInstalled ? "原生网关已安装" : "原生网关未安装",
+                           detail: NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")
+                Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                HStack(alignment: .top, spacing: 8) {
+                    statusDot(ok: connectedBrowsers > 0)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(connectedBrowsers > 0
+                             ? "\(connectedBrowsers) 个浏览器已连接"
+                             : "还没有扩展连接过")
+                            .font(.subheadline)
+                        Text(seen)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("重新读取网关清单与连接记录")
+                }
+                Text("已安装清单：\n" + manifests)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            MDMSection("安装扩展") {
+                HStack(spacing: 10) {
+                    Button("一键安装到浏览器") { installOneClick() }
+                    Button("打开扩展目录") { openFolder() }
+                    Button("复制目录路径") { copyFolderPath() }
+                    Spacer()
+                }
+                Text("已安装的 Chrome / Edge / Brave / Opera / Vivaldi 会在下次启动时自动装上扩展，通常只需在浏览器里确认一次「新扩展已添加」。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !installLines.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(installLines, id: \.self) { line in
+                            Text(line).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !gatewayStatus.isEmpty {
+                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Firefox 未上架 AMO，无法静默安装：把目录里的 manifest-firefox.json 复制为 manifest.json，再在 about:debugging → 本临时附加组件 中加载。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                HStack(spacing: 10) {
+                    Button("修复网关") { repairGateway() }
+                        .help("为已安装的浏览器补齐或重新指向当前网关")
+                    Button("卸载", role: .destructive) { uninstallGateway() }
+                    Spacer()
+                }
+                Text("安装后需完全退出并重新打开浏览器（浏览器只在启动时读取扩展与网关清单）。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("接管规则") {
+                HStack {
+                    Text("自动接管 \(typeCount) 种文件类型 · 排除 \(excludedSiteCount) 个站点 · 小于 \(BrowserCaptureRules.minKb) KB 留给浏览器")
+                        .font(.caption)
+                    Spacer()
+                    Button("编辑文件类型规则…") { onOpenFileTypes() }
+                }
+                Text("扩展在每次启动时读取这些规则，改完立即生效。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置；其余浏览器使用同一个扩展目录。")
+                .font(.caption).foregroundStyle(.tertiary)
+        }
+        .onAppear { refresh() }
+    }
+
+    private func statusDot(ok: Bool) -> some View {
+        Circle()
+            .fill(ok ? Color.green : Color.orange)
+            .frame(width: 8, height: 8)
+            .padding(.top, 5)
+    }
+
+    private func statusLine(ok: Bool, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            statusDot(ok: ok)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline)
+                Text(detail)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func refresh() {
+        manifests = NativeMessagingHostInstaller.installedManifestSummary()
+        seen = BrowserCaptureRules.seenSummary()
+    }
+
+    private func openFolder() {
+        guard let folder else {
+            gatewayStatus = "未找到内置扩展目录"
+            return
+        }
+        NSWorkspace.shared.open(folder)
+    }
+
+    private func copyFolderPath() {
+        guard let folder else {
+            gatewayStatus = "未找到内置扩展目录"
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(folder.path, forType: .string)
+        gatewayStatus = "已复制扩展目录路径"
+    }
+
+    private func installOneClick() {
+        let result = NativeMessagingHostInstaller.installOneClick()
+        var lines: [String] = []
+        if let error = result.error {
+            lines.append("网关写入失败：\(error)")
+        } else if !result.written.isEmpty {
+            lines.append("已写入 \(result.written.count) 份原生网关清单")
+        }
+        lines.append(contentsOf: result.offers.map { "\($0.browser)：\($0.message)" })
+        installLines = lines
+        gatewayStatus = ""
+        refresh()
+    }
+
+    private func repairGateway() {
+        let written = NativeMessagingHostInstaller.repairIfNeeded()
+        gatewayStatus = written.isEmpty
+            ? "网关已是最新（或尚未填写扩展 ID）"
+            : "已修复 \(written.count) 份清单"
+        refresh()
+    }
+
+    private func uninstallGateway() {
+        NativeMessagingHostInstaller.uninstall()
+        installLines = []
+        gatewayStatus = "已卸载扩展登记与原生网关"
+        refresh()
+    }
+}
+
+/// MDM's fixed-width group box with a caption, reused by every Options page.
+private struct MDMSection<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold))
+            content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// MDM's General page: startup/tray behaviour, the global hotkey, clipboard
+/// capture, the browsers Siphon takes downloads from, and the keys / panel
+/// settings the extension honours.
+private struct MDMGeneralPage: View {
+    @Environment(DownloadStore.self) private var store
+    @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var launchError: String?
+    @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
+    @State private var integrationStatus = ""
+    @State private var showKeys = false
+    @State private var panelSize = BrowserCaptureRules.panelSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("启动、托盘、全局热键与浏览器接管。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            MDMSection("启动与托盘") {
+                Toggle("开机自动启动", isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { on in
+                        do {
+                            try LaunchAtLogin.setEnabled(on)
+                            launchAtLogin = LaunchAtLogin.isEnabled
+                            launchError = nil
+                        } catch {
+                            launchAtLogin = LaunchAtLogin.isEnabled
+                            launchError = error.localizedDescription
+                        }
+                    }))
+                Text(LaunchAtLogin.statusText).font(.caption).foregroundStyle(.tertiary)
+                if let launchError {
+                    Text(launchError).font(.caption).foregroundStyle(.red)
+                }
+                Toggle("关闭窗口后继续运行", isOn: Binding(
+                    get: { UserDefaults.standard.bool(forKey: "Siphon.backgroundRun") },
+                    set: { UserDefaults.standard.set($0, forKey: "Siphon.backgroundRun") }))
+                Toggle("仅显示菜单栏（隐藏 Dock 图标）", isOn: Binding(
+                    get: { UserDefaults.standard.bool(forKey: "Siphon.menuBarOnly") },
+                    set: { on in
+                        UserDefaults.standard.set(on, forKey: "Siphon.menuBarOnly")
+                        if on { UserDefaults.standard.set(true, forKey: "Siphon.backgroundRun") }
+                        NSApp.setActivationPolicy(on ? .accessory : .regular)
+                    }))
+                Toggle("点击菜单栏图标显示下载面板", isOn: Binding(
+                    get: { DownloadDefaults.trayShowsDownloadsPanel },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
+                Text("关闭后，点击图标改为显示 / 隐藏主窗口（与 MDM 的托盘设置一致）。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
+                    get: { GlobalHotKeyManager.isEnabled },
+                    set: { GlobalHotKeyManager.shared.setEnabled($0) }))
+            }
+
+            MDMSection("浏览器接管") {
+                Toggle("自动捕获复制的下载链接", isOn: Binding(
+                    get: { store.clipboardEnabled },
+                    set: { store.setClipboardEnabled($0) }))
+                Toggle("智能识别（仅下载类链接）", isOn: Binding(
+                    get: {
+                        let k = "Siphon.clipboardSmartDetection"
+                        return UserDefaults.standard.object(forKey: k) == nil
+                            || UserDefaults.standard.bool(forKey: k)
+                    },
+                    set: { store.setClipboardSmartDetection($0) }))
+                Picker("捕获后行为", selection: Binding(
+                    get: { UserDefaults.standard.string(forKey: "Siphon.clipboardMode") ?? "notify" },
+                    set: { UserDefaults.standard.set($0, forKey: "Siphon.clipboardMode") }
+                )) {
+                    Text("弹出通知，点击后下载").tag("notify")
+                    Text("自动添加为暂停任务").tag("auto")
+                }
+                .pickerStyle(.menu)
+                Toggle("在列表中保留隐私窗口的下载", isOn: Binding(
+                    get: {
+                        let d = UserDefaults.standard
+                        return d.object(forKey: "Siphon.keepPrivateDownloads") == nil
+                            ? true : d.bool(forKey: "Siphon.keepPrivateDownloads")
+                    },
+                    set: { store.setKeepPrivateDownloads($0) }))
+
+                Text("从以下浏览器接管下载").font(.subheadline.weight(.semibold))
+                ForEach(BrowserCaptureRules.browserNames, id: \.self) { name in
+                    Toggle(name, isOn: Binding(
+                        get: { captureBrowsers.contains(name) },
+                        set: { on in
+                            BrowserCaptureRules.setBrowser(name, enabled: on)
+                            captureBrowsers = BrowserCaptureRules.enabledBrowsers
+                        }))
+                }
+                HStack(spacing: 10) {
+                    Button("测试浏览器集成…") { testIntegration() }
+                    Button("按键…") { showKeys = true }
+                    Spacer()
+                }
+                if !integrationStatus.isEmpty {
+                    Text(integrationStatus)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            MDMSection("浏览器中的下载浮钮") {
+                HStack {
+                    Text("浮钮大小")
+                    Slider(value: $panelSize, in: 0.7...1.6, step: 0.1)
+                        .frame(width: 160)
+                        .onChange(of: panelSize) { _, new in BrowserCaptureRules.panelSize = new }
+                    Text("\(Int(panelSize * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text("扩展在视频上显示的「发送到 Siphon」按钮会按此比例缩放，重新打开浏览器或刷新扩展规则后生效。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("删除") {
+                Toggle("删除下载前确认", isOn: Binding(
+                    get: { DownloadDefaults.confirmBeforeDeleting },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.confirmDeleteKey) }))
+                Text("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .sheet(isPresented: $showKeys) { MDMCaptureKeysSheet() }
+        .onAppear { captureBrowsers = BrowserCaptureRules.enabledBrowsers }
+    }
+
+    private func testIntegration() {
+        integrationStatus = NativeMessagingHostInstaller.installedManifestSummary()
+            + "\n" + BrowserCaptureRules.seenSummary()
+    }
+}
+
+/// MDM's Keys dialog: which links/keys the browser hands over, and which files
+/// it keeps. Backed by the same `BrowserCaptureRules` the extension downloads.
+private struct MDMCaptureKeysSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var types = BrowserCaptureRules.types
+    @State private var excludedSites = BrowserCaptureRules.excludedSites
+    @State private var takesOpened = BrowserCaptureRules.takesOpenedFiles
+    @State private var takesTorrents = BrowserCaptureRules.takesTorrents
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("浏览器按键与接管").font(.headline)
+            Text("Option/Alt + 点击始终留给浏览器；其余链接按下列规则交给 Siphon。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            Text("自动接管的文件类型").font(.subheadline.weight(.semibold))
+            TextEditor(text: $types)
+                .font(.caption.monospaced())
+                .frame(height: 84)
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+                .onChange(of: types) { _, new in BrowserCaptureRules.types = new }
+            Button("恢复默认类型") {
+                types = BrowserCaptureRules.defaultTypes
+                BrowserCaptureRules.types = types
+            }
+
+            TextField("不自动接管的站点（空格分隔）", text: $excludedSites)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: excludedSites) { _, new in BrowserCaptureRules.excludedSites = new }
+
+            Toggle("也接管浏览器会直接打开的文件（PDF、音视频等）", isOn: $takesOpened)
+                .onChange(of: takesOpened) { _, new in BrowserCaptureRules.takesOpenedFiles = new }
+            Toggle("接管 .torrent（关闭后交给浏览器的种子程序）", isOn: $takesTorrents)
+                .onChange(of: takesTorrents) { _, new in BrowserCaptureRules.takesTorrents = new }
+
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 540)
+    }
+}
+
+/// MDM's Save to page: pick a category, edit its file types / folder, choose
+/// whether every download shares one folder, and set file attributes.
+private struct MDMSaveToPage: View {
+    @Environment(DownloadStore.self) private var store
+    @State private var selectedKey = MDMCategory.general.rawValue
+    @State private var editor: CategoryDraft?
+    @State private var oneFolder = UserDefaults.standard.bool(forKey: "Siphon.oneDownloadFolder")
+    @State private var restoreAsk = false
+
+    private var categories: [UserCategory] { CategoryStore.shared.categories }
+    private var selected: UserCategory? { CategoryStore.shared.category(forKey: selectedKey) }
+    private var isGeneral: Bool { selectedKey == MDMCategory.general.rawValue }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("分类、文件类型与目录共用一套规则：编辑立即影响新任务，已有文件不移动。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            MDMSection("Save To…") {
+                HStack(spacing: 8) {
+                    Picker("分类", selection: $selectedKey) {
+                        ForEach(categories) { cat in
+                            Text(cat.name).tag(cat.key)
+                        }
+                    }
+                    .frame(maxWidth: 240)
+                    Button("新建…") {
+                        editor = CategoryDraft(
+                            category: UserCategory(key: UUID().uuidString, name: "",
+                                                   symbolName: "folder", folderName: "",
+                                                   extensions: [], autoStart: true,
+                                                   isBuiltin: false),
+                            isNew: true)
+                    }
+                    Button("编辑…") {
+                        if let selected { editor = CategoryDraft(category: selected, isNew: false) }
+                    }
+                    .disabled(selected == nil)
+                    Spacer()
+                }
+
+                if let cat = selected {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("自动放入「\(cat.name)」分类的文件类型")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(cat.extensions.isEmpty ? "（无，按扩展名不归类）"
+                                                   : cat.extensions.joined(separator: "  "))
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    Divider()
+                    Text(isGeneral ? "「通用」分类的下载目录（根目录）"
+                                   : "「\(cat.name)」分类的默认目录（相对根目录）")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if isGeneral {
+                        HStack {
+                            Text(store.downloadDirectory.path)
+                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("浏览…") { chooseRoot() }
+                        }
+                    } else {
+                        TextField("子目录（留空则存到根目录）", text: folderBinding(cat))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+
+                Divider()
+                Toggle("把每个下载都保存到「通用」分类的文件夹", isOn: $oneFolder)
+                    .onChange(of: oneFolder) { _, new in
+                        UserDefaults.standard.set(new, forKey: "Siphon.oneDownloadFolder")
+                    }
+                Text("开启后所有分类的下载都落在根目录；分类仍用于列表归类，已有任务保持原位。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("文件属性") {
+                Toggle("按服务器提供的日期设置文件创建时间", isOn: Binding(
+                    get: { DownloadDefaults.setServerCreationDate },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.setServerDateKey) }))
+                Toggle("标记下载文件来自互联网（Gatekeeper 隔离属性）", isOn: Binding(
+                    get: {
+                        UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true
+                    },
+                    set: { UserDefaults.standard.set($0, forKey: "Siphon.quarantineDownloads") }))
+                Text("开启后首次打开被下载的文件时，系统会像对待 Safari / Chrome 下载一样提示安全警告。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("临时目录") {
+                Text("不单独使用临时目录：每个连接直接写入与成品同目录的 .part 文件，完成后原子重命名为最终文件，因此无需拼接步骤。开始前引擎会检查剩余空间，空间不足时以明确错误停止，不会把磁盘写满。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button("恢复内置分类") { restoreAsk = true }
+                Spacer()
+            }
+            .font(.caption)
+        }
+        .sheet(item: $editor) { draft in
+            CategoryEditorSheet(draft: draft) { key in
+                selectedKey = key
+            }
+        }
+        .confirmationDialog("恢复内置分类？", isPresented: $restoreAsk) {
+            Button("恢复", role: .destructive) {
+                CategoryStore.shared.restoreBuiltins()
+                selectedKey = MDMCategory.general.rawValue
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("内置分类的名称、文件类型与目录回到出厂状态；自定义分类保持不变，已下载的文件不会被移动。")
+        }
+    }
+
+    private func folderBinding(_ category: UserCategory) -> Binding<String> {
+        Binding(
+            get: { CategoryStore.shared.category(forKey: category.key)?.folderName ?? "" },
+            set: { new in
+                guard var current = CategoryStore.shared.category(forKey: category.key),
+                      current.folderName != new else { return }
+                current.folderName = new
+                CategoryStore.shared.update(current)
+            })
+    }
+
+    private func chooseRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            store.downloadDirectory = url
+        }
+    }
+}
+
+private struct CategoryDraft: Identifiable {
+    var category: UserCategory
+    let isNew: Bool
+    var id: String { category.key }
+}
+
+/// New / Edit category dialog (MDM's CategoryDialog): name, symbol, subfolder,
+/// extensions and whether new downloads in it start immediately.
+private struct CategoryEditorSheet: View {
+    @Environment(DownloadStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let draft: CategoryDraft
+    let onSave: (String) -> Void
+
+    @State private var name: String
+    @State private var symbol: String
+    @State private var folder: String
+    @State private var extensions: String
+    @State private var autoStart: Bool
 
     private let symbols = ["folder", "doc", "archivebox", "music.note", "film",
                            "app.dashed", "arrow.down.circle", "star", "book",
                            "photo", "paintpalette", "tag"]
 
+    init(draft: CategoryDraft, onSave: @escaping (String) -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        _name = State(initialValue: draft.category.name)
+        _symbol = State(initialValue: draft.category.symbolName)
+        _folder = State(initialValue: draft.category.folderName)
+        _extensions = State(initialValue: draft.category.extensions.joined(separator: ", "))
+        _autoStart = State(initialValue: draft.category.autoStart)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("按扩展名归类下载；分类树、列表列与保存目录共用同一套规则，编辑立即生效。")
-                .font(.caption).foregroundStyle(.secondary)
-
-            ForEach(CategoryStore.shared.categories) { cat in
-                CategoryExtensionsRow(category: cat)
-                Divider()
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("新增分类").font(.subheadline.weight(.semibold))
-                HStack {
-                    TextField("分类名", text: $newName).textFieldStyle(.roundedBorder)
-                    Picker("", selection: $newSymbol) {
-                        ForEach(symbols, id: \.self) { Image(systemName: $0).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(width: 44)
+            Text(draft.isNew ? "新建分类" : "编辑分类").font(.headline)
+            HStack {
+                TextField("分类名", text: $name).textFieldStyle(.roundedBorder)
+                Picker("", selection: $symbol) {
+                    ForEach(symbols, id: \.self) { Image(systemName: $0).tag($0) }
                 }
-                TextField("子目录名（留空则存到根目录）", text: $newFolder)
-                    .textFieldStyle(.roundedBorder)
-                TextField("扩展名，逗号分隔（如 zip, rar）", text: $newExts)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospacedDigit())
-                Button {
-                    let exts = newExts.split(whereSeparator: { $0 == "," || $0 == " " || $0.isNewline })
-                        .map(String.init)
-                    CategoryStore.shared.add(name: newName, symbolName: newSymbol,
-                                             folderName: newFolder, extensions: exts,
-                                             autoStart: true)
-                    newName = ""; newFolder = ""; newExts = ""
-                } label: {
-                    Label("添加分类", systemImage: "plus.circle")
-                }
-                .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                .pickerStyle(.menu)
+                .frame(width: 44)
             }
-            .padding(10)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-}
-
-/// One editable category row: extension mapping (all categories) and a delete
-/// affordance (custom only). Edits write through to `CategoryStore` so new
-/// downloads route immediately; already-downloaded files are never moved.
-private struct CategoryExtensionsRow: View {
-    @Environment(DownloadStore.self) private var store
-    let category: UserCategory
-    @State private var text: String
-
-    init(category: UserCategory) {
-        self.category = category
-        _text = State(initialValue: category.extensions.joined(separator: ", "))
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: category.symbolName).frame(width: 18)
-            Text(category.name)
-                .frame(width: 64, alignment: .leading)
-                .foregroundStyle(category.isBuiltin ? .primary : .secondary)
-            TextField("扩展名，逗号分隔", text: $text)
+            TextField("子目录名（留空则存到根目录）", text: $folder)
                 .textFieldStyle(.roundedBorder)
-                .font(.caption.monospacedDigit())
-            if !category.isBuiltin {
-                Button(role: .destructive) {
-                    CategoryStore.shared.remove(key: category.key, store: store)
-                } label: {
-                    Image(systemName: "trash")
+                .disabled(draft.category.key == MDMCategory.general.rawValue)
+            if draft.category.key == MDMCategory.general.rawValue {
+                Text("「通用」分类始终使用下载根目录，子目录固定为空。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            TextField("扩展名，逗号分隔（如 zip, rar）", text: $extensions)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption.monospaced())
+            Toggle("此类新下载自动开始", isOn: $autoStart)
+            Text("文件类型在保存后立即用于归类新任务；已下载的文件不会被移动。")
+                .font(.caption).foregroundStyle(.tertiary)
+            HStack {
+                if !draft.isNew, !draft.category.isBuiltin {
+                    Button("删除", role: .destructive) {
+                        CategoryStore.shared.remove(key: draft.category.key, store: store)
+                        onSave(MDMCategory.general.rawValue)
+                        dismiss()
+                    }
                 }
-                .buttonStyle(.borderless)
-                .help("删除分类：任务移回通用，磁盘文件不动")
+                Spacer()
+                Button("取消") { dismiss() }
+                Button("保存") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .onChange(of: text) { _, new in commit(new) }
+        .padding(18)
+        .frame(width: 520)
     }
 
-    private func commit(_ new: String) {
-        let parsed = new.split(whereSeparator: { $0 == "," || $0 == " " || $0.isNewline })
+    private func save() {
+        let parsed = extensions
+            .split(whereSeparator: { $0 == "," || $0 == " " || $0.isNewline })
             .map(String.init)
-        guard parsed != category.extensions else { return }
-        var updated = category
-        updated.extensions = parsed
-        CategoryStore.shared.update(updated)
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        if draft.isNew {
+            let cat = CategoryStore.shared.add(name: trimmedName, symbolName: symbol,
+                                               folderName: folder, extensions: parsed,
+                                               autoStart: autoStart)
+            onSave(cat.key)
+        } else {
+            var updated = draft.category
+            updated.name = trimmedName
+            updated.symbolName = symbol
+            updated.folderName = draft.category.key == MDMCategory.general.rawValue ? "" : folder
+            updated.extensions = parsed
+            updated.autoStart = autoStart
+            CategoryStore.shared.update(updated)
+            onSave(updated.key)
+        }
+        dismiss()
     }
 }
 
-private struct MDMSaveToPage: View {
+/// MDM's Downloads page: what the progress panel does, what happens when all
+/// downloads finish, duplicate links, the User-Agent for manual downloads and
+/// the queue-only behaviour.
+private struct MDMDownloadsPage: View {
     @Environment(DownloadStore.self) private var store
-    @State private var path = ""
+    @State private var notifications = true
+    @State private var userAgentAuto = DownloadDefaults.userAgentAutomatic
+    @State private var userAgentText = DownloadDefaults.userAgent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(MDMI18n.t("dialog.saveTo")).font(.subheadline.weight(.semibold))
-            HStack {
-                TextField("", text: $path).textFieldStyle(.roundedBorder)
-                Button("选择…") { choose() }
-            }
-            Text("根目录写回 DownloadStore.downloadDirectory；每分类子目录由下方列表管理，新任务立即生效，已有任务保持原目标。")
+            Text("进度窗口、完成动作与新建下载的默认行为。")
                 .font(.caption).foregroundStyle(.secondary)
 
-            Divider()
-            Text("分类子目录").font(.subheadline.weight(.semibold))
-            ForEach(CategoryStore.shared.categories) { cat in
-                CategoryFolderRow(category: cat)
+            MDMSection("「下载进度」窗口") {
+                Toggle("新任务出现时弹出进度面板", isOn: Binding(
+                    get: { DownloadPopupController.showsOnNewDownload },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
+                Toggle("弹出时切到 Siphon 前台", isOn: Binding(
+                    get: { DownloadPopupController.activatesOnShow },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.activate) }))
+                Toggle("全部完成后自动收起", isOn: Binding(
+                    get: { DownloadPopupController.autoHidesWhenIdle },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.autoHide) }))
+                Button("预览进度面板") { DownloadPopupController.shared.show(store: store) }
             }
-            Spacer(minLength: 20)
-        }
-        .onAppear { path = store.downloadDirectory.path }
-    }
 
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.begin { reply in
-            guard reply == .OK, let url = panel.url else { return }
-            Task { @MainActor in
-                store.downloadDirectory = url
-                path = url.path
+            MDMSection("完成与通知") {
+                Toggle("下载完成 / 失败时推送系统通知", isOn: $notifications)
+                    .onChange(of: notifications) { _, new in
+                        UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
+                    }
+                HStack {
+                    Text("全部完成后")
+                    Picker("", selection: Binding(
+                        get: { store.completionAction },
+                        set: { store.completionAction = $0 })) {
+                        ForEach(CompletionAction.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    Spacer()
+                }
+                Text("任务全部进入终态时执行一次；「无」以外才生效。")
+                    .font(.caption).foregroundStyle(.tertiary)
             }
+
+            MDMSection("重复链接") {
+                Picker("若加入的下载链接已存在", selection: Binding(
+                    get: { DuplicatePolicy.current },
+                    set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
+                    ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
+                }
+                Text("「询问」只在 Siphon 位于前台时弹框；后台接口与浏览器扩展按「跳过」处理。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("User-Agent（手动添加的下载）") {
+                Toggle("自动使用默认浏览器的 User-Agent", isOn: $userAgentAuto)
+                    .onChange(of: userAgentAuto) { _, on in
+                        UserDefaults.standard.set(on, forKey: DownloadDefaults.userAgentAutoKey)
+                        userAgentText = DownloadDefaults.userAgent
+                    }
+                TextField("User-Agent", text: $userAgentText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption.monospaced())
+                    .disabled(userAgentAuto)
+                    .onChange(of: userAgentText) { _, new in
+                        guard !userAgentAuto else { return }
+                        DownloadDefaults.customUserAgent = new
+                    }
+                Text(userAgentAuto
+                     ? "当前：\(BrowserUserAgent.current)"
+                     : "留空则回落到默认浏览器的 User-Agent。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            MDMSection("队列") {
+                Toggle("只加入队列，不自动开始下载", isOn: Binding(
+                    get: { DownloadDefaults.addToQueueOnly },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.addPausedKey) }))
+                Text("开启后新任务以暂停状态加入，手动「继续」或启动队列才开始。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("病毒检查") {
+                HStack {
+                    Text("下载完成后运行病毒扫描").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("编辑…") {}
+                        .disabled(true)
+                }
+                Text("Siphon 不内置杀毒引擎；需要时可在「归档」页的完成后处理命令里调用本机扫描器。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .onAppear {
+            let d = UserDefaults.standard
+            notifications = d.object(forKey: "Siphon.notificationsEnabled") == nil
+                || d.bool(forKey: "Siphon.notificationsEnabled")
+            userAgentAuto = DownloadDefaults.userAgentAutomatic
+            userAgentText = DownloadDefaults.userAgent
         }
     }
 }
 
-/// Editable subfolder for one category. An empty folder means the category
-/// lands directly under the download root (General's behaviour).
-private struct CategoryFolderRow: View {
-    let category: UserCategory
-    @State private var folder: String
+/// MDM's Connection page: the default number of connections, per-server
+/// exceptions (including the caps the engine learned), download limits, the
+/// connection timeout and the sites' own rules.
+private struct MDMConnectionPage: View {
+    @Environment(DownloadStore.self) private var store
+    let onOpenSiteRules: () -> Void
 
-    init(category: UserCategory) {
-        self.category = category
-        _folder = State(initialValue: category.folderName)
+    @State private var connections = DownloadDefaults.connections
+    @State private var many = DownloadDefaults.manyConnections
+    @State private var timeout = Int(DownloadDefaults.connectionTimeout)
+    @State private var exceptions: [PerHostRule] = PerHostSettings.shared.rules
+    @State private var learned: [LearnedCap] = []
+    @State private var editingRule: PerHostRule?
+    @State private var editingIsNew = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("连接数、服务器例外、下载限额与站点规则。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            MDMSection("最大连接数") {
+                HStack {
+                    Text("每个下载的默认最大连接数")
+                    Spacer()
+                    Stepper("\(connections)", value: $connections,
+                            in: 1...DownloadDefaults.maxAllowedConnections)
+                        .onChange(of: connections) { _, new in
+                            DownloadDefaults.setConnections(new)
+                        }
+                }
+                Toggle("允许超过 \(DownloadDefaults.maxConnections) 条连接", isOn: $many)
+                    .onChange(of: many) { _, on in
+                        DownloadDefaults.setManyConnections(on)
+                        many = DownloadDefaults.manyConnections
+                        connections = DownloadDefaults.connections
+                        exceptions = PerHostSettings.shared.rules
+                    }
+                Text("默认上限 \(DownloadDefaults.maxConnections) 条；解锁后每个下载最多 \(DownloadDefaults.unlockedConnections) 条。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("服务器例外") {
+                ForEach(exceptions) { rule in
+                    HStack(spacing: 8) {
+                        Text(rule.host).font(.caption.monospaced())
+                        Spacer()
+                        Text("\(rule.maxConnections) 条连接")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button("编辑") {
+                            editingIsNew = false
+                            editingRule = rule
+                        }
+                        .controlSize(.small)
+                        Button(role: .destructive) {
+                            PerHostSettings.shared.remove(rule.id)
+                            exceptions = PerHostSettings.shared.rules
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                ForEach(Array(learned.enumerated()), id: \.offset) { _, item in
+                    HStack {
+                        Text(item.host).font(.caption.monospaced())
+                        Spacer()
+                        Text("\(item.cap) （自动）")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                HStack {
+                    Button("新建…") {
+                        editingIsNew = true
+                        editingRule = PerHostRule(host: "")
+                    }
+                    Spacer()
+                    Text("按主机覆盖连接数，优先于全局默认；自动行由引擎学习，一天后淡出。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+
+            MDMSection("下载限额") {
+                HStack {
+                    Text("每小时最多下载")
+                    TextField("0 = 不限", value: Binding(
+                        get: { store.hourlyQuotaMB },
+                        set: { store.hourlyQuotaMB = max(0, $0) }), format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 100)
+                    Text("MB")
+                    Spacer()
+                }
+                Text(store.hourlyQuotaMB > 0
+                     ? "本小时已用 \(Formatting.bytes(store.hourlyQuotaUsedBytes))；达到上限后暂停活动任务，下一小时自动恢复。"
+                     : "0 表示不限额。达到上限时暂停而非删除任务。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
+            MDMSection("连接与站点") {
+                HStack {
+                    Text("连接超时")
+                    TextField("秒", value: $timeout, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 80)
+                        .onChange(of: timeout) { _, new in
+                            DownloadDefaults.setConnectionTimeout(new)
+                            timeout = Int(DownloadDefaults.connectionTimeout)
+                        }
+                    Text("秒（5–600，探测与分段共用）")
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Button("站点规则…") { onOpenSiteRules() }
+                    Text("按站点设置 User-Agent、请求头与文件名")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Toggle("浏览器式 TLS 指纹", isOn: .constant(false))
+                        .disabled(true)
+                    Text("需要 curl-impersonate 类辅助程序，Siphon 暂不内置。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                    Spacer()
+                }
+            }
+        }
+        .sheet(item: $editingRule) { rule in
+            ExceptionEditorSheet(rule: rule, isNew: editingIsNew) { saved in
+                PerHostSettings.shared.upsert(saved)
+                exceptions = PerHostSettings.shared.rules
+            }
+        }
+        .onAppear {
+            connections = DownloadDefaults.connections
+            many = DownloadDefaults.manyConnections
+            timeout = Int(DownloadDefaults.connectionTimeout)
+            exceptions = PerHostSettings.shared.rules
+            learned = DomainConnPolicy.shared.learnedCaps()
+                .filter { item in
+                    !exceptions.contains { $0.host.caseInsensitiveCompare(item.host) == .orderedSame }
+                }
+                .map { LearnedCap(host: $0.host, cap: $0.cap) }
+        }
+    }
+}
+
+private struct LearnedCap: Identifiable {
+    let host: String
+    let cap: Int
+    var id: String { host }
+}
+
+private struct ExceptionEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let rule: PerHostRule
+    let isNew: Bool
+    let onSave: (PerHostRule) -> Void
+
+    @State private var host: String
+    @State private var count: Int
+
+    init(rule: PerHostRule, isNew: Bool, onSave: @escaping (PerHostRule) -> Void) {
+        self.rule = rule
+        self.isNew = isNew
+        self.onSave = onSave
+        _host = State(initialValue: rule.host)
+        _count = State(initialValue: rule.maxConnections)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: category.symbolName).frame(width: 18)
-            Text(category.name)
-                .frame(width: 64, alignment: .leading)
-                .foregroundStyle(category.isBuiltin ? .primary : .secondary)
-            TextField("（根目录）", text: $folder)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(isNew ? "新建服务器例外" : "编辑服务器例外").font(.headline)
+            TextField("服务器（example.com 或 *.example.com）", text: $host)
                 .textFieldStyle(.roundedBorder)
-                .font(.caption)
+            Stepper("连接数：\(count)", value: $count,
+                    in: 1...DownloadDefaults.maxAllowedConnections)
+            Text("只影响连接数；User-Agent 与请求头在「站点规则」中设置。")
+                .font(.caption).foregroundStyle(.tertiary)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                Button("保存") {
+                    var saved = rule
+                    saved.host = host.trimmingCharacters(in: .whitespaces)
+                    saved.maxConnections = count
+                    onSave(saved)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
         }
-        .onChange(of: folder) { _, new in
-            guard new != category.folderName else { return }
-            var updated = category
-            updated.folderName = new
-            CategoryStore.shared.update(updated)
-        }
+        .padding(18)
+        .frame(width: 500)
     }
 }
 
@@ -650,13 +1541,12 @@ private struct MDMArchivesPage: View {
 
 private struct MDMSitesLoginsPage: View {
     @Environment(DownloadStore.self) private var store
+    let onOpenExtension: () -> Void
 
     @State private var siteRules: [SiteRule] = []
     @State private var newSiteHost = ""
     @State private var cookieHostCount = 0
     @State private var apiToken = ""
-    @State private var extensionID = ""
-    @State private var gatewayStatus = ""
 
     var body: some View {
         Form {
@@ -710,26 +1600,11 @@ private struct MDMSitesLoginsPage: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("浏览器扩展") {
-                TextField("扩展 ID（留空使用默认）", text: $extensionID)
-                    .textFieldStyle(.roundedBorder)
-                HStack(spacing: 10) {
-                    Button("安装原生网关") {
-                        do {
-                            let id = extensionID.trimmingCharacters(in: .whitespaces)
-                            let written = try NativeMessagingHostInstaller.install(
-                                extensionID: id.isEmpty ? "siphon-connector@inkeju.com" : id)
-                            gatewayStatus = "已写入 \(written.count) 份清单"
-                        } catch { gatewayStatus = error.localizedDescription }
-                    }
-                    Button("卸载网关", role: .destructive) {
-                        NativeMessagingHostInstaller.uninstall(); gatewayStatus = "已卸载"
-                    }
-                    if let folder = NativeMessagingHostInstaller.extensionFolderURL() {
-                        Button("打开扩展目录") { NSWorkspace.shared.open(folder) }
-                    }
-                }
-                if !gatewayStatus.isEmpty {
-                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("安装、连接状态与接管规则已移到独立的「浏览器扩展」页。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("打开浏览器扩展设置") { onOpenExtension() }
                 }
             }
             Section("站点规则（Referer / 文件名 / 请求头）") {
@@ -784,7 +1659,6 @@ private struct MDMSitesLoginsPage: View {
             siteRules = SiteRuleStore.shared.rules
             cookieHostCount = CookieJar.shared.hostCount
             apiToken = LocalAuthToken.current()
-            extensionID = NativeMessagingHostInstaller.extensionID
         }
     }
 

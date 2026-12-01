@@ -17,6 +17,11 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
     private weak var store: DownloadStore?
     private var notificationsAuthorized = false
     private var lastNotification: Date = .distantPast
+    /// Completions that arrived within the grouping window. MDM shows one
+    /// "Downloads complete" banner for a group of downloads that finish
+    /// together, instead of one banner per file.
+    private var pendingCompletions: [DownloadTask] = []
+    private var completionFlushTask: Task<Void, Never>?
     private var statusHeaderItem: NSMenuItem?
     private var pauseItem: NSMenuItem?
     private var resumeItem: NSMenuItem?
@@ -24,6 +29,7 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
     private enum Category {
         static let clipboard = "CLIPBOARD_DOWNLOAD"
         static let completed = "TASK_COMPLETED"
+        static let groupCompleted = "GROUP_COMPLETED"
         static let failed = "TASK_FAILED"
         /// 纯信息通知（网络暂停等）：没有可执行动作，避免行动按钮点了没反应。
         static let notice = "SIPHON_NOTICE"
@@ -34,11 +40,14 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
         static let reveal = "TASK_REVEAL"
         static let open = "TASK_OPEN"
         static let retry = "TASK_RETRY"
+        static let revealGroup = "GROUP_REVEAL"
     }
 
     private enum InfoKey {
         static let taskID = "taskID"
+        static let taskIDs = "taskIDs"
         static let path = "path"
+        static let paths = "paths"
         static let url = "url"
     }
 
@@ -88,7 +97,23 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
                        at: NSPoint(x: 0, y: sender.bounds.height + 4),
                        in: sender)
         } else {
-            togglePanel(sender)
+            // Options → General: the click shows the downloads panel (default)
+            // or shows/hides the main window, exactly like MDM's tray setting.
+            if DownloadDefaults.trayShowsDownloadsPanel {
+                togglePanel(sender)
+            } else {
+                toggleMainWindow()
+            }
+        }
+    }
+
+    private func toggleMainWindow() {
+        let main = NSApp.windows.first { $0.identifier?.rawValue.contains("main-window") == true }
+            ?? NSApp.windows.first { $0.canBecomeMain }
+        if let main, main.isVisible, main.isKeyWindow {
+            main.orderOut(nil)
+        } else {
+            showMainWindow()
         }
     }
 
@@ -318,6 +343,13 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
             identifier: Category.completed, actions: [reveal, open],
             intentIdentifiers: [], options: [])
 
+        // 一组任务同时完成时只弹一条横幅；动作一次性在访达里定位全部文件。
+        let revealGroup = UNNotificationAction(
+            identifier: ActionID.revealGroup, title: "在访达中显示全部", options: [])
+        let groupCategory = UNNotificationCategory(
+            identifier: Category.groupCompleted, actions: [revealGroup],
+            intentIdentifiers: [], options: [])
+
         let retry = UNNotificationAction(
             identifier: ActionID.retry, title: "重试", options: [.foreground])
         let failedCategory = UNNotificationCategory(
@@ -329,7 +361,7 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
             intentIdentifiers: [], options: [])
 
         UNUserNotificationCenter.current().setNotificationCategories(
-            [clipboardCategory, completedCategory, failedCategory, noticeCategory])
+            [clipboardCategory, completedCategory, groupCategory, failedCategory, noticeCategory])
     }
 
     private func requestNotificationPermission() {
@@ -346,36 +378,82 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
         }
     }
 
-    /// Fire at most one banner per second so a burst of failures does not spam
-    /// Notification Center.
+    /// Completion banners are grouped: files that finish within a short window
+    /// produce one "下载完成" notification (MDM `finish.rs`). Failures stay
+    /// per-task, throttled to one per second so a burst cannot spam the user.
     public func taskStateChanged(_ task: DownloadTask) {
         guard notificationsAuthorized, notificationsEnabled else { return }
-        let now = Date()
-        guard now.timeIntervalSince(lastNotification) >= 1 else { return }
-        let state = task.state
-        guard state == .completed || state == .error else { return }
-        lastNotification = now
+        switch task.state {
+        case .completed:
+            pendingCompletions.append(task)
+            completionFlushTask?.cancel()
+            completionFlushTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                self?.flushPendingCompletions()
+            }
+        case .error:
+            let now = Date()
+            guard now.timeIntervalSince(lastNotification) >= 1 else { return }
+            lastNotification = now
+            deliverFailure(task)
+        default:
+            return
+        }
+    }
 
+    private func flushPendingCompletions() {
+        completionFlushTask = nil
+        let tasks = pendingCompletions
+        pendingCompletions.removeAll()
+        guard notificationsAuthorized, notificationsEnabled, !tasks.isEmpty else { return }
+
+        if tasks.count == 1, let task = tasks.first {
+            let content = UNMutableNotificationContent()
+            content.sound = .default
+            content.categoryIdentifier = Category.completed
+            content.userInfo = [
+                InfoKey.taskID: task.id.uuidString,
+                InfoKey.path: task.destination.path,
+                InfoKey.url: task.source.absoluteString
+            ]
+            content.title = "下载完成"
+            let size = task.progress.totalBytes > 0
+                ? " · \(Formatting.bytes(task.progress.totalBytes))" : ""
+            content.body = task.name + size
+            UNUserNotificationCenter.current().add(UNNotificationRequest(
+                identifier: task.id.uuidString, content: content, trigger: nil))
+            return
+        }
+
+        let total = tasks.reduce(Int64(0)) { $0 + $1.progress.totalBytes }
         let content = UNMutableNotificationContent()
         content.sound = .default
-        content.categoryIdentifier = state == .completed ? Category.completed : Category.failed
+        content.categoryIdentifier = Category.groupCompleted
+        content.title = "下载完成"
+        content.body = "\(tasks.count) 个文件已完成"
+            + (total > 0 ? " · \(Formatting.bytes(total))" : "")
+        content.userInfo = [
+            InfoKey.paths: tasks.map { $0.destination.path },
+            InfoKey.taskIDs: tasks.map { $0.id.uuidString }
+        ]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: "group-\(UUID().uuidString)", content: content, trigger: nil))
+    }
+
+    private func deliverFailure(_ task: DownloadTask) {
+        let content = UNMutableNotificationContent()
+        content.sound = .default
+        content.categoryIdentifier = Category.failed
         content.userInfo = [
             InfoKey.taskID: task.id.uuidString,
             InfoKey.path: task.destination.path,
             InfoKey.url: task.source.absoluteString
         ]
-        if state == .completed {
-            content.title = "下载完成"
-            let size = task.progress.totalBytes > 0
-                ? " · \(Formatting.bytes(task.progress.totalBytes))" : ""
-            content.body = task.name + size
-        } else {
-            content.title = "下载失败"
-            content.body = "\(task.name)\n\(task.errorDescription ?? "未知错误")"
-        }
-        let request = UNNotificationRequest(identifier: task.id.uuidString,
-                                           content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        content.title = "下载失败"
+        content.body = "\(task.name)\n\(task.errorDescription ?? "未知错误")"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: task.id.uuidString, content: content, trigger: nil))
     }
 
     nonisolated public func userNotificationCenter(
@@ -411,6 +489,12 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
                 if let taskID { store?.resume(taskID) }
                 showMainWindow()
             }
+        case ActionID.revealGroup:
+            if let paths = info[InfoKey.paths] as? [String] {
+                let urls = paths.map { URL(fileURLWithPath: $0) }
+                    .filter { FileManager.default.fileExists(atPath: $0.path) }
+                if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+            }
         case ActionID.clipboardDownload:
             if let urlString = info[InfoKey.url] as? String,
                let url = URL(string: urlString) {
@@ -421,12 +505,17 @@ public final class SystemPresence: NSObject, UNUserNotificationCenterDelegate, N
             }
         default:
             // 点击横幅：完成的任务直接在访达里定位文件（Motrix/gopeed 的做法），
-            // 文件已被移走再退回主窗口，避免点开一片空白。
+            // 文件已被移走再退回主窗口，避免点开一片空白。分组横幅没有单一
+            // 文件，选中组内第一项后聚焦主窗口。
             Task { @MainActor in
                 if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
                     NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                 } else {
                     if let taskID { store?.selectedTaskIDs = [taskID] }
+                    if let ids = info[InfoKey.taskIDs] as? [String],
+                       let first = ids.first, let uuid = UUID(uuidString: first) {
+                        store?.selectedTaskIDs = [uuid]
+                    }
                     showMainWindow()
                 }
             }

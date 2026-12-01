@@ -165,7 +165,7 @@ struct TaskListView: View {
             Button { _ = store.copyLinks(ids) } label: { Label("拷贝链接", systemImage: "link") }
             Button { revealSelected() } label: { Label("在访达中显示", systemImage: "folder") }
                 .disabled(!selected.contains { FileManager.default.fileExists(atPath: $0.destination.path) })
-            Button(role: .destructive) { store.pendingDeleteIDs = ids } label: {
+            Button(role: .destructive) { store.requestDelete(ids) } label: {
                 Label("删除", systemImage: "trash")
             }
             Button { store.clearSelection() } label: {

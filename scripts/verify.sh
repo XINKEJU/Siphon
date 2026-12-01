@@ -23,6 +23,8 @@ HTTP_EXTRA=(Sources/Siphon/Engines/Shared/NetFailure.swift
             Sources/Siphon/Protocols/PACResolver.swift
             Sources/Siphon/Protocols/ProxyRouter.swift
             Sources/Siphon/Protocols/PerHostSettings.swift
+            Sources/Siphon/MDM/DownloadDefaults.swift
+            Sources/Siphon/Managers/BrowserUserAgent.swift
             Sources/Siphon/Protocols/NetRC.swift
             Sources/Siphon/Protocols/CredentialScope.swift
             Sources/Siphon/Engines/NativeHTTP/MirrorSelector.swift

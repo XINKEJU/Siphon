@@ -78,6 +78,7 @@ options.accounts	账户
 options.sounds	声音
 options.regional	区域
 options.archives	归档
+options.browserExtension	浏览器扩展
 theme.highContrast	高对比度
 dialog.addURL	下载文件信息
 dialog.startDownload	开始下载

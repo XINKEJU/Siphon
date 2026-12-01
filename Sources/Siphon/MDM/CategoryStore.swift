@@ -135,6 +135,15 @@ public final class CategoryStore {
         persist()
     }
 
+    /// MDM's "Restore the built-in categories": their names, file types and
+    /// folders come back as shipped. Custom categories stay; downloaded files
+    /// are never moved.
+    public func restoreBuiltins() {
+        let custom = categories.filter { !$0.isBuiltin }
+        categories = Self.defaultBuiltins() + custom
+        persist()
+    }
+
     /// Lowercase, strip leading dots, drop blanks, longest first.
     private static func normalize(_ extensions: [String]) -> [String] {
         extensions

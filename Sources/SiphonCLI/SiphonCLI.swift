@@ -20,8 +20,19 @@ struct SiphonCLI {
                 try await add(Array(args.dropFirst()))
             case "list":
                 try await list(Array(args.dropFirst()))
+            case "get", "info":
+                try await showTask(Array(args.dropFirst()))
+            case "status":
+                try await status()
             case "pause", "resume":
                 try await action(command, Array(args.dropFirst()))
+            // `start`/`stop` are the CLI-side aliases the rest of the contract uses.
+            case "start":
+                try await action("resume", Array(args.dropFirst()))
+            case "stop":
+                try await action("pause", Array(args.dropFirst()))
+            case "priority":
+                try await priority(Array(args.dropFirst()))
             case "pause-all":
                 try await simple("pause-all")
             case "resume-all":
@@ -32,12 +43,32 @@ struct SiphonCLI {
                 try await printJSON("/queues")
             case "config":
                 try await printJSON("/config")
+            case "config-set":
+                try await configSet(Array(args.dropFirst()))
             case "remove", "delete":
                 try await action(command, Array(args.dropFirst()))
             case "start-queue":
                 try await queue("start_queue", Array(args.dropFirst()))
             case "stop-queue":
                 try await queue("stop_queue", Array(args.dropFirst()))
+            case "queue-start":
+                try await queue("start_queue", Array(args.dropFirst()))
+            case "queue-stop":
+                try await queue("stop_queue", Array(args.dropFirst()))
+            case "torrents":
+                try await printJSON("/torrents")
+            case "torrent-info":
+                try await printJSON("/torrents/\(try requireID(Array(args.dropFirst())))")
+            case "torrent-select":
+                try await torrentSelect(Array(args.dropFirst()))
+            case "torrent-rename":
+                try await torrentRename(Array(args.dropFirst()))
+            case "torrent-recheck":
+                try await torrentRecheck(Array(args.dropFirst()))
+            case "video-info":
+                try await videoInfo(Array(args.dropFirst()))
+            case "api-status":
+                try await printJSON("/ping")
             case "schema":
                 try await schema()
             case "--version", "-v":
@@ -71,17 +102,28 @@ struct SiphonCLI {
         Commands:
           add <url> [--name <name>] [--dir <path>] [--category <cat>] [--queue <q>] [--later]
           list [--state <state>] [--queue <q>] [--category <cat>] [--query <text>] [--json]
-          pause <id>
-          resume <id>
+          get <id> | info <id>
+          status
+          pause <id> | stop <id>
+          resume <id> | start <id>
+          priority <id> <n>
           pause-all
           resume-all
           remove <id>
           delete <id>
           remove-completed
-          start-queue
-          stop-queue
+          start-queue [name] | stop-queue [name]
+          queue-start [name] | queue-stop [name]
           queues
           config
+          config-set [--global-concurrent N] [--speed-limit BYTES|""] [--dir PATH] [--conflict-policy POLICY]
+          torrents
+          torrent-info <id>
+          torrent-select <id> <index...>
+          torrent-rename <id> <index> <new-path>
+          torrent-recheck <id>
+          video-info <url> [--quality auto|1080p|720p|480p|audio]
+          api-status
           schema
           --version
 
@@ -168,6 +210,126 @@ struct SiphonCLI {
         print("ok")
     }
 
+    static func requireID(_ args: [String]) throws -> String {
+        guard let id = args.first, !id.isEmpty else {
+            FileHandle.standardError.write("error: missing task id\n".data(using: .utf8)!)
+            exit(1)
+        }
+        return id
+    }
+
+    /// `get` / `info`: one task's full record, JSON so scripts can read it.
+    static func showTask(_ args: [String]) async throws {
+        let id = try requireID(args)
+        let result = try await get("/tasks/\(id)")
+        printJSONObject(result)
+    }
+
+    /// Global status: liveness, speed and state counts from the task list.
+    static func status() async throws {
+        let result = try await get("/tasks")
+        let tasks = result["tasks"] as? [[String: Any]] ?? []
+        var counts: [String: Int] = [:]
+        var total: Int64 = 0
+        for t in tasks {
+            let state = t["state"] as? String ?? "unknown"
+            counts[state, default: 0] += 1
+            total += (t["total"] as? Int64) ?? 0
+        }
+        let ping = (try? await get("/ping")) ?? [:]
+        print("app: \(ping["app"] as? String ?? "Siphon")")
+        print("tasks: \(tasks.count)  total: \(formatBytes(total))")
+        for key in counts.keys.sorted() {
+            print("  \(key): \(counts[key]!)")
+        }
+    }
+
+    static func priority(_ args: [String]) async throws {
+        let id = try requireID(args)
+        guard args.count > 1, let n = Int(args[1]) else {
+            FileHandle.standardError.write("error: missing priority\n".data(using: .utf8)!)
+            exit(1)
+        }
+        _ = try await post("/priority", ["id": id, "priority": n])
+        print("ok")
+    }
+
+    static func configSet(_ args: [String]) async throws {
+        var payload: [String: Any] = [:]
+        var rest = args
+        while !rest.isEmpty {
+            let flag = rest.removeFirst()
+            switch flag {
+            case "--global-concurrent":
+                if !rest.isEmpty, let n = Int(rest.removeFirst()) { payload["globalConcurrent"] = n }
+            case "--speed-limit":
+                if !rest.isEmpty { payload["speedLimit"] = rest.removeFirst() }
+            case "--dir":
+                if !rest.isEmpty { payload["downloadDirectory"] = rest.removeFirst() }
+            case "--conflict-policy":
+                if !rest.isEmpty { payload["conflictPolicy"] = rest.removeFirst() }
+            default:
+                FileHandle.standardError.write("error: unknown option \(flag)\n".data(using: .utf8)!)
+                exit(1)
+            }
+        }
+        guard !payload.isEmpty else {
+            FileHandle.standardError.write("error: nothing to set\n".data(using: .utf8)!)
+            exit(1)
+        }
+        let result = try await post("/config", payload)
+        printJSONObject(result)
+    }
+
+    static func torrentSelect(_ args: [String]) async throws {
+        let id = try requireID(args)
+        let indexes = args.dropFirst().compactMap { Int($0) }
+        guard !indexes.isEmpty else {
+            FileHandle.standardError.write("error: missing file indexes\n".data(using: .utf8)!)
+            exit(1)
+        }
+        _ = try await post("/torrent/select", ["id": id, "indexes": indexes])
+        print("ok")
+    }
+
+    static func torrentRename(_ args: [String]) async throws {
+        let id = try requireID(args)
+        guard args.count > 2, let index = Int(args[1]) else {
+            FileHandle.standardError.write("error: use torrent-rename <id> <index> <new-path>\n".data(using: .utf8)!)
+            exit(1)
+        }
+        let newPath = args[2]
+        _ = try await post("/torrent/rename", ["id": id, "index": index, "newPath": newPath])
+        print("ok")
+    }
+
+    static func torrentRecheck(_ args: [String]) async throws {
+        let id = try requireID(args)
+        _ = try await post("/torrent/recheck", ["id": id])
+        print("ok")
+    }
+
+    static func videoInfo(_ args: [String]) async throws {
+        guard let url = args.first, !url.isEmpty else {
+            FileHandle.standardError.write("error: missing url\n".data(using: .utf8)!)
+            exit(1)
+        }
+        var payload: [String: Any] = ["url": url]
+        var rest = Array(args.dropFirst())
+        while !rest.isEmpty {
+            let flag = rest.removeFirst()
+            if flag == "--quality", !rest.isEmpty { payload["quality"] = rest.removeFirst() }
+        }
+        let result = try await post("/video/info", payload)
+        printJSONObject(result)
+    }
+
+    static func printJSONObject(_ result: [String: Any]) {
+        let data = try? JSONSerialization.data(withJSONObject: result,
+                                               options: [.prettyPrinted, .sortedKeys])
+        print(String(data: data ?? Data(), encoding: .utf8) ?? "{}")
+    }
+
     static func printJSON(_ path: String) async throws {
         let result = try await get(path)
         let data = try JSONSerialization.data(withJSONObject: result,
@@ -184,7 +346,9 @@ struct SiphonCLI {
 
     static func schema() async throws {
         let result = try await get("/schema")
-        let data = try JSONSerialization.data(withJSONObject: result, options: .prettyPrinted)
+        let doc = (result["schema"] as? [String: Any]) ?? result
+        let data = try JSONSerialization.data(withJSONObject: doc,
+                                              options: [.prettyPrinted, .sortedKeys])
         print(String(data: data, encoding: .utf8) ?? "{}")
     }
 
@@ -222,9 +386,12 @@ struct SiphonCLI {
             throw CLIError.api("invalid response")
         }
         if http.statusCode >= 400 {
-            let msg = (obj["error"] as? [String: Any])?["message"] as? String
+            let errObj = obj["error"] as? [String: Any]
+            let msg = errObj?["message"] as? String
+                ?? obj["error"] as? String
                 ?? obj["note"] as? String ?? "HTTP \(http.statusCode)"
-            throw CLIError.api(msg)
+            let code = (obj["code"] as? String) ?? (errObj?["code"] as? String)
+            throw CLIError.api(code.map { "\($0): \(msg)" } ?? msg)
         }
         return obj
     }

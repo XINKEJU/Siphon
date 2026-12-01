@@ -10,11 +10,13 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             GeneralSettingsView().tabItem { Label("通用", systemImage: "gear") }.tag(0)
-            SpeedSettingsView().tabItem { Label("速度", systemImage: "speedometer") }.tag(1)
-            SettingsQueuesView().tabItem { Label("队列", systemImage: "list.bullet.rectangle") }.tag(2)
-            IntegrationSettingsView().tabItem { Label("集成", systemImage: "link") }.tag(3)
-            GatewaySettingsView().tabItem { Label("协议网关", systemImage: "network") }.tag(4)
-            AboutSettingsView().tabItem { Label("关于", systemImage: "info.circle") }.tag(5)
+            BrowserExtensionSettingsView()
+                .tabItem { Label("浏览器扩展", systemImage: "puzzlepiece.extension") }.tag(1)
+            SpeedSettingsView().tabItem { Label("速度", systemImage: "speedometer") }.tag(2)
+            SettingsQueuesView().tabItem { Label("队列", systemImage: "list.bullet.rectangle") }.tag(3)
+            IntegrationSettingsView().tabItem { Label("集成", systemImage: "link") }.tag(4)
+            GatewaySettingsView().tabItem { Label("协议网关", systemImage: "network") }.tag(5)
+            AboutSettingsView().tabItem { Label("关于", systemImage: "info.circle") }.tag(6)
         }
         .frame(width: 560, height: 440)
         .dynamicTypeSize(theme.dynamicTypeSize)

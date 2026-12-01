@@ -12,6 +12,9 @@ public struct DownloadTask: Identifiable, Sendable {
     public var progress: DownloadProgress
     public var queueName: String
     public var createdAt: Date
+    /// When the task last reached `.completed`. Drives the in-app Recent view;
+    /// nil for unfinished tasks. Persisted so Recent survives a restart.
+    public var completedAt: Date?
     /// The most recent actual engine start/resume attempt; nil until first attempted.
     public var lastAttemptAt: Date?
     public var errorDescription: String?
@@ -38,7 +41,7 @@ public struct DownloadTask: Identifiable, Sendable {
     /// 独占带宽（Boost）：该任务活动期间，其他活动任务让位暂停，结束后按原状态恢复。
     /// 持久化，重启后仍然独占。
     public var boost: Bool
-    /// 该任务的并发连接数（1...32）。默认 8；修改在下一次开始/续传时生效。
+    /// 该任务的并发连接数（1...128；默认上限 32，Options 可解锁）。默认 8；修改在下一次开始/续传时生效。
     public var connections: Int
     /// 由 yt-dlp 负责下载（页面链接 + 格式选择），而不是先解析成直链再走 HTTP 引擎。
     public var ytdlp: Bool
@@ -58,6 +61,7 @@ public struct DownloadTask: Identifiable, Sendable {
         destination: URL,
         queueName: String = "Default",
         options: [String: String] = [:],
+        completedAt: Date? = nil,
         origin: String? = nil,
         checksum: String? = nil,
         mirrors: [URL] = [],
@@ -83,6 +87,7 @@ public struct DownloadTask: Identifiable, Sendable {
         self.progress = DownloadProgress()
         self.queueName = queueName
         self.createdAt = Date()
+        self.completedAt = completedAt
         self.lastAttemptAt = nil
         self.errorDescription = nil
         self.options = options
@@ -93,7 +98,7 @@ public struct DownloadTask: Identifiable, Sendable {
         self.pieceLength = pieceLength
         self.priority = priority
         self.boost = boost
-        self.connections = min(32, max(1, connections))
+        self.connections = min(128, max(1, connections))
         self.ytdlp = ytdlp
         self.ytdlpFormat = ytdlpFormat
         self.hlsBandwidth = hlsBandwidth

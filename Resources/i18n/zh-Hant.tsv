@@ -78,6 +78,7 @@ options.accounts	帳戶
 options.sounds	音效
 options.regional	區域
 options.archives	封存
+options.browserExtension	擴充功能
 theme.highContrast	高對比度
 dialog.addURL	下載檔案資訊
 dialog.startDownload	開始下載

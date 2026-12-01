@@ -1,5 +1,4 @@
 import Foundation
-
 /// Unified automation command contract shared by CLI, REST, MCP, MDXP and the
 /// remote HTTPS server. Every entry point converges on this service so there is
 /// exactly one place where task state is mutated and errors are mapped.
@@ -8,6 +7,9 @@ public final class AutomationService {
     public static let shared = AutomationService()
 
     public weak var store: DownloadStore?
+
+    /// Shared with `NativeMessagingServer` so transport retries are idempotent.
+    public let idempotency = AutomationIdempotency()
 
     private init() {}
 
@@ -64,16 +66,6 @@ public final class AutomationService {
 
     // MARK: - Idempotency
 
-    private struct IdempotencyRecord: Codable {
-        let principal: String
-        let key: String
-        let requestHash: String
-        let responseData: Data
-        let createdAt: Date
-    }
-
-    private var idempotencyCache: [String: IdempotencyRecord] = [:]
-    private let idempotencyLimit = 256
     private let idempotencyFile = "automation-idempotency.json"
 
     /// Execute `work` idempotently. Same `(principal, key, requestHash)` returns the
@@ -86,25 +78,18 @@ public final class AutomationService {
         work: () async throws -> T
     ) async throws -> T {
         guard let key, !key.isEmpty else { return try await work() }
-        let cacheKey = "\(principal):\(key)"
-        if let record = idempotencyCache[cacheKey] {
-            if record.requestHash == requestHash {
-                return try JSONDecoder().decode(T.self, from: record.responseData)
-            }
+        switch idempotency.lookup(principal: principal, key: key, requestHash: requestHash) {
+        case .hit(let data):
+            return try JSONDecoder().decode(T.self, from: data)
+        case .conflict:
             throw AutomationError.idempotencyConflict
+        case .miss:
+            break
         }
         let result = try await work()
         let data = try JSONEncoder().encode(result)
-        let record = IdempotencyRecord(principal: principal, key: key,
-                                       requestHash: requestHash,
-                                       responseData: data, createdAt: Date())
-        idempotencyCache[cacheKey] = record
-        if idempotencyCache.count > idempotencyLimit {
-            let sorted = idempotencyCache.sorted { $0.value.createdAt < $1.value.createdAt }
-            for item in sorted.prefix(idempotencyCache.count - idempotencyLimit) {
-                idempotencyCache.removeValue(forKey: item.key)
-            }
-        }
+        idempotency.record(principal: principal, key: key,
+                           requestHash: requestHash, response: data)
         persistIdempotency()
         return result
     }
@@ -113,19 +98,15 @@ public final class AutomationService {
         let dir = MDMProduct.dataDirectory()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(idempotencyFile)
-        let records = Array(idempotencyCache.values)
-        if let data = try? JSONEncoder().encode(records) {
+        if let data = idempotency.encoded() {
             try? data.write(to: url, options: .atomic)
         }
     }
 
     public func loadIdempotency() {
         let url = MDMProduct.dataDirectory().appendingPathComponent(idempotencyFile)
-        guard let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode([IdempotencyRecord].self, from: data) else { return }
-        for r in records {
-            idempotencyCache["\(r.principal):\(r.key)"] = r
-        }
+        guard let data = try? Data(contentsOf: url) else { return }
+        idempotency.load(data)
     }
 
     // MARK: - Commands

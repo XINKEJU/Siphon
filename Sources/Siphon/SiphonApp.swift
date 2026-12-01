@@ -15,10 +15,13 @@ struct SiphonApp: App {
 
     @State private var showingAdd = false
     @AppStorage("Siphon.showInspector") private var showingInspector = false
+    @AppStorage("Siphon.showPreview") private var showingPreview = false
 
     var body: some Scene {
         Window("下载", id: "main-window") {
-            ContentView(showingAdd: $showingAdd, showingInspector: $showingInspector)
+            ContentView(showingAdd: $showingAdd,
+                        showingInspector: $showingInspector,
+                        showingPreview: $showingPreview)
                 .environment(store)
                 .environmentObject(MDMThemeStore.shared)
                 .environment(\.layoutDirection, MDMI18n.shared.isRTL ? .rightToLeft : .leftToRight)
@@ -32,6 +35,7 @@ struct SiphonApp: App {
                     CnLService.shared.configure(store: store)
                     PackageFTPBridge.install()
                     appDelegate.flushPendingServiceText()
+                    appDelegate.flushPendingCLICommand()
                     store.handleNetworkChange(NetworkMonitor.shared.status)
                 }
         }
@@ -42,6 +46,7 @@ struct SiphonApp: App {
         .commands {
             SiphonCommands(showingAdd: $showingAdd,
                            showingInspector: $showingInspector,
+                           showingPreview: $showingPreview,
                            store: store)
         }
 
@@ -63,6 +68,9 @@ extension Notification.Name {
     static let mdmOpenProperties = Notification.Name("mdm.openProperties")
     static let mdmOpenVerify = Notification.Name("mdm.openVerify")
     static let mdmShowColumns = Notification.Name("mdm.showColumns")
+    static let mdmFindNext = Notification.Name("mdm.findNext")
+    static let mdmShowRecent = Notification.Name("mdm.showRecent")
+    static let mdmShowShortcuts = Notification.Name("mdm.showShortcuts")
     static let mdmTaskColumnsChanged = Notification.Name("mdm.taskColumnsChanged")
 }
 
@@ -72,6 +80,7 @@ extension Notification.Name {
 struct SiphonCommands: Commands {
     @Binding var showingAdd: Bool
     @Binding var showingInspector: Bool
+    @Binding var showingPreview: Bool
     var store: DownloadStore
     @ObservedObject private var theme = MDMThemeStore.shared
 
@@ -96,6 +105,8 @@ struct SiphonCommands: Commands {
                 NotificationCenter.default.post(name: .mdmOpenLinkGrabber, object: nil)
             }
             Button(MDMI18n.t("menu.batch")) { showingAdd = true }
+            Button("从剪贴板批量导入") { importClipboard() }
+                .keyboardShortcut("b", modifiers: .command)
 
             Divider()
 
@@ -105,9 +116,15 @@ struct SiphonCommands: Commands {
             Button(MDMI18n.t("menu.find")) {
                 NotificationCenter.default.post(name: .mdmOpenFind, object: nil)
             }
+            .keyboardShortcut("f", modifiers: .command)
+            Button("查找下一个") {
+                NotificationCenter.default.post(name: .mdmFindNext, object: nil)
+            }
+            .keyboardShortcut("g", modifiers: .command)
             Button(MDMI18n.t("menu.properties")) {
                 NotificationCenter.default.post(name: .mdmOpenProperties, object: nil)
             }
+            .keyboardShortcut(.return, modifiers: .option)
             .disabled(store.selectedTaskID == nil)
             Button(MDMI18n.t("menu.verifyChecksum")) {
                 NotificationCenter.default.post(name: .mdmOpenVerify, object: nil)
@@ -137,12 +154,12 @@ struct SiphonCommands: Commands {
 
         CommandMenu(MDMI18n.t("menu.downloads")) {
             Button(MDMI18n.t("menu.pauseSelected")) { store.pauseTasks(store.selectedTaskIDs) }
-                .keyboardShortcut("p", modifiers: [.command, .option])
+                .keyboardShortcut("p", modifiers: [.control, .command])
                 .disabled(!store.selectedTasks.contains {
                     $0.state == .active || $0.state == .pending
                 })
             Button(MDMI18n.t("menu.resumeSelected")) { store.resumeTasks(store.selectedTaskIDs) }
-                .keyboardShortcut("r", modifiers: [.command, .option])
+                .keyboardShortcut("r", modifiers: [.control, .command])
                 .disabled(!store.selectedTasks.contains {
                     $0.state == .paused || $0.state == .error
                 })
@@ -150,8 +167,9 @@ struct SiphonCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(store.selectedTaskIDs.isEmpty)
             Button(MDMI18n.t("menu.deleteSelected")) {
-                store.pendingDeleteIDs = store.selectedTaskIDs
+                store.requestDelete(store.selectedTaskIDs)
             }
+            .keyboardShortcut(.delete, modifiers: .command)
             .disabled(store.selectedTaskIDs.isEmpty)
             Button(MDMI18n.t("menu.clearSelection")) { store.clearSelection() }
                 .disabled(store.selectedTaskIDs.isEmpty)
@@ -183,11 +201,19 @@ struct SiphonCommands: Commands {
                 .keyboardShortcut("q", modifiers: [.command, .option])
             Button("删除已完成") { store.removeCompleted() }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("最近下载…") {
+                NotificationCenter.default.post(name: .mdmShowRecent, object: nil)
+            }
         }
 
         CommandMenu(MDMI18n.t("menu.view")) {
             Toggle(MDMI18n.t("menu.showInspector"), isOn: $showingInspector)
                 .keyboardShortcut("i", modifiers: [.command, .option])
+            Toggle("预览窗格", isOn: $showingPreview)
+                .keyboardShortcut("p", modifiers: [.command, .option])
             Button(MDMI18n.t("menu.showPopup")) {
                 DownloadPopupController.shared.toggle(store: store)
             }
@@ -254,8 +280,20 @@ struct SiphonCommands: Commands {
         }
 
         CommandGroup(replacing: .help) {
+            Button("键盘快捷键") {
+                NotificationCenter.default.post(name: .mdmShowShortcuts, object: nil)
+            }
+            Divider()
             Button("关于 Siphon") { NSApp.orderFrontStandardAboutPanel(nil) }
         }
+    }
+
+    /// MDM's Tasks → Add batch download from clipboard (Ctrl+B there, ⌘B here).
+    private func importClipboard() {
+        guard let raw = NSPasteboard.general.string(forType: .string) else { return }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        store.addDroppedText(text)
     }
 
     private var selectedFileURLs: [URL] {

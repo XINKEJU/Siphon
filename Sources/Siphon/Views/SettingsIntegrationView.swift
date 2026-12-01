@@ -51,26 +51,6 @@ struct IntegrationSettingsView: View {
     @State private var webhookStatus = ""
     @State private var webhookDeliveryStatus = ""
 
-    // Browser extension v2 (native messaging)
-    @State private var extensionID = NativeMessagingHostInstaller.extensionID
-    @State private var gatewayStatus = ""
-    @State private var seenSummary = BrowserCaptureRules.seenSummary()
-
-    // Capture rules answered to the extension (hello / rules)
-    @State private var captureTypes = BrowserCaptureRules.types
-    @State private var captureExcludedSites = BrowserCaptureRules.excludedSites
-    @State private var captureExcludedAddresses =
-        BrowserCaptureRules.excludedAddresses.joined(separator: "\n")
-    @State private var captureMinKb = BrowserCaptureRules.minKb
-    @State private var captureOpened = BrowserCaptureRules.takesOpenedFiles
-    @State private var captureTorrents = BrowserCaptureRules.takesTorrents
-    @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
-    @State private var keepPrivateDownloads = {
-        let d = UserDefaults.standard
-        return d.object(forKey: "Siphon.keepPrivateDownloads") == nil
-            ? true : d.bool(forKey: "Siphon.keepPrivateDownloads")
-    }()
-
     // Site rules + cookie cache
     @State private var siteRules: [SiteRule] = []
     @State private var newSiteHost = ""
@@ -164,130 +144,6 @@ struct IntegrationSettingsView: View {
                 Text("令牌不会通过 /ping 下发。原生网关从本机受保护文件读取：\(LocalAuthToken.bootstrapFileURL.path)（目录 0700 / 文件 0600）。仅当扩展使用 HTTP 回退时，才需手动粘贴上方令牌。")
                     .font(.caption).foregroundStyle(.tertiary)
                     .textSelection(.enabled)
-            }
-            Section("浏览器扩展（Chrome / Edge / Brave / Firefox）") {
-                TextField("扩展 ID（留空使用 Firefox 默认 ID）", text: $extensionID)
-                    .textFieldStyle(.roundedBorder)
-                HStack(spacing: 10) {
-                    Button("安装原生网关") {
-                        do {
-                            let id = extensionID.trimmingCharacters(in: .whitespaces)
-                            let written = try NativeMessagingHostInstaller.install(extensionID: id.isEmpty ? "siphon-connector@inkeju.com" : id)
-                            gatewayStatus = "已写入 \(written.count) 份清单"
-                                + "；网关：\(NativeMessagingHostInstaller.gatewayPath()?.lastPathComponent ?? "未找到")"
-                        } catch {
-                            gatewayStatus = error.localizedDescription
-                        }
-                    }
-                    .disabled(false)
-                    Button("修复网关") {
-                        let written = NativeMessagingHostInstaller.repairIfNeeded()
-                        gatewayStatus = written.isEmpty
-                            ? "网关已是最新（或尚未填写扩展 ID）"
-                            : "已修复 \(written.count) 份清单"
-                        seenSummary = BrowserCaptureRules.seenSummary()
-                    }
-                    .help("每次启动会自动执行：为已安装的浏览器补齐或重新指向当前网关")
-                    Button("卸载网关", role: .destructive) {
-                        NativeMessagingHostInstaller.uninstall()
-                        gatewayStatus = "已卸载"
-                    }
-                    if let folder = NativeMessagingHostInstaller.extensionFolderURL() {
-                        Button("打开扩展目录") { NSWorkspace.shared.open(folder) }
-                    }
-                }
-                if !gatewayStatus.isEmpty {
-                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("Chrome / Edge / Brave：在 chrome://extensions 开启「开发者模式」，加载 App 内的 BrowserExtension 目录；在扩展弹窗「设置 → 连接诊断」复制扩展 ID，填入上方并点「安装原生网关」，然后完全退出并重启浏览器（浏览器只在启动时读取网关清单）。")
-                Text("Firefox：在 about:debugging 加载前，先把扩展目录里的 manifest-firefox.json 复制为 manifest.json（Firefox 需要 background.scripts 而不是 service_worker），留空即使用默认 ID。")
-                    .font(.caption).foregroundStyle(.tertiary)
-                Text("出于安全考虑，/ping 不再自动绑定扩展 ID：清单里的白名单必须与扩展实际 ID 完全一致，否则浏览器会拒绝建立原生连接。")
-                    .font(.caption).foregroundStyle(.tertiary)
-                Text("当前已安装清单：\n" + NativeMessagingHostInstaller.installedManifestSummary())
-                    .font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Text("已连接的浏览器：\n" + seenSummary)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button {
-                        seenSummary = BrowserCaptureRules.seenSummary()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }.help("刷新")
-                }
-            }
-            Section("浏览器接管规则") {
-                Text("扩展在每次启动时用 hello / rules 取这一份规则；改完立即生效，不需要重启浏览器。")
-                    .font(.caption).foregroundStyle(.secondary)
-                TextField("自动接管的文件类型（空格分隔）", text: $captureTypes)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
-                    .onChange(of: captureTypes) { _, new in
-                        BrowserCaptureRules.types = new
-                    }
-                Button("恢复默认类型") {
-                    captureTypes = BrowserCaptureRules.defaultTypes
-                    BrowserCaptureRules.types = captureTypes
-                }
-                .font(.caption)
-                TextField("不自动接管的站点（空格分隔，子域一并生效）",
-                          text: $captureExcludedSites)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: captureExcludedSites) { _, new in
-                        BrowserCaptureRules.excludedSites = new
-                    }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("不自动接管的完整地址（每行一个）")
-                        .font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $captureExcludedAddresses)
-                        .font(.caption.monospaced())
-                        .frame(height: 54)
-                        .onChange(of: captureExcludedAddresses) { _, new in
-                            BrowserCaptureRules.excludedAddresses = new
-                                .split(whereSeparator: { $0.isNewline })
-                                .map { $0.trimmingCharacters(in: .whitespaces) }
-                                .filter { !$0.isEmpty }
-                        }
-                }
-                HStack {
-                    Text("小于 \(captureMinKb) KB 的文件留给浏览器")
-                        .font(.caption)
-                    Spacer()
-                    Stepper("", value: $captureMinKb, in: 0...1_048_576, step: 16)
-                        .labelsHidden()
-                        .onChange(of: captureMinKb) { _, new in
-                            BrowserCaptureRules.minKb = new
-                        }
-                }
-                Toggle("也接管浏览器会直接打开的文件（PDF、音视频等）",
-                       isOn: $captureOpened)
-                    .onChange(of: captureOpened) { _, new in
-                        BrowserCaptureRules.takesOpenedFiles = new
-                    }
-                Toggle("接管 .torrent（关闭后交给浏览器的种子程序）",
-                       isOn: $captureTorrents)
-                    .onChange(of: captureTorrents) { _, new in
-                        BrowserCaptureRules.takesTorrents = new
-                    }
-                Toggle("在列表中保留隐私窗口的下载（关闭则退出时清除）",
-                       isOn: $keepPrivateDownloads)
-                    .onChange(of: keepPrivateDownloads) { _, new in
-                        store.setKeepPrivateDownloads(new)
-                    }
-                Text("接管的浏览器").font(.subheadline.weight(.semibold))
-                ForEach(BrowserCaptureRules.browserNames, id: \.self) { name in
-                    Toggle(name, isOn: Binding(
-                        get: { captureBrowsers.contains(name) },
-                        set: { on in
-                            BrowserCaptureRules.setBrowser(name, enabled: on)
-                            captureBrowsers = BrowserCaptureRules.enabledBrowsers
-                        }))
-                }
             }
             Section("网络代理") {
                 Toggle("使用系统代理（PAC / 自动发现）", isOn: $proxyPACEnabled)
@@ -885,7 +741,6 @@ struct IntegrationSettingsView: View {
             pairedDevices = RemotePairing.shared.devices
             siteRules = SiteRuleStore.shared.rules
             cookieHostCount = CookieJar.shared.hostCount
-            extensionID = NativeMessagingHostInstaller.extensionID
             // Proxy
             proxyPACEnabled = ProxyRouter.shared.enabled
             proxyManualEnabled = ProxyRouter.shared.manualEnabled
@@ -949,5 +804,189 @@ struct IntegrationSettingsView: View {
         mp.username = proxyUsername
         mp.password = proxyPassword
         ProxyRouter.shared.manualProxy = mp
+    }
+}
+
+/// App Settings → 浏览器扩展. A dedicated tab so the extension has an obvious
+/// entry instead of living only inside the Integration tab. Values are the same
+/// `BrowserCaptureRules` and native-messaging manifests the extension reads.
+struct BrowserExtensionSettingsView: View {
+    @Environment(DownloadStore.self) private var store
+
+    @State private var gatewayStatus = ""
+    @State private var installLines: [String] = []
+    @State private var seenSummary = BrowserCaptureRules.seenSummary()
+    @State private var captureTypes = BrowserCaptureRules.types
+    @State private var captureExcludedSites = BrowserCaptureRules.excludedSites
+    @State private var captureExcludedAddresses =
+        BrowserCaptureRules.excludedAddresses.joined(separator: "\n")
+    @State private var captureMinKb = BrowserCaptureRules.minKb
+    @State private var captureOpened = BrowserCaptureRules.takesOpenedFiles
+    @State private var captureTorrents = BrowserCaptureRules.takesTorrents
+    @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
+    @State private var keepPrivateDownloads = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "Siphon.keepPrivateDownloads") == nil
+            ? true : d.bool(forKey: "Siphon.keepPrivateDownloads")
+    }()
+
+    private var gatewayInstalled: Bool { NativeMessagingHostInstaller.isInstalled }
+
+    var body: some View {
+        Form {
+            Section("状态") {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(gatewayInstalled ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(gatewayInstalled ? "原生网关已安装" : "原生网关未安装")
+                    Spacer()
+                    Button("重新检测") {
+                        seenSummary = BrowserCaptureRules.seenSummary()
+                    }
+                    .controlSize(.small)
+                }
+                Text("网关：\(NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Text("已连接的浏览器：\n" + seenSummary)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("当前已安装清单：\n" + NativeMessagingHostInstaller.installedManifestSummary())
+                    .font(.caption).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            Section("安装 / 更新（Chrome / Edge / Brave / Firefox）") {
+                HStack(spacing: 10) {
+                    Button("一键安装到浏览器") {
+                        let result = NativeMessagingHostInstaller.installOneClick()
+                        var lines: [String] = []
+                        if let error = result.error {
+                            lines.append("网关写入失败：\(error)")
+                        } else if !result.written.isEmpty {
+                            lines.append("已写入 \(result.written.count) 份原生网关清单")
+                        }
+                        lines.append(contentsOf: result.offers.map {
+                            "\($0.browser)：\($0.message)"
+                        })
+                        installLines = lines
+                        gatewayStatus = ""
+                        seenSummary = BrowserCaptureRules.seenSummary()
+                    }
+                    Button("修复网关") {
+                        let written = NativeMessagingHostInstaller.repairIfNeeded()
+                        gatewayStatus = written.isEmpty
+                            ? "网关已是最新"
+                            : "已修复 \(written.count) 份清单"
+                        seenSummary = BrowserCaptureRules.seenSummary()
+                    }
+                    .help("每次启动会自动执行：为已安装的浏览器补齐或重新指向当前网关")
+                    Button("卸载", role: .destructive) {
+                        NativeMessagingHostInstaller.uninstall()
+                        installLines = []
+                        gatewayStatus = "已卸载扩展登记与原生网关"
+                    }
+                    if let folder = NativeMessagingHostInstaller.extensionFolderURL() {
+                        Button("打开扩展目录") { NSWorkspace.shared.open(folder) }
+                    }
+                }
+                if !installLines.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(installLines, id: \.self) { line in
+                            Text(line).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !gatewayStatus.isEmpty {
+                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("已安装的 Chrome / Edge / Brave / Opera / Vivaldi 会在下次启动时自动装上扩展，通常只需在浏览器里确认一次「新扩展已添加」。安装后需完全退出并重新打开浏览器。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Firefox 未上架 AMO，无法静默安装：把扩展目录里的 manifest-firefox.json 复制为 manifest.json，再在 about:debugging → 本临时附加组件 中加载。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            Section("浏览器接管规则") {
+                Text("扩展在每次启动时用 hello / rules 取这一份规则；改完立即生效，不需要重启浏览器。")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("自动接管的文件类型（空格分隔）", text: $captureTypes)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption.monospaced())
+                    .onChange(of: captureTypes) { _, new in
+                        BrowserCaptureRules.types = new
+                    }
+                Button("恢复默认类型") {
+                    captureTypes = BrowserCaptureRules.defaultTypes
+                    BrowserCaptureRules.types = captureTypes
+                }
+                .font(.caption)
+                TextField("不自动接管的站点（空格分隔，子域一并生效）",
+                          text: $captureExcludedSites)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: captureExcludedSites) { _, new in
+                        BrowserCaptureRules.excludedSites = new
+                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("不自动接管的完整地址（每行一个）")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $captureExcludedAddresses)
+                        .font(.caption.monospaced())
+                        .frame(height: 54)
+                        .onChange(of: captureExcludedAddresses) { _, new in
+                            BrowserCaptureRules.excludedAddresses = new
+                                .split(whereSeparator: { $0.isNewline })
+                                .map { $0.trimmingCharacters(in: .whitespaces) }
+                                .filter { !$0.isEmpty }
+                        }
+                }
+                HStack {
+                    Text("小于 \(captureMinKb) KB 的文件留给浏览器")
+                        .font(.caption)
+                    Spacer()
+                    Stepper("", value: $captureMinKb, in: 0...1_048_576, step: 16)
+                        .labelsHidden()
+                        .onChange(of: captureMinKb) { _, new in
+                            BrowserCaptureRules.minKb = new
+                        }
+                }
+                Toggle("也接管浏览器会直接打开的文件（PDF、音视频等）",
+                       isOn: $captureOpened)
+                    .onChange(of: captureOpened) { _, new in
+                        BrowserCaptureRules.takesOpenedFiles = new
+                    }
+                Toggle("接管 .torrent（关闭后交给浏览器的种子程序）",
+                       isOn: $captureTorrents)
+                    .onChange(of: captureTorrents) { _, new in
+                        BrowserCaptureRules.takesTorrents = new
+                    }
+                Toggle("在列表中保留隐私窗口的下载（关闭则退出时清除）",
+                       isOn: $keepPrivateDownloads)
+                    .onChange(of: keepPrivateDownloads) { _, new in
+                        store.setKeepPrivateDownloads(new)
+                    }
+                Text("接管的浏览器").font(.subheadline.weight(.semibold))
+                ForEach(BrowserCaptureRules.browserNames, id: \.self) { name in
+                    Toggle(name, isOn: Binding(
+                        get: { captureBrowsers.contains(name) },
+                        set: { on in
+                            BrowserCaptureRules.setBrowser(name, enabled: on)
+                            captureBrowsers = BrowserCaptureRules.enabledBrowsers
+                        }))
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            seenSummary = BrowserCaptureRules.seenSummary()
+            captureBrowsers = BrowserCaptureRules.enabledBrowsers
+        }
     }
 }

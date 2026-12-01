@@ -739,8 +739,10 @@ public final class HTTPDownloadEngine: DownloadEngine {
             try? handle.truncate(atOffset: UInt64(info.total))
         }
 
-        // 每任务并发连接数（默认 8，可在任务检查器中调整 1...32）。
-        var requestedConnections = max(1, min(32, job.task.connections))
+        // 每任务并发连接数（默认 8，Options → Connection 可设 1...32，
+        // 解锁后最高 128）。
+        var requestedConnections = max(1, min(DownloadDefaults.maxAllowedConnections,
+                                             job.task.connections))
         // 小文件自动降低连接数：分段开销在小文件上不划算。
         if info.total > 0 {
             let tenMiB: Int64 = 10 * 1024 * 1024
@@ -863,6 +865,14 @@ public final class HTTPDownloadEngine: DownloadEngine {
                 try? FileManager.default.removeItem(at: finalURL)
                 try? FileManager.default.moveItem(at: out, to: finalURL)
             }
+            // Options → Save to: keep the server's Last-Modified as the file's
+            // creation date, as MDM's "Set file creation date" does.
+            if DownloadDefaults.setServerCreationDate,
+               let raw = info.lastModified,
+               let date = Self.httpDateFormatter.date(from: raw) {
+                try? FileManager.default.setAttributes(
+                    [.creationDate: date], ofItemAtPath: finalURL.path)
+            }
             var p = DownloadProgress()
             p.totalBytes = finalTotal > 0 ? finalTotal : tracker.written
             p.downloadedBytes = tracker.written
@@ -954,6 +964,7 @@ public final class HTTPDownloadEngine: DownloadEngine {
                 group.addTask {
                     let h = CredentialScope.headers(baseHeaders, from: primary, to: m)
                     var req = URLRequest(url: m, cachePolicy: .reloadIgnoringLocalCacheData)
+                    req.timeoutInterval = DownloadDefaults.connectionTimeout
                     req.httpMethod = "HEAD"
                     for (k, v) in h where !["dir", "out"].contains(k.lowercased()) {
                         req.setValue(v, forHTTPHeaderField: k)
@@ -1168,6 +1179,7 @@ public final class HTTPDownloadEngine: DownloadEngine {
         // `bytes=N-2^62` sentinel end was an invalid header.
         let singleStream = !canRange
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.timeoutInterval = DownloadDefaults.connectionTimeout
         if singleStream, let body = job.postBody {
             // Form download: replay the browser's POST verbatim.
             req.httpMethod = "POST"
@@ -1432,6 +1444,7 @@ public final class HTTPDownloadEngine: DownloadEngine {
         var connectError: Error?
         var gotHTTPResponse = false
         var head = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        head.timeoutInterval = DownloadDefaults.connectionTimeout
         head.httpMethod = "HEAD"
         for (k, v) in headers where !["dir", "out"].contains(k.lowercased()) {
             head.setValue(v, forHTTPHeaderField: k)
@@ -1452,6 +1465,7 @@ public final class HTTPDownloadEngine: DownloadEngine {
         } catch { connectError = error }
         // Zero-length Range GET fallback (also covers FTP, which ignores HEAD).
         var r2 = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        r2.timeoutInterval = DownloadDefaults.connectionTimeout
         r2.httpMethod = "GET"
         r2.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         do {
@@ -1493,6 +1507,7 @@ public final class HTTPDownloadEngine: DownloadEngine {
     private func notModified(url: URL, headers: [String: String],
                              task: DownloadTask? = nil) async -> Bool {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.timeoutInterval = DownloadDefaults.connectionTimeout
         req.httpMethod = "HEAD"
         for (k, v) in headers where !["dir", "out"].contains(k.lowercased()) {
             req.setValue(v, forHTTPHeaderField: k)
@@ -1629,6 +1644,29 @@ public final class DomainConnPolicy: @unchecked Sendable {
         e.updated = Date()
         table[host] = e
         save()
+    }
+
+    /// MDM's Connection → Exceptions list also shows the caps the engine learned
+    /// by itself ("(auto)" rows). They fade after the TTL, like the policy.
+    public func learnedCaps() -> [(host: String, connections: Int)] {
+        lock.lock(); defer { lock.unlock() }
+        return table.compactMap { host, e in
+            guard fresh(e) else { return nil }
+            if let cap = e.cap { return (host, max(1, cap)) }
+            if let hint = e.hint, hint > 0 { return (host, hint) }
+            return nil
+        }.sorted { $0.host.localizedStandardCompare($1.host) == .orderedAscending }
+    }
+
+    /// Caps the engine learned for servers (MDM lists them as "(auto)" rows
+    /// under Connection's exceptions). Only fresh, negatively-learned caps are
+    /// returned; they fade after a day.
+    public func learnedCaps() -> [(host: String, cap: Int)] {
+        lock.lock(); defer { lock.unlock() }
+        return table.compactMap { host, entry in
+            guard fresh(entry), let cap = entry.cap else { return nil }
+            return (host, max(1, cap))
+        }.sorted { $0.host < $1.host }
     }
 
     private func save() {

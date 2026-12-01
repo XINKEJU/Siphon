@@ -186,7 +186,23 @@ relink "$CONTENTS/Resources/SiphonNM"
 echo "==> Bundled SiphonNM gateway (relinked $((RELINK_COUNT - SIPHON_NM_RELINK_BEFORE)) image(s))"
 rm -rf "$CONTENTS/Resources/BrowserExtension"
 cp -R "$ROOT/Resources/BrowserExtension" "$CONTENTS/Resources/BrowserExtension"
-echo "==> Bundled browser extension (v2)"
+# One-click install: Chrome/Edge/Brave read a signed CRX from an external
+# extension entry. Repack it when Chrome is available (same key as the
+# manifest's "key"), otherwise ship the last packed copy.
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+EXT_KEY="$ROOT/tools/extension/siphon-extension.pem"
+if [[ -x "$CHROME_BIN" && -f "$EXT_KEY" ]]; then
+    rm -f "$ROOT/Resources/BrowserExtension.crx"
+    "$CHROME_BIN" --pack-extension="$ROOT/Resources/BrowserExtension" \
+        --pack-extension-key="$EXT_KEY" --no-message-box >/dev/null 2>&1 || true
+fi
+if [[ -f "$ROOT/Resources/BrowserExtension.crx" ]]; then
+    cp "$ROOT/Resources/BrowserExtension.crx" "$CONTENTS/Resources/SiphonExtension.crx"
+    echo "==> Bundled browser extension (v2, signed CRX for one-click install)"
+else
+    echo "!!  BrowserExtension.crx missing; one-click install will be unavailable" >&2
+    echo "==> Bundled browser extension (v2)"
+fi
 echo "    Frameworks: $(ls -1 "$FRAMEWORKS" | tr '\n' ' ')"
 
 # Re-sign every nested Mach-O explicitly. `--deep` alone does NOT reliably

@@ -63,6 +63,7 @@ menu.verifyChecksum	Verify checksum…
 menu.view	View
 options.accounts	Accounts
 options.archives	Archives
+options.browserExtension	Extensions
 options.connection	Connection
 options.downloads	Downloads
 options.fileTypes	File types

@@ -17,6 +17,22 @@ public enum NativeMessagingHostInstaller {
     public static let extensionIDKey = "Siphon.extensionID"
     public static let firefoxDefaultID = "siphon-connector@inkeju.com"
 
+    /// Chromium ID pinned by the `key` in `manifest.json`. A fixed ID lets the
+    /// gateway whitelist it up front and lets Chrome install the bundled CRX
+    /// without the user copying an ID out of the extension popup.
+    public static let chromiumExtensionID = "miekohmodiedgbojhghdcjpoejfgjonl"
+
+    /// Version to advertise in the browser's external-extension entry when the
+    /// bundled manifest cannot be read (unit tests, truncated build).
+    public static let extensionVersionFallback = "0.5.0"
+
+    /// One browser's outcome from `offerExtensionToInstalledBrowsers()`.
+    public struct ExtensionOffer: Sendable {
+        public let browser: String
+        public let ok: Bool
+        public let message: String
+    }
+
     public struct InstallError: LocalizedError {
         let message: String
         public var errorDescription: String? { message }
@@ -32,9 +48,9 @@ public enum NativeMessagingHostInstaller {
 
     private enum Family { case chromium, firefox }
 
-    public static var extensionID: String {
-        UserDefaults.standard.string(forKey: extensionIDKey) ?? ""
-    }
+    /// The bundled CRX and the gateway whitelist must agree, so the pinned ID is
+/// authoritative. Older builds stored a hand-copied ID here; it is ignored.
+    public static var extensionID: String { chromiumExtensionID }
 
     /// Write the manifest into every supported vendor directory. Returns the
     /// paths written so the Settings UI can show them.
@@ -116,6 +132,10 @@ public enum NativeMessagingHostInstaller {
         for dir in hostDirectories() {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(hostName + ".json"))
         }
+        for dir in externalExtensionDirectories() {
+            try? FileManager.default.removeItem(
+                at: dir.appendingPathComponent(chromiumExtensionID + ".json"))
+        }
     }
 
     public static var isInstalled: Bool {
@@ -126,6 +146,117 @@ public enum NativeMessagingHostInstaller {
         hostDirectories()
             .map { $0.appendingPathComponent(hostName + ".json") }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    // MARK: - one-click install (external CRX)
+
+    /// Registers the gateway and asks every installed Chromium browser to
+    /// install the bundled CRX at its next start. This mirrors MDM's external
+    /// extension entry; the difference is that Siphon is not on a store yet, so
+    /// the entry names a locally signed CRX instead of a store update URL.
+    ///
+    /// Firefox cannot install an unsigned add-on for good, so it is left to the
+    /// manual `about:debugging` route (or a future AMO listing).
+    public static func installOneClick() -> (written: [URL], offers: [ExtensionOffer], error: String?) {
+        var written: [URL] = []
+        var failure: String?
+        do {
+            written = try install(extensionID: extensionID)
+        } catch {
+            failure = error.localizedDescription
+        }
+        return (written, offerExtensionToInstalledBrowsers(), failure)
+    }
+
+    /// Writes `<id>.json` (`external_crx` + `external_version`) into every
+    /// installed Chromium browser's `External Extensions` folder. Chrome reads
+    /// it at startup and installs the CRX automatically.
+    @discardableResult
+    public static func offerExtensionToInstalledBrowsers() -> [ExtensionOffer] {
+        let fm = FileManager.default
+        guard let source = extensionCRXURL() else {
+            return [ExtensionOffer(browser: "扩展安装包", ok: false,
+                                   message: "未找到 SiphonExtension.crx，请重新打包 App")]
+        }
+        // A copy in Application Support keeps working after the app is moved
+        // from build/ to /Applications.
+        let stable = MDMProduct.dataDirectory().appendingPathComponent("SiphonExtension.crx")
+        var crx = source
+        if (try? fm.createDirectory(at: stable.deletingLastPathComponent(),
+                                    withIntermediateDirectories: true)) != nil {
+            try? fm.removeItem(at: stable)
+            if (try? fm.copyItem(at: source, to: stable)) != nil { crx = stable }
+        }
+
+        let installed = vendors(onlyInstalled: true).filter { $0.family == .chromium }
+        guard !installed.isEmpty else {
+            return [ExtensionOffer(browser: "浏览器", ok: false,
+                                   message: "未检测到 Chrome / Edge / Brave / Opera / Vivaldi")]
+        }
+        let version = extensionVersion
+        var results: [ExtensionOffer] = []
+        for vendor in installed {
+            let dir = externalExtensionDirectory(for: vendor)
+            let file = dir.appendingPathComponent(chromiumExtensionID + ".json")
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                let payload: [String: Any] = [
+                    "external_crx": crx.path,
+                    "external_version": version,
+                ]
+                let data = try JSONSerialization.data(withJSONObject: payload,
+                                                      options: [.prettyPrinted, .sortedKeys])
+                try data.write(to: file, options: .atomic)
+                results.append(ExtensionOffer(
+                    browser: vendor.name, ok: true,
+                    message: "已登记，完全退出并重新打开 \(vendor.name) 后自动安装"))
+            } catch {
+                results.append(ExtensionOffer(browser: vendor.name, ok: false,
+                                              message: error.localizedDescription))
+            }
+        }
+        return results
+    }
+
+    /// Version the external-extension entry should advertise: the bundled
+    /// manifest's own, so a rebuilt extension is offered as an update.
+    public static var extensionVersion: String {
+        guard let folder = extensionFolderURL() else { return extensionVersionFallback }
+        let manifest = folder.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifest),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = json["version"] as? String, !version.isEmpty else {
+            return extensionVersionFallback
+        }
+        return version
+    }
+
+    /// The signed CRX bundled with the app (or the one in the checkout).
+    public static func extensionCRXURL() -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let bundled = Bundle.main.url(forResource: "SiphonExtension", withExtension: "crx") {
+            candidates.append(bundled)
+        }
+        candidates.append(Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Resources/SiphonExtension.crx"))
+        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
+        candidates.append(cwd.appendingPathComponent("Resources/BrowserExtension.crx"))
+        candidates.append(cwd.appendingPathComponent("Resources/SiphonExtension.crx"))
+        return candidates.first { fm.fileExists(atPath: $0.path) }
+    }
+
+    private static func externalExtensionDirectories() -> [URL] {
+        vendors(onlyInstalled: false)
+            .filter { $0.family == .chromium }
+            .map(externalExtensionDirectory(for:))
+    }
+
+    private static func externalExtensionDirectory(for vendor: Vendor) -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(vendor.hostFolder, isDirectory: true)
+            .deletingLastPathComponent()
+            .appendingPathComponent("External Extensions", isDirectory: true)
     }
 
     /// Human-readable view of installed manifests and the origins they whitelist.

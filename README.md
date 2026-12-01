@@ -46,13 +46,15 @@
 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue，全部直达，无「更多」折叠菜单 |
 | Tasks / File / Downloads / View / Help 菜单 | `SiphonApp.swift` 的 `SiphonCommands`，每个工具栏动作都有菜单入口 |
 | 独立进度窗口：Status / Limiter / Completion 三 tab、分段位图、连接表 | `Views/MDM/MDMProgressPanel.swift` |
-| Options 12 页两行标签 | `Views/MDM/MDMOptionsView.swift`，内容复用真实设置面板 |
+| Options 13 页两行标签 | `Views/MDM/MDMOptionsView.swift`；新增独立的「Extensions（浏览器扩展）」页（网关状态 / 安装修复 / 接管规则入口），其余页面按 MDM 契约重写或复用真实设置面板 |
 | 统一 Command / ListAnswer / RecentAnswer 契约 | `MDM/ProductContract.swift` + `MDM/StoreMDMBridge.swift` |
 | 远程/popup 答案不含本地路径 | `GET /recent`（Bearer）+ `MDMRecentAnswer` 结构化保证 |
 | 角色化色板 + 10 套主题（覆盖全部界面与对话框）+ 100–200% 界面缩放 + i18n 通道 | `MDM/ThemeSystem.swift`、`MDM/I18n.swift`、`tools/i18n/extract.py` |
 | 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.5.0）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
-| 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本，设置页可直接查看 |
+| 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；Options → Extensions 与「设置 → 浏览器扩展」两个入口均可查看 |
+| 浏览器扩展独立入口 | Options 与「设置」都提供独立标签页：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则摘要，不再埋在「站点登录 / 集成」里 |
+| 一键安装扩展 | 扩展带固定 Chromium ID（`manifest.json` 的 `key`）并打包签名 CRX；点一次「一键安装到浏览器」即向已安装的 Chrome / Edge / Brave / Opera / Vivaldi 写入 External Extensions 登记，浏览器下次启动自动安装。Firefox 未上架 AMO，仍用 about:debugging 临时加载 |
 | 浏览器交接字段 | `cookies`/`cookieJar`、`referrer`/`pageUrl`、`userAgent`、`filename`（`nameGuessed` 时不覆盖服务端文件名）、`finalUrl` 一次性回退、`size`/`mime`、表单 `post`/`postType` 单流重发、按任务代理/PAC、私有窗口标记（Cookie 永不落盘） |
 | 扩展右键与批量 | 链接 / 图片 / 媒体 / 选区 / 本页 / 本页全部链接 / 本页全部图片；批量 4 路并发并带 `linksPart`；Option/Alt 点击与右键「用浏览器下载」保留给浏览器 |
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |
@@ -138,7 +140,7 @@ HLS / DASH 共用 `SegmentAssembler`：有界并发、严格有序落盘、按�
 | MCP Server | 回环 HTTP + JSON-RPC 2.0，暴露 add_download / list_tasks / pause / resume / remove | FluxDown / Gopeed `mcpserver` |
 | 自动归类归档 | 按扩展名归入 视频/音乐/图片/文档/压缩包/软件/种子 子目录（可关） | HyperDM `categorizer` |
 | 下载弹窗（NDM 式） | 检测到新任务时右下角浮出紧凑面板：实时速度曲线 + 峰值/均值、全部活动任务的总进度/剩余时间、当前任务的分段进度与最近任务切换；默认浮在当前应用之上**不抢焦点**，也可在设置里改为切前台；全部完成后约 4 秒自动收起；⇧⌘D 或菜单栏随时唤起 | NetTransport / NDM 浮窗 |
-| 列表批量操作 | ⌘ 点选 / ⇧ 区间 / ⌘A 全选后，选中 2 项以上会浮出批量操作条：暂停、继续、拷贝多条链接、在访达中显示、删除；右键菜单作用于**整组选择**；删除前统一确认（删文件 / 仅移出列表）；侧边详情列切换为多选汇总（总大小、已下载、状态分布）；「任务」菜单另有 ⌥⌘P / ⌥⌘R / ⇧⌘C 快捷键 | Motrix / NDM / aria2 GUI |
+| 列表批量操作 | ⌘ 点选 / ⇧ 区间 / ⌘A 全选后，选中 2 项以上会浮出批量操作条：暂停、继续、拷贝多条链接、在访达中显示、删除；右键菜单作用于**整组选择**；删除前统一确认（删文件 / 仅移出列表）；侧边详情列切换为多选汇总（总大小、已下载、状态分布）；「任务」菜单另有 ⌃⌘P / ⌃⌘R / ⇧⌘C 快捷键 | Motrix / NDM / aria2 GUI |
 | PAC 代理判定 | 读系统 PAC/代理设置，用 JavaScriptCore 执行 `FindProxyForURL`，按主机选代理（回环直连） | FluxDown `pac_js` |
 | macOS 系统集成 | Dock 真实进度条与右键菜单、菜单栏左键下载面板（每任务进度/暂停）+ 右键菜单、⌥⌘D 全局显示/隐藏、通知动作、空格 Quick Look、拖出文件、废纸篓删除、Finder「来自何处」、服务菜单、断网自动暂停、2 MB 轮转诊断日志（详见 §7.5） | 原生 AppKit + Motrix/gopeed 的桌面经验 |
 
@@ -242,7 +244,7 @@ Sources/Siphon/
     Glass.swift                   浮层控件的玻璃自适应组件（26+ 玻璃 / 14–15 材质回退）
     ContentView.swift              MDM 四区布局（分类树 / 10 列列表 / 状态栏 / 预览列）
     TaskListView.swift             10 槽任务表 + 多选、批量、拖放、右键
-    MDM/                           MDM 分类树 / 进度窗口 / Options 12 页 / 核心对话框
+    MDM/                           MDM 分类树 / 进度窗口 / Options 13 页 / 核心对话框
     ...                          检查器 / 设置 / 表单
 Resources/
   UI-Preview.png                 真实窗口截图：新版红绿灯 + 顶部玻璃工具栏（macOS 27.2，深色模式）
@@ -352,6 +354,12 @@ vtool -show-build build/Siphon.app/Contents/MacOS/Siphon | grep -E 'minos|sdk'
 
 早期版本把该绑定传成 `.constant(false)`，导致开关点了没有任何效果 —— 已修正为真实状态绑定，并把菜单栏对应项补齐（HIG：工具栏动作必须能从菜单栏访问）。
 
+同列的预览窗格由「显示 → 预览窗格」（⌥⌘P，`@AppStorage("Siphon.showPreview")`）控制：选中任务后显示图片缩略图或 Finder 文件图标，以及大小、已下载、进度与来源；完成后可直接打开或在访达中显示。预览窗格优先于详情列占用右侧 300 pt。
+
+`Downloads → 最近下载…` 打开应用内 Recent 视图：按 `completedAt`（新增字段，随 `tasks.json` 持久化）倒序显示最近 50 个完成任务，支持打开与在访达中显示。相同 1.2 秒窗口内完成的多个任务只弹一条「下载完成 · N 个文件」通知，并带「在访达中显示全部」动作；单个任务仍保留打开/定位动作。`Help → 键盘快捷键` 列出四组共 20 个快捷键；「任务 → 批量下载…」内新增星号/数字/字母序列生成器，生成 `{001..010}` / `{a,b,c}` 片段交给统一入口展开，⌘B 可直接把剪贴板里的多行链接批量入队。
+
+**Options 前五页**（`MDMOptionsView.swift`）按 MDM 契约重写：General 管开机启动、托盘点击行为、全局热键、剪贴板、接管浏览器与集成测试、Keys 表、浮钮大小与删除确认；File types 管自动开始类型、排除站点/地址与最小体积；Save to 管分类下拉、新建/编辑对话框、每类文件类型与子目录、单一目录、服务器创建日期、Gatekeeper 标记与恢复内置分类；Downloads 管进度面板行为、完成通知/动作、重复链接、User-Agent 自动/自定义与「仅入队」；Connection 管 1–32/128 连接、服务器例外（含引擎学习行）、每小时限额、超时与站点规则入口。所有开关都接到真实消费者：扩展 hello/rules、原生 HTTP 引擎（连接数 / UA / 超时 / 创建日期）、`DownloadStore`（目录、仅入队、删除确认、托盘）。browser-like TLS 指纹按既定取舍不做，页面以禁用行说明。
+
 **兼容性**：部署目标仍是 macOS 14。`glassEffect`、`ToolbarSpacer` 等 26 API 全部收敛在 `if #available(macOS 26.0, *)`；14/15 回退到 `Material`、`.bordered` 按钮与标准工具栏，单一二进制覆盖两代外观。
 
 **单窗口**：入口用 `Window` 而非 `WindowGroup`，避免每个 `magnet:` / `ed2k:` 链接新建窗口叠影，并消除默认「新建窗口」与 ⌘N 的冲突。
@@ -412,7 +420,31 @@ aria2 会话持久化：启动即带 `--save-session`（每 30 秒落盘），�
 
 网关同时接受 MDM 的扁平消息（无 `type`）：`hello` / `rules` → `POST /rules`，`recent` → `GET /recent`，`downloadAct` → `POST /act`，下载交接 → `POST /browser/add`（`referrer`、`cookies`/`cookieJar`、`userAgent`、`filename`、`finalUrl`、`size`、`mime`、`post`、`private`、`proxy` 等字段原样转发，App 侧按能力取用）。旧版 `{type:"add"|"ping"|"recent"}` 继续可用。
 
-### 8.1 各协议公开自测链接
+### 8.1 命令行与启动开关
+
+`SiphonCLI` 覆盖 30 个子命令（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：
+
+```bash
+export SIPHON_TOKEN=$(cat "$HOME/Library/Application Support/Siphon/local-api-token")
+SiphonCLI status
+SiphonCLI add https://example.com/file.zip --queue main
+SiphonCLI torrents && SiphonCLI torrent-select <id> 1 3 5
+SiphonCLI video-info https://www.youtube.com/watch?v=… --quality 1080p
+SiphonCLI schema            # 与 REST / MCP 共用的 JSON Schema
+```
+
+`GET /schema` 返回同一份版本化契约；所有写请求可带 `Idempotency-Key`，同一键+同一请求体重放首个成功响应，同键不同体返回 `409`。错误响应同时给出 `code`（`invalid_params` / `not_found` / `conflict` / `idempotency_conflict` / `upstream_failure` …）与旧版 `error` 文本。
+
+IDM 式启动开关同样可用（`/` 或 `-` 前缀、大小写不敏感）；第二个实例会把命令交给已运行实例后静默退出：
+
+```bash
+open -a Siphon --args /d https://example.com/a.iso /p ~/Downloads /f a.iso
+open -a Siphon --args /d https://example.com/a.iso /a   # 仅加入列表，不开始
+open -a Siphon --args /s /exit                           # 启动主队列后保存退出
+open -a Siphon --args /startup                           # 后台隐藏启动
+```
+
+### 8.2 各协议公开自测链接
 
 `Resources/TestLinks/siphon-test-links.txt` 收录可直接粘贴到「新建下载」的公开链接，按协议分组；同目录还有 `siphon-test.m3u`（批量列表）、`siphon-test.json`、`siphon-test.meta4`（Metalink）。专用链是把其中的 W3C `dummy.pdf` 按 `AA/ZZ` 等规则编码而来，Magnet 的 infohash 由 WebTorrent 公开的 Sintel torrent 实际算出。
 
