@@ -120,8 +120,8 @@
         transform: translateY(4px);
         transition: opacity 0.16s ease, transform 0.16s ease;
       }
-      .box[data-tone="ok"] { background: #248a3d; }
-      .box[data-tone="fail"] { background: #c93400; }
+      .box[data-tone="ok"] { background: #2f9e63; }
+      .box[data-tone="fail"] { background: #cf443b; }
       .box.show { opacity: 1; transform: none; }
     `;
     toastBox = document.createElement("div");
@@ -238,7 +238,7 @@
         gap: 6px;
         padding: 7px 12px;
         border-radius: 999px;
-        background: #0071e3;
+        background: #3f7df6;
         color: #fff;
         font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         white-space: nowrap;
@@ -246,10 +246,10 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
         transition: background 0.15s ease;
       }
-      button:hover { background: #0077ed; }
-      button[data-state="sent"] { background: #34c759; }
-      button[data-state="failed"] { background: #ff3b30; }
-      button[data-state="drm"] { background: #8e8e93; cursor: not-allowed; }
+      button:hover { background: #3468d8; }
+      button[data-state="sent"] { background: #2f9e63; }
+      button[data-state="failed"] { background: #cf443b; }
+      button[data-state="drm"] { background: #8a929b; cursor: not-allowed; }
     `;
     const button = document.createElement("button");
     button.type = "button";

@@ -1,4 +1,11 @@
 {
+  "popup_tabDownloads": { "message": "Downloads" },
+  "popup_tabPage": { "message": "This page" },
+  "popup_tabSettings": { "message": "Settings" },
+  "popup_filterAll": { "message": "All" },
+  "popup_filterRunning": { "message": "Running" },
+  "popup_filterDone": { "message": "Done" },
+  "popup_filterFailed": { "message": "Failed" },
   "extName": {
     "message": "Siphon Connector"
   },

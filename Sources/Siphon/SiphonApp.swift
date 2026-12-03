@@ -176,7 +176,7 @@ struct SiphonCommands: Commands {
 
             Divider()
 
-            Menu("Speed Limiter") {
+            Menu(MDMI18n.t("menu.speedLimiter")) {
                 Button("不限速") { store.setSpeedLimit(store.selectedTaskIDs, bytesPerSec: nil) }
                 Button("512 KB/s") { store.setSpeedLimit(store.selectedTaskIDs, bytesPerSec: 524288) }
                 Button("1 MB/s") { store.setSpeedLimit(store.selectedTaskIDs, bytesPerSec: 1048576) }
@@ -209,7 +209,7 @@ struct SiphonCommands: Commands {
             }
         }
 
-        CommandMenu(MDMI18n.t("menu.view")) {
+        CommandGroup(after: .toolbar) {
             Toggle(MDMI18n.t("menu.showInspector"), isOn: $showingInspector)
                 .keyboardShortcut("i", modifiers: [.command, .option])
             Toggle("预览窗格", isOn: $showingPreview)

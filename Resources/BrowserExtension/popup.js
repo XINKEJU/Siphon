@@ -15,6 +15,13 @@ const tf = (key, fallback, vars) => {
 // trimming a text node (or a placeholder/title attribute). A missing key keeps
 // the original Chinese, so a browser without _locales still shows the old UI.
 const SOURCE_KEYS = {
+  "下载": "popup_tabDownloads",
+  "本页": "popup_tabPage",
+  "设置": "popup_tabSettings",
+  "全部": "popup_filterAll",
+  "进行中": "popup_filterRunning",
+  "已完成": "popup_filterDone",
+  "失败": "popup_filterFailed",
   "检查连接…": "popup_status_checking",
   "搜索下载": "popup_searchPlaceholder",
   "刷新": "popup_refresh",
@@ -713,10 +720,12 @@ clearBtn.addEventListener("click", async () => {
 // MARK: - status
 
 chrome.runtime.sendMessage({ type: "ping" }, res => {
-  statusEl.textContent = res?.ok
+  const label = res?.ok
     ? t("popup_connected", "● 已连接 Siphon")
     : t("popup_disconnected", "○ Siphon 未运行");
-  statusEl.style.color = res?.ok ? "#0f6e56" : "#a32d2d";
+  statusEl.textContent = label.replace(/^[●○]\s*/, "");
+  statusEl.classList.toggle("ok", !!res?.ok);
+  statusEl.classList.toggle("bad", !res?.ok);
 });
 
 // MARK: - connection diagnostics

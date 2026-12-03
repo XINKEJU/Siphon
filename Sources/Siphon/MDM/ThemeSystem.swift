@@ -23,19 +23,7 @@ public enum MDMTheme: String, CaseIterable, Sendable, Identifiable {
     public var id: String { rawValue }
 
     public var displayName: String {
-        switch self {
-        case .classic: return "Classic"
-        case .native: return "Native"
-        case .highContrast: return MDMI18n.t("theme.highContrast")
-        case .metro: return "Metro"
-        case .adwaita: return "Adwaita"
-        case .breeze: return "Breeze"
-        case .luna: return "Luna"
-        case .aero: return "Aero"
-        case .aqua: return "Aqua"
-        case .emerald: return "Emerald"
-        case .custom: return "Custom"
-        }
+        MDMI18n.t("theme.\(rawValue)")
     }
 }
 

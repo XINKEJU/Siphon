@@ -337,6 +337,7 @@ struct ContentView: View {
         // MDM's eleven toolbar actions, all direct (no "more" menu). Every one
         // is also reachable from the menu bar; these are the fast paths.
         toolbarAddActions
+        toolbarPopupAction
         toolbarRunActions
         if #available(macOS 26.0, *) {
             ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -384,6 +385,20 @@ struct ContentView: View {
             }
             .help("停止全部任务")
             .disabled(!store.tasks.contains { $0.state == .active || $0.state == .pending })
+        }
+    }
+
+    /// 小窗（下载浮窗）的常驻入口：菜单里也有 ⇧⌘D，但工具栏更容易被发现。
+    @ToolbarContentBuilder
+    private var toolbarPopupAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                DownloadPopupController.shared.toggle(store: store)
+            } label: {
+                Label("小窗", systemImage: "macwindow")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("显示或收起下载小窗 (⇧⌘D)")
         }
     }
 

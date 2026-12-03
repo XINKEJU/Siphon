@@ -1,4 +1,11 @@
 {
+  "popup_tabDownloads": { "message": "下載" },
+  "popup_tabPage": { "message": "本頁" },
+  "popup_tabSettings": { "message": "設定" },
+  "popup_filterAll": { "message": "全部" },
+  "popup_filterRunning": { "message": "進行中" },
+  "popup_filterDone": { "message": "已完成" },
+  "popup_filterFailed": { "message": "失敗" },
   "extName": {
     "message": "Siphon Connector"
   },
