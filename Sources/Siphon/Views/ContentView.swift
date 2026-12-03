@@ -382,9 +382,9 @@ struct ContentView: View {
             ZStack {
                 Circle()
                     .fill(Color(red: 0.16, green: 0.66, blue: 0.36))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 32, height: 32)
                 Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
             }
             .contentShape(Circle())
@@ -406,9 +406,9 @@ struct ContentView: View {
                     withAnimation(.easeInOut(duration: 0.18)) { showSidebar.toggle() }
                 } label: {
                     Image(systemName: "sidebar.left")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                         .background(.ultraThinMaterial, in: Circle())
                         .contentShape(Circle())
                 }
@@ -426,9 +426,9 @@ struct ContentView: View {
                     }
                 } label: {
                     Image(systemName: "sidebar.right")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                         .background(.ultraThinMaterial, in: Circle())
                         .contentShape(Circle())
                 }
