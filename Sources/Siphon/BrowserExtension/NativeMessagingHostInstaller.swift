@@ -1,36 +1,81 @@
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 
-/// Installs the Siphon Native Messaging host manifest for the browsers that
-/// support it.
+/// Installs the Siphon Native Messaging host manifest and prepares a stable
+/// folder the user can load as an unpacked extension.
 ///
-/// Chrome reads `~/Library/Application Support/<Vendor>/NativeMessagingHosts/
-/// <name>.json` when an extension calls `chrome.runtime.connectNative(name)`.
-/// The manifest points at an absolute binary path and whitelists exactly the
-/// user's extension ID, so no other extension can talk to Siphon.
-///
-/// MDM registers the helper at every app start for the browsers installed at
-/// that moment; a manifest that leads nowhere (moved gateway, stale copy) is
-/// repaired, while one that already works is left alone. `repairIfNeeded()`
-/// does the same here and is cheap enough to call on launch.
+/// Why not a silent install? Chrome 44 removed the ability to install a local
+/// CRX through `External Extensions` on macOS (the store signature is required),
+/// and Firefox refuses unsigned add-ons on release builds. Every "one-click"
+/// path that writes `external_crx` therefore ends in an extension that never
+/// appears. What still works on every free browser is the developer route:
+/// load the unpacked folder once. This type makes that route as short as
+/// possible — native host written, folder copied somewhere stable, path on the
+/// clipboard, extension page opened.
 public enum NativeMessagingHostInstaller {
     public static let hostName = "com.xinkeju.siphon"
     public static let extensionIDKey = "Siphon.extensionID"
-    public static let firefoxDefaultID = "siphon-connector@inkeju.com"
+    public static let firefoxExtensionID = "siphon-connector@inkeju.com"
 
     /// Chromium ID pinned by the `key` in `manifest.json`. A fixed ID lets the
-    /// gateway whitelist it up front and lets Chrome install the bundled CRX
-    /// without the user copying an ID out of the extension popup.
+    /// gateway whitelist it up front.
     public static let chromiumExtensionID = "miekohmodiedgbojhghdcjpoejfgjonl"
 
-    /// Version to advertise in the browser's external-extension entry when the
-    /// bundled manifest cannot be read (unit tests, truncated build).
+    /// Version to advertise when the bundled manifest cannot be read.
     public static let extensionVersionFallback = "0.5.0"
 
-    /// One browser's outcome from `offerExtensionToInstalledBrowsers()`.
-    public struct ExtensionOffer: Sendable {
-        public let browser: String
-        public let ok: Bool
-        public let message: String
+    public enum Family: String, Sendable {
+        case chromium
+        case firefox
+    }
+
+    /// One browser Siphon can hand downloads to.
+    public struct Browser: Identifiable, Sendable {
+        public let id: String
+        /// Also the key used by `BrowserCaptureRules.seen()`.
+        public let name: String
+        public let family: Family
+        public let appNames: [String]
+        public let bundleID: String?
+        public let hostFolder: String
+        /// Page the user has to open to load the extension.
+        public let extensionsPage: String
+        public let installed: Bool
+
+        /// The app records a connection under the name derived from the UA,
+        /// which folds Chrome variants together and all Firefox forks into
+        /// "Firefox". Status rows must look up that key, not the vendor name.
+        public var seenKey: String {
+            switch id {
+            case "chrome", "chrome-beta", "chrome-canary", "chromium":
+                return "Google Chrome"
+            case "firefox", "zen", "librewolf", "waterfox":
+                return "Firefox"
+            default:
+                return name
+            }
+        }
+
+        /// Absolute path of the .app when it exists, so the launcher never has
+        /// to guess which copy of Chrome is running.
+        public var appPath: String? {
+            let fm = FileManager.default
+            for name in appNames {
+                for root in ["/Applications", NSHomeDirectory() + "/Applications"] {
+                    let path = "\(root)/\(name).app"
+                    if fm.fileExists(atPath: path) { return path }
+                }
+            }
+            #if canImport(AppKit)
+            if let bundleID,
+               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                return url.path
+            }
+            #endif
+            return nil
+        }
     }
 
     public struct InstallError: LocalizedError {
@@ -39,27 +84,62 @@ public enum NativeMessagingHostInstaller {
     }
 
     private struct Vendor {
+        let id: String
         let name: String
-        /// The browser's profile folder; its existence is our installed check.
-        let profile: String
+        let appNames: [String]
+        let bundleID: String?
         let hostFolder: String
+        let extensionsPage: String
         let family: Family
     }
 
-    private enum Family { case chromium, firefox }
-
     /// The bundled CRX and the gateway whitelist must agree, so the pinned ID is
-/// authoritative. Older builds stored a hand-copied ID here; it is ignored.
+    /// authoritative. Older builds stored a hand-copied ID here; it is ignored.
     public static var extensionID: String { chromiumExtensionID }
 
-    /// Write the manifest into every supported vendor directory. Returns the
-    /// paths written so the Settings UI can show them.
-    ///
-    /// - Parameter onlyInstalled: skip browsers whose profile folder is absent.
-    ///   `true` is what launch-time repair uses, matching MDM's behaviour.
+    // MARK: - browsers
+
+    /// Every supported free browser, installed or not.
+    public static func browsers() -> [Browser] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        return vendors().map { vendor in
+            let appInstalled = vendor.appNames.contains { name in
+                ["/Applications/\(name).app",
+                 home.appendingPathComponent("Applications/\(name).app").path]
+                    .contains { fm.fileExists(atPath: $0) }
+            }
+            #if canImport(AppKit)
+            let registered = vendor.bundleID.flatMap {
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+            } != nil
+            #else
+            let registered = false
+            #endif
+            return Browser(
+                id: vendor.id,
+                name: vendor.name,
+                family: vendor.family,
+                appNames: vendor.appNames,
+                bundleID: vendor.bundleID,
+                hostFolder: vendor.hostFolder,
+                extensionsPage: vendor.extensionsPage,
+                installed: appInstalled || registered)
+        }
+    }
+
+    public static func installedBrowsers() -> [Browser] {
+        browsers().filter(\.installed)
+    }
+
+    // MARK: - native messaging manifest
+
+    /// Write the host manifest into every installed browser. Chromium reads
+    /// `allowed_origins` (`chrome-extension://…`); Firefox reads
+    /// `allowed_extensions` (the add-on ID) and rejects an origins-only file.
     @discardableResult
     public static func install(extensionID rawID: String,
-                               onlyInstalled: Bool = false) throws -> [URL] {
+                               onlyInstalled: Bool = true) throws -> [URL] {
         let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isChromeID = isValidExtensionID(id)
         let isFirefoxID = id.contains("@") || id.contains("-")
@@ -69,48 +149,40 @@ public enum NativeMessagingHostInstaller {
         guard let gateway = gatewayPath() else {
             throw InstallError(message: "未找到 SiphonNM 网关（请先执行 swift build，或使用打包版 Siphon.app）")
         }
+
+        let targets = onlyInstalled ? installedBrowsers() : browsers()
         var written: [URL] = []
-
-        // Chromium-based browsers: chrome-extension://<id>/
-        if isChromeID {
-            let origin = "chrome-extension://\(id)/"
-            let manifest: [String: Any] = [
-                "name": hostName,
-                "description": "Siphon native messaging gateway",
-                "path": gateway.path,
-                "type": "stdio",
-                "allowed_origins": [origin],
-            ]
-            let data = try JSONSerialization.data(withJSONObject: manifest,
-                                                  options: [.prettyPrinted, .sortedKeys])
-            for vendor in vendors(onlyInstalled: onlyInstalled) where vendor.family == .chromium {
-                let dir = hostDirectory(for: vendor)
-                let file = dir.appendingPathComponent(hostName + ".json")
-                if manifestIsCurrent(file, gateway: gateway, origin: origin) { continue }
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try data.write(to: file, options: .atomic)
-                written.append(file)
-            }
-        }
-
-        // Firefox and its forks: moz-extension://<id>/
-        let firefoxID = isFirefoxID ? id : firefoxDefaultID
-        let ffOrigin = "moz-extension://\(firefoxID)/"
-        let ffManifest: [String: Any] = [
-            "name": hostName,
-            "description": "Siphon native messaging gateway",
-            "path": gateway.path,
-            "type": "stdio",
-            "allowed_origins": [ffOrigin],
-        ]
-        let ffData = try JSONSerialization.data(withJSONObject: ffManifest,
-                                                options: [.prettyPrinted, .sortedKeys])
-        for vendor in vendors(onlyInstalled: onlyInstalled) where vendor.family == .firefox {
-            let dir = hostDirectory(for: vendor)
+        for browser in targets {
+            let dir = homeDirectory().appendingPathComponent(browser.hostFolder, isDirectory: true)
             let file = dir.appendingPathComponent(hostName + ".json")
-            if manifestIsCurrent(file, gateway: gateway, origin: ffOrigin) { continue }
+            let payload: [String: Any]
+            switch browser.family {
+            case .chromium:
+                guard isChromeID else { continue }
+                payload = [
+                    "name": hostName,
+                    "description": "Siphon native messaging gateway",
+                    "path": gateway.path,
+                    "type": "stdio",
+                    "allowed_origins": ["chrome-extension://\(id)/"],
+                ]
+            case .firefox:
+                // A Chromium ID is meaningless to Firefox; use the add-on ID
+                // declared by browser_specific_settings.gecko.id.
+                let addonID = isFirefoxID ? id : firefoxExtensionID
+                payload = [
+                    "name": hostName,
+                    "description": "Siphon native messaging gateway",
+                    "path": gateway.path,
+                    "type": "stdio",
+                    "allowed_extensions": [addonID],
+                ]
+            }
+            let data = try JSONSerialization.data(withJSONObject: payload,
+                                                  options: [.prettyPrinted, .sortedKeys])
+            if manifestIsCurrent(file, gateway: gateway, payload: payload) { continue }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try ffData.write(to: file, options: .atomic)
+            try data.write(to: file, options: .atomic)
             written.append(file)
         }
 
@@ -118,21 +190,32 @@ public enum NativeMessagingHostInstaller {
         return written
     }
 
-    /// Launch-time self-heal: re-point manifests at this copy of the gateway for
-    /// browsers installed now. Does nothing until the user has told us which
-    /// extension ID to whitelist — without it a manifest cannot work at all.
+    /// Launch-time self-heal: re-point manifests at this copy of the gateway and
+    /// refresh the loadable extension folders for browsers installed now.
     @discardableResult
     public static func repairIfNeeded() -> [URL] {
         let id = extensionID
         guard !id.isEmpty else { return [] }
-        return (try? install(extensionID: id, onlyInstalled: true)) ?? []
+        // Older builds offered a local CRX through `External Extensions`.
+        // Chrome 44+ ignores it and may surface a startup error, so drop the
+        // stale entry while we are here.
+        removeLegacyExternalEntries()
+        var written = (try? install(extensionID: id, onlyInstalled: true)) ?? []
+        if let report = try? prepareExtensionFolders() {
+            written.append(contentsOf: report)
+        }
+        return written
     }
 
     public static func uninstall() {
         for dir in hostDirectories() {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(hostName + ".json"))
         }
-        for dir in externalExtensionDirectories() {
+        removeLegacyExternalEntries()
+    }
+
+    private static func removeLegacyExternalEntries() {
+        for dir in legacyExternalExtensionDirectories() {
             try? FileManager.default.removeItem(
                 at: dir.appendingPathComponent(chromiumExtensionID + ".json"))
         }
@@ -148,117 +231,6 @@ public enum NativeMessagingHostInstaller {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    // MARK: - one-click install (external CRX)
-
-    /// Registers the gateway and asks every installed Chromium browser to
-    /// install the bundled CRX at its next start. This mirrors MDM's external
-    /// extension entry; the difference is that Siphon is not on a store yet, so
-    /// the entry names a locally signed CRX instead of a store update URL.
-    ///
-    /// Firefox cannot install an unsigned add-on for good, so it is left to the
-    /// manual `about:debugging` route (or a future AMO listing).
-    public static func installOneClick() -> (written: [URL], offers: [ExtensionOffer], error: String?) {
-        var written: [URL] = []
-        var failure: String?
-        do {
-            written = try install(extensionID: extensionID)
-        } catch {
-            failure = error.localizedDescription
-        }
-        return (written, offerExtensionToInstalledBrowsers(), failure)
-    }
-
-    /// Writes `<id>.json` (`external_crx` + `external_version`) into every
-    /// installed Chromium browser's `External Extensions` folder. Chrome reads
-    /// it at startup and installs the CRX automatically.
-    @discardableResult
-    public static func offerExtensionToInstalledBrowsers() -> [ExtensionOffer] {
-        let fm = FileManager.default
-        guard let source = extensionCRXURL() else {
-            return [ExtensionOffer(browser: "扩展安装包", ok: false,
-                                   message: "未找到 SiphonExtension.crx，请重新打包 App")]
-        }
-        // A copy in Application Support keeps working after the app is moved
-        // from build/ to /Applications.
-        let stable = MDMProduct.dataDirectory().appendingPathComponent("SiphonExtension.crx")
-        var crx = source
-        if (try? fm.createDirectory(at: stable.deletingLastPathComponent(),
-                                    withIntermediateDirectories: true)) != nil {
-            try? fm.removeItem(at: stable)
-            if (try? fm.copyItem(at: source, to: stable)) != nil { crx = stable }
-        }
-
-        let installed = vendors(onlyInstalled: true).filter { $0.family == .chromium }
-        guard !installed.isEmpty else {
-            return [ExtensionOffer(browser: "浏览器", ok: false,
-                                   message: "未检测到 Chrome / Edge / Brave / Opera / Vivaldi")]
-        }
-        let version = extensionVersion
-        var results: [ExtensionOffer] = []
-        for vendor in installed {
-            let dir = externalExtensionDirectory(for: vendor)
-            let file = dir.appendingPathComponent(chromiumExtensionID + ".json")
-            do {
-                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                let payload: [String: Any] = [
-                    "external_crx": crx.path,
-                    "external_version": version,
-                ]
-                let data = try JSONSerialization.data(withJSONObject: payload,
-                                                      options: [.prettyPrinted, .sortedKeys])
-                try data.write(to: file, options: .atomic)
-                results.append(ExtensionOffer(
-                    browser: vendor.name, ok: true,
-                    message: "已登记，完全退出并重新打开 \(vendor.name) 后自动安装"))
-            } catch {
-                results.append(ExtensionOffer(browser: vendor.name, ok: false,
-                                              message: error.localizedDescription))
-            }
-        }
-        return results
-    }
-
-    /// Version the external-extension entry should advertise: the bundled
-    /// manifest's own, so a rebuilt extension is offered as an update.
-    public static var extensionVersion: String {
-        guard let folder = extensionFolderURL() else { return extensionVersionFallback }
-        let manifest = folder.appendingPathComponent("manifest.json")
-        guard let data = try? Data(contentsOf: manifest),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let version = json["version"] as? String, !version.isEmpty else {
-            return extensionVersionFallback
-        }
-        return version
-    }
-
-    /// The signed CRX bundled with the app (or the one in the checkout).
-    public static func extensionCRXURL() -> URL? {
-        let fm = FileManager.default
-        var candidates: [URL] = []
-        if let bundled = Bundle.main.url(forResource: "SiphonExtension", withExtension: "crx") {
-            candidates.append(bundled)
-        }
-        candidates.append(Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Resources/SiphonExtension.crx"))
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-        candidates.append(cwd.appendingPathComponent("Resources/BrowserExtension.crx"))
-        candidates.append(cwd.appendingPathComponent("Resources/SiphonExtension.crx"))
-        return candidates.first { fm.fileExists(atPath: $0.path) }
-    }
-
-    private static func externalExtensionDirectories() -> [URL] {
-        vendors(onlyInstalled: false)
-            .filter { $0.family == .chromium }
-            .map(externalExtensionDirectory(for:))
-    }
-
-    private static func externalExtensionDirectory(for vendor: Vendor) -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(vendor.hostFolder, isDirectory: true)
-            .deletingLastPathComponent()
-            .appendingPathComponent("External Extensions", isDirectory: true)
-    }
-
     /// Human-readable view of installed manifests and the origins they whitelist.
     /// A stale Chrome whitelist is the most common reason `connectNative` fails,
     /// so Settings surfaces it instead of leaving users to guess.
@@ -272,6 +244,8 @@ public enum NativeMessagingHostInstaller {
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if let allowed = json["allowed_origins"] as? [String] {
                     origin = allowed.joined(separator: ", ")
+                } else if let allowed = json["allowed_extensions"] as? [String] {
+                    origin = allowed.joined(separator: ", ")
                 }
                 if let p = json["path"] as? String { path = p }
             }
@@ -281,25 +255,144 @@ public enum NativeMessagingHostInstaller {
         }.joined(separator: "\n")
     }
 
+    // MARK: - loadable extension folders
+
+    /// Stable copy of the Chromium extension. Chrome pins the path of an
+    /// unpacked extension, so it must not live inside Siphon.app (an app update
+    /// would move it and Chrome would report "extension not found").
+    public static var chromiumExtensionFolder: URL {
+        MDMProduct.dataDirectory()
+            .appendingPathComponent("BrowserExtensions/Chromium", isDirectory: true)
+    }
+
+    /// Firefox variant: same sources, but `manifest.json` carries
+    /// `browser_specific_settings` and a background page instead of a worker.
+    public static var firefoxExtensionFolder: URL {
+        MDMProduct.dataDirectory()
+            .appendingPathComponent("BrowserExtensions/Firefox", isDirectory: true)
+    }
+
+    /// Refresh both loadable folders from the bundled extension. Returns the
+    /// files that changed so the UI can tell the user to reload the extension.
+    @discardableResult
+    public static func prepareExtensionFolders() throws -> [URL] {
+        guard let source = extensionSourceFolder() else {
+            throw InstallError(message: "未找到内置扩展目录，请重新打包 App")
+        }
+        var changed: [URL] = []
+        if try syncTree(from: source, to: chromiumExtensionFolder,
+                        skipping: ["manifest-firefox.json"]) {
+            changed.append(chromiumExtensionFolder)
+        }
+
+        let firefoxManifest = source.appendingPathComponent("manifest-firefox.json")
+        guard let manifestData = try? Data(contentsOf: firefoxManifest),
+              var manifest = (try? JSONSerialization.jsonObject(with: manifestData)) as? [String: Any] else {
+            throw InstallError(message: "缺少 manifest-firefox.json，无法生成 Firefox 扩展目录")
+        }
+        // background.js is a classic script; `type: module` is a Chrome-ism
+        // and makes some Firefox builds refuse the background page.
+        if var background = manifest["background"] as? [String: Any] {
+            background.removeValue(forKey: "type")
+            manifest["background"] = background
+        }
+        let firefoxManifestData = try JSONSerialization.data(
+            withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        if try syncTree(from: source, to: firefoxExtensionFolder,
+                        skipping: ["manifest.json", "manifest-firefox.json"],
+                        extraFiles: ["manifest.json": firefoxManifestData]) {
+            changed.append(firefoxExtensionFolder)
+        }
+        // The .xpi is a convenience for “load temporary add-on”; rebuild it
+        // only when the folder actually moved so launch stays cheap.
+        if !changed.isEmpty || !FileManager.default.fileExists(atPath: firefoxXPI.path) {
+            _ = try? writeFirefoxXPI(from: firefoxExtensionFolder)
+        }
+        return changed
+    }
+
+    /// A temporary add-on can be picked as a folder or as an `.xpi`; both are
+    /// offered because `about:debugging` accepts either.
+    public static var firefoxXPI: URL {
+        MDMProduct.dataDirectory().appendingPathComponent("BrowserExtensions/SiphonExtension.xpi")
+    }
+
+    @discardableResult
+    private static func writeFirefoxXPI(from folder: URL) throws -> URL {
+        let output = firefoxXPI
+        let fm = FileManager.default
+        try fm.createDirectory(at: output.deletingLastPathComponent(),
+                               withIntermediateDirectories: true)
+        try? fm.removeItem(at: output)
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = folder
+        zip.arguments = ["-q", "-r", "-X", output.path, "."]
+        try zip.run()
+        zip.waitUntilExit()
+        guard zip.terminationStatus == 0 else {
+            throw InstallError(message: "打包 Firefox .xpi 失败")
+        }
+        return output
+    }
+
+    /// Version the extension folder carries, used for the status line.
+    public static var extensionVersion: String {
+        for folder in [extensionSourceFolder(), chromiumExtensionFolder] {
+            guard let folder,
+                  let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let version = json["version"] as? String, !version.isEmpty else { continue }
+            return version
+        }
+        return extensionVersionFallback
+    }
+
+    /// The unpacked extension shipped with the app (or in the checkout).
+    public static func extensionFolderURL() -> URL? {
+        if let bundled = Bundle.main.url(forResource: "BrowserExtension", withExtension: nil) {
+            return bundled
+        }
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let local = cwd.appendingPathComponent("Resources/BrowserExtension", isDirectory: true)
+        return FileManager.default.fileExists(atPath: local.path) ? local : nil
+    }
+
+    private static func extensionSourceFolder() -> URL? { extensionFolderURL() }
+
+    // MARK: - paths
+
+    private static func homeDirectory() -> URL {
+        // Test/automation seam: a harness can point every vendor folder at a
+        // scratch directory instead of the real ~/Library.
+        if let override = ProcessInfo.processInfo.environment["SIPHON_HOME"],
+           !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     /// All vendor directories (Chromium + Firefox + forks).
     public static func hostDirectories() -> [URL] {
-        vendors(onlyInstalled: false).map(hostDirectory(for:))
+        browsers().map {
+            homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
+        }
     }
 
-    /// Vendor directories for Chromium-based browsers on macOS.
     public static func chromiumHostDirectories() -> [URL] {
-        vendors(onlyInstalled: false).filter { $0.family == .chromium }
-            .map(hostDirectory(for:))
+        browsers().filter { $0.family == .chromium }.map {
+            homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
+        }
     }
 
-    /// Vendor directories for Firefox and its forks on macOS.
     public static func firefoxHostDirectories() -> [URL] {
-        vendors(onlyInstalled: false).filter { $0.family == .firefox }
-            .map(hostDirectory(for:))
+        browsers().filter { $0.family == .firefox }.map {
+            homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
+        }
     }
 
     /// Absolute path of the gateway binary. A shipped app carries it in
-    /// `Contents/Resources`; a `swift build` checkout uses `.build/debug`.
+    /// `Contents/Resources`; a `swift build` checkout uses `.build/release`.
     public static func gatewayPath() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
@@ -318,16 +411,6 @@ public enum NativeMessagingHostInstaller {
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
     }
 
-    /// Where the unpacked extension lives (for the "load unpacked" instructions).
-    public static func extensionFolderURL() -> URL? {
-        if let bundled = Bundle.main.url(forResource: "BrowserExtension", withExtension: nil) {
-            return bundled
-        }
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        let local = cwd.appendingPathComponent("Resources/BrowserExtension", isDirectory: true)
-        return FileManager.default.fileExists(atPath: local.path) ? local : nil
-    }
-
     public static func isValidExtensionID(_ id: String) -> Bool {
         let allowed = Set("abcdefghijklmnop")
         return id.count == 32 && id.allSatisfy { allowed.contains($0) }
@@ -335,55 +418,157 @@ public enum NativeMessagingHostInstaller {
 
     // MARK: - vendor folders
 
-    private static func vendors(onlyInstalled: Bool) -> [Vendor] {
+    private static func vendors() -> [Vendor] {
         let support = "Library/Application Support"
-        let list: [Vendor] = [
-            Vendor(name: "Google Chrome", profile: "\(support)/Google/Chrome",
-                   hostFolder: "\(support)/Google/Chrome/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Google Chrome Beta", profile: "\(support)/Google/Chrome Beta",
-                   hostFolder: "\(support)/Google/Chrome Beta/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Google Chrome Canary", profile: "\(support)/Google/Chrome Canary",
-                   hostFolder: "\(support)/Google/Chrome Canary/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Chromium", profile: "\(support)/Chromium",
-                   hostFolder: "\(support)/Chromium/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Microsoft Edge", profile: "\(support)/Microsoft Edge",
-                   hostFolder: "\(support)/Microsoft Edge/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Brave", profile: "\(support)/BraveSoftware/Brave-Browser",
+        return [
+            Vendor(id: "chrome", name: "Google Chrome",
+                   appNames: ["Google Chrome"], bundleID: "com.google.Chrome",
+                   hostFolder: "\(support)/Google/Chrome/NativeMessagingHosts",
+                   extensionsPage: "chrome://extensions", family: .chromium),
+            Vendor(id: "chrome-beta", name: "Google Chrome Beta",
+                   appNames: ["Google Chrome Beta"], bundleID: "com.google.Chrome.beta",
+                   hostFolder: "\(support)/Google/Chrome Beta/NativeMessagingHosts",
+                   extensionsPage: "chrome://extensions", family: .chromium),
+            Vendor(id: "chrome-canary", name: "Google Chrome Canary",
+                   appNames: ["Google Chrome Canary"], bundleID: "com.google.Chrome.canary",
+                   hostFolder: "\(support)/Google/Chrome Canary/NativeMessagingHosts",
+                   extensionsPage: "chrome://extensions", family: .chromium),
+            Vendor(id: "chromium", name: "Chromium",
+                   appNames: ["Chromium"], bundleID: "org.chromium.Chromium",
+                   hostFolder: "\(support)/Chromium/NativeMessagingHosts",
+                   extensionsPage: "chrome://extensions", family: .chromium),
+            Vendor(id: "edge", name: "Microsoft Edge",
+                   appNames: ["Microsoft Edge"], bundleID: "com.microsoft.edgemac",
+                   hostFolder: "\(support)/Microsoft Edge/NativeMessagingHosts",
+                   extensionsPage: "edge://extensions", family: .chromium),
+            Vendor(id: "brave", name: "Brave",
+                   appNames: ["Brave Browser"], bundleID: "com.brave.Browser",
                    hostFolder: "\(support)/BraveSoftware/Brave-Browser/NativeMessagingHosts",
-                   family: .chromium),
-            Vendor(name: "Opera", profile: "\(support)/com.operasoftware.Opera",
+                   extensionsPage: "brave://extensions", family: .chromium),
+            Vendor(id: "opera", name: "Opera",
+                   appNames: ["Opera"], bundleID: "com.operasoftware.Opera",
                    hostFolder: "\(support)/com.operasoftware.Opera/NativeMessagingHosts",
-                   family: .chromium),
-            Vendor(name: "Vivaldi", profile: "\(support)/Vivaldi",
-                   hostFolder: "\(support)/Vivaldi/NativeMessagingHosts", family: .chromium),
-            Vendor(name: "Firefox", profile: "\(support)/Firefox",
-                   hostFolder: "\(support)/Mozilla/NativeMessagingHosts", family: .firefox),
-            Vendor(name: "Zen", profile: "\(support)/zen",
-                   hostFolder: "\(support)/zen/NativeMessagingHosts", family: .firefox),
-            Vendor(name: "LibreWolf", profile: "\(support)/LibreWolf",
-                   hostFolder: "\(support)/LibreWolf/NativeMessagingHosts", family: .firefox),
-            Vendor(name: "Waterfox", profile: "\(support)/Waterfox",
-                   hostFolder: "\(support)/Waterfox/NativeMessagingHosts", family: .firefox),
+                   extensionsPage: "opera://extensions", family: .chromium),
+            Vendor(id: "vivaldi", name: "Vivaldi",
+                   appNames: ["Vivaldi"], bundleID: "com.vivaldi.Vivaldi",
+                   hostFolder: "\(support)/Vivaldi/NativeMessagingHosts",
+                   extensionsPage: "vivaldi://extensions", family: .chromium),
+            Vendor(id: "firefox", name: "Firefox",
+                   appNames: ["Firefox"], bundleID: "org.mozilla.firefox",
+                   hostFolder: "\(support)/Mozilla/NativeMessagingHosts",
+                   extensionsPage: "about:debugging#/runtime/this-firefox", family: .firefox),
+            Vendor(id: "zen", name: "Zen",
+                   appNames: ["Zen"], bundleID: "app.zen-browser.zen",
+                   hostFolder: "\(support)/zen/NativeMessagingHosts",
+                   extensionsPage: "about:debugging#/runtime/this-firefox", family: .firefox),
+            Vendor(id: "librewolf", name: "LibreWolf",
+                   appNames: ["LibreWolf"], bundleID: "org.mozilla.librewolf",
+                   hostFolder: "\(support)/LibreWolf/NativeMessagingHosts",
+                   extensionsPage: "about:debugging#/runtime/this-firefox", family: .firefox),
+            Vendor(id: "waterfox", name: "Waterfox",
+                   appNames: ["Waterfox"], bundleID: "net.waterfox.waterfox",
+                   hostFolder: "\(support)/Waterfox/NativeMessagingHosts",
+                   extensionsPage: "about:debugging#/runtime/this-firefox", family: .firefox),
         ]
-        guard onlyInstalled else { return list }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return list.filter {
-            FileManager.default.fileExists(atPath: home.appendingPathComponent($0.profile).path)
-        }
     }
 
-    private static func hostDirectory(for vendor: Vendor) -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(vendor.hostFolder, isDirectory: true)
+    /// Legacy `External Extensions` folders (written by older builds); kept so
+    /// `uninstall()` can clean them up even though they no longer install.
+    private static func legacyExternalExtensionDirectories() -> [URL] {
+        browsers()
+            .filter { $0.family == .chromium }
+            .map {
+                homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("External Extensions", isDirectory: true)
+            }
     }
 
-    /// A manifest left alone in repair mode only when it already names this
-    /// gateway and this exact origin — anything else is a stale copy.
-    private static func manifestIsCurrent(_ url: URL, gateway: URL, origin: String) -> Bool {
+    /// A manifest left alone only when it already names this gateway and this
+    /// exact allow-list — anything else is a stale copy.
+    private static func manifestIsCurrent(_ url: URL, gateway: URL,
+                                          payload: [String: Any]) -> Bool {
         guard let data = try? Data(contentsOf: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let path = json["path"] as? String,
-              let allowed = json["allowed_origins"] as? [String] else { return false }
-        return path == gateway.path && allowed == [origin]
+              let path = json["path"] as? String, path == gateway.path else { return false }
+        if let expected = payload["allowed_origins"] as? [String] {
+            return (json["allowed_origins"] as? [String]) == expected
+        }
+        if let expected = payload["allowed_extensions"] as? [String] {
+            return (json["allowed_extensions"] as? [String]) == expected
+        }
+        return false
+    }
+
+    // MARK: - directory sync
+
+    /// Copy `source` into `destination`, touching only files whose bytes changed
+    /// and deleting files that no longer exist in the source. Returns true when
+    /// anything was written or removed.
+    @discardableResult
+    private static func syncTree(from source: URL, to destination: URL,
+                                 skipping names: Set<String>,
+                                 extraFiles: [String: Data] = [:]) throws -> Bool {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+
+        var wanted: Set<String> = []
+        var changed = false
+
+        if let walker = fm.enumerator(at: source, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let fileURL as URL in walker {
+                guard let relative = relativePath(of: fileURL, under: source),
+                      !names.contains(relative) else { continue }
+                let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
+                guard values?.isRegularFile == true else { continue }
+                wanted.insert(relative)
+                let data = try Data(contentsOf: fileURL)
+                let target = destination.appendingPathComponent(relative)
+                try fm.createDirectory(at: target.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
+                if (try? Data(contentsOf: target)) != data {
+                    try data.write(to: target, options: .atomic)
+                    changed = true
+                }
+            }
+        }
+
+        for (relative, data) in extraFiles {
+            wanted.insert(relative)
+            let target = destination.appendingPathComponent(relative)
+            try fm.createDirectory(at: target.deletingLastPathComponent(),
+                                   withIntermediateDirectories: true)
+            if (try? Data(contentsOf: target)) != data {
+                try data.write(to: target, options: .atomic)
+                changed = true
+            }
+        }
+
+        if let walker = fm.enumerator(at: destination, includingPropertiesForKeys: [.isRegularFileKey]) {
+            var stale: [URL] = []
+            for case let fileURL as URL in walker {
+                guard let relative = relativePath(of: fileURL, under: destination) else { continue }
+                let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
+                guard values?.isRegularFile == true else { continue }
+                if !wanted.contains(relative) { stale.append(fileURL) }
+            }
+            for file in stale {
+                try? fm.removeItem(at: file)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// Path of `url` relative to `root`, resolving `/tmp` → `/private/tmp` and
+    /// other symlinks so the two enumerators agree on the same keys.
+    private static func relativePath(of url: URL, under root: URL) -> String? {
+        let rootComponents = root.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let components = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard components.count > rootComponents.count,
+              Array(components.prefix(rootComponents.count)) == rootComponents else {
+            return nil
+        }
+        return components.dropFirst(rootComponents.count).joined(separator: "/")
     }
 }

@@ -813,8 +813,6 @@ struct IntegrationSettingsView: View {
 struct BrowserExtensionSettingsView: View {
     @Environment(DownloadStore.self) private var store
 
-    @State private var gatewayStatus = ""
-    @State private var installLines: [String] = []
     @State private var seenSummary = BrowserCaptureRules.seenSummary()
     @State private var captureTypes = BrowserCaptureRules.types
     @State private var captureExcludedSites = BrowserCaptureRules.excludedSites
@@ -865,54 +863,8 @@ struct BrowserExtensionSettingsView: View {
                 Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("安装 / 更新（Chrome / Edge / Brave / Firefox）") {
-                HStack(spacing: 10) {
-                    Button("一键安装到浏览器") {
-                        let result = NativeMessagingHostInstaller.installOneClick()
-                        var lines: [String] = []
-                        if let error = result.error {
-                            lines.append("网关写入失败：\(error)")
-                        } else if !result.written.isEmpty {
-                            lines.append("已写入 \(result.written.count) 份原生网关清单")
-                        }
-                        lines.append(contentsOf: result.offers.map {
-                            "\($0.browser)：\($0.message)"
-                        })
-                        installLines = lines
-                        gatewayStatus = ""
-                        seenSummary = BrowserCaptureRules.seenSummary()
-                    }
-                    Button("修复网关") {
-                        let written = NativeMessagingHostInstaller.repairIfNeeded()
-                        gatewayStatus = written.isEmpty
-                            ? "网关已是最新"
-                            : "已修复 \(written.count) 份清单"
-                        seenSummary = BrowserCaptureRules.seenSummary()
-                    }
-                    .help("每次启动会自动执行：为已安装的浏览器补齐或重新指向当前网关")
-                    Button("卸载", role: .destructive) {
-                        NativeMessagingHostInstaller.uninstall()
-                        installLines = []
-                        gatewayStatus = "已卸载扩展登记与原生网关"
-                    }
-                    if let folder = NativeMessagingHostInstaller.extensionFolderURL() {
-                        Button("打开扩展目录") { NSWorkspace.shared.open(folder) }
-                    }
-                }
-                if !installLines.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(installLines, id: \.self) { line in
-                            Text(line).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if !gatewayStatus.isEmpty {
-                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("已安装的 Chrome / Edge / Brave / Opera / Vivaldi 会在下次启动时自动装上扩展，通常只需在浏览器里确认一次「新扩展已添加」。安装后需完全退出并重新打开浏览器。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Firefox 未上架 AMO，无法静默安装：把扩展目录里的 manifest-firefox.json 复制为 manifest.json，再在 about:debugging → 本临时附加组件 中加载。")
-                    .font(.caption).foregroundStyle(.tertiary)
+            Section("安装 / 更新（Chrome / Edge / Brave / Firefox 等）") {
+                BrowserExtensionInstallPanel()
             }
             Section("浏览器接管规则") {
                 Text("扩展在每次启动时用 hello / rules 取这一份规则；改完立即生效，不需要重启浏览器。")

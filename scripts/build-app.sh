@@ -30,6 +30,36 @@ if ! swift build -c release >"$ROOT/build-swift.log" 2>&1; then
     mkdir -p "$BIN_DIR" "$ROOT/.build/local-module"
     SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-}"
     SDK_PATH="${SIPHON_SDK_PATH:-}"
+    # An interrupted Command Line Tools update can leave two module maps that
+    # both declare `SwiftBridging` (usr/include/swift/module.modulemap and
+    # bridging.modulemap). swiftc then refuses to compile anything with
+    # "redefinition of module 'SwiftBridging'". Shadow the stale copy through a
+    # VFS overlay instead of touching the system installation.
+    if [[ -z "$SDK_OVERLAY" ]]; then
+        CLT_INCLUDE="$(cd "$(dirname "$(xcrun --find swiftc)")/../include/swift" 2>/dev/null && pwd || true)"
+        if [[ -n "$CLT_INCLUDE" \
+              && -f "$CLT_INCLUDE/module.modulemap" \
+              && -f "$CLT_INCLUDE/bridging.modulemap" ]] \
+           && grep -q "module SwiftBridging" "$CLT_INCLUDE/module.modulemap" \
+           && grep -q "module SwiftBridging" "$CLT_INCLUDE/bridging.modulemap"; then
+            mkdir -p "$ROOT/.build"
+            : > "$ROOT/.build/empty.modulemap"
+            cat > "$ROOT/.build/vfs-overlay.json" <<JSON
+{
+  "version": 0,
+  "roots": [
+    {
+      "type": "file",
+      "name": "$CLT_INCLUDE/bridging.modulemap",
+      "external-contents": "$ROOT/.build/empty.modulemap"
+    }
+  ]
+}
+JSON
+            SDK_OVERLAY="$ROOT/.build/vfs-overlay.json"
+            echo "!!  duplicate SwiftBridging module maps; using VFS overlay" >&2
+        fi
+    fi
     EXTRA=()
     if [[ -n "$SDK_OVERLAY" ]]; then EXTRA+=(-vfsoverlay "$SDK_OVERLAY"); fi
     if [[ -n "$SDK_PATH" ]]; then EXTRA+=(-sdk "$SDK_PATH"); fi

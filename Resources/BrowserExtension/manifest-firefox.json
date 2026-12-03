@@ -7,7 +7,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "siphon-connector@inkeju.com",
-      "strict_min_version": "109.0"
+      "strict_min_version": "115.0"
     }
   },
   "permissions": [
@@ -22,15 +22,24 @@
     "nativeMessaging",
     "notifications"
   ],
-  "host_permissions": ["http://127.0.0.1/*", "*://*/*"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "*://*/*"
+  ],
   "background": {
-    "scripts": ["background.js"],
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["page.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "page.js"
+      ],
       "run_at": "document_start",
       "all_frames": true
     }

@@ -54,7 +54,7 @@
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
 | 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；Options → Extensions 与「设置 → 浏览器扩展」两个入口均可查看 |
 | 浏览器扩展独立入口 | Options 与「设置」都提供独立标签页：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则摘要，不再埋在「站点登录 / 集成」里 |
-| 一键安装扩展 | 扩展带固定 Chromium ID（`manifest.json` 的 `key`）并打包签名 CRX；点一次「一键安装到浏览器」即向已安装的 Chrome / Edge / Brave / Opera / Vivaldi 写入 External Extensions 登记，浏览器下次启动自动安装。Firefox 未上架 AMO，仍用 about:debugging 临时加载 |
+| 扩展安装引导 | 扩展带固定 Chromium ID（`manifest.json` 的 `key`）与独立 Firefox 包。Options / 设置 → 浏览器扩展 会为已安装浏览器写好原生网关、把扩展同步到稳定目录（`~/Library/Application Support/Siphon/BrowserExtensions/{Chromium,Firefox}`）、复制路径并打开对应扩展页；Chrome 44+ 已禁止本地 CRX 静默安装，因此改为一次「加载已解压的扩展程序」，Firefox 用 about:debugging 临时载入（或 Nightly 关闭签名校验后装 .xpi） |
 | 浏览器交接字段 | `cookies`/`cookieJar`、`referrer`/`pageUrl`、`userAgent`、`filename`（`nameGuessed` 时不覆盖服务端文件名）、`finalUrl` 一次性回退、`size`/`mime`、表单 `post`/`postType` 单流重发、按任务代理/PAC、私有窗口标记（Cookie 永不落盘） |
 | 扩展右键与批量 | 链接 / 图片 / 媒体 / 选区 / 本页 / 本页全部链接 / 本页全部图片；批量 4 路并发并带 `linksPart`；Option/Alt 点击与右键「用浏览器下载」保留给浏览器 |
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |
@@ -416,7 +416,7 @@ curl http://127.0.0.1:17801/ping   # 免鉴权；只返回 {"ok":true,"app":"Sip
 
 aria2 会话持久化：启动即带 `--save-session`（每 30 秒落盘），退出时 SIGTERM 优雅停止并同步写盘；重启后以 `--input-file` + `--deferred-input` 重载，Siphon 按源 URL / 磁力 BTIH 把 aria2 内的既有下载重新认领到任务上，配对的旧任务恢复为暂停态，未配对的留在 aria2 里静默暂停。
 
-`Resources/BrowserExtension/` 提供可直接「加载已解压的扩展程序」的 Manifest V3 示例。扩展优先走 Native Messaging 网关，令牌由网关从上述 `0600` 文件带外读取；HTTP 回退需在 popup 的「设置」页手动粘贴一次令牌。`/ping` 只做存活探测，任何情况下都不下发令牌。仅绑定回环地址，不监听公网。「自动捕获复制的下载链接」与「启用本地控制接口」两个开关的状态会持久化，重启后自动恢复。
+`Resources/BrowserExtension/` 提供 Manifest V3 扩展源码；App 会把它同步成两个可直接加载的目录：`~/Library/Application Support/Siphon/BrowserExtensions/Chromium`（Chrome / Edge / Brave / Opera / Vivaldi）与 `.../Firefox`（Firefox 系，manifest 已带 `browser_specific_settings`），并额外生成 `SiphonExtension.xpi`。扩展优先走 Native Messaging 网关，令牌由网关从上述 `0600` 文件带外读取；HTTP 回退需在 popup 的「设置」页手动粘贴一次令牌。`/ping` 只做存活探测，任何情况下都不下发令牌。仅绑定回环地址，不监听公网。「自动捕获复制的下载链接」与「启用本地控制接口」两个开关的状态会持久化，重启后自动恢复。
 
 网关同时接受 MDM 的扁平消息（无 `type`）：`hello` / `rules` → `POST /rules`，`recent` → `GET /recent`，`downloadAct` → `POST /act`，下载交接 → `POST /browser/add`（`referrer`、`cookies`/`cookieJar`、`userAgent`、`filename`、`finalUrl`、`size`、`mime`、`post`、`private`、`proxy` 等字段原样转发，App 侧按能力取用）。旧版 `{type:"add"|"ping"|"recent"}` 继续可用。
 

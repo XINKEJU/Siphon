@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// MDM's Options window: thirteen pages in two rows of tabs, with fixed
 /// geometry rather than a macOS TabView. The content views are Siphon's real
@@ -226,14 +227,11 @@ private struct MDMBrowserExtensionPage: View {
     @Environment(DownloadStore.self) private var store
     let onOpenFileTypes: () -> Void
 
-    @State private var gatewayStatus = ""
-    @State private var installLines: [String] = []
     @State private var manifests = NativeMessagingHostInstaller.installedManifestSummary()
     @State private var seen = BrowserCaptureRules.seenSummary()
 
     private var gatewayInstalled: Bool { NativeMessagingHostInstaller.isInstalled }
     private var connectedBrowsers: Int { BrowserCaptureRules.seen().count }
-    private var folder: URL? { NativeMessagingHostInstaller.extensionFolderURL() }
     private var typeCount: Int {
         BrowserCaptureRules.types.split(whereSeparator: \.isWhitespace).count
     }
@@ -286,34 +284,7 @@ private struct MDMBrowserExtensionPage: View {
             }
 
             MDMSection("安装扩展") {
-                HStack(spacing: 10) {
-                    Button("一键安装到浏览器") { installOneClick() }
-                    Button("打开扩展目录") { openFolder() }
-                    Button("复制目录路径") { copyFolderPath() }
-                    Spacer()
-                }
-                Text("已安装的 Chrome / Edge / Brave / Opera / Vivaldi 会在下次启动时自动装上扩展，通常只需在浏览器里确认一次「新扩展已添加」。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !installLines.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(installLines, id: \.self) { line in
-                            Text(line).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if !gatewayStatus.isEmpty {
-                    Text(gatewayStatus).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("Firefox 未上架 AMO，无法静默安装：把目录里的 manifest-firefox.json 复制为 manifest.json，再在 about:debugging → 本临时附加组件 中加载。")
-                    .font(.caption).foregroundStyle(.tertiary)
-                HStack(spacing: 10) {
-                    Button("修复网关") { repairGateway() }
-                        .help("为已安装的浏览器补齐或重新指向当前网关")
-                    Button("卸载", role: .destructive) { uninstallGateway() }
-                    Spacer()
-                }
-                Text("安装后需完全退出并重新打开浏览器（浏览器只在启动时读取扩展与网关清单）。")
-                    .font(.caption).foregroundStyle(.tertiary)
+                BrowserExtensionInstallPanel()
             }
 
             MDMSection("接管规则") {
@@ -357,53 +328,6 @@ private struct MDMBrowserExtensionPage: View {
     private func refresh() {
         manifests = NativeMessagingHostInstaller.installedManifestSummary()
         seen = BrowserCaptureRules.seenSummary()
-    }
-
-    private func openFolder() {
-        guard let folder else {
-            gatewayStatus = "未找到内置扩展目录"
-            return
-        }
-        NSWorkspace.shared.open(folder)
-    }
-
-    private func copyFolderPath() {
-        guard let folder else {
-            gatewayStatus = "未找到内置扩展目录"
-            return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(folder.path, forType: .string)
-        gatewayStatus = "已复制扩展目录路径"
-    }
-
-    private func installOneClick() {
-        let result = NativeMessagingHostInstaller.installOneClick()
-        var lines: [String] = []
-        if let error = result.error {
-            lines.append("网关写入失败：\(error)")
-        } else if !result.written.isEmpty {
-            lines.append("已写入 \(result.written.count) 份原生网关清单")
-        }
-        lines.append(contentsOf: result.offers.map { "\($0.browser)：\($0.message)" })
-        installLines = lines
-        gatewayStatus = ""
-        refresh()
-    }
-
-    private func repairGateway() {
-        let written = NativeMessagingHostInstaller.repairIfNeeded()
-        gatewayStatus = written.isEmpty
-            ? "网关已是最新（或尚未填写扩展 ID）"
-            : "已修复 \(written.count) 份清单"
-        refresh()
-    }
-
-    private func uninstallGateway() {
-        NativeMessagingHostInstaller.uninstall()
-        installLines = []
-        gatewayStatus = "已卸载扩展登记与原生网关"
-        refresh()
     }
 }
 
@@ -865,6 +789,22 @@ private struct MDMDownloadsPage: View {
             Text("进度窗口、完成动作与新建下载的默认行为。")
                 .font(.caption).foregroundStyle(.secondary)
 
+            MDMSection("图库下载（gallery-dl）") {
+                Toggle("自动把图库站点交给 gallery-dl", isOn: Binding(
+                    get: { GalleryDlResolver.enabled },
+                    set: { GalleryDlResolver.enabled = $0 }))
+                if let path = GalleryDlResolver.binaryPath() {
+                    Text(path)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("未找到 gallery-dl；安装后（brew install gallery-dl）即可自动识别 Pixiv、DeviantArt、ArtStation、Instagram 等图库。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+                Text("任务会为每个帖子建立独立文件夹；移除任务不会删除已下载的图片。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+
             MDMSection("「下载进度」窗口") {
                 Toggle("新任务出现时弹出进度面板", isOn: Binding(
                     get: { DownloadPopupController.showsOnNewDownload },
@@ -971,6 +911,9 @@ private struct MDMConnectionPage: View {
     @State private var learned: [LearnedCap] = []
     @State private var editingRule: PerHostRule?
     @State private var editingIsNew = false
+    @State private var dns = DNSConfig.current
+    @State private var dnsResult = ""
+    @State private var dnsTesting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1084,7 +1027,56 @@ private struct MDMConnectionPage: View {
                     Spacer()
                 }
             }
+
+            MDMSection("DNS 解析") {
+                Picker("解析方式", selection: $dns.mode) {
+                    ForEach(DNSMode.allCases) { Text($0.label).tag($0) }
+                }
+                switch dns.mode {
+                case .system:
+                    Text("使用 macOS 系统 DNS；所有引擎一致。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                case .custom:
+                    TextField("DNS 服务器（逗号分隔，如 1.1.1.1, 8.8.8.8）", text: $dns.servers)
+                        .textFieldStyle(.roundedBorder)
+                    Text("启动 aria2 时传入 --async-dns-server；修改后需重启下载引擎。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                case .doh:
+                    TextField("DoH 地址", text: $dns.dohURL)
+                        .textFieldStyle(.roundedBorder)
+                    Text("curl 引擎使用 --doh-url；aria2 与系统引擎不支持 DoH，仍走系统 DNS。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                case .dot:
+                    TextField("DoT 主机", text: $dns.dotHost)
+                        .textFieldStyle(.roundedBorder)
+                    Text("DoT 用于应用内解析与测试；传输引擎仍走各自支持的 DNS 方式。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+                HStack(spacing: 8) {
+                    Button(dnsTesting ? "解析中…" : "测试解析 example.com") {
+                        dnsTesting = true
+                        dnsResult = ""
+                        let config = dns
+                        Task {
+                            do {
+                                let ips = try await DNSResolver.resolve("example.com", config: config)
+                                dnsResult = ips.joined(separator: ", ")
+                            } catch {
+                                dnsResult = error.localizedDescription
+                            }
+                            dnsTesting = false
+                        }
+                    }
+                    .disabled(dnsTesting)
+                    Text(dnsResult)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(dnsResult.isEmpty ? .tertiary : .secondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+            }
         }
+        .onChange(of: dns) { _, new in new.save() }
         .sheet(item: $editingRule) { rule in
             ExceptionEditorSheet(rule: rule, isNew: editingIsNew) { saved in
                 PerHostSettings.shared.upsert(saved)
@@ -1307,8 +1299,10 @@ private struct MDMAccountsPage: View {
 }
 
 private struct MDMSoundsPage: View {
-    @AppStorage("Siphon.soundsEnabled") private var soundEnabled = false
     @State private var notifyEnabled = true
+    @State private var enabled: [SoundEvent: Bool] = [:]
+    @State private var names: [SoundEvent: String] = [:]
+    @State private var files: [SoundEvent: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1320,20 +1314,67 @@ private struct MDMSoundsPage: View {
                 .font(.caption).foregroundStyle(.secondary)
 
             Divider()
-            Toggle("下载完成提示音", isOn: $soundEnabled)
-            HStack {
-                Button("试听") { NSSound(named: NSSound.Name("Glass"))?.play() }
-                    .disabled(!soundEnabled)
-                Spacer()
+            Text("事件提示音").font(.subheadline.weight(.semibold))
+            ForEach(SoundEvent.allCases) { event in
+                HStack(spacing: 8) {
+                    Toggle(event.title, isOn: enabledBinding(event))
+                        .frame(width: 132, alignment: .leading)
+                    Picker("", selection: nameBinding(event)) {
+                        ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                    .disabled(!(enabled[event] ?? false) || !(files[event] ?? "").isEmpty)
+                    Button("试听") { event.play() }
+                        .disabled(!(enabled[event] ?? false))
+                    Button(files[event].map { ($0 as NSString).lastPathComponent } ?? "选择文件…") {
+                        chooseFile(for: event)
+                    }
+                    .font(.caption)
+                    if !(files[event] ?? "").isEmpty {
+                        Button("用系统声音") {
+                            event.customFile = nil
+                            files[event] = ""
+                        }
+                        .font(.caption)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
-            Text("显式开启后，任务完成时播放 Glass 提示音（不依赖通知权限）。")
+            Text("事件与 MDM 一致：完成、失败、队列开始、队列停止/完成。可选择系统声音或任意音频文件；不依赖通知权限。")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
         }
         .onAppear {
             notifyEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
                 || UserDefaults.standard.bool(forKey: "Siphon.notificationsEnabled")
+            for event in SoundEvent.allCases {
+                enabled[event] = event.isEnabled
+                names[event] = event.soundName
+                files[event] = event.customFile ?? ""
+            }
         }
+    }
+
+    private func enabledBinding(_ event: SoundEvent) -> Binding<Bool> {
+        Binding(get: { enabled[event] ?? false },
+                set: { enabled[event] = $0; event.isEnabled = $0 })
+    }
+
+    private func nameBinding(_ event: SoundEvent) -> Binding<String> {
+        Binding(get: { names[event] ?? event.defaultSound },
+                set: { names[event] = $0; event.soundName = $0 })
+    }
+
+    private func chooseFile(for event: SoundEvent) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.audio]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        event.customFile = url.path
+        files[event] = url.path
     }
 }
 
@@ -1368,6 +1409,15 @@ private struct MDMRegionalPage: View {
             Picker("主题", selection: $theme.theme) {
                 ForEach(MDMTheme.allCases) { Text($0.displayName).tag($0) }
             }
+            HStack(spacing: 8) {
+                Button("导入主题…") { importTheme() }
+                if let custom = theme.customTheme {
+                    Text(custom.name).font(.caption).foregroundStyle(.secondary)
+                    Button("移除") { theme.clearCustomTheme() }.font(.caption)
+                }
+            }
+            Text("支持 JSON / TOML 角色映射、Base16（base00–base0F）与 pywal 导出；导入后自动切换到 Custom。")
+                .font(.caption).foregroundStyle(.secondary)
 
             Picker("外观", selection: $theme.appearance) {
                 Text("跟随系统").tag(MDMAppearance.system)
@@ -1383,6 +1433,26 @@ private struct MDMRegionalPage: View {
             Text("共 \(MDMI18n.availableLanguages.count) 种语言，核心 12 种已人工校对，其余为机器初译并标记状态。")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
+        }
+    }
+
+    private func importTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.json, .plainText]
+        if let toml = UTType(filenameExtension: "toml") { types.append(toml) }
+        panel.allowedContentTypes = types
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try theme.importCustomTheme(from: url)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法导入主题"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.runModal()
         }
     }
 }
