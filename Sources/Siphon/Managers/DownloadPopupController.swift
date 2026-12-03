@@ -37,6 +37,12 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
     private var idleTicks = 0
     private var autoHideArmed = false
     private var keyMonitor: Any?
+    /// 新任务是在 sheet（「下载文件信息」、选项等）里提交的：sheet 的窗口层级
+    /// 比浮窗高，这时建出来的面板会被压在 sheet 底下，sheet 收起时也可能一起
+    /// 被排到后面。先记下请求，等 sheet 真正关闭再显示。
+    private var pendingShow = false
+    private var pendingActivate = false
+    private var sheetObservers: [NSObjectProtocol] = []
 
     private override init() { super.init() }
 
@@ -63,15 +69,27 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         guard Self.showsOnNewDownload else { return }
         self.store = store
         focus.taskID = taskID
-        autoHideArmed = true
-        idleTicks = 0
-        showPanel(activating: Self.activatesOnShow)
-        startAutoHideTimer()
+        // 从对话框里点「开始下载」时 sheet 还开着；等它收完再建面板，
+        // 否则面板会被留在 sheet/主窗口后面，用户以为没弹。
+        if let sheet = activeSheet() {
+            pendingShow = true
+            pendingActivate = Self.activatesOnShow
+            observeSheetDismissal(sheet)
+            return
+        }
+        presentNow(activating: Self.activatesOnShow)
     }
 
     /// 用户主动打开（菜单 / 偏好设置 / 菜单栏）：这一次允许激活并取消自动收起。
     public func show(store: DownloadStore, activate: Bool = true) {
         self.store = store
+        if let sheet = activeSheet() {
+            pendingShow = true
+            pendingActivate = activate
+            observeSheetDismissal(sheet)
+            return
+        }
+        pendingShow = false
         autoHideArmed = false
         stopAutoHideTimer()
         showPanel(activating: activate)
@@ -81,7 +99,68 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         if isVisible { hide() } else { show(store: store) }
     }
 
+    // MARK: - Sheet 收起后再弹
+
+    /// 真正建面板的那一步。所有入口最终都汇到这里。
+    private func presentNow(activating: Bool) {
+        autoHideArmed = true
+        idleTicks = 0
+        showPanel(activating: activating)
+        startAutoHideTimer()
+    }
+
+    /// 挂在本进程窗口上的 sheet。SwiftUI 的 `.sheet` 也是 attachedSheet，
+    /// 所以「下载文件信息」这类对话框能被识别到。
+    private func activeSheet() -> NSWindow? {
+        if let sheet = NSApp.keyWindow?.attachedSheet, sheet.isVisible { return sheet }
+        return NSApp.windows.first { $0.isSheet && $0.isVisible }
+    }
+
+    private func observeSheetDismissal(_ sheet: NSWindow) {
+        guard sheetObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let finish: (Notification) -> Void = { [weak self] note in
+            guard let closed = note.object as? NSWindow, closed === sheet else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.clearSheetObservers()
+                guard self.pendingShow else { return }
+                self.pendingShow = false
+                // 让 SwiftUI 先把 sheet 拆干净、主窗口重新成为 key，
+                // 再把面板浮上来，避免又被窗口重排压回去。
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard self.store != nil else { return }
+                        self.presentNow(activating: self.pendingActivate)
+                    }
+                }
+            }
+        }
+        sheetObservers.append(center.addObserver(forName: NSWindow.didEndSheetNotification,
+                                                 object: sheet, queue: .main, using: finish))
+        // sheet 所在的窗口被直接关掉时不会有 didEndSheet。
+        sheetObservers.append(center.addObserver(forName: NSWindow.willCloseNotification,
+                                                 object: sheet, queue: .main, using: finish))
+        // SwiftUI 偶尔会用自己的方式拆 sheet，通知没到也不能把弹窗丢了：
+        // 稍后确认没有 sheet 了就直接补一次。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pendingShow, self.activeSheet() == nil else { return }
+                self.clearSheetObservers()
+                self.pendingShow = false
+                self.presentNow(activating: self.pendingActivate)
+            }
+        }
+    }
+
+    private func clearSheetObservers() {
+        for token in sheetObservers { NotificationCenter.default.removeObserver(token) }
+        sheetObservers.removeAll()
+    }
+
     public func hide() {
+        pendingShow = false
+        clearSheetObservers()
         stopAutoHideTimer()
         removeKeyMonitor()
         guard let panel, panel.isVisible else { return }
@@ -127,6 +206,12 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
         }
         installKeyMonitor()
+        // 刚收完 sheet / 刚切回本应用时，窗口服务器还会再排一次序；
+        // 下一轮 runloop 再置顶一次，保证浮窗真的在最上面。
+        DispatchQueue.main.async { [weak self] in
+            guard let panel = self?.panel, panel.isVisible else { return }
+            panel.orderFrontRegardless()
+        }
     }
 
     private func makePanel(store: DownloadStore) -> DownloadPopupPanel {
