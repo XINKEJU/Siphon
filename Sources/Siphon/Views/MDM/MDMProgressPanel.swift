@@ -80,6 +80,8 @@ struct MDMProgressView: View {
     @State private var limitText = ""
     @State private var torrentSnapshot = TorrentSnapshot()
     @State private var torrentRefreshTask: Task<Void, Never>?
+    /// MDM lets each progress window hide tabs and later bring them back.
+    @State private var hiddenTabs: Set<Tab> = []
 
     private enum Tab: String, CaseIterable, Identifiable {
         case status, limiter, completion
@@ -103,6 +105,8 @@ struct MDMProgressView: View {
         static var normalTabs: [Tab] { [.status, .limiter, .completion] }
     }
 
+    private var baseTabs: [Tab] { isTorrent ? Tab.torrentTabs : Tab.normalTabs }
+    private var visibleTabs: [Tab] { baseTabs.filter { !hiddenTabs.contains($0) } }
     private var task: DownloadTask? { store.tasks.first { $0.id == taskID } }
     private var isTorrent: Bool {
         guard let p = task?.protocol else { return false }
@@ -121,12 +125,22 @@ struct MDMProgressView: View {
             .background(theme.color(.surface))
             .preferredColorScheme(colorScheme)
             .environment(\.layoutDirection, MDMI18n.shared.isRTL ? .rightToLeft : .leftToRight)
+            .onChange(of: isTorrent) { _, _ in
+                hiddenTabs.removeAll()
+                tab = baseTabs.first ?? .status
+            }
+    }
+
+    private func hideTab(_ item: Tab) {
+        guard visibleTabs.count > 1 else { return }
+        hiddenTabs.insert(item)
+        if tab == item { tab = visibleTabs.first ?? .status }
     }
 
     private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                ForEach(isTorrent ? Tab.torrentTabs : Tab.normalTabs) { item in
+                ForEach(visibleTabs) { item in
                     Button(item.title) { tab = item }
                         .buttonStyle(.plain)
                         .font(theme.font(size: 12, weight: tab == item ? .semibold : .regular))
@@ -134,6 +148,23 @@ struct MDMProgressView: View {
                         .padding(.vertical, 6)
                         .background(tab == item ? Color.accentColor.opacity(0.16) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 4))
+                        .contextMenu {
+                            Button("隐藏此标签页") { hideTab(item) }
+                                .disabled(visibleTabs.count <= 1)
+                        }
+                }
+                if !hiddenTabs.isEmpty {
+                    Menu {
+                        ForEach(baseTabs.filter { hiddenTabs.contains($0) }) { item in
+                            Button("显示 \(item.title)") { hiddenTabs.remove(item) }
+                        }
+                    } label: {
+                        Image(systemName: "eye.slash")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 24)
+                    .help("显示隐藏的标签页")
                 }
                 Spacer()
                 Button(MDMI18n.t("action.close")) { onClose() }

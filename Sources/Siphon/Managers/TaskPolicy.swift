@@ -101,6 +101,80 @@ public enum CompletionAction: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - event sounds (MDM's four sound events)
+
+/// MDM plays a chosen sound for four events: download complete, download failed,
+/// queue started, queue stopped/finished. Each row has its own switch and file;
+/// the built-in system sounds cover the common case, and "选择文件…" accepts an
+/// arbitrary audio file like MDM's picker.
+public enum SoundEvent: String, CaseIterable, Identifiable {
+    case completed, failed, queueStarted, queueStopped
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .completed: return "下载完成"
+        case .failed: return "下载失败"
+        case .queueStarted: return "队列开始"
+        case .queueStopped: return "队列停止 / 完成"
+        }
+    }
+
+    public var defaultSound: String {
+        switch self {
+        case .completed: return "Glass"
+        case .failed: return "Basso"
+        case .queueStarted: return "Pop"
+        case .queueStopped: return "Tink"
+        }
+    }
+
+    /// Built-in macOS sounds, also what MDM's file dialog starts from.
+    public static let systemSounds = [
+        "Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse",
+        "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink",
+    ]
+
+    private var enabledKey: String { "Siphon.sound.\(rawValue).enabled" }
+    private var nameKey: String { "Siphon.sound.\(rawValue).name" }
+    private var fileKey: String { "Siphon.sound.\(rawValue).file" }
+
+    public var isEnabled: Bool {
+        get {
+            if let v = UserDefaults.standard.object(forKey: enabledKey) as? Bool { return v }
+            // Migrate the old single completion toggle.
+            return self == .completed
+                && UserDefaults.standard.bool(forKey: "Siphon.soundsEnabled")
+        }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+
+    public var soundName: String {
+        get { UserDefaults.standard.string(forKey: nameKey) ?? defaultSound }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: nameKey) }
+    }
+
+    public var customFile: String? {
+        get {
+            let v = UserDefaults.standard.string(forKey: fileKey) ?? ""
+            return v.isEmpty ? nil : v
+        }
+        nonmutating set {
+            UserDefaults.standard.set(newValue ?? "", forKey: fileKey)
+        }
+    }
+
+    public func play() {
+        guard isEnabled else { return }
+        if let path = customFile, FileManager.default.fileExists(atPath: path) {
+            NSSound(contentsOfFile: path, byReference: false)?.play()
+            return
+        }
+        NSSound(named: NSSound.Name(soundName))?.play()
+    }
+}
+
 // MARK: - keep awake (ABD KeepAwakeManager)
 
 /// Prevents system sleep while any download is active. `ProcessInfo.beginActivity`

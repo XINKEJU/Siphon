@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，其中 ✅≈75、⚠️≈44、❌≈45，另有 2 项标注「不做」、1 项平台不适用。全部对齐约 **80–120 人日**（单人 + AI 辅助）；「P0 核心对齐」（阶段 0–2 + 阶段 4 必需项）约 **8–12 周**。
+3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈81、⚠️≈46、❌≈37，另有 2 项标注「不做」、1 项平台不适用。2026-12-01 代码审计确认 B7/H4/H10/H11/N6/N7/E18/F3/F4/F9/I1/I2/D8/K15 等已有实现，逐行状态将在下一轮刷新；全部对齐剩余项约 **40–60 人日**（单人 + AI 辅助）。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -66,7 +66,7 @@
 | B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表有；国家/RTT 恒 nil（`ProductContract.swift`） | ⚠️ | P1 | Swift 原生（IP→国家需离线表，P2） |
 | B4 | 事件流 | 引擎事件进度/完成/失败 | `events=[]` 恒空 | ⚠️ | P1 | Swift 原生 |
 | B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | ⚠️ | P1 | Swift 原生 |
-| B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 无 | ❌ | P2 | Swift 原生 |
+| B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | ✅ | — | Swift 原生 |
 | B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | ❌ | P1 | 见 I 组 |
 
 ### C. 分类与文件类型（5 项）
@@ -112,7 +112,7 @@
 | E10 | 慢连接丢弃 | 有 | 有（慢段抢占） | ✅ | — | — |
 | E11 | 连接数上限 | 1–32，解锁至 128 | 进度面板 1…32 | ⚠️ | P2 | Swift 原生 |
 | E12 | 代理/PAC | 手动/PAC(QuickJS)/SOCKS | 手动 + PAC(JavaScriptCore)；`isResolvable/isInNet` 为桩 | ⚠️ | P1 | Swift 原生 |
-| E13 | DNS | 系统/DoH/DoT/自定义 + 竞速 | 系统 DNS | ❌ | P2 | Swift 原生（Network.framework） |
+| E13 | DNS | 系统/DoH/DoT/自定义 + 竞速 | 系统/自定义/DoH/DoT 四种模式，连接页带真实解析测试；aria2 用自定义 IP，curl 用 `--doh-url`，无竞速 | ✅ | — | Swift 原生（Network.framework） |
 | E14 | 适配器绑定 kill-switch | 绑定即断网，适配器消失即失败 | 多网卡分流（≥256MB），非 fail-closed | ⚠️ | P2 | Swift 原生 |
 | E15 | 根证书 | 系统 + Mozilla 根 | 系统根（URLSession） | ⚠️ | P2 | 可选 |
 | E16 | 默认浏览器 UA | 启动探测默认浏览器 UA | UA 固定 `Siphon/<ver>` | ⚠️ | P1 | Swift 原生 |
@@ -144,8 +144,8 @@
 | G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | ❌ | P1 | Swift 原生 |
 | G4 | 直播录制 | 有 | HLS live 有；yt-dlp live 未接 | ⚠️ | P2 | Swift 原生 |
 | G5 | helper 安装/更新 | yt-dlp/ffmpeg/gallery-dl/JS 运行时 | 查找二进制，无安装更新 UI | ⚠️ | P1 | Swift 原生 |
-| G6 | gallery-dl 图库 | 4 并发、站点适配 | 无 | ❌ | P1 | 外部二进制 |
-| G7 | 图库对话框 | 有 | 无 | ❌ | P1 | Swift 原生 |
+| G6 | gallery-dl 图库 | 4 并发、站点适配 | 自动识别 37 个图库域名，gallery-dl 引擎按帖建文件夹、解析进度；并发用工具默认 | ⚠️ | P1 | 外部二进制 |
+| G7 | 图库对话框 | 有 | 尚无标签/范围/实时预览对话框，当前走自动识别 + 任务列表 | ❌ | P1 | Swift 原生 |
 | G8 | 原生 HLS/DASH | 无（走 yt-dlp） | 有（Siphon 优势） | ✅ 保留 | — | — |
 
 ### H. Torrent（15 项）
@@ -190,7 +190,7 @@
 | J6 | 完成动作 | 打开/挂断/退出/关机/睡眠/休眠 + 倒计时 | 睡眠/关机/退 App | ⚠️ | P2 | Swift 原生 |
 | J7 | 下载限额 N MB/H | 有（`quota.rs`） | 每小时 N MB：达到后暂停活动任务，整点自动恢复（只恢复因限额暂停的）；设置 → 速度 | ✅ | — | — |
 | J8 | 分组完成通知 | 有 | 每任务 | ⚠️ | P2 | Swift 原生 |
-| J9 | “仅在我使用电脑时”限速 | 有 | 无 | ❌ | P2 | Swift 原生 |
+| J9 | “仅在我使用电脑时”限速 | 有 | 速度设置页开关，键鼠空闲 60 秒后解除限速，15 秒 tick 复检 | ✅ | — | Swift 原生 |
 
 ### K. 浏览器集成与扩展（18 项）
 
@@ -209,7 +209,7 @@
 | K11 | 表单重放 | 有 | `post`/`postType` 作为单流 POST 重发（不做 Range 续传） | ✅ | — | `HTTPDownloadEngine` |
 | K12 | 未接管/手动提示 | 有 | 失败系统通知、早期拦截失败自动回退浏览器下载、Option/Alt 放行、右键「用浏览器下载」 | ✅ | — | 对齐 |
 | K13 | Recent 列表 | 有 | 有 `/recent` | ✅ | — | — |
-| K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，展示状态、安装/修复/卸载与规则入口；固定扩展 ID + 签名 CRX，通过 Chromium External Extensions 实现一键安装（Firefox 仍需临时加载） | ✅ | — | `repairIfNeeded` / `offerExtensionToInstalledBrowsers` |
+| K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，按浏览器展示连接状态、网关写入、扩展目录与打开扩展页。Chrome 44+ 禁止本地 CRX 静默安装，改为一次「加载已解压的扩展程序」引导；Firefox 生成带 `allowed_extensions` 的网关清单与独立包 + `.xpi` | ✅ | — | `repairIfNeeded` / `BrowserExtensionInstallPanel` |
 | K15 | 自动绑定 | MDM 无此概念（安装器绑定） | 已改手动 | ⚠️ | P2 | 对齐 MDM 模式 |
 | K16 | 版本一致性 | — | App 0.5.0 = 扩展 0.5.0 | ✅ | P0 | 已统一 |
 | K17 | 交接字段 | referrer/cookies/UA/finalUrl/size/mime/post/proxy | 全量映射；finalUrl 一次性回退；按任务代理/PAC；私有窗口 Cookie 不落盘 | ✅ | — | `mdmBrowserAdd` |
@@ -219,7 +219,7 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*，图库能力本身缺） | ✅ | — | `Sources/SiphonCLI` |
+| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*；图库已支持自动识别，CLI 命令待补） | ✅ | — | `Sources/SiphonCLI` |
 | L2 | IDM 式启动开关 | `/d /p /f /a /n /s /exit /startup` | `AppDelegate.parseLaunchCommand` 全支持，`/` 或 `-`、大小写不敏感；冷启动缓冲、第二实例经 DistributedNotificationCenter 交接后静默退出 | ✅ | — | `AppDelegate.swift` |
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | ✅ | — | `MCPServer.swift` |
@@ -236,7 +236,7 @@
 | M1 | 菜单栏/托盘状态 | 三平台托盘 + 面板 | 菜单栏状态文本 | ✅（基础） | — | — |
 | M2 | 托盘下载面板 | 每任务进度/暂停/取消 | 左键 NSPopover 面板：每任务进度/暂停/继续、全部暂停/恢复、主窗口/设置/退出；右键保留菜单 | ✅ | — | — |
 | M3 | 全局显示/隐藏热键 | 2–3 键组合 | Carbon ⌥⌘D 全局显示/隐藏，可在通用设置关闭 | ✅ | — | — |
-| M4 | 事件音效 | 完成/失败等 | 无 | ❌ | P2 | NSSound |
+| M4 | 事件音效 | 完成/失败等 | 完成/失败/队列开始/停止四事件，独立开关、系统声音或音频文件 | ✅ | — | NSSound |
 | M5 | 通知 | 完成/组完成/更新/限额 | 通知 + 动作 | ✅ | — | — |
 | M6 | Dock 进度/菜单 | macOS Dock 进度 | 有 | ✅ | — | — |
 | M7 | Quick Look | 无（Windows 预览窗格） | 有 | ✅ 保留 | — | — |
@@ -252,8 +252,8 @@
 |---|---|---|---|---|---|---|
 | N1 | 10 套主题 | Classic/Native/High contrast/Metro/Adwaita/Breeze/Luna/Aero/Aqua/Emerald | 10 套 + 22 角色已建 | ✅ | — | — |
 | N2 | 主题覆盖全界面 | 所有控件取色 | 主窗口/分类树/列表/详情/全部对话框/下载弹窗/菜单栏面板/Options/设置均消费主题；外观切换作用于整个 App | ✅ | — | — |
-| N3 | 自定义主题文件 | TOML/JSON + inherits | 无 | ❌ | P2 | Swift 原生 |
-| N4 | Base16/pywal 实时 | 有 | 无 | ❌ | P2 | 可选 |
+| N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
+| N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
 | N6 | 87 语言 | 88 个 TSV（87 语言） | 中英 2 语言（97 key） | ❌ | P1 | 分批 + 机器翻译 |
 | N7 | RTL | ar/he/fa/ur/ug | 无 | ❌ | P1 | SwiftUI 天然支持 + 布局检查 |
@@ -265,9 +265,9 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| O1 | 崩溃监视器 + minidump | 有（`mdm-crash`） | 无 | ❌ | P2 | Swift signal handler（受限） |
-| O2 | 符号化堆栈 | rust-minidump | 无 | ❌ | P2 | atos |
-| O3 | 冻结看门狗 | 8 秒 | 无 | ❌ | P2 | 自研心跳 |
+| O1 | 崩溃监视器 + minidump | 有（`mdm-crash`） | 未捕获异常与致命信号写入 `~/Library/Logs/Siphon/`，无 minidump | ⚠️ | P2 | Swift signal handler（受限） |
+| O2 | 符号化堆栈 | rust-minidump | 异常堆栈已带符号，冻结用 `sample` 输出符号；信号地址未自动 atos | ⚠️ | P2 | atos |
+| O3 | 冻结看门狗 | 8 秒 | 主线程心跳 10 秒无响应即 `sample` 落盘，60 秒节流 | ✅ | — | 自研心跳 |
 | O4 | 日志 | logs/ 2MB 轮转 | `~/Library/Logs/Siphon/siphon.log`，2 MB 轮转保留 1 份；记录提交与终态，设置页可打开 | ✅ | — | — |
 | O5 | 更新器 | 签名校验 + 替换 + 重启 | 有（feed 默认空） | ⚠️ | P0 | 填默认 feed + 发版 |
 | O6 | 便携模式 | portable.zip | 无 | ❌ | 不做（macOS 弱需求） | — |

@@ -18,7 +18,7 @@ public enum MDMRole: String, CaseIterable, Sendable {
 
 public enum MDMTheme: String, CaseIterable, Sendable, Identifiable {
     case classic, native, highContrast, metro, adwaita, breeze
-    case luna, aero, aqua, emerald
+    case luna, aero, aqua, emerald, custom
 
     public var id: String { rawValue }
 
@@ -34,12 +34,28 @@ public enum MDMTheme: String, CaseIterable, Sendable, Identifiable {
         case .aero: return "Aero"
         case .aqua: return "Aqua"
         case .emerald: return "Emerald"
+        case .custom: return "Custom"
         }
     }
 }
 
 public enum MDMAppearance: String, CaseIterable, Sendable {
     case system, light, dark
+}
+
+/// A user-supplied palette. MDM accepts theme files (TOML/JSON), Base16 schemes
+/// and pywal exports; all three collapse into role→hex maps here. `dark` is
+/// optional so a single palette can serve both appearances.
+public struct MDMCustomTheme: Codable, Equatable, Sendable {
+    public var name: String
+    public var roles: [String: String]
+    public var darkRoles: [String: String]
+
+    public init(name: String, roles: [String: String], darkRoles: [String: String] = [:]) {
+        self.name = name
+        self.roles = roles
+        self.darkRoles = darkRoles
+    }
 }
 
 /// Observable theme state, persisted with the same `Siphon.*` key convention
@@ -60,6 +76,29 @@ public final class MDMThemeStore: ObservableObject {
     @Published public var scale: Double {
         didSet { UserDefaults.standard.set(scale, forKey: "Siphon.mdm.interfaceScale") }
     }
+    @Published public var customTheme: MDMCustomTheme? {
+        didSet {
+            if let theme = customTheme, let data = try? JSONEncoder().encode(theme) {
+                UserDefaults.standard.set(data, forKey: Self.customThemeKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.customThemeKey)
+            }
+        }
+    }
+
+    private static let customThemeKey = "Siphon.mdm.customTheme"
+
+    public func importCustomTheme(from url: URL) throws {
+        let data = try Data(contentsOf: url)
+        let parsed = try MDMCustomThemeParser.parse(data: data, filename: url.lastPathComponent)
+        customTheme = parsed
+        theme = .custom
+    }
+
+    public func clearCustomTheme() {
+        customTheme = nil
+        if theme == .custom { theme = .classic }
+    }
 
     private init() {
         let d = UserDefaults.standard
@@ -67,6 +106,9 @@ public final class MDMThemeStore: ObservableObject {
         appearance = MDMAppearance(rawValue: d.string(forKey: "Siphon.mdm.appearance") ?? "") ?? .system
         scale = min(2.0, max(1.0, d.double(forKey: "Siphon.mdm.interfaceScale") == 0
                              ? 1.0 : d.double(forKey: "Siphon.mdm.interfaceScale")))
+        if let data = d.data(forKey: Self.customThemeKey) {
+            customTheme = try? JSONDecoder().decode(MDMCustomTheme.self, from: data)
+        }
         // A theme's light/dark choice must reach every window (dialogs, popup,
         // settings), not just the main view. Setting the application appearance
         // makes AppKit controls and system semantic colours follow as well.
@@ -105,6 +147,12 @@ public final class MDMThemeStore: ObservableObject {
         case .aero: return tinted(role, dark: dark, hue: 0.55, sat: 0.58)
         case .aqua: return tinted(role, dark: dark, hue: 0.52, sat: 0.66)
         case .emerald: return tinted(role, dark: dark, hue: 0.38, sat: 0.55)
+        case .custom:
+            guard let palette = customTheme else { return classic(role, dark: dark) }
+            let hex = (dark ? palette.darkRoles[role.rawValue] : nil)
+                ?? palette.roles[role.rawValue]
+            if let hex, let color = Color(themeHex: hex) { return color }
+            return classic(role, dark: dark)
         }
     }
 
@@ -220,6 +268,144 @@ public final class MDMThemeStore: ObservableObject {
 private extension Color {
     init(_ r: Double, _ g: Double, _ b: Double) {
         self.init(red: r, green: g, blue: b)
+    }
+
+    init?(themeHex raw: String) {
+        var hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        guard hex.count == 3 || hex.count == 6 || hex.count == 8,
+              let value = UInt64(hex, radix: 16) else { return nil }
+        let r, g, b, a: Double
+        if hex.count == 3 {
+            r = Double((value >> 8) & 0xF) / 15
+            g = Double((value >> 4) & 0xF) / 15
+            b = Double(value & 0xF) / 15
+            a = 1
+        } else {
+            let shift = hex.count == 8 ? 8 : 0
+            r = Double((value >> (16 + shift)) & 0xFF) / 255
+            g = Double((value >> (8 + shift)) & 0xFF) / 255
+            b = Double((value >> shift) & 0xFF) / 255
+            a = hex.count == 8 ? Double(value & 0xFF) / 255 : 1
+        }
+        self.init(red: r, green: g, blue: b, opacity: a)
+    }
+}
+
+/// Parses the three formats MDM accepts: its own role map (JSON/TOML),
+/// Base16 schemes (JSON/TOML) and pywal's `colors`/`special` export.
+enum MDMThemeImportError: LocalizedError {
+    case unsupported
+
+    var errorDescription: String? {
+        "无法识别的主题文件。支持 role 映射、Base16（base00–base0F）或 pywal 配色。"
+    }
+}
+
+enum MDMCustomThemeParser {
+    static func parse(data: Data, filename: String) throws -> MDMCustomTheme {
+        if let any = try? JSONSerialization.jsonObject(with: data),
+           let object = any as? [String: Any] {
+            return try parseJSON(object, filename: filename)
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        return try parseTOML(text, filename: filename)
+    }
+
+    private static func parseJSON(_ object: [String: Any], filename: String) throws -> MDMCustomTheme {
+        let name = (object["name"] as? String) ?? (filename as NSString).deletingPathExtension
+        var roles: [String: String] = [:]
+        var dark: [String: String] = [:]
+
+        if let map = object["roles"] as? [String: String] {
+            roles = map
+        }
+        if let map = object["darkRoles"] as? [String: String] {
+            dark = map
+        }
+        if roles.isEmpty, let scheme = object["scheme"] as? [String: Any] {
+            roles = base16(scheme.compactMapValues { $0 as? String })
+        }
+        if roles.isEmpty, object["base00"] != nil {
+            roles = base16(object.compactMapValues { $0 as? String })
+        }
+        if roles.isEmpty, let colors = object["colors"] as? [String: String],
+           colors["color0"] != nil {
+            let special = object["special"] as? [String: String] ?? [:]
+            roles = pywal(colors: colors, special: special)
+        }
+        guard !roles.isEmpty else { throw MDMThemeImportError.unsupported }
+        return MDMCustomTheme(name: name, roles: roles, darkRoles: dark)
+    }
+
+    private static func parseTOML(_ text: String, filename: String) throws -> MDMCustomTheme {
+        var roles: [String: String] = [:]
+        var dark: [String: String] = [:]
+        var rawValues: [String: String] = [:]
+        var section = "roles"
+
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("["), line.hasSuffix("]") {
+                section = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if let comment = value.range(of: " #") {
+                value = String(value[..<comment.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+            value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            switch section {
+            case "dark", "darkRoles": dark[key] = value
+            default:
+                if key.lowercased().hasPrefix("base") { rawValues[key.lowercased()] = value }
+                else { roles[key] = value }
+            }
+        }
+        if roles.isEmpty, !rawValues.isEmpty { roles = base16(rawValues) }
+        guard !roles.isEmpty else { throw MDMThemeImportError.unsupported }
+        let name = (filename as NSString).deletingPathExtension
+        return MDMCustomTheme(name: name, roles: roles, darkRoles: dark)
+    }
+
+    private static func base16(_ values: [String: String]) -> [String: String] {
+        var roles: [String: String] = [:]
+        func set(_ key: String, _ targets: [MDMRole]) {
+            guard let value = values[key] else { return }
+            for role in targets { roles[role.rawValue] = value }
+        }
+        set("base00", [.listBackground, .listRow, .surface])
+        set("base01", [.listRowAlternate, .tabPage, .surfaceRaised])
+        set("base02", [.listRowHot, .buttonHot, .groupLine])
+        set("base03", [.caption, .buttonPressed, .fieldBorder])
+        set("base04", [.secondaryText])
+        set("base05", [.text])
+        set("base06", [.text])
+        set("base07", [.text])
+        set("base08", [.error])
+        set("base09", [.warning])
+        set("base0a", [.warning])
+        set("base0b", [.success, .meterFill])
+        set("base0c", [.progressBar])
+        set("base0d", [.progressBar, .selection, .defaultButtonBorder])
+        set("base0e", [.selectionFocus])
+        set("base0f", [.error])
+        return roles
+    }
+
+    private static func pywal(colors: [String: String], special: [String: String]) -> [String: String] {
+        var base: [String: String] = [:]
+        for i in 0..<16 {
+            let key = String(format: "color%x", i)
+            let target = String(format: "base%02x", i)
+            if let value = colors[key] { base[target] = value }
+        }
+        if let background = special["background"] { base["base00"] = background }
+        if let foreground = special["foreground"] { base["base05"] = foreground }
+        return base16(base)
     }
 }
 

@@ -151,6 +151,8 @@ public final class Aria2Bootstrap {
             "--save-session-interval=30",
             "--auto-save-interval=30"
         ]
+        // Custom resolver IPs are the only DNS mode aria2 itself understands.
+        args.append(contentsOf: DNSConfig.current.aria2Arguments)
         // Reload the previous session's incomplete downloads. They would auto-start,
         // so `Aria2Engine.adoptPersistedSessions` force-pauses everything right after
         // startup and re-binds the GIDs to the restored Siphon tasks.

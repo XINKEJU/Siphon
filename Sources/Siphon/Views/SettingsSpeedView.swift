@@ -57,6 +57,11 @@ struct SpeedSettingsView: View {
                 }
                 Text("同时作用于 aria2（--max-overall-download-limit）与原生 HLS/DASH 引擎（令牌桶）。")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("仅在我使用电脑时应用全局限速", isOn: Binding(
+                    get: { store.limitOnlyWhenActive },
+                    set: { store.limitOnlyWhenActive = $0 }))
+                Text("键盘/鼠标空闲超过 1 分钟后自动解除限速，回来操作时恢复；与 MDM 的同名选项一致。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("下载限额") {
                 HStack {

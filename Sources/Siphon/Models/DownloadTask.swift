@@ -47,6 +47,8 @@ public struct DownloadTask: Identifiable, Sendable {
     public var ytdlp: Bool
     /// yt-dlp 的格式选择表达式，如 `bv*[height<=1080]+ba/b[height<=1080]`。
     public var ytdlpFormat: String?
+    /// 由 gallery-dl 负责下载图库/画集，目标路径是图库文件夹。
+    public var gallerydl: Bool
     /// HLS 任务选择的画质（按 BANDWIDTH 匹配）；`nil` 表示最高画质。
     public var hlsBandwidth: Int?
     /// 用户显式选择的分类（`MDMCategory` raw value）。`nil` 表示按文件名推导。
@@ -72,6 +74,7 @@ public struct DownloadTask: Identifiable, Sendable {
         connections: Int = 8,
         ytdlp: Bool = false,
         ytdlpFormat: String? = nil,
+        gallerydl: Bool = false,
         hlsBandwidth: Int? = nil,
         category: String? = nil,
         note: String? = nil,
@@ -101,6 +104,7 @@ public struct DownloadTask: Identifiable, Sendable {
         self.connections = min(128, max(1, connections))
         self.ytdlp = ytdlp
         self.ytdlpFormat = ytdlpFormat
+        self.gallerydl = gallerydl
         self.hlsBandwidth = hlsBandwidth
         self.category = category
         self.note = note

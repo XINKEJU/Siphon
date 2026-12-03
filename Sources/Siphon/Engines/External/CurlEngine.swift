@@ -108,6 +108,7 @@ public final class CurlEngine: DownloadEngine {
            FileManager.default.fileExists(atPath: NetRC.filePath) {
             args.append("--netrc")
         }
+        args += DNSConfig.current.curlArguments
         for (k, v) in task.options where !["dir", "out"].contains(k.lowercased()) {
             args += ["--header", "\(k): \(v)"]
         }

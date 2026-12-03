@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 import AppKit
+import CoreGraphics
 import OSLog
 
 private let storeLog = Logger(subsystem: "com.xinkeju.siphon.macos", category: "store")
@@ -38,6 +39,16 @@ public final class DownloadStore: EngineDelegate {
     /// Last link-normalization failure (bad vendor link, missing S3 credentials, …).
     public var lastError: String?
     public var speedLimitText: String = ""
+    /// MDM's "only while I'm using the computer": lift the global cap when there
+    /// has been no keyboard/mouse input for a minute. Re-evaluated on the 15 s tick.
+    public var limitOnlyWhenActive: Bool =
+        UserDefaults.standard.bool(forKey: PrefKey.limitOnlyActive) {
+        didSet {
+            UserDefaults.standard.set(limitOnlyWhenActive, forKey: PrefKey.limitOnlyActive)
+            applyEffectiveGlobalLimit()
+        }
+    }
+    private var lastActiveState = true
     public var clipboardEnabled = false
     public var browserCaptureEnabled = false
     public var mcpEnabled = false
@@ -81,6 +92,8 @@ public final class DownloadStore: EngineDelegate {
     private var engines: [DownloadProtocol: DownloadEngine] = [:]
     /// yt-dlp 专用引擎：不按协议注册，由 `task.ytdlp` 标记显式路由。
     private let ytdlpEngine = YtDlpEngine()
+    /// gallery-dl 专用引擎：由 `task.gallerydl` 标记显式路由。
+    private let galleryEngine = GalleryDlEngine()
     private var aria2: Aria2Engine?
     private var nativeMessaging: NativeMessagingServer?
     private var mcpServer: MCPServer?
@@ -134,6 +147,7 @@ public final class DownloadStore: EngineDelegate {
         static let autoCategorize = "Siphon.autoCategorize"
         static let ytdlp = "Siphon.ytdlp"
         static let turtle = "Siphon.turtleConfig"
+        static let limitOnlyActive = "Siphon.globalLimitOnlyActive"
         static let autoResumeInterrupted = "Siphon.autoResumeInterrupted"
         static let hourlyQuotaMB = "Siphon.hourlyQuotaMB"
         static let downloadDirectory = "Siphon.downloadDirectory"
@@ -207,6 +221,7 @@ public final class DownloadStore: EngineDelegate {
             for p in engine.supportedProtocols { engines[p] = engine }
         }
         ytdlpEngine.delegate = self
+        galleryEngine.delegate = self
         await startAria2()
         restoreIntegrations()
         startSchedulerTick()
@@ -366,6 +381,15 @@ public final class DownloadStore: EngineDelegate {
            turtleConfig.effectiveLimit() != lastTurtleEffective {
             lastTurtleEffective = turtleConfig.effectiveLimit()
             applyEffectiveGlobalLimit()
+        }
+        // "Only while I'm using the computer": crossing the idle threshold
+        // re-applies (or lifts) the cap without waiting for a settings change.
+        if limitOnlyWhenActive {
+            let active = Self.userIsActive()
+            if active != lastActiveState {
+                lastActiveState = active
+                applyEffectiveGlobalLimit()
+            }
         }
         // Completion action: everything terminal → run the configured action once.
         if completionAction != .none,
@@ -680,6 +704,23 @@ public final class DownloadStore: EngineDelegate {
             } catch {
                 // Resolution is best-effort: fall through to the normal path.
                 lastError = error.localizedDescription
+            }
+        }
+        // gallery-dl image/album sites. Placed after yt-dlp so a video tweet
+        // stays a video; a failed yt-dlp resolution falls through to here.
+        if GalleryDlResolver.enabled, GalleryDlResolver.available(),
+           let u = URL(string: trimmed), GalleryDlResolver.isSupported(u) {
+            let rawName = (name?.isEmpty == false ? name! : nil)
+                ?? (u.lastPathComponent.isEmpty ? (u.host ?? "gallery") : u.lastPathComponent)
+            let folder = ContentDisposition.safeName(rawName) ?? "gallery"
+            let parent = destinationDirectory(for: folder, base: directory, category: category)
+            if let destination = uniqueDestination(for: folder, in: parent) {
+                add(DownloadTask(name: destination.lastPathComponent, source: u,
+                                 destination: destination, queueName: queueName,
+                                 options: options, origin: "gallery-dl",
+                                 gallerydl: true, category: category, note: note))
+                lastError = nil
+                return
             }
         }
         do {
@@ -1051,18 +1092,24 @@ public final class DownloadStore: EngineDelegate {
     /// MDM's "Start queue": resume every stopped / failed task in a queue.
     /// Passing nil targets every queue.
     public func startQueue(_ name: String?) {
+        var changed = false
         for t in tasks where t.state == .paused || t.state == .error {
             if let name, t.queueName != name { continue }
             resume(t.id)
+            changed = true
         }
+        if changed { SoundEvent.queueStarted.play() }
     }
 
     /// MDM's "Stop queue": pause everything still waiting or running in a queue.
     public func stopQueue(_ name: String?) {
+        var changed = false
         for t in tasks where t.state == .active || t.state == .pending {
             if let name, t.queueName != name { continue }
             pause(t.id)
+            changed = true
         }
+        if changed { SoundEvent.queueStopped.play() }
     }
 
     public func remove(_ id: UUID) {
@@ -1269,7 +1316,9 @@ public final class DownloadStore: EngineDelegate {
     // MARK: - scheduling
     /// 任务 → 引擎：yt-dlp 任务走专用引擎，其余按协议路由。
     private func engine(for task: DownloadTask) -> (any DownloadEngine)? {
-        task.ytdlp ? ytdlpEngine : engines[task.protocol]
+        if task.ytdlp { return ytdlpEngine }
+        if task.gallerydl { return galleryEngine }
+        return engines[task.protocol]
     }
 
     /// Start pending tasks up to available slots (queue-aware). A task that was already
@@ -1551,9 +1600,10 @@ public final class DownloadStore: EngineDelegate {
             // Auto-extract archives and run any post-processing command (HyperDM model).
             ArchiveManager.shared.handleCompletion(of: tasks[i].destination)
             // Audible completion cue — independent of notification permission.
-            if UserDefaults.standard.bool(forKey: "Siphon.soundsEnabled") {
-                NSSound(named: NSSound.Name("Glass"))?.play()
-            }
+            SoundEvent.completed.play()
+        }
+        if state == .error {
+            SoundEvent.failed.play()
         }
         // Persist `.error` too: otherwise the last saved record still says
         // "active", and the auto-resume-on-launch feature would retry a task
@@ -1658,23 +1708,37 @@ public final class DownloadStore: EngineDelegate {
         }
     }
 
+    /// Whether the user touched the keyboard/mouse in the last minute. MDM treats
+/// that as "at the computer" for its `global_only_active` limit.
+    private static func userIsActive() -> Bool {
+        let idle = CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return idle < 60
+    }
+
     /// Recompute and push the effective global cap = min(manual, turtle).
     /// Called whenever the manual limit text or the turtle config changes.
     private func applyEffectiveGlobalLimit() {
+        lastActiveState = Self.userIsActive()
         let trimmed = speedLimitText.trimmingCharacters(in: .whitespaces)
         let manual: Int64? = trimmed.isEmpty ? nil : Int64(trimmed)
         let turtle = turtleConfig.effectiveLimit()
         let effective: Int64?
-        switch (manual, turtle) {
-        case (.some(let a), .some(let b)): effective = min(a, b)
-        case (.some(let a), .none): effective = a
-        case (.none, .some(let b)): effective = b
-        case (.none, .none): effective = nil
+        if limitOnlyWhenActive && !lastActiveState {
+            // Away from the computer: MDM lets downloads run unrestricted.
+            effective = nil
+        } else {
+            switch (manual, turtle) {
+            case (.some(let a), .some(let b)): effective = min(a, b)
+            case (.some(let a), .none): effective = a
+            case (.none, .some(let b)): effective = b
+            case (.none, .none): effective = nil
+            }
         }
         SpeedLimitController.shared.setLimit(effective)
         Task {
             var seen = Set<ObjectIdentifier>()
-            for engine in Array(engines.values) + [ytdlpEngine] {
+            for engine in Array(engines.values) + [ytdlpEngine, galleryEngine] {
                 if seen.insert(ObjectIdentifier(engine)).inserted {
                     await engine.setGlobalSpeedLimit(effective)
                 }
@@ -1700,7 +1764,7 @@ public final class DownloadStore: EngineDelegate {
                                 starting: 0)
         }
         Task {
-            for engine in Array(engines.values) + [ytdlpEngine] {
+            for engine in Array(engines.values) + [ytdlpEngine, galleryEngine] {
                 await engine.setTaskSpeedLimit(id, bytesPerSec: effective)
             }
         }
@@ -2330,6 +2394,7 @@ private struct TaskRecord: Codable {
     var connections: Int?
     var ytdlp: Bool?
     var ytdlpFormat: String?
+    var gallerydl: Bool?
     var hlsBandwidth: Int?
     var category: String?
     var note: String?
@@ -2360,6 +2425,7 @@ private struct TaskRecord: Codable {
         connections = t.connections != 8 ? t.connections : nil
         ytdlp = t.ytdlp ? true : nil
         ytdlpFormat = t.ytdlpFormat
+        gallerydl = t.gallerydl ? true : nil
         hlsBandwidth = t.hlsBandwidth
         category = t.category
         note = t.note
@@ -2389,6 +2455,7 @@ private struct TaskRecord: Codable {
                              connections: connections ?? 8,
                              ytdlp: ytdlp ?? false,
                              ytdlpFormat: ytdlpFormat,
+                             gallerydl: gallerydl ?? false,
                              hlsBandwidth: hlsBandwidth,
                              category: category,
                              note: note)

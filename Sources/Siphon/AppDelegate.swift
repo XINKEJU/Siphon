@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        CrashGuard.install()
         let hasCommand = !(pendingCLICommand?.isEmpty ?? true)
         guard acquireInstanceLock(showAlert: !hasCommand) else {
             // Another instance owns the task file. Hand the switches over and
