@@ -171,7 +171,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if showSidebar {
                 VStack(spacing: 0) {
-                    paneHeader("分类", collapseIcon: "chevron.left", help: "收起分类栏") {
+                    paneHeader("分类", collapseIcon: "sidebar.left", help: "收起分类栏") {
                         withAnimation(.easeInOut(duration: 0.18)) { showSidebar = false }
                     }
                     Divider().opacity(0.6)
@@ -182,7 +182,7 @@ struct ContentView: View {
 
                 Divider()
             } else {
-                collapsedRail(icon: "chevron.right", help: "展开分类栏") {
+                collapsedRail(icon: "sidebar.left", help: "展开分类栏") {
                     withAnimation(.easeInOut(duration: 0.18)) { showSidebar = true }
                 }
                 Divider()
@@ -199,7 +199,7 @@ struct ContentView: View {
                 Divider()
                 VStack(spacing: 0) {
                     paneHeader(showingPreview ? "预览" : "详情",
-                               collapseIcon: "chevron.right",
+                               collapseIcon: "sidebar.right",
                                help: "收起右侧栏") {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             showingPreview = false
@@ -222,7 +222,7 @@ struct ContentView: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 Divider()
-                collapsedRail(icon: "chevron.left", help: "展开详情栏") {
+                collapsedRail(icon: "sidebar.right", help: "展开详情栏") {
                     withAnimation(.easeInOut(duration: 0.18)) { showingInspector = true }
                 }
             }
@@ -246,8 +246,8 @@ struct ContentView: View {
             Spacer(minLength: 0)
             Button(action: action) {
                 Image(systemName: collapseIcon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 18, height: 18)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -265,7 +265,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             Button(action: action) {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .frame(width: 18, height: 24)
                     .contentShape(Rectangle())
             }
