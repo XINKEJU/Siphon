@@ -403,7 +403,7 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarTitleAndAdd: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 11) {
+            HStack(spacing: 17) {
                 Text("下载")
                     .font(.system(size: 13, weight: .semibold))
                 greenAddButton
