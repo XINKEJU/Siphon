@@ -171,8 +171,6 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if showSidebar {
                 VStack(spacing: 0) {
-                    paneHeader("分类")
-                    Divider().opacity(0.6)
                     MDMCategoryTreeView(selection: $category, selectedQueue: $selectedQueue)
                 }
                 .frame(width: theme.scaled(143))
@@ -191,8 +189,6 @@ struct ContentView: View {
             if showingPreview || showingInspector {
                 Divider()
                 VStack(spacing: 0) {
-                    paneHeader(showingPreview ? "预览" : "详情")
-                    Divider().opacity(0.6)
                     Group {
                         if showingPreview {
                             MDMPreviewPane(task: selectedTask)
@@ -215,19 +211,6 @@ struct ContentView: View {
         .environmentObject(theme)
         .dynamicTypeSize(theme.dynamicTypeSize)
         .environment(\.layoutDirection, MDMI18n.shared.isRTL ? .rightToLeft : .leftToRight)
-    }
-
-    /// Small title strip shared by the left and right panes.
-    private func paneHeader(_ title: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 28)
-        .background(theme.color(.surfaceRaised))
     }
 
     // MARK: - List
