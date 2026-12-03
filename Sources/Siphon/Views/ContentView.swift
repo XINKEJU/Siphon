@@ -424,16 +424,20 @@ struct ContentView: View {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             toolbarTransferAction
             ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarDeleteAction
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarMoreAction
-            ToolbarSpacer(.flexible, placement: .primaryAction)
+            Group {
+                toolbarDeleteAction
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+                toolbarMoreAction
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+                toolbarSearch
+            }
         } else {
             toolbarTitleAndAdd
             toolbarPopupAction
             toolbarTransferAction
             toolbarDeleteAction
             toolbarMoreAction
+            toolbarSearch
         }
     }
 
@@ -462,7 +466,6 @@ struct ContentView: View {
     private var toolbarTitleAndAdd: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 11) {
-                searchField
                 Text("下载")
                     .font(.system(size: 13, weight: .semibold))
                 greenAddButton
@@ -542,7 +545,15 @@ struct ContentView: View {
         }
     }
 
-    /// Search field, same 300pt width as the detail column.
+    /// Search field on the right, 300pt like the detail column; the toolbar
+    /// gives it the native liquid-glass capsule.
+    @ToolbarContentBuilder
+    private var toolbarSearch: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            searchField
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -563,16 +574,8 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(width: 300, height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-        )
+            .padding(.horizontal, 10)
+            .frame(width: 300, height: 26)
     }
 
     @ViewBuilder
