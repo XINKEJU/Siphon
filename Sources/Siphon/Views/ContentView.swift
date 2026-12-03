@@ -154,6 +154,7 @@ struct ContentView: View {
         .background(theme.color(.listBackground))
         .searchable(text: $searchText, prompt: MDMI18n.t("dialog.find"))
         .toolbar { toolbarContent }
+        .modifier(ToolbarTitleRemoval())
         // No min-only frame here: in a Window scene a min-only frame makes the
         // root view size to its ideal height (~135pt) and centre it. The window
         // scene (SiphonApp) already supplies min 700x450 and max:.infinity.
@@ -334,36 +335,62 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // One primary action (new download) plus a short cluster of frequent
-        // ones. Everything else lives in the menu bar and the "more" menu.
-        toolbarAddAction
-        toolbarPrimaryActions
+        if #available(macOS 26.0, *) {
+            // macOS 26 gives neighbouring items one shared glass capsule; the
+            // title unit opts out and the four actions get their own pill each.
+            toolbarTitleAndAdd.sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarPopupAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarTransferAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarDeleteAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarMoreAction
+        } else {
+            toolbarTitleAndAdd
+            toolbarPopupAction
+            toolbarTransferAction
+            toolbarDeleteAction
+            toolbarMoreAction
+        }
     }
 
-    /// The single green “new download” button, standing on its own.
-    @ToolbarContentBuilder
-    private var toolbarAddAction: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Button {
-                showingAddURL = true
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.16, green: 0.66, blue: 0.36))
-                        .frame(width: 22, height: 22)
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                }
+    /// The green “new download” button, with no toolbar glass behind it.
+    private var greenAddButton: some View {
+        Button {
+            showingAddURL = true
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color(red: 0.16, green: 0.66, blue: 0.36))
+                    .frame(width: 22, height: 22)
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
             }
-            .help("新建下载任务 (⌘N)")
-            .accessibilityLabel("新建下载任务")
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("新建下载任务 (⌘N)")
+        .accessibilityLabel("新建下载任务")
+    }
+
+    /// Window title and the add button read as one leading unit: “下载  ＋”.
+    @ToolbarContentBuilder
+    private var toolbarTitleAndAdd: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 9) {
+                Text("下载")
+                    .font(.system(size: 13, weight: .semibold))
+                greenAddButton
+            }
         }
     }
 
     @ToolbarContentBuilder
-    private var toolbarPrimaryActions: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+    private var toolbarPopupAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 DownloadPopupController.shared.toggle(store: store)
             } label: {
@@ -371,7 +398,12 @@ struct ContentView: View {
                     .labelStyle(.titleAndIcon)
             }
             .help("显示或收起下载小窗 (⇧⌘D)")
+        }
+    }
 
+    @ToolbarContentBuilder
+    private var toolbarTransferAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 toggleSelectedTransfer()
             } label: {
@@ -379,7 +411,12 @@ struct ContentView: View {
             }
             .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
             .disabled(!canPauseSelection && !canResumeSelection)
+        }
+    }
 
+    @ToolbarContentBuilder
+    private var toolbarDeleteAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 store.requestDelete(store.selectedTaskIDs)
             } label: {
@@ -387,7 +424,12 @@ struct ContentView: View {
             }
             .help("删除所选任务 (⌘⌫)")
             .disabled(store.selectedTaskIDs.isEmpty)
+        }
+    }
 
+    @ToolbarContentBuilder
+    private var toolbarMoreAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
             Menu {
                 moreActions
             } label: {
@@ -685,6 +727,18 @@ private struct MDMPreviewPane: View {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             icon.size = NSSize(width: 256, height: 256)
             thumbnail = icon
+        }
+    }
+}
+
+/// macOS 15 can drop the built-in toolbar title so the custom “下载 ＋” unit
+/// can sit in its place; older systems keep the native title.
+private struct ToolbarTitleRemoval: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content
         }
     }
 }
