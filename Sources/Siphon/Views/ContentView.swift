@@ -171,20 +171,13 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if showSidebar {
                 VStack(spacing: 0) {
-                    paneHeader("分类", collapseIcon: "sidebar.left", help: "收起分类栏") {
-                        withAnimation(.easeInOut(duration: 0.18)) { showSidebar = false }
-                    }
+                    paneHeader("分类")
                     Divider().opacity(0.6)
                     MDMCategoryTreeView(selection: $category, selectedQueue: $selectedQueue)
                 }
                 .frame(width: theme.scaled(143))
                 .transition(.move(edge: .leading).combined(with: .opacity))
 
-                Divider()
-            } else {
-                collapsedRail(icon: "sidebar.left", help: "展开分类栏") {
-                    withAnimation(.easeInOut(duration: 0.18)) { showSidebar = true }
-                }
                 Divider()
             }
 
@@ -198,14 +191,7 @@ struct ContentView: View {
             if showingPreview || showingInspector {
                 Divider()
                 VStack(spacing: 0) {
-                    paneHeader(showingPreview ? "预览" : "详情",
-                               collapseIcon: "sidebar.right",
-                               help: "收起右侧栏") {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            showingPreview = false
-                            showingInspector = false
-                        }
-                    }
+                    paneHeader(showingPreview ? "预览" : "详情")
                     Divider().opacity(0.6)
                     Group {
                         if showingPreview {
@@ -220,11 +206,6 @@ struct ContentView: View {
                 .frame(maxHeight: .infinity)
                 .background(theme.color(.surface))
                 .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                Divider()
-                collapsedRail(icon: "sidebar.right", help: "展开详情栏") {
-                    withAnimation(.easeInOut(duration: 0.18)) { showingInspector = true }
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -236,47 +217,16 @@ struct ContentView: View {
         .environment(\.layoutDirection, MDMI18n.shared.isRTL ? .rightToLeft : .leftToRight)
     }
 
-    /// Small title strip shared by the left and right panes, with its collapse control.
-    private func paneHeader(_ title: String, collapseIcon: String, help: String,
-                            action: @escaping () -> Void) -> some View {
+    /// Small title strip shared by the left and right panes.
+    private func paneHeader(_ title: String) -> some View {
         HStack(spacing: 6) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Button(action: action) {
-                Image(systemName: collapseIcon)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help(help)
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
-        .background(theme.color(.surfaceRaised))
-    }
-
-    /// A thin always-visible rail that reopens a collapsed pane.
-    private func collapsedRail(icon: String, help: String,
-                               action: @escaping () -> Void) -> some View {
-        VStack(spacing: 0) {
-            Button(action: action) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 18, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help(help)
-            .padding(.top, 4)
-            Spacer(minLength: 0)
-        }
-        .frame(width: 18)
-        .frame(maxHeight: .infinity)
         .background(theme.color(.surfaceRaised))
     }
 
@@ -481,6 +431,26 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .help(showSidebar ? "收起分类栏" : "展开分类栏")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if showingInspector || showingPreview {
+                            showingPreview = false
+                            showingInspector = false
+                        } else {
+                            showingInspector = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help((showingInspector || showingPreview) ? "收起详情栏" : "展开详情栏")
             }
         }
     }
