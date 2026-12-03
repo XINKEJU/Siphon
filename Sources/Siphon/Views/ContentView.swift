@@ -351,6 +351,7 @@ struct ContentView: View {
             // Search + title + sidebar toggle form the leading unit; the four
             // actions keep macOS 26's native glass pills, split by fixed gaps
             // and centred in the free space.
+            toolbarSidebarLeftToggle.sharedBackgroundVisibility(.hidden)
             toolbarTitleAndAdd.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .primaryAction)
             toolbarPopupAction
@@ -364,13 +365,17 @@ struct ContentView: View {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
                 toolbarSearch
             }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarSidebarRightToggle.sharedBackgroundVisibility(.hidden)
         } else {
+            toolbarSidebarLeftToggle
             toolbarTitleAndAdd
             toolbarPopupAction
             toolbarTransferAction
             toolbarDeleteAction
             toolbarMoreAction
             toolbarSearch
+            toolbarSidebarRightToggle
         }
     }
 
@@ -402,40 +407,57 @@ struct ContentView: View {
                 Text("下载")
                     .font(.system(size: 13, weight: .semibold))
                 greenAddButton
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { showSidebar.toggle() }
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(showSidebar ? "收起分类栏" : "展开分类栏")
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        if showingInspector || showingPreview {
-                            showingPreview = false
-                            showingInspector = false
-                        } else {
-                            showingInspector = true
-                        }
-                    }
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help((showingInspector || showingPreview) ? "收起详情栏" : "展开详情栏")
             }
         }
+    }
+
+    /// Category pane collapse control, pinned to the leading edge.
+    @ToolbarContentBuilder
+    private var toolbarSidebarLeftToggle: some ToolbarContent {
+        ToolbarItem(placement: .navigation) { sidebarLeftButton }
+    }
+
+    /// Detail pane collapse control, pinned to the trailing edge.
+    @ToolbarContentBuilder
+    private var toolbarSidebarRightToggle: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) { sidebarRightButton }
+    }
+
+    private var sidebarLeftButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { showSidebar.toggle() }
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(.ultraThinMaterial, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(showSidebar ? "收起分类栏" : "展开分类栏")
+    }
+
+    private var sidebarRightButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if showingInspector || showingPreview {
+                    showingPreview = false
+                    showingInspector = false
+                } else {
+                    showingInspector = true
+                }
+            }
+        } label: {
+            Image(systemName: "sidebar.right")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(.ultraThinMaterial, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help((showingInspector || showingPreview) ? "收起详情栏" : "展开详情栏")
     }
 
     @ToolbarContentBuilder
