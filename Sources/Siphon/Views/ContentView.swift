@@ -415,14 +415,18 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            // Search at the far left, the title unit with its sidebar toggle
-            // next to it, and every other action centred in the free space.
+            // Search + title + sidebar toggle form the leading unit; the four
+            // actions keep macOS 26's native glass pills, split by fixed gaps
+            // and centred in the free space.
             toolbarTitleAndAdd.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .primaryAction)
-            toolbarPopupAction.sharedBackgroundVisibility(.hidden)
-            toolbarTransferAction.sharedBackgroundVisibility(.hidden)
-            toolbarDeleteAction.sharedBackgroundVisibility(.hidden)
-            toolbarMoreAction.sharedBackgroundVisibility(.hidden)
+            toolbarPopupAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarTransferAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarDeleteAction
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            toolbarMoreAction
             ToolbarSpacer(.flexible, placement: .primaryAction)
         } else {
             toolbarTitleAndAdd
@@ -431,15 +435,6 @@ struct ContentView: View {
             toolbarDeleteAction
             toolbarMoreAction
         }
-    }
-
-    private func roundIcon(_ name: String, size: CGFloat = 14,
-                           tint: Color = .gray) -> some View {
-        Image(systemName: name)
-            .font(.system(size: size))
-            .foregroundStyle(tint)
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(tint.opacity(0.13)))
     }
 
     /// The green “new download” button, with no toolbar glass behind it.
@@ -477,8 +472,9 @@ struct ContentView: View {
                     Image(systemName: "sidebar.left")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                        .frame(width: 26, height: 26)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help(showSidebar ? "收起分类栏" : "展开分类栏")
@@ -492,7 +488,9 @@ struct ContentView: View {
             Button {
                 DownloadPopupController.shared.toggle(store: store)
             } label: {
-                roundIcon("macwindow", tint: .blue)
+                Image(systemName: "macwindow")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.blue)
             }
             .help("显示或收起下载小窗 (⇧⌘D)")
         }
@@ -504,8 +502,10 @@ struct ContentView: View {
             Button {
                 toggleSelectedTransfer()
             } label: {
-                roundIcon(canPauseSelection ? "pause.fill" : "play.fill", size: 13,
-                          tint: canPauseSelection ? .orange : (canResumeSelection ? .green : .gray))
+                Image(systemName: canPauseSelection ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(canPauseSelection ? Color.orange
+                                     : (canResumeSelection ? Color.green : Color.secondary))
             }
             .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
             .disabled(!canPauseSelection && !canResumeSelection)
@@ -518,8 +518,9 @@ struct ContentView: View {
             Button {
                 store.requestDelete(store.selectedTaskIDs)
             } label: {
-                roundIcon("trash", size: 13,
-                          tint: store.selectedTaskIDs.isEmpty ? .gray : .red)
+                Image(systemName: "trash")
+                    .font(.system(size: 13))
+                    .foregroundStyle(store.selectedTaskIDs.isEmpty ? Color.secondary : Color.red)
             }
             .help("删除所选任务 (⌘⌫)")
             .disabled(store.selectedTaskIDs.isEmpty)
@@ -532,7 +533,9 @@ struct ContentView: View {
             Menu {
                 moreActions
             } label: {
-                roundIcon("ellipsis", size: 17)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.secondary)
             }
             .menuIndicator(.hidden)
             .help("更多操作")

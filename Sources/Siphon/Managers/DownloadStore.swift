@@ -13,6 +13,10 @@ private let storeLog = Logger(subsystem: "com.xinkeju.siphon.macos", category: "
 @Observable
 public final class DownloadStore: EngineDelegate {
     public var tasks: [DownloadTask] = []
+    /// Guards the on-disk list: a store that never finished loading must never
+    /// overwrite a real tasks.json with an empty array (e.g. a second instance
+    /// or a quit during startup).
+    private var didLoadTasks = false
     /// 列表选中项。批量暂停 / 继续 / 删除 / 拷贝链接都以这组 id 为准；
     /// 单选只是它的退化情形，所以选择状态只存这一份，避免两套状态漂移。
     public var selectedTaskIDs: Set<UUID> = []
@@ -2305,6 +2309,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
     }
 
     private func save() {
+        if !didLoadTasks && tasks.isEmpty { return }
         // MDM keeps private-window downloads in the list by default and forgets
         // them at quit when the user turns that off; the file itself still stays.
         let defaults = UserDefaults.standard
@@ -2362,6 +2367,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             }
             return
         }
+        didLoadTasks = true
         tasks = records.map { $0.task }
         // Selection is per-session view state; a restored list must not inherit
         // ids the user picked before quitting.
