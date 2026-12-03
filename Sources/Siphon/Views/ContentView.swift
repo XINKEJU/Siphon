@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var category: MDMCategory? = .all
     @State private var selectedQueue: String?
     @State private var searchText = ""
+    @AppStorage("Siphon.showSidebar") private var showSidebar = true
     @State private var showingAddURL = false
     @State private var showingTorrentImporter = false
     @State private var showingLinkGrabber = false
@@ -152,7 +153,6 @@ struct ContentView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(theme.color(.listBackground))
-        .searchable(text: $searchText, prompt: MDMI18n.t("dialog.find"))
         .toolbar { toolbarContent }
         .modifier(ToolbarTitleRemoval())
         // No min-only frame here: in a Window scene a min-only frame makes the
@@ -169,36 +169,115 @@ struct ContentView: View {
     /// maxHeight:.infinity children fills the frame reliably.
     private var mainLayout: some View {
         HStack(spacing: 0) {
-            MDMCategoryTreeView(selection: $category, selectedQueue: $selectedQueue)
+            if showSidebar {
+                VStack(spacing: 0) {
+                    paneHeader("分类", collapseIcon: "chevron.left", help: "收起分类栏") {
+                        withAnimation(.easeInOut(duration: 0.18)) { showSidebar = false }
+                    }
+                    Divider().opacity(0.6)
+                    MDMCategoryTreeView(selection: $category, selectedQueue: $selectedQueue)
+                }
                 .frame(width: theme.scaled(143))
+                .transition(.move(edge: .leading).combined(with: .opacity))
 
-            Divider()
+                Divider()
+            } else {
+                collapsedRail(icon: "chevron.right", help: "展开分类栏") {
+                    withAnimation(.easeInOut(duration: 0.18)) { showSidebar = true }
+                }
+                Divider()
+            }
 
             VStack(spacing: 0) {
                 taskList
                 Divider()
                 statusBar
             }
-            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
 
             if showingPreview || showingInspector {
                 Divider()
-                Group {
-                    if showingPreview {
-                        MDMPreviewPane(task: selectedTask)
-                    } else {
-                        inspectorPanel
+                VStack(spacing: 0) {
+                    paneHeader(showingPreview ? "预览" : "详情",
+                               collapseIcon: "chevron.right",
+                               help: "收起右侧栏") {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showingPreview = false
+                            showingInspector = false
+                        }
                     }
+                    Divider().opacity(0.6)
+                    Group {
+                        if showingPreview {
+                            MDMPreviewPane(task: selectedTask)
+                        } else {
+                            inspectorPanel
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(width: 300)
                 .frame(maxHeight: .infinity)
                 .background(theme.color(.surface))
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                Divider()
+                collapsedRail(icon: "chevron.left", help: "展开详情栏") {
+                    withAnimation(.easeInOut(duration: 0.18)) { showingInspector = true }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeInOut(duration: 0.18), value: showSidebar)
+        .animation(.easeInOut(duration: 0.18), value: showingInspector)
+        .animation(.easeInOut(duration: 0.18), value: showingPreview)
         .environmentObject(theme)
         .dynamicTypeSize(theme.dynamicTypeSize)
         .environment(\.layoutDirection, MDMI18n.shared.isRTL ? .rightToLeft : .leftToRight)
+    }
+
+    /// Small title strip shared by the left and right panes, with its collapse control.
+    private func paneHeader(_ title: String, collapseIcon: String, help: String,
+                            action: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button(action: action) {
+                Image(systemName: collapseIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(help)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(theme.color(.surfaceRaised))
+    }
+
+    /// A thin always-visible rail that reopens a collapsed pane.
+    private func collapsedRail(icon: String, help: String,
+                               action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Button(action: action) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(help)
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 18)
+        .frame(maxHeight: .infinity)
+        .background(theme.color(.surfaceRaised))
     }
 
     // MARK: - List
@@ -336,17 +415,15 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            // macOS 26 gives neighbouring items one shared glass capsule; the
-            // title unit opts out and the four actions get their own pill each.
+            // Search at the far left, the title unit with its sidebar toggle
+            // next to it, and every other action centred in the free space.
             toolbarTitleAndAdd.sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarPopupAction
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarTransferAction
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarDeleteAction
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            toolbarMoreAction
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+            toolbarPopupAction.sharedBackgroundVisibility(.hidden)
+            toolbarTransferAction.sharedBackgroundVisibility(.hidden)
+            toolbarDeleteAction.sharedBackgroundVisibility(.hidden)
+            toolbarMoreAction.sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible, placement: .primaryAction)
         } else {
             toolbarTitleAndAdd
             toolbarPopupAction
@@ -354,6 +431,15 @@ struct ContentView: View {
             toolbarDeleteAction
             toolbarMoreAction
         }
+    }
+
+    private func roundIcon(_ name: String, size: CGFloat = 14,
+                           tint: Color = .gray) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size))
+            .foregroundStyle(tint)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(tint.opacity(0.13)))
     }
 
     /// The green “new download” button, with no toolbar glass behind it.
@@ -364,9 +450,9 @@ struct ContentView: View {
             ZStack {
                 Circle()
                     .fill(Color(red: 0.16, green: 0.66, blue: 0.36))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 28, height: 28)
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
             }
             .contentShape(Circle())
@@ -380,10 +466,22 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarTitleAndAdd: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 9) {
+            HStack(spacing: 11) {
+                searchField
                 Text("下载")
                     .font(.system(size: 13, weight: .semibold))
                 greenAddButton
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { showSidebar.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showSidebar ? "收起分类栏" : "展开分类栏")
             }
         }
     }
@@ -394,8 +492,7 @@ struct ContentView: View {
             Button {
                 DownloadPopupController.shared.toggle(store: store)
             } label: {
-                Label("小窗", systemImage: "macwindow")
-                    .labelStyle(.titleAndIcon)
+                roundIcon("macwindow", tint: .blue)
             }
             .help("显示或收起下载小窗 (⇧⌘D)")
         }
@@ -407,7 +504,8 @@ struct ContentView: View {
             Button {
                 toggleSelectedTransfer()
             } label: {
-                Image(systemName: canPauseSelection ? "pause.circle" : "play.circle")
+                roundIcon(canPauseSelection ? "pause.fill" : "play.fill", size: 13,
+                          tint: canPauseSelection ? .orange : (canResumeSelection ? .green : .gray))
             }
             .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
             .disabled(!canPauseSelection && !canResumeSelection)
@@ -420,7 +518,8 @@ struct ContentView: View {
             Button {
                 store.requestDelete(store.selectedTaskIDs)
             } label: {
-                Image(systemName: "trash")
+                roundIcon("trash", size: 13,
+                          tint: store.selectedTaskIDs.isEmpty ? .gray : .red)
             }
             .help("删除所选任务 (⌘⌫)")
             .disabled(store.selectedTaskIDs.isEmpty)
@@ -433,11 +532,44 @@ struct ContentView: View {
             Menu {
                 moreActions
             } label: {
-                Image(systemName: "ellipsis.circle")
+                roundIcon("ellipsis", size: 17)
             }
             .menuIndicator(.hidden)
             .help("更多操作")
         }
+    }
+
+    /// Search field, same 300pt width as the detail column.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField(MDMI18n.t("dialog.find"), text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .onSubmit { findNext() }
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(width: 300, height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
     }
 
     @ViewBuilder
