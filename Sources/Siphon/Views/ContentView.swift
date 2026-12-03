@@ -334,64 +334,36 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // MDM's eleven toolbar actions, all direct (no "more" menu). Every one
-        // is also reachable from the menu bar; these are the fast paths.
-        toolbarAddActions
-        toolbarPopupAction
-        toolbarRunActions
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-        }
-        toolbarQueueActions
+        // One primary action (new download) plus a short cluster of frequent
+        // ones. Everything else lives in the menu bar and the "more" menu.
+        toolbarAddAction
+        toolbarPrimaryActions
     }
 
+    /// The single green “new download” button, standing on its own.
     @ToolbarContentBuilder
-    private var toolbarAddActions: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+    private var toolbarAddAction: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
             Button {
                 showingAddURL = true
             } label: {
-                Label(MDMI18n.t("menu.addURL"), systemImage: "link.badge.plus")
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.16, green: 0.66, blue: 0.36))
+                        .frame(width: 22, height: 22)
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                }
             }
-            .help("添加 URL (⌘N)")
-
-            Button {
-                showingTorrentImporter = true
-            } label: {
-                Label("添加种子", systemImage: "arrow.down.doc")
-            }
-            .help("添加 .torrent / .metalink 文件")
-
-            Button {
-                store.resumeTasks(store.selectedTaskIDs)
-            } label: {
-                Label("继续", systemImage: "play.fill")
-            }
-            .help("继续所选任务")
-            .disabled(!store.selectedTasks.contains { $0.state == .paused || $0.state == .error })
-
-            Button {
-                store.pauseTasks(store.selectedTaskIDs)
-            } label: {
-                Label("停止", systemImage: "pause.fill")
-            }
-            .help("停止所选任务")
-            .disabled(!store.selectedTasks.contains { $0.state == .active || $0.state == .pending })
-
-            Button {
-                store.pauseAll()
-            } label: {
-                Label("全部停止", systemImage: "stop.fill")
-            }
-            .help("停止全部任务")
-            .disabled(!store.tasks.contains { $0.state == .active || $0.state == .pending })
+            .help("新建下载任务 (⌘N)")
+            .accessibilityLabel("新建下载任务")
         }
     }
 
-    /// 小窗（下载浮窗）的常驻入口：菜单里也有 ⇧⌘D，但工具栏更容易被发现。
     @ToolbarContentBuilder
-    private var toolbarPopupAction: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
+    private var toolbarPrimaryActions: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 DownloadPopupController.shared.toggle(store: store)
             } label: {
@@ -399,60 +371,61 @@ struct ContentView: View {
                     .labelStyle(.titleAndIcon)
             }
             .help("显示或收起下载小窗 (⇧⌘D)")
-        }
-    }
 
-    @ToolbarContentBuilder
-    private var toolbarRunActions: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                toggleSelectedTransfer()
+            } label: {
+                Image(systemName: canPauseSelection ? "pause.circle" : "play.circle")
+            }
+            .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
+            .disabled(!canPauseSelection && !canResumeSelection)
+
             Button {
                 store.requestDelete(store.selectedTaskIDs)
             } label: {
-                Label("删除", systemImage: "trash")
+                Image(systemName: "trash")
             }
-            .help("删除所选任务")
+            .help("删除所选任务 (⌘⌫)")
             .disabled(store.selectedTaskIDs.isEmpty)
 
-            Button {
-                store.removeCompleted()
+            Menu {
+                moreActions
             } label: {
-                Label("删除已完成", systemImage: "trash.slash")
+                Image(systemName: "ellipsis.circle")
             }
-            .help("从列表移除已完成的任务")
-            .disabled(!store.tasks.contains { $0.state == .completed })
-
-            Button {
-                showingOptions = true
-            } label: {
-                Label(MDMI18n.t("menu.options"), systemImage: "gearshape")
-            }
-            .help("选项 (⌘,)")
-
-            Button {
-                showingScheduler = true
-            } label: {
-                Label(MDMI18n.t("menu.scheduler"), systemImage: "clock.arrow.circlepath")
-            }
-            .help("计划任务")
+            .menuIndicator(.hidden)
+            .help("更多操作")
         }
     }
 
-    @ToolbarContentBuilder
-    private var toolbarQueueActions: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                store.startQueue(selectedQueue)
-            } label: {
-                Label("启动队列", systemImage: "play.circle")
-            }
-            .help(selectedQueue.map { "启动队列「\($0)」" } ?? "启动全部队列")
+    @ViewBuilder
+    private var moreActions: some View {
+        Button("删除已完成") { store.removeCompleted() }
+            .disabled(!store.tasks.contains { $0.state == .completed })
+        Button("停止全部") { store.pauseAll() }
+            .disabled(!store.tasks.contains { $0.state == .active || $0.state == .pending })
+        Divider()
+        Button("启动全部队列") { store.startQueue(nil) }
+        Button("停止全部队列") { store.stopQueue(nil) }
+        Divider()
+        Button("计划任务…") { showingScheduler = true }
+        Button("选项…") { showingOptions = true }
+            .keyboardShortcut(",", modifiers: .command)
+    }
 
-            Button {
-                store.stopQueue(selectedQueue)
-            } label: {
-                Label("停止队列", systemImage: "pause.circle")
-            }
-            .help(selectedQueue.map { "停止队列「\($0)」" } ?? "停止全部队列")
+    private var canPauseSelection: Bool {
+        store.selectedTasks.contains { $0.state == .active || $0.state == .pending }
+    }
+
+    private var canResumeSelection: Bool {
+        store.selectedTasks.contains { $0.state == .paused || $0.state == .error }
+    }
+
+    private func toggleSelectedTransfer() {
+        if canPauseSelection {
+            store.pauseTasks(store.selectedTaskIDs)
+        } else {
+            store.resumeTasks(store.selectedTaskIDs)
         }
     }
 
