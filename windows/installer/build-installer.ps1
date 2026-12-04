@@ -1,0 +1,246 @@
+<#
+.SYNOPSIS
+    构建 Siphon for Windows 的 MSI 安装包。
+
+.DESCRIPTION
+    先以自包含（.NET 8 + Windows App SDK 自包含，unpackaged）方式发布主程序与浏览器网关，
+    把 windows/tools/aria2 便携包一起打包，然后调用 WiX 生成 per-user MSI。
+
+    依赖：.NET 8 SDK、WiX 5 全局工具（dotnet tool install --global wix --version 5.0.2），
+    以及已安装的 WiX UI 扩展（wix extension add -g WixToolset.UI.wixext/5.0.2）。
+    aria2 便携包需位于 windows/tools/aria2/aria2c.exe（不进 git）。
+
+.PARAMETER Arch
+    目标架构，默认 x64。
+
+.PARAMETER Version
+    产品版本号，默认 0.5.0，直接写进 MSI 的 ProductVersion。
+
+.PARAMETER SkipPublish
+    跳过 dotnet publish，直接复用 build/installer/app 中已就绪的文件。
+
+.EXAMPLE
+    .\windows\installer\build-installer.ps1
+
+.EXAMPLE
+    .\windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.0
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('x64', 'x86', 'arm64')]
+    [string]$Arch = 'x64',
+
+    [string]$Version = '0.5.0',
+
+    [switch]$SkipPublish
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$installerDir = $PSScriptRoot
+$windowsDir = Split-Path $installerDir -Parent
+$repoRoot = Split-Path $windowsDir -Parent
+$buildDir = Join-Path $repoRoot 'build\installer'
+$stageDir = Join-Path $buildDir 'app'
+$outputDir = Join-Path $buildDir 'output'
+$harvestedWxs = Join-Path $buildDir 'Harvested.wxs'
+$rid = switch ($Arch) {
+    'x64' { 'win-x64' }
+    'x86' { 'win-x86' }
+    'arm64' { 'win-arm64' }
+}
+
+function Invoke-DotNet {
+    param([string[]]$Arguments)
+    Write-Host "> dotnet $($Arguments -join ' ')"
+    & dotnet @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet 执行失败，退出码 $LASTEXITCODE"
+    }
+}
+
+if (-not $SkipPublish) {
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+        throw '找不到 dotnet，请先安装 .NET 8 SDK。'
+    }
+
+    $aria2Exe = Join-Path $windowsDir 'tools\aria2\aria2c.exe'
+    if (-not (Test-Path $aria2Exe)) {
+        throw "缺少 aria2 便携包：$aria2Exe。请先把它放到 windows/tools/aria2/ 下。"
+    }
+
+    Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $stageDir | Out-Null
+
+    # 1) 主程序：.NET 自包含 + Windows App SDK 自包含，unpackaged。
+    Invoke-DotNet @(
+        'publish', (Join-Path $windowsDir 'src\Siphon.Windows\Siphon.Windows.csproj'),
+        '-c', 'Release',
+        '-r', $rid,
+        '--self-contained', 'true',
+        "-p:Platform=$Arch",
+        '-p:WindowsAppSDKSelfContained=true',
+        '-p:DebugType=None',
+        '-p:DebugSymbols=false',
+        '-o', $stageDir
+    )
+
+    # dotnet publish -o 不会复制 WinUI 的 PRI 资源；缺了它主程序启动即崩溃。
+    $pri = Get-ChildItem (Join-Path $windowsDir "src\Siphon.Windows\bin\$Arch\Release") -Recurse -Filter 'Siphon.pri' |
+        Select-Object -First 1
+    if ($null -eq $pri) {
+        throw '未找到 Siphon.pri，WinUI 资源生成失败。'
+    }
+    Copy-Item $pri.FullName (Join-Path $stageDir 'Siphon.pri') -Force
+    Write-Host "已补入 $($pri.FullName)"
+
+    # 2) 浏览器网关：与主程序共用同一目录和运行时。
+    Invoke-DotNet @(
+        'publish', (Join-Path $windowsDir 'src\Siphon.BrowserHost\Siphon.BrowserHost.csproj'),
+        '-c', 'Release',
+        '-r', $rid,
+        '--self-contained', 'true',
+        '-p:DebugType=None',
+        '-p:DebugSymbols=false',
+        '-o', $stageDir
+    )
+
+    # 3) aria2 便携包：主程序会在 <安装目录>\tools\aria2 下查找。
+    $aria2Stage = Join-Path $stageDir 'tools\aria2'
+    New-Item -ItemType Directory -Force $aria2Stage | Out-Null
+    Copy-Item (Join-Path $windowsDir 'tools\aria2\*') $aria2Stage -Recurse -Force
+    Write-Host "已复制 aria2 便携包到 $aria2Stage"
+}
+
+if (-not (Test-Path (Join-Path $stageDir 'Siphon.exe'))) {
+    throw "暂存目录不完整：$stageDir 中缺少 Siphon.exe。"
+}
+if (-not (Test-Path (Join-Path $stageDir 'tools\aria2\aria2c.exe'))) {
+    throw "暂存目录缺少 tools\aria2\aria2c.exe。"
+}
+
+# 生成文件清单 WXS（每个文件一个 Component，GUID 由相对路径稳定派生）。
+function New-HarvestedWxs {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$OutFile
+    )
+
+    $rootFull = (Resolve-Path $Root).Path.TrimEnd('\')
+    $files = Get-ChildItem -Recurse -File $rootFull | Sort-Object FullName
+
+    $items = foreach ($file in $files) {
+        $relative = $file.FullName.Substring($rootFull.Length).TrimStart('\')
+        $relativeDir = Split-Path $relative -Parent
+        if ($null -eq $relativeDir) { $relativeDir = '' }
+        [pscustomobject]@{
+            FullName    = $file.FullName
+            Relative    = $relative
+            RelativeDir = $relativeDir
+        }
+    }
+
+    $dirIds = [ordered]@{}
+    $dirIdSeed = 0
+    # 包含所有中间目录（例如 tools 与 tools\aria2），否则子目录不会出现在 Directory 树里。
+    $dirSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $items) {
+        $current = $item.RelativeDir
+        while (-not [string]::IsNullOrEmpty($current)) {
+            [void]$dirSet.Add($current)
+            $current = Split-Path $current -Parent
+        }
+    }
+    $allDirs = @($dirSet | Sort-Object)
+    foreach ($dir in $allDirs) {
+        $dirIdSeed++
+        $dirIds[$dir] = 'dir{0:0000}' -f $dirIdSeed
+    }
+
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    $componentRefs = [System.Collections.Generic.List[string]]::new()
+    $sb = [System.Text.StringBuilder]::new()
+    $counter = @{ Value = 0 }
+
+    function Add-Components {
+        param([string]$RelativeDir, [int]$Indent)
+
+        $pad = ' ' * $Indent
+        foreach ($item in ($items | Where-Object { $_.RelativeDir -eq $RelativeDir } | Sort-Object Relative)) {
+            $counter.Value++
+            $id = 'cmp{0:0000}' -f $counter.Value
+            $hash = $md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($item.Relative.ToLowerInvariant()))
+            $guid = ([guid]::new($hash)).ToString().ToUpperInvariant()
+            $source = [System.Security.SecurityElement]::Escape($item.FullName)
+            [void]$sb.AppendLine(('{0}<Component Id="{1}" Guid="{2}">' -f $pad, $id, $guid))
+            [void]$sb.AppendLine(('{0}  <File Id="fil{1:0000}" Source="{2}" KeyPath="yes" />' -f $pad, $counter.Value, $source))
+            [void]$sb.AppendLine(('{0}</Component>' -f $pad))
+            $componentRefs.Add($id)
+        }
+
+        $children = $allDirs | Where-Object { (Split-Path $_ -Parent) -eq $RelativeDir } | Sort-Object
+
+        foreach ($child in $children) {
+            $leaf = [System.Security.SecurityElement]::Escape((Split-Path $child -Leaf))
+            [void]$sb.AppendLine(('{0}<Directory Id="{1}" Name="{2}">' -f $pad, $dirIds[$child], $leaf))
+            Add-Components -RelativeDir $child -Indent ($Indent + 2)
+            [void]$sb.AppendLine(('{0}</Directory>' -f $pad))
+        }
+    }
+
+    [void]$sb.AppendLine('<?xml version="1.0" encoding="utf-8"?>')
+    [void]$sb.AppendLine('<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">')
+    [void]$sb.AppendLine('  <Fragment>')
+    [void]$sb.AppendLine('    <DirectoryRef Id="INSTALLDIR">')
+    Add-Components -RelativeDir '' -Indent 6
+    [void]$sb.AppendLine('    </DirectoryRef>')
+    [void]$sb.AppendLine('    <ComponentGroup Id="AppFiles">')
+    foreach ($ref in $componentRefs) {
+        [void]$sb.AppendLine(('      <ComponentRef Id="{0}" />' -f $ref))
+    }
+    [void]$sb.AppendLine('    </ComponentGroup>')
+    [void]$sb.AppendLine('  </Fragment>')
+    [void]$sb.AppendLine('</Wix>')
+
+    [System.IO.File]::WriteAllText($OutFile, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "已生成文件清单：$OutFile（$($componentRefs.Count) 个文件）"
+}
+
+New-HarvestedWxs -Root $stageDir -OutFile $harvestedWxs
+
+# 调用 WiX。
+if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+    throw '找不到 wix。请先执行：dotnet tool install --global wix --version 5.0.2'
+}
+
+New-Item -ItemType Directory -Force $outputDir | Out-Null
+$msiPath = Join-Path $outputDir "Siphon-$Version-$Arch.msi"
+
+$wixArgs = @(
+    'build',
+    (Join-Path $installerDir 'Siphon.wxs'),
+    (Join-Path $installerDir 'OptionsDlg.wxs'),
+    $harvestedWxs,
+    '-ext', 'WixToolset.UI.wixext',
+    '-arch', $Arch,
+    '-culture', 'zh-CN',
+    '-d', "ProductVersion=$Version",
+    '-d', "PublishDir=$stageDir",
+    '-d', "NativeManifestPath=$(Join-Path $installerDir 'com.xinkeju.siphon.json')",
+    '-d', "LicenseRtf=$(Join-Path $installerDir 'license.rtf')",
+    '-o', $msiPath
+)
+
+Write-Host "> wix $($wixArgs -join ' ')"
+& wix @wixArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "wix build 失败，退出码 $LASTEXITCODE"
+}
+
+$hash = (Get-FileHash $msiPath -Algorithm SHA256).Hash
+$sizeMb = (Get-Item $msiPath).Length / 1MB
+Write-Host ''
+Write-Host "MSI: $msiPath"
+Write-Host ('大小: {0:N1} MB' -f $sizeMb)
+Write-Host "SHA256: $hash"

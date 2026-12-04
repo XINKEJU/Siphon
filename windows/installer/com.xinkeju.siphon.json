@@ -1,0 +1,9 @@
+{
+  "name": "com.xinkeju.siphon",
+  "description": "Siphon browser download gateway",
+  "path": "Siphon.BrowserHost.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://miekohmodiedgbojhghdcjpoejfgjonl/"
+  ]
+}

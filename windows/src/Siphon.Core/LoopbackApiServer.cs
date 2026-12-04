@@ -1,0 +1,1002 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Siphon.Core;
+
+/// <summary>
+/// 本地回环控制接口（默认 127.0.0.1:17801）。
+///
+/// 用 TcpListener 手写最小 HTTP/1.1，而不是 HttpListener：
+/// HttpListener 在 Windows 上默认需要 URL ACL，非管理员运行会 503。
+///
+/// 安全模型与 macOS 版一致：
+/// - 只绑定 127.0.0.1；
+/// - 校验 Host，拒绝 DNS rebinding；
+/// - 除 GET /ping 外都要 Bearer token；
+/// - 不返回 CORS 头，网页无法读取响应。
+/// </summary>
+public sealed class LoopbackApiServer : IDisposable
+{
+    public const int DefaultPort = 17801;
+
+    private readonly DownloadManager _manager;
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _acceptTask;
+    private bool _disposed;
+
+    public LoopbackApiServer(DownloadManager manager, int port = DefaultPort)
+    {
+        _manager = manager;
+        Port = port;
+        _listener = new TcpListener(IPAddress.Loopback, port);
+    }
+
+    public int Port { get; }
+
+    public bool IsRunning => _acceptTask is { IsCompleted: false };
+
+    public void Start()
+    {
+        // 启动即发布令牌文件，浏览器网关 / CLI 才能在不接触网络的情况下拿到它。
+        _ = LocalAuthToken.Current();
+        _listener.Start();
+        _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
+    }
+
+    public void Stop()
+    {
+        _cts.Cancel();
+        try
+        {
+            _listener.Stop();
+        }
+        catch
+        {
+            // 已停止。
+        }
+
+        try
+        {
+            _acceptTask?.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+            // 取消导致的异常忽略。
+        }
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            catch (SocketException)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            _ = Task.Run(() => HandleClientAsync(client, cancellationToken), CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        using (client)
+        {
+            try
+            {
+                client.NoDelay = true;
+                using var stream = client.GetStream();
+                var request = await ReadRequestAsync(stream, cancellationToken).ConfigureAwait(false);
+                if (request is null)
+                {
+                    return;
+                }
+
+                var (status, body) = await DispatchAsync(request, cancellationToken).ConfigureAwait(false);
+                await WriteResponseAsync(stream, status, body, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 服务停止。
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    using var stream = client.GetStream();
+                    await WriteResponseAsync(stream, "500 Internal Server Error",
+                        Error("internal_error", ex.Message), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // 客户端已断开。
+                }
+            }
+        }
+    }
+
+    private async Task<(string Status, string Body)> DispatchAsync(HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!IsLocalHost(request.Headers))
+        {
+            return ("403 Forbidden", Error("invalid_host", "invalid host"));
+        }
+
+        if (request.Method == "GET" && request.Path == "/ping")
+        {
+            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.5.0", port = Port }));
+        }
+
+        if (!request.Headers.TryGetValue("Authorization", out var authorization) || !LocalAuthToken.Verify(authorization))
+        {
+            return ("401 Unauthorized", Error("unauthorized", "missing or invalid token"));
+        }
+
+        try
+        {
+            return await RouteAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return ("404 Not Found", Error("not_found", ex.Message));
+        }
+        catch (NotSupportedException ex)
+        {
+            return ("400 Bad Request", Error("unsupported", ex.Message));
+        }
+        catch (ArgumentException ex)
+        {
+            return ("400 Bad Request", Error("invalid_params", ex.Message));
+        }
+        catch (Exception ex)
+        {
+            return ("400 Bad Request", Error("failed", ex.Message));
+        }
+    }
+
+    private async Task<(string Status, string Body)> RouteAsync(HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        var method = request.Method;
+        var path = request.Path;
+
+        if (method == "GET" && path == "/schema")
+        {
+            var schema = new
+            {
+                ok = true,
+                version = 1,
+                schema = new
+                {
+                    name = "Siphon local API",
+                    states = new[] { "queued", "downloading", "stopped", "complete", "error" },
+                    endpoints = new[]
+                    {
+                        "GET /ping", "GET /tasks", "GET /tasks/{id}", "POST /add",
+                        "POST /pause", "POST /resume", "POST /remove",
+                        "POST /pause-all", "POST /resume-all", "POST /remove-completed",
+                        "GET /config", "POST /config", "GET /queues", "POST /queue",
+                        "POST /priority", "GET /recent", "POST /browser/add", "POST /act"
+                    }
+                }
+            };
+            return Ok((object)schema);
+        }
+
+        if (method == "GET" && path == "/tasks")
+        {
+            var filters = ParseQuery(request.Query);
+            var tasks = _manager.GetSnapshot().AsEnumerable();
+
+            if (filters.TryGetValue("state", out var state) && !string.IsNullOrWhiteSpace(state) && state != "all")
+            {
+                tasks = tasks.Where(t => StateText(t.State) == state);
+            }
+
+            if (filters.TryGetValue("queue", out var queue) && !string.IsNullOrWhiteSpace(queue))
+            {
+                tasks = tasks.Where(t => string.Equals(t.Queue, queue, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (filters.TryGetValue("category", out var category) && !string.IsNullOrWhiteSpace(category))
+            {
+                tasks = tasks.Where(t => string.Equals(TaskNaming.CategoryKey(t.Name, t.Category), category,
+                    StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (filters.TryGetValue("query", out var query) && !string.IsNullOrWhiteSpace(query))
+            {
+                tasks = tasks.Where(t =>
+                    t.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    t.Source.Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var list = tasks.Select(TaskSummary).ToList();
+            return Ok(new { ok = true, tasks = list });
+        }
+
+        if (method == "GET" && path.StartsWith("/tasks/", StringComparison.Ordinal))
+        {
+            var raw = path["/tasks/".Length..];
+            if (!Guid.TryParse(raw, out var id) || _manager.Find(id) is not { } task)
+            {
+                return ("404 Not Found", Error("not_found", "task not found"));
+            }
+
+            return Ok(new { ok = true, task = TaskDetail(task) });
+        }
+
+        if (method == "GET" && path == "/torrents")
+        {
+            var torrents = _manager.GetSnapshot()
+                .Where(t => IsTorrentProtocol(t.Protocol))
+                .Select(t => new
+                {
+                    id = t.Id.ToString(),
+                    name = t.Name,
+                    url = t.Source,
+                    state = StateText(t.State),
+                    downloaded = t.Downloaded,
+                    total = t.Total,
+                    peers = t.Peers,
+                    queue = t.Queue,
+                    engine = t.Engine ?? ""
+                })
+                .ToList();
+
+            return Ok(new { ok = true, torrents });
+        }
+
+        if (method == "GET" && path.StartsWith("/torrents/", StringComparison.Ordinal))
+        {
+            var raw = path["/torrents/".Length..];
+            if (!Guid.TryParse(raw, out var id) || _manager.Find(id) is not { } task ||
+                !IsTorrentProtocol(task.Protocol))
+            {
+                return ("404 Not Found", Error("not_found", "torrent task not found"));
+            }
+
+            var files = await _manager.GetTorrentFilesAsync(id, cancellationToken).ConfigureAwait(false);
+            return Ok(new
+            {
+                ok = true,
+                torrent = new
+                {
+                    id = task.Id.ToString(),
+                    name = task.Name,
+                    url = task.Source,
+                    state = StateText(task.State),
+                    downloaded = task.Downloaded,
+                    total = task.Total,
+                    peers = task.Peers,
+                    destination = task.Destination,
+                    engine = task.Engine ?? "",
+                    gid = task.EngineGid ?? ""
+                },
+                files
+            });
+        }
+
+        if (method == "POST" && path == "/torrent/select")
+        {
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id))
+            {
+                throw new ArgumentException("missing id");
+            }
+
+            var indexes = new List<int>();
+            if (json["indexes"] is JsonArray array)
+            {
+                foreach (var node in array)
+                {
+                    if (node is not null && int.TryParse(node.ToString(), out var index) && index > 0)
+                    {
+                        indexes.Add(index);
+                    }
+                }
+            }
+
+            if (indexes.Count == 0)
+            {
+                throw new ArgumentException("missing file indexes");
+            }
+
+            await _manager.SelectTorrentFilesAsync(id, indexes, cancellationToken).ConfigureAwait(false);
+            return Ok(new { ok = true, count = indexes.Count });
+        }
+
+        if (method == "POST" && path is "/torrent/rename" or "/torrent/recheck")
+        {
+            return ("501 Not Implemented", Error("not_implemented",
+                path == "/torrent/rename"
+                    ? "种子文件重命名尚未在 Windows 版实现（aria2 无对应 RPC）"
+                    : "种子重新校验尚未在 Windows 版实现（aria2 无对应 RPC）"));
+        }
+
+        if (method == "POST" && path == "/video/info")
+        {
+            return ("501 Not Implemented",
+                Error("not_implemented", "视频信息解析尚未在 Windows 版实现（需要 yt-dlp 集成）"));
+        }
+
+        if (method == "POST" && path == "/add")
+        {
+            var json = ParseBody(request.Body);
+            var urls = new List<string>();
+            if (json["urls"] is JsonArray array)
+            {
+                foreach (var node in array)
+                {
+                    var value = node?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        urls.Add(value);
+                    }
+                }
+            }
+            else if (GetString(json, "url") is { Length: > 0 } single)
+            {
+                urls.Add(single);
+            }
+
+            if (urls.Count == 0)
+            {
+                throw new ArgumentException("missing url");
+            }
+
+            var options = new AddOptions
+            {
+                Name = GetString(json, "name"),
+                Directory = GetString(json, "dir"),
+                Category = GetString(json, "category"),
+                Queue = GetString(json, "queue"),
+                Later = GetBool(json, "later"),
+                Checksum = GetString(json, "checksum"),
+                Note = GetString(json, "note"),
+                Priority = GetInt(json, "priority") ?? 0,
+                Headers = GetHeaders(json),
+                Engine = GetString(json, "engine")
+            };
+
+            var created = urls.Select(url => _manager.Add(url, options)).ToList();
+            if (created.Count == 1)
+            {
+                return Ok(new { ok = true, id = created[0].Id.ToString(), count = 1 });
+            }
+
+            return Ok(new { ok = true, count = created.Count, ids = created.Select(t => t.Id.ToString()).ToArray() });
+        }
+
+        if (method == "POST" && path == "/browser/add")
+        {
+            var json = ParseBody(request.Body);
+            var url = GetString(json, "url");
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new ArgumentException("missing url");
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (GetString(json, "cookies") is { Length: > 0 } cookies)
+            {
+                headers["Cookie"] = cookies;
+            }
+
+            if (GetString(json, "referrer") is { Length: > 0 } referrer)
+            {
+                headers["Referer"] = referrer;
+            }
+
+            if (GetString(json, "userAgent") is { Length: > 0 } userAgent)
+            {
+                headers["User-Agent"] = userAgent;
+            }
+
+            var options = new AddOptions
+            {
+                Name = GetString(json, "filename") ?? GetString(json, "name"),
+                Headers = headers
+            };
+
+            var task = _manager.Add(url, options);
+            return Ok(new { ok = true, id = task.Id.ToString() });
+        }
+
+        if (method == "POST" && path == "/act")
+        {
+            var json = ParseBody(request.Body);
+            var act = GetString(json, "act") ?? "";
+            var ids = ReadIds(json);
+            var supported = act is "pause" or "resume" or "start" or "remove" or "delete"
+                or "start_queue" or "stop_queue" or "pause_all" or "resume_all" or "remove_completed";
+
+            if (!supported)
+            {
+                return Ok(new { ok = true, act = new { done = false, why = "unsupported" } });
+            }
+
+            PerformAction(act, ids);
+            return Ok(new { ok = true, act = new { done = true } });
+        }
+
+        if (method == "POST" && path is "/pause" or "/resume" or "/remove")
+        {
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id))
+            {
+                throw new ArgumentException("missing id");
+            }
+
+            switch (path)
+            {
+                case "/pause": _manager.Pause(id); break;
+                case "/resume": _manager.Resume(id); break;
+                case "/remove": _manager.Remove(id); break;
+            }
+
+            return Ok(new { ok = true });
+        }
+
+        if (method == "POST" && path == "/pause-all")
+        {
+            _manager.PauseAll();
+            return Ok(new { ok = true });
+        }
+
+        if (method == "POST" && path == "/resume-all")
+        {
+            _manager.ResumeAll();
+            return Ok(new { ok = true });
+        }
+
+        if (method == "POST" && path == "/remove-completed")
+        {
+            var count = _manager.RemoveCompleted();
+            return Ok(new { ok = true, removed = count });
+        }
+
+        if (method == "POST" && path == "/priority")
+        {
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id) || GetInt(json, "priority") is not { } priority)
+            {
+                throw new ArgumentException("missing id or priority");
+            }
+
+            _manager.SetPriority(id, priority);
+            return Ok(new { ok = true });
+        }
+
+        if (method == "GET" && path == "/config")
+        {
+            return Ok(ConfigPayload());
+        }
+
+        if (method == "POST" && path == "/config")
+        {
+            var json = ParseBody(request.Body);
+            if (GetInt(json, "globalConcurrent") is { } concurrent)
+            {
+                _manager.SetGlobalConcurrent(concurrent);
+            }
+
+            if (GetString(json, "speedLimit") is { } speedLimit)
+            {
+                _manager.SetSpeedLimit(speedLimit);
+            }
+
+            if (GetString(json, "downloadDirectory") is { Length: > 0 } directory)
+            {
+                _manager.SetDownloadDirectory(directory);
+            }
+
+            if (GetString(json, "conflictPolicy") is { Length: > 0 } policy)
+            {
+                _manager.SetConflictPolicy(policy);
+            }
+
+            return Ok(ConfigPayload());
+        }
+
+        if (method == "GET" && path == "/queues")
+        {
+            var queues = _manager.GetQueues().Select(name => new
+            {
+                name,
+                maxConcurrent = _manager.Config.GlobalConcurrent,
+                sequential = false,
+                priority = 0,
+                speedLimit = "",
+                startHour = -1,
+                endHour = -1
+            }).ToList();
+
+            return Ok(new { ok = true, globalConcurrent = _manager.Config.GlobalConcurrent, queues });
+        }
+
+        if (method == "POST" && path == "/queue")
+        {
+            var json = ParseBody(request.Body);
+            switch (GetString(json, "action"))
+            {
+                case "start_queue": _manager.StartQueue(); break;
+                case "stop_queue": _manager.StopQueue(); break;
+                default: throw new ArgumentException("unknown queue action");
+            }
+
+            return Ok(new { ok = true });
+        }
+
+        if (method == "GET" && path == "/recent")
+        {
+            var recent = _manager.GetSnapshot()
+                .Where(t => t.CompletedAt is not null)
+                .OrderByDescending(t => t.CompletedAt)
+                .Take(60)
+                .Select(t => new
+                {
+                    id = t.Id.ToString(),
+                    name = t.Name,
+                    url = t.Source,
+                    state = StateText(t.State),
+                    downloaded = t.Downloaded,
+                    total = t.Total,
+                    completedAt = t.CompletedAt?.ToString("O")
+                })
+                .ToList();
+
+            return Ok(new { ok = true, recent });
+        }
+
+        if (path == "/rules" && method is "GET" or "POST")
+        {
+            return Ok(new
+            {
+                ok = true,
+                types = new[] { "http", "https", "ftp", "magnet", "torrent", "metalink" },
+                capture = true,
+                excludedSites = Array.Empty<string>(),
+                version = "0.5.0"
+            });
+        }
+
+        if (method == "POST" && path == "/extension-seen")
+        {
+            var json = ParseBody(request.Body);
+            return Ok(new
+            {
+                ok = true,
+                seen = new
+                {
+                    browser = GetString(json, "browser") ?? "unknown",
+                    version = GetString(json, "version") ?? ""
+                }
+            });
+        }
+
+        return ("404 Not Found", Error("not_found", "not found"));
+    }
+
+    private void PerformAction(string act, IReadOnlyList<string> ids)
+    {
+        switch (act)
+        {
+            case "pause_all": _manager.PauseAll(); return;
+            case "resume_all": _manager.ResumeAll(); return;
+            case "remove_completed": _manager.RemoveCompleted(); return;
+            case "start_queue": _manager.StartQueue(); return;
+            case "stop_queue": _manager.StopQueue(); return;
+        }
+
+        foreach (var raw in ids)
+        {
+            if (!Guid.TryParse(raw, out var id))
+            {
+                continue;
+            }
+
+            switch (act)
+            {
+                case "pause": _manager.Pause(id); break;
+                case "resume":
+                case "start": _manager.Resume(id); break;
+                case "remove":
+                case "delete": _manager.Remove(id); break;
+            }
+        }
+    }
+
+    private object ConfigPayload() => new
+    {
+        ok = true,
+        globalConcurrent = _manager.Config.GlobalConcurrent,
+        speedLimit = _manager.Config.SpeedLimit,
+        downloadDirectory = _manager.Config.DownloadDirectory,
+        conflictPolicy = _manager.Config.ConflictPolicy,
+        queueRunning = _manager.Config.QueueRunning
+    };
+
+    private static object TaskSummary(DownloadTask task) => new
+    {
+        id = task.Id.ToString(),
+        name = task.Name,
+        url = task.Source,
+        state = StateText(task.State),
+        priority = task.Priority,
+        downloaded = task.Downloaded,
+        total = task.Total,
+        speed = Math.Round(task.Speed),
+        queue = task.Queue
+    };
+
+    private static object TaskDetail(DownloadTask task) => new
+    {
+        id = task.Id.ToString(),
+        name = task.Name,
+        url = task.Source,
+        state = StateText(task.State),
+        queue = task.Queue,
+        priority = task.Priority,
+        destination = task.Destination,
+        downloaded = task.Downloaded,
+        total = task.Total,
+        speed = Math.Round(task.Speed),
+        peers = task.Peers,
+        error = task.Error ?? "",
+        engine = task.Engine ?? "",
+        gid = task.EngineGid ?? "",
+        createdAt = task.CreatedAt.ToString("O"),
+        completedAt = task.CompletedAt?.ToString("O")
+    };
+
+    public static string StateText(DownloadState state) => state switch
+    {
+        DownloadState.Queued => "queued",
+        DownloadState.Downloading => "downloading",
+        DownloadState.Stopped => "stopped",
+        DownloadState.Complete => "complete",
+        DownloadState.Error => "error",
+        _ => "unknown"
+    };
+
+    private static bool IsTorrentProtocol(string protocol)
+        => protocol is "torrent" or "bittorrent" or "magnet";
+
+    private static (string Status, string Body) Ok(object payload)
+        => ("200 OK", Json.ToJson(payload));
+
+    private static string Error(string code, string message)
+        => Json.ToJson(new { ok = false, code, error = message });
+
+    private static JsonNode ParseBody(byte[] body)
+    {
+        if (body.Length == 0)
+        {
+            return new JsonObject();
+        }
+
+        try
+        {
+            return JsonNode.Parse(Encoding.UTF8.GetString(body)) ?? new JsonObject();
+        }
+        catch
+        {
+            throw new ArgumentException("malformed json");
+        }
+    }
+
+    private static string? GetString(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.GetValueKind() == System.Text.Json.JsonValueKind.String
+                ? value.GetValue<string>()
+                : value.ToString();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool GetBool(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return value.GetValueKind() == System.Text.Json.JsonValueKind.True ||
+                   (value.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                    bool.TryParse(value.GetValue<string>(), out var parsed) && parsed);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int? GetInt(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (value.GetValueKind() == System.Text.Json.JsonValueKind.Number)
+            {
+                return value.GetValue<int>();
+            }
+
+            return int.TryParse(value.ToString(), out var parsed) ? parsed : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, string>? GetHeaders(JsonNode node)
+    {
+        if (node["headers"] is not JsonObject headers)
+        {
+            return null;
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in headers)
+        {
+            if (value is not null)
+            {
+                result[key] = value.ToString();
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<string> ReadIds(JsonNode node)
+    {
+        var ids = new List<string>();
+        var value = node["id"];
+        if (value is JsonArray array)
+        {
+            foreach (var item in array)
+            {
+                if (item is not null)
+                {
+                    ids.Add(item.ToString());
+                }
+            }
+        }
+        else if (value is not null)
+        {
+            ids.Add(value.ToString());
+        }
+
+        return ids;
+    }
+
+    private static bool IsLocalHost(IReadOnlyDictionary<string, string> headers)
+    {
+        if (!headers.TryGetValue("Host", out var host) || string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        var name = host.Trim().ToLowerInvariant();
+        if (name.StartsWith('['))
+        {
+            var end = name.IndexOf(']');
+            name = end > 0 ? name[..(end + 1)] : name;
+        }
+        else
+        {
+            var colon = name.IndexOf(':');
+            if (colon >= 0)
+            {
+                name = name[..colon];
+            }
+        }
+
+        return name is "127.0.0.1" or "localhost" or "[::1]" or "::1";
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return result;
+        }
+
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var key = Uri.UnescapeDataString(pair[..eq]);
+            var value = Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' '));
+            result[key] = value;
+        }
+
+        return result;
+    }
+
+    private static async Task<HttpRequest?> ReadRequestAsync(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        var buffer = new MemoryStream();
+        var temp = new byte[8192];
+        var headerEnd = -1;
+
+        while (headerEnd < 0)
+        {
+            var read = await stream.ReadAsync(temp.AsMemory(0, temp.Length), cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                return null;
+            }
+
+            buffer.Write(temp, 0, read);
+            if (buffer.Length > 8 * 1024 * 1024)
+            {
+                return null;
+            }
+
+            headerEnd = FindHeaderEnd(buffer.GetBuffer(), (int)buffer.Length);
+        }
+
+        var raw = buffer.GetBuffer();
+        var headerText = Encoding.UTF8.GetString(raw, 0, headerEnd);
+        var lines = headerText.Split("\r\n");
+        var requestLine = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (requestLine.Length < 2)
+        {
+            return null;
+        }
+
+        var method = requestLine[0];
+        var target = requestLine[1];
+        var path = target;
+        var query = "";
+        var queryIndex = target.IndexOf('?');
+        if (queryIndex >= 0)
+        {
+            path = target[..queryIndex];
+            query = target[(queryIndex + 1)..];
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var colon = line.IndexOf(':');
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+        }
+
+        var contentLength = 0;
+        if (headers.TryGetValue("Content-Length", out var lengthText))
+        {
+            int.TryParse(lengthText, out contentLength);
+        }
+
+        if (contentLength < 0 || contentLength > 16 * 1024 * 1024)
+        {
+            return null;
+        }
+
+        var bodyStart = headerEnd + 4;
+        var body = new byte[contentLength];
+        var available = (int)buffer.Length - bodyStart;
+        var copied = Math.Min(available, contentLength);
+        if (copied > 0)
+        {
+            Array.Copy(raw, bodyStart, body, 0, copied);
+        }
+
+        while (copied < contentLength)
+        {
+            var read = await stream.ReadAsync(body.AsMemory(copied, contentLength - copied), cancellationToken)
+                .ConfigureAwait(false);
+            if (read <= 0)
+            {
+                return null;
+            }
+
+            copied += read;
+        }
+
+        return new HttpRequest(method, path, query, headers, body);
+    }
+
+    private static int FindHeaderEnd(byte[] buffer, int length)
+    {
+        for (var i = 0; i + 3 < length; i++)
+        {
+            if (buffer[i] == '\r' && buffer[i + 1] == '\n' && buffer[i + 2] == '\r' && buffer[i + 3] == '\n')
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static async Task WriteResponseAsync(NetworkStream stream, string status, string body,
+        CancellationToken cancellationToken)
+    {
+        var payload = Encoding.UTF8.GetBytes(body);
+        var header = $"HTTP/1.1 {status}\r\n"
+                     + "Content-Type: application/json; charset=utf-8\r\n"
+                     + $"Content-Length: {payload.Length}\r\n"
+                     + "Cache-Control: no-store\r\n"
+                     + "Connection: close\r\n\r\n";
+        var headerBytes = Encoding.ASCII.GetBytes(header);
+        await stream.WriteAsync(headerBytes, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Stop();
+        _cts.Dispose();
+    }
+
+    private sealed record HttpRequest(
+        string Method,
+        string Path,
+        string Query,
+        Dictionary<string, string> Headers,
+        byte[] Body);
+}

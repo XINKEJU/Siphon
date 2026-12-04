@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <!--
+    Siphon for Windows 安装包（per-user，无需管理员权限）。
+
+    默认安装到 %LOCALAPPDATA%\Programs\Siphon，安装向导里可改目录。
+    可选功能（默认不勾选，界面里勾选，或静默安装时传对应属性）：
+      DESKTOP_SHORTCUT=1   桌面快捷方式
+      NATIVE_MESSAGING=1   注册浏览器原生消息宿主 com.xinkeju.siphon（Chrome / Edge）
+  -->
+  <Package Name="Siphon"
+           Manufacturer="XINKEJU"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="23359D51-5874-4F0E-AC87-E564794083CE"
+           Scope="perUser"
+           Compressed="yes"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="Siphon for Windows 安装包" Manufacturer="XINKEJU" />
+
+    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的 Siphon，请先卸载后再安装。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="SiphonIcon" SourceFile="$(var.PublishDir)\Siphon.exe" />
+    <Property Id="ARPPRODUCTICON" Value="SiphonIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/XINKEJU/Siphon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!-- 强制 per-user：ALLUSERS 置空，即使安装进程被提权也按当前用户安装。 -->
+    <Property Id="ALLUSERS" Secure="yes" />
+
+    <!-- 安装选项的默认值：0 = 不勾选。 -->
+    <Property Id="DESKTOP_SHORTCUT" Value="0" Secure="yes" />
+    <Property Id="NATIVE_MESSAGING" Value="0" Secure="yes" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLDIR" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLDIR" Name="Siphon" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="SiphonMenuFolder" Name="Siphon" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Component Id="StartMenuShortcut" Directory="SiphonMenuFolder" Guid="E0F59ACD-E70D-4DAD-9CE8-97BDC727A7E9">
+      <Shortcut Id="StartMenuShortcutLink"
+                Name="Siphon"
+                Description="Siphon 下载管理器"
+                Target="[INSTALLDIR]Siphon.exe"
+                WorkingDirectory="INSTALLDIR" />
+      <RemoveFolder Id="RemoveSiphonMenuFolder" Directory="SiphonMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\XINKEJU\Siphon" Name="StartMenuShortcut"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="1380F008-2440-4DC8-84BF-F647271D12EF"
+               Condition="DESKTOP_SHORTCUT = 1">
+      <Shortcut Id="DesktopShortcutLink"
+                Name="Siphon"
+                Description="Siphon 下载管理器"
+                Target="[INSTALLDIR]Siphon.exe"
+                WorkingDirectory="INSTALLDIR" />
+      <RegistryValue Root="HKCU" Key="Software\XINKEJU\Siphon" Name="DesktopShortcut"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="NativeMessagingManifest" Directory="INSTALLDIR" Guid="3BF251CB-5950-4832-ADAE-ADA3C0CE5A47"
+               Condition="NATIVE_MESSAGING = 1">
+      <File Id="NativeMessagingManifestFile"
+            Source="$(var.NativeManifestPath)"
+            Name="com.xinkeju.siphon.json"
+            KeyPath="yes" />
+    </Component>
+
+    <Component Id="NativeMessagingChrome" Directory="INSTALLDIR" Guid="227ECC8B-86B2-4AF4-852C-532DD3BFF689"
+               Condition="NATIVE_MESSAGING = 1">
+      <RegistryValue Root="HKCU"
+                     Key="Software\Google\Chrome\NativeMessagingHosts\com.xinkeju.siphon"
+                     Type="string"
+                     Value="[INSTALLDIR]com.xinkeju.siphon.json"
+                     KeyPath="yes" />
+    </Component>
+
+    <Component Id="NativeMessagingEdge" Directory="INSTALLDIR" Guid="48C9861D-FB59-4770-96EC-9D176FE370E8"
+               Condition="NATIVE_MESSAGING = 1">
+      <RegistryValue Root="HKCU"
+                     Key="Software\Microsoft\Edge\NativeMessagingHosts\com.xinkeju.siphon"
+                     Type="string"
+                     Value="[INSTALLDIR]com.xinkeju.siphon.json"
+                     KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Siphon" Description="Siphon 下载管理器主程序" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="NativeMessagingManifest" />
+      <ComponentRef Id="NativeMessagingChrome" />
+      <ComponentRef Id="NativeMessagingEdge" />
+    </Feature>
+
+    <UI>
+      <!-- 在“选择安装目录”之后插入安装选项页（Order 5 排在 WixUI 默认的 Next 之后）。 -->
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="SiphonOptionsDlg" Order="5"
+               Condition="NOT Installed AND (WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;)" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="SiphonOptionsDlg" Order="2" Condition="NOT Installed" />
+
+      <Publish Dialog="SiphonOptionsDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Condition="1" />
+      <Publish Dialog="SiphonOptionsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="1" />
+    </UI>
+
+  </Package>
+</Wix>

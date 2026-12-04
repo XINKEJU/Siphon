@@ -1,0 +1,304 @@
+using System.Text.Json.Nodes;
+
+namespace Siphon.Core;
+
+/// <summary>
+/// aria2 引擎：负责 addUri / addTorrent，并轮询 tellStatus 把进度回填到任务。
+/// 暂停通过取消轮询 + aria2.forcePause 实现，恢复时优先 unpause 原 GID。
+/// </summary>
+public sealed class Aria2Engine : IDownloadEngine
+{
+    private readonly Aria2Bootstrap _bootstrap;
+
+    public Aria2Engine(Aria2Bootstrap bootstrap)
+    {
+        _bootstrap = bootstrap;
+    }
+
+    public string Name => "aria2";
+
+    public bool CanHandle(DownloadTask task) => true;
+
+    public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var client = await _bootstrap.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+
+        string? gid = task.EngineGid;
+        if (!string.IsNullOrWhiteSpace(gid))
+        {
+            try
+            {
+                await client.UnpauseAsync(gid, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // GID 已失效（应用重启 / aria2 重启），重新添加。
+                gid = null;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(gid))
+        {
+            gid = await AddAsync(task, client, cancellationToken).ConfigureAwait(false);
+        }
+
+        task.EngineGid = gid;
+
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                JsonNode? status;
+                try
+                {
+                    status = await client.TellStatusAsync(gid!, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Aria2Exception ex) when (ex.Message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                {
+                    // GID 丢失时重新添加一次，避免任务永远卡住。
+                    task.EngineGid = null;
+                    gid = await AddAsync(task, client, cancellationToken).ConfigureAwait(false);
+                    task.EngineGid = gid;
+                    continue;
+                }
+
+                if (status is null)
+                {
+                    await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var state = GetString(status, "status");
+                var downloaded = GetLong(status, "completedLength");
+                var total = GetLong(status, "totalLength");
+                var speed = GetDouble(status, "downloadSpeed");
+                var peers = (int)GetLong(status, "connections");
+
+                task.Downloaded = downloaded;
+                if (total > 0)
+                {
+                    task.Total = total;
+                }
+
+                task.Peers = peers;
+                progress.Report(new TransferProgress(downloaded, task.Total, speed, peers));
+                ApplyFiles(task, status);
+
+                // .torrent / .metalink 的"元数据下载"会先完成并派生真正的内容 GID。
+                // 继续跟踪 followedBy，避免任务被误判为完成而 aria2 仍在后台下载。
+                if (status["followedBy"] is JsonArray followed && followed.Count > 0)
+                {
+                    var nextGid = followed[0]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(nextGid) &&
+                        !string.Equals(nextGid, gid, StringComparison.Ordinal))
+                    {
+                        gid = nextGid;
+                        task.EngineGid = gid;
+                        await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                }
+
+                switch (state)
+                {
+                    case "complete":
+                        if (task.Total <= 0)
+                        {
+                            task.Total = downloaded;
+                        }
+
+                        return;
+                    case "active" when total > 0 && downloaded >= total:
+                        // BT 完成后 aria2 仍会处于 active（做种）；P0 以字节完整作为完成。
+                        task.Total = total;
+                        return;
+                    case "error":
+                        throw new Aria2Exception(string.IsNullOrWhiteSpace(GetString(status, "errorMessage"))
+                            ? "aria2 下载失败"
+                            : GetString(status, "errorMessage")!);
+                    case "removed":
+                        throw new Aria2Exception("任务已在 aria2 中被移除");
+                }
+
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户暂停：让 aria2 保留 GID 与部分文件，恢复时可以 unpause。
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await client.PauseAsync(gid!, timeout.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // aria2 已退出或 GID 已完成。
+            }
+
+            throw;
+        }
+    }
+
+    private static async Task<string> AddAsync(DownloadTask task, Aria2RpcClient client,
+        CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(task.Destination);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            directory = SiphonPaths.DefaultDownloadDirectory;
+        }
+
+        Directory.CreateDirectory(directory);
+
+        var options = new Dictionary<string, string>
+        {
+            ["dir"] = directory
+        };
+
+        var isTorrent = task.Protocol is "torrent" or "bittorrent";
+        var isMetalink = task.Protocol is "metalink";
+
+        if (!isTorrent && !isMetalink)
+        {
+            options["out"] = Path.GetFileName(task.Destination);
+        }
+
+        // .torrent URL 交给 aria2 跟随；本地 .torrent 走下面的 addTorrent。
+        if (isTorrent)
+        {
+            options["follow-torrent"] = "true";
+        }
+
+        // .metalink URL 交给 aria2 跟随，避免被当作普通文件下载。
+        if (isMetalink)
+        {
+            options["follow-metalink"] = "true";
+        }
+
+        if (string.Equals(task.ConflictPolicy, "overwrite", StringComparison.OrdinalIgnoreCase))
+        {
+            options["allow-overwrite"] = "true";
+            options["auto-file-renaming"] = "false";
+        }
+        else
+        {
+            options["auto-file-renaming"] = "true";
+        }
+
+        if (task.Headers.TryGetValue("Referer", out var referer) && !string.IsNullOrWhiteSpace(referer))
+        {
+            options["referer"] = referer;
+        }
+
+        if (task.Headers.TryGetValue("User-Agent", out var userAgent) && !string.IsNullOrWhiteSpace(userAgent))
+        {
+            options["user-agent"] = userAgent;
+        }
+
+        JsonNode? result;
+        if (!string.IsNullOrWhiteSpace(task.TorrentFile) && File.Exists(task.TorrentFile))
+        {
+            var bytes = await File.ReadAllBytesAsync(task.TorrentFile, cancellationToken).ConfigureAwait(false);
+            result = await client.AddTorrentAsync(bytes, options, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            result = await client.AddUriAsync(task.Source, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        var gid = result?.GetValue<string>() ?? "";
+        if (string.IsNullOrWhiteSpace(gid))
+        {
+            throw new Aria2Exception("aria2 未返回 GID");
+        }
+
+        return gid;
+    }
+
+    /// <summary>
+    /// 从 tellStatus.files 回填真实落盘路径：单文件任务可以直接“打开文件”，
+    /// 多文件种子/元链接则把目录作为保存位置。这样 URL .torrent / .metalink
+    /// 不再停留在“下载了一个描述文件”的错误认知上。
+    /// </summary>
+    private static void ApplyFiles(DownloadTask task, JsonNode status)
+    {
+        if (status["files"] is not JsonArray files || files.Count == 0)
+        {
+            return;
+        }
+
+        var paths = new List<string>();
+        foreach (var file in files)
+        {
+            var path = file?["path"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                paths.Add(path);
+            }
+        }
+
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        if (paths.Count == 1)
+        {
+            task.Destination = paths[0];
+            task.Name = Path.GetFileName(paths[0]);
+        }
+        else
+        {
+            var first = paths[0];
+            var directory = Path.GetDirectoryName(first);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                task.Destination = directory;
+            }
+        }
+    }
+
+    private static string? GetString(JsonNode node, string name)
+    {
+        var value = node[name];
+        return value is null ? null : value.GetValueKind() == System.Text.Json.JsonValueKind.String
+            ? value.GetValue<string>()
+            : value.ToString();
+    }
+
+    private static long GetLong(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return 0;
+        }
+
+        if (value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+        {
+            return long.TryParse(value.GetValue<string>(), out var parsed) ? parsed : 0;
+        }
+
+        return value.GetValue<long>();
+    }
+
+    private static double GetDouble(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return 0;
+        }
+
+        if (value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+        {
+            return double.TryParse(value.GetValue<string>(), out var parsed) ? parsed : 0;
+        }
+
+        return value.GetValue<double>();
+    }
+}
