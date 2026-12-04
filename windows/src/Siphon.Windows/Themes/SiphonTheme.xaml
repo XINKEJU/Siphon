@@ -1,0 +1,176 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        角色色板（对应 macOS 版 MDMRole）。
+        深色为 Default，浅色为 Light；所有控件只引用角色 Brush，不写死颜色。
+    -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="SiphonWindowBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="SiphonSurfaceBrush" Color="#F2151922" />
+            <SolidColorBrush x:Key="SiphonSurfaceAltBrush" Color="#F21B202B" />
+            <SolidColorBrush x:Key="SiphonElevatedBrush" Color="#FF1E2430" />
+            <SolidColorBrush x:Key="SiphonBorderBrush" Color="#332A3446" />
+            <SolidColorBrush x:Key="SiphonDividerBrush" Color="#1F2A3446" />
+            <SolidColorBrush x:Key="SiphonTextPrimaryBrush" Color="#F5F7FA" />
+            <SolidColorBrush x:Key="SiphonTextSecondaryBrush" Color="#9BA6B8" />
+            <SolidColorBrush x:Key="SiphonTextTertiaryBrush" Color="#6F7B8C" />
+            <SolidColorBrush x:Key="SiphonAccentBrush" Color="#38BDF8" />
+            <SolidColorBrush x:Key="SiphonAccentSoftBrush" Color="#2638BDF8" />
+            <SolidColorBrush x:Key="SiphonSuccessBrush" Color="#34D399" />
+            <SolidColorBrush x:Key="SiphonWarningBrush" Color="#FBBF24" />
+            <SolidColorBrush x:Key="SiphonErrorBrush" Color="#F87171" />
+            <SolidColorBrush x:Key="SiphonSelectionBrush" Color="#3338BDF8" />
+            <SolidColorBrush x:Key="SiphonIconTileBrush" Color="#1F38BDF8" />
+            <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3121620" />
+            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3121620" />
+            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3121620" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="SiphonWindowBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="SiphonSurfaceBrush" Color="#F7FFFFFF" />
+            <SolidColorBrush x:Key="SiphonSurfaceAltBrush" Color="#F2F1F5F9" />
+            <SolidColorBrush x:Key="SiphonElevatedBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SiphonBorderBrush" Color="#1F0F172A" />
+            <SolidColorBrush x:Key="SiphonDividerBrush" Color="#140F172A" />
+            <SolidColorBrush x:Key="SiphonTextPrimaryBrush" Color="#0F172A" />
+            <SolidColorBrush x:Key="SiphonTextSecondaryBrush" Color="#5B6675" />
+            <SolidColorBrush x:Key="SiphonTextTertiaryBrush" Color="#8A94A3" />
+            <SolidColorBrush x:Key="SiphonAccentBrush" Color="#2563EB" />
+            <SolidColorBrush x:Key="SiphonAccentSoftBrush" Color="#1A2563EB" />
+            <SolidColorBrush x:Key="SiphonSuccessBrush" Color="#059669" />
+            <SolidColorBrush x:Key="SiphonWarningBrush" Color="#D97706" />
+            <SolidColorBrush x:Key="SiphonErrorBrush" Color="#DC2626" />
+            <SolidColorBrush x:Key="SiphonSelectionBrush" Color="#262563EB" />
+            <SolidColorBrush x:Key="SiphonIconTileBrush" Color="#142563EB" />
+            <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3F4F6FA" />
+            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3F4F6FA" />
+            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3F4F6FA" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="SiphonWindowBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="SiphonSurfaceBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonSurfaceAltBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonElevatedBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonBorderBrush" Color="White" />
+            <SolidColorBrush x:Key="SiphonDividerBrush" Color="White" />
+            <SolidColorBrush x:Key="SiphonTextPrimaryBrush" Color="White" />
+            <SolidColorBrush x:Key="SiphonTextSecondaryBrush" Color="White" />
+            <SolidColorBrush x:Key="SiphonTextTertiaryBrush" Color="White" />
+            <SolidColorBrush x:Key="SiphonAccentBrush" Color="Yellow" />
+            <SolidColorBrush x:Key="SiphonAccentSoftBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonSuccessBrush" Color="#33FF33" />
+            <SolidColorBrush x:Key="SiphonWarningBrush" Color="Yellow" />
+            <SolidColorBrush x:Key="SiphonErrorBrush" Color="Red" />
+            <SolidColorBrush x:Key="SiphonSelectionBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonIconTileBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonPaneBrush" Color="Black" />
+            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Black" />
+            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Black" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- 品牌渐变：青蓝 → 靛蓝，呼应 macOS 版的「虹吸」图标。 -->
+    <LinearGradientBrush x:Key="SiphonAccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#22D3EE" Offset="0" />
+        <GradientStop Color="#6366F1" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- 让 NavigationView 的内容区透出 Mica，而不是盖一层实色。 -->
+    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+
+    <Style x:Key="SiphonTitleTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="SiphonSubtitleTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextSecondaryBrush}" />
+    </Style>
+
+    <Style x:Key="SiphonCaptionTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextTertiaryBrush}" />
+    </Style>
+
+    <Style x:Key="SiphonSectionLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="80" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextTertiaryBrush}" />
+    </Style>
+
+    <Style x:Key="SiphonColumnHeaderStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextSecondaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style x:Key="SiphonCellTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style x:Key="SiphonCellMetaTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextSecondaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style x:Key="SiphonCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SiphonElevatedBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource SiphonBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="14" />
+    </Style>
+
+    <Style x:Key="SiphonRowItemStyle" TargetType="ListViewItem">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="MinHeight" Value="38" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="SiphonToolbarButtonStyle" TargetType="AppBarButton">
+        <Setter Property="Width" Value="40" />
+        <Setter Property="Height" Value="40" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="1,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="SiphonNavItemStyle" TargetType="NavigationViewItem">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Margin" Value="6,1" />
+    </Style>
+
+    <Style x:Key="SiphonDetailLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextTertiaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="SiphonDetailValueStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+</ResourceDictionary>

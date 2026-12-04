@@ -1,0 +1,466 @@
+<Window
+    x:Class="Siphon.Windows.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid x:Name="RootLayout" Background="{ThemeResource SiphonWindowBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 自定义标题栏：品牌标识 + 主题切换，其余区域可拖动窗口。 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,140,0" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Width="28" Height="28" CornerRadius="8" Background="{ThemeResource SiphonAccentGradientBrush}"
+                    VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="White" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="Siphon" Style="{StaticResource SiphonTitleTextStyle}" VerticalAlignment="Center" />
+                <Border Padding="7,2" CornerRadius="9" Background="{ThemeResource SiphonAccentSoftBrush}"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="Windows 预览" FontSize="10" Foreground="{ThemeResource SiphonAccentBrush}" />
+                </Border>
+            </StackPanel>
+
+            <Grid x:Name="TitleBarDragRegion" Grid.Column="2" Background="Transparent" />
+
+            <AutoSuggestBox x:Name="SearchBox" Grid.Column="3" Width="228" Height="30"
+                            VerticalAlignment="Center" PlaceholderText="搜索任务名或 URL"
+                            TextChanged="SearchBox_TextChanged">
+                <AutoSuggestBox.QueryIcon>
+                    <SymbolIcon Symbol="Find" />
+                </AutoSuggestBox.QueryIcon>
+            </AutoSuggestBox>
+
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <DropDownButton x:Name="ThemeButton" Padding="10,5" CornerRadius="7"
+                                Background="{ThemeResource SiphonAccentSoftBrush}" BorderThickness="0">
+                    <DropDownButton.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE793;" FontSize="12" />
+                            <TextBlock x:Name="ThemeLabel" Text="跟随系统" FontSize="12" />
+                        </StackPanel>
+                    </DropDownButton.Content>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="跟随系统" Tag="Default" Click="ThemeItem_Click" />
+                            <MenuFlyoutItem Text="浅色" Tag="Light" Click="ThemeItem_Click" />
+                            <MenuFlyoutItem Text="深色" Tag="Dark" Click="ThemeItem_Click" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
+        </Grid>
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            PaneDisplayMode="Left"
+            IsPaneOpen="True"
+            IsPaneToggleButtonVisible="False"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            OpenPaneLength="232"
+            CompactPaneLength="48"
+            IsTitleBarAutoPaddingEnabled="False"
+            Background="Transparent"
+            SelectionChanged="NavView_SelectionChanged">
+
+            <NavigationView.PaneHeader>
+                <StackPanel Margin="12,12,12,4" Spacing="3">
+                    <TextBlock Text="任务分类" Style="{StaticResource SiphonSectionLabelStyle}" />
+                    <TextBlock Text="MDM 契约 · 实时任务" Style="{StaticResource SiphonCaptionTextStyle}" />
+                </StackPanel>
+            </NavigationView.PaneHeader>
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavAll" Content="全部下载" Tag="all" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A9;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavUnfinished" Content="未完成" Tag="unfinished" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE898;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavFinished" Content="已完成" Tag="finished" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE930;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavQueues" Content="队列" Tag="queues" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8FD;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+
+                <NavigationViewItemSeparator />
+
+                <NavigationViewItem x:Name="NavGeneral" Content="常规" Tag="general" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavCompressed" Content="压缩包" Tag="compressed" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavDocuments" Content="文档" Tag="documents" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavMusic" Content="音乐" Tag="music" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavPrograms" Content="软件" Tag="programs" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavVideo" Content="视频" Tag="video" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B2;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavTorrents" Content="种子" Tag="torrents" Style="{StaticResource SiphonNavItemStyle}">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="30" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="300" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 顶部工具栏：MDM 11 项直达，无「更多」折叠。 -->
+                <Border Grid.Row="0" Grid.ColumnSpan="2"
+                        Background="{ThemeResource SiphonSurfaceBrush}"
+                        BorderBrush="{ThemeResource SiphonDividerBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid Padding="10,4,14,4">
+                        <CommandBar DefaultLabelPosition="Collapsed" IsDynamicOverflowEnabled="False"
+                                    OverflowButtonVisibility="Collapsed"
+                                    Background="Transparent" Height="46" VerticalAlignment="Center"
+                                    HorizontalAlignment="Left">
+                            <CommandBar.PrimaryCommands>
+                                <AppBarButton x:Name="AddUrlButton" Label="添加 URL" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="AddTorrentButton" Label="添加种子" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddTorrent_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarSeparator />
+                                <AppBarButton x:Name="ResumeButton" Label="继续" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Resume_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="StopButton" Label="停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Stop_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="StopAllButton" Label="全部停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopAll_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarSeparator />
+                                <AppBarButton x:Name="RemoveButton" Label="删除" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Remove_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE73E;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton Label="选项" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE713;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="SchedulerButton" Label="调度器" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE787;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarSeparator />
+                                <AppBarButton x:Name="StartQueueButton" Label="启动队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StartQueue_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="StopQueueButton" Label="停止队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopQueue_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                            </CommandBar.PrimaryCommands>
+                        </CommandBar>
+                    </Grid>
+                </Border>
+
+                <!-- 14 列任务表：骨架阶段用固定列宽 + 横向滚动。
+                     外层 Grid 把 ListView 的宽度约束在可视区域内，避免 1912px 的行宽撑开三栏布局。 -->
+                <Grid x:Name="TaskListHost" Grid.Row="1" Grid.Column="0" SizeChanged="TaskListHost_SizeChanged">
+                <ListView x:Name="TaskList"
+                          SelectionMode="Single"
+                          IsItemClickEnabled="False"
+                          Background="{ThemeResource SiphonSurfaceBrush}"
+                          BorderThickness="0"
+                          Padding="0"
+                          ItemContainerStyle="{StaticResource SiphonRowItemStyle}"
+                          SelectionChanged="TaskList_SelectionChanged"
+                          ScrollViewer.HorizontalScrollMode="Enabled"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollMode="Enabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+
+                    <ListView.Header>
+                        <Grid Width="1912" Height="32" Padding="14,0" ColumnSpacing="8"
+                              Background="{ThemeResource SiphonSurfaceAltBrush}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="250" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="200" />
+                                <ColumnDefinition Width="70" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="200" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="文件名" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="1" Text="队列" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="2" Text="大小" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="3" Text="状态" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="4" Text="剩余时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="5" Text="传输速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="6" Text="上次尝试" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="7" Text="描述" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="8" Text="添加时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="9" Text="来源" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="10" Text="连接" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="11" Text="分享率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="12" Text="上传速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                            <TextBlock Grid.Column="13" Text="保存到" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                        </Grid>
+                    </ListView.Header>
+
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Width="1912" Height="38" Padding="14,0" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="250" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="130" />
+                                    <ColumnDefinition Width="130" />
+                                    <ColumnDefinition Width="130" />
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="70" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="200" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource SiphonIconTileBrush}">
+                                        <FontIcon Glyph="{Binding FileGlyph}" FontSize="12"
+                                                  Foreground="{ThemeResource SiphonAccentBrush}" />
+                                    </Border>
+                                    <TextBlock Text="{Binding FileName}" Style="{StaticResource SiphonCellTextStyle}" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="1" Text="{Binding Queue}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="2" Text="{Binding SizeText}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusBrush}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="4" Text="{Binding TimeLeft}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="5" Text="{Binding RateText}" Style="{StaticResource SiphonCellTextStyle}" />
+                                <TextBlock Grid.Column="6" Text="{Binding LastTry}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="7" Text="{Binding Description}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="8" Text="{Binding Added}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="9" Text="{Binding Source}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           ToolTipService.ToolTip="{Binding Source}" />
+                                <TextBlock Grid.Column="10" Text="{Binding Peers}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="11" Text="{Binding ShareRatio}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="12" Text="{Binding UploadText}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="13" Text="{Binding SaveTo}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           ToolTipService.ToolTip="{Binding SaveTo}" />
+
+                                <ProgressBar Grid.Column="0" Grid.ColumnSpan="14"
+                                             Height="2" Minimum="0" Maximum="100"
+                                             Value="{Binding Progress}"
+                                             Foreground="{Binding StatusBrush}"
+                                             Background="Transparent" BorderThickness="0"
+                                             VerticalAlignment="Bottom" Margin="0,0,0,1"
+                                             IsHitTestVisible="False" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                </Grid>
+
+                <!-- 右侧检查器：先放空状态与占位详情，后续接 TaskDetailView。 -->
+                <Border Grid.Row="1" Grid.Column="1"
+                        Background="{ThemeResource SiphonSurfaceBrush}"
+                        BorderBrush="{ThemeResource SiphonDividerBrush}"
+                        BorderThickness="1,0,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Padding="16,14,16,8" Spacing="2">
+                            <TextBlock Text="任务详情" Style="{StaticResource SiphonTitleTextStyle}" />
+                            <TextBlock Text="检查器 · 实时任务" Style="{StaticResource SiphonCaptionTextStyle}" />
+                        </StackPanel>
+
+                        <ScrollViewer Grid.Row="1" Padding="16,0,16,16" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="DetailPanel" Spacing="14">
+                                <StackPanel x:Name="DetailEmpty" Spacing="10" Padding="0,44,0,0" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE7C3;" FontSize="34"
+                                              Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock Text="未选择任务" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource SiphonTextSecondaryBrush}"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Text="点击列表中的任务，详情会显示在这里。"
+                                               TextWrapping="Wrap" TextAlignment="Center" MaxWidth="210"
+                                               Style="{StaticResource SiphonCaptionTextStyle}" />
+                                </StackPanel>
+
+                                <StackPanel x:Name="DetailContent" Spacing="14" Visibility="Collapsed">
+                                    <Border Style="{StaticResource SiphonCardBorderStyle}">
+                                        <StackPanel Spacing="10">
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <Border Width="40" Height="40" CornerRadius="10"
+                                                        Background="{ThemeResource SiphonAccentGradientBrush}">
+                                                    <FontIcon x:Name="DetailGlyph" Glyph="&#xE896;" FontSize="17"
+                                                              Foreground="White" />
+                                                </Border>
+                                                <StackPanel Spacing="2" VerticalAlignment="Center" Width="196">
+                                                    <TextBlock x:Name="DetailFileName" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SiphonTextPrimaryBrush}" />
+                                                    <TextBlock x:Name="DetailSource" FontSize="10"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <ProgressBar x:Name="DetailProgress" Height="6" Minimum="0" Maximum="100"
+                                                         BorderThickness="0" />
+
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="DetailStatus" FontSize="12" FontWeight="SemiBold" />
+                                                <TextBlock x:Name="DetailPercent" Grid.Column="1" FontSize="11"
+                                                           Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource SiphonCardBorderStyle}">
+                                        <StackPanel Spacing="9">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="大小" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailSize" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="传输速率" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailRate" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="队列" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailQueue" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="添加时间" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailAdded" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="保存到" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailSaveTo" Grid.Column="1" MaxWidth="190"
+                                                           Style="{StaticResource SiphonDetailValueStyle}"
+                                                           ToolTipService.ToolTip="{Binding SaveTo}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="OpenFileButton" Content="打开文件" HorizontalAlignment="Stretch" Click="OpenFile_Click" />
+                                        <Button x:Name="OpenFolderButton" Content="所在文件夹" HorizontalAlignment="Stretch" Click="OpenFolder_Click" />
+                                    </StackPanel>
+
+                                    <TextBlock x:Name="DetailHint" Text="任务数据来自本机真实下载引擎。"
+                                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- 状态栏 -->
+                <Border Grid.Row="2" Grid.ColumnSpan="2"
+                        Background="{ThemeResource SiphonSurfaceAltBrush}"
+                        BorderBrush="{ThemeResource SiphonDividerBrush}"
+                        BorderThickness="0,1,0,0">
+                    <Grid Padding="14,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="6" Height="6" Fill="{ThemeResource SiphonSuccessBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="StatusActive" Text="0 个下载中" FontSize="11"
+                                           Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock x:Name="StatusSpeed" Text="0 MB/s" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                            <TextBlock x:Name="StatusQueued" Text="0 个等待" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="CommandHint" Grid.Column="1" Text="正在启动下载引擎…"
+                                   FontSize="11" Margin="16,0"
+                                   Foreground="{ThemeResource SiphonTextTertiaryBrush}"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+
+                        <TextBlock Grid.Column="2" Text="P0 · 原生 HTTP + aria2 + 本地网关 + CLI"
+                                   FontSize="11" Foreground="{ThemeResource SiphonTextTertiaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

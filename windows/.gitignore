@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# aria2 便携包（体积大，构建时按需下载）
+tools/aria2/

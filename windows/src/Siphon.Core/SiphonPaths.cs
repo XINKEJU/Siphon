@@ -1,0 +1,210 @@
+using System.Text;
+
+namespace Siphon.Core;
+
+/// <summary>
+/// Windows 版所有持久化路径的唯一出处。目录结构与 macOS 版保持语义一致，
+/// 但落在 %LOCALAPPDATA%\Siphon 而不是 Application Support。
+/// </summary>
+public static class SiphonPaths
+{
+    public const string AppName = "Siphon";
+
+    public static string Root { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+
+    public static string TasksFile => Path.Combine(Root, "tasks.json");
+    public static string ConfigFile => Path.Combine(Root, "config.json");
+    public static string TokenFile => Path.Combine(Root, "local-api-token");
+    public static string Aria2SecretFile => Path.Combine(Root, "aria2-rpc-secret");
+    public static string Aria2SessionFile => Path.Combine(Root, "aria2-session.a2");
+    public static string TorrentDir => Path.Combine(Root, "torrents");
+    public static string NativeMessagingDir => Path.Combine(Root, "native-messaging");
+
+    public static string DefaultDownloadDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+    public static void EnsureCreated()
+    {
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(TorrentDir);
+    }
+
+    /// <summary>
+    /// 定位 aria2c：随应用分发的 tools/aria2/**、用户目录副本、PATH，最后是常见安装位置。
+    /// </summary>
+    public static string? FindAria2()
+    {
+        foreach (var candidate in Aria2Candidates())
+        {
+            if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> Aria2Candidates()
+    {
+        var baseDir = AppContext.BaseDirectory;
+
+        // windows/tools/aria2/<version>/aria2c.exe（开发目录）与发布目录 tools/aria2/aria2c.exe。
+        var toolsRoot = Path.Combine(baseDir, "tools", "aria2");
+        if (Directory.Exists(toolsRoot))
+        {
+            foreach (var found in Directory.EnumerateFiles(toolsRoot, "aria2c.exe", SearchOption.AllDirectories))
+            {
+                yield return found;
+            }
+        }
+
+        // 从 bin/x64/Debug/... 向上回溯到 windows/，再找 tools/aria2。
+        var dir = new DirectoryInfo(baseDir);
+        for (var i = 0; i < 8 && dir is not null; i++)
+        {
+            var probe = Path.Combine(dir.FullName, "tools", "aria2");
+            if (Directory.Exists(probe))
+            {
+                foreach (var found in Directory.EnumerateFiles(probe, "aria2c.exe", SearchOption.AllDirectories))
+                {
+                    yield return found;
+                }
+            }
+
+            dir = dir.Parent;
+        }
+
+        yield return Path.Combine(Root, "aria2c.exe");
+
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var part in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            yield return Path.Combine(part.Trim(), "aria2c.exe");
+        }
+
+        yield return @"C:\Program Files\aria2\aria2c.exe";
+        yield return @"C:\Program Files (x86)\aria2\aria2c.exe";
+    }
+}
+
+/// <summary>读取/生成 32 字节随机十六进制令牌，并写到 owner-only 语义的文件。</summary>
+public static class LocalAuthToken
+{
+    private static readonly object Gate = new();
+    private static string? _cached;
+
+    /// <summary>当前令牌；首次调用时生成并发布到 %LOCALAPPDATA%\Siphon\local-api-token。</summary>
+    public static string Current()
+    {
+        lock (Gate)
+        {
+            if (_cached is not null)
+            {
+                return _cached;
+            }
+
+            var fromEnvironment = Environment.GetEnvironmentVariable("SIPHON_LOCAL_API_TOKEN");
+            if (!string.IsNullOrWhiteSpace(fromEnvironment))
+            {
+                _cached = fromEnvironment.Trim();
+                return _cached;
+            }
+
+            SiphonPaths.EnsureCreated();
+            var existing = ReadExisting();
+            if (existing is not null)
+            {
+                _cached = existing;
+                return _cached;
+            }
+
+            var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+                .ToLowerInvariant();
+            WriteFile(token);
+            _cached = token;
+            return token;
+        }
+    }
+
+    /// <summary>只读取已有令牌，不生成；CLI / 网关在应用未启动时使用。</summary>
+    public static string? ReadExisting()
+    {
+        try
+        {
+            if (!File.Exists(SiphonPaths.TokenFile))
+            {
+                return null;
+            }
+
+            var text = File.ReadAllText(SiphonPaths.TokenFile, Encoding.UTF8).Trim();
+            return text.Length == 0 ? null : text;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>轮换令牌（设置页“重新生成”）。</summary>
+    public static string Rotate()
+    {
+        lock (Gate)
+        {
+            var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+                .ToLowerInvariant();
+            WriteFile(token);
+            _cached = token;
+            return token;
+        }
+    }
+
+    /// <summary>接受 "Bearer &lt;token&gt;" 与裸 token 两种形式，常量时间比较。</summary>
+    public static bool Verify(string? presented)
+    {
+        if (string.IsNullOrWhiteSpace(presented))
+        {
+            return false;
+        }
+
+        var candidate = presented.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? presented[7..].Trim()
+            : presented.Trim();
+        return ConstantTimeEquals(candidate, Current());
+    }
+
+    public static bool ConstantTimeEquals(string a, string b)
+    {
+        var left = Encoding.UTF8.GetBytes(a);
+        var right = Encoding.UTF8.GetBytes(b);
+        if (left.Length != right.Length)
+        {
+            return false;
+        }
+
+        var diff = 0;
+        for (var i = 0; i < left.Length; i++)
+        {
+            diff |= left[i] ^ right[i];
+        }
+
+        return diff == 0;
+    }
+
+    private static void WriteFile(string token)
+    {
+        SiphonPaths.EnsureCreated();
+        var temp = SiphonPaths.TokenFile + ".tmp";
+        File.WriteAllText(temp, token, new UTF8Encoding(false));
+        File.Move(temp, SiphonPaths.TokenFile, overwrite: true);
+        try
+        {
+            File.SetAttributes(SiphonPaths.TokenFile, FileAttributes.Hidden);
+        }
+        catch
+        {
+            // 某些文件系统不允许设置隐藏属性；令牌仍只存在于当前用户目录。
+        }
+    }
+}
