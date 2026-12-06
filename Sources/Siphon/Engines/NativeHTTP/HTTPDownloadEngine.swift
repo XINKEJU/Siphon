@@ -995,8 +995,13 @@ public final class HTTPDownloadEngine: DownloadEngine {
                             endpoints: [MirrorEndpoint]) async {
         var usage: [URL: Int] = [:]
         while !job.cancelled {
+            // A fatal error or a server that ignores Range is a pool-wide stop.
+            // Without this check the failing worker exits while the others keep
+            // spinning on claim()==nil: isDrained stays false because the failed
+            // part is still in `active`, so the task hangs forever at 200 ms a tick.
+            if coordinator.isStopped { return }
             guard let part = coordinator.claim() else {
-                if coordinator.isDrained { return }
+                if coordinator.isDrained || coordinator.isStopped { return }
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 continue
             }
@@ -1714,6 +1719,10 @@ final class SegmentCoordinator: @unchecked Sendable {
     var effectiveCap: Int = 8
     var activeConnections: Int { lock.lock(); defer { lock.unlock() }; return active.count }
     var isDrained: Bool { lock.lock(); defer { lock.unlock() }; return pending.isEmpty && active.isEmpty }
+    /// Pool-wide stop flag, read under the same lock that sets it. Workers must
+    /// check this *before* claim(), not just after a nil claim, so one fatal
+    /// worker cannot leave the rest of the pool spinning forever.
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return fatal != nil || serverIgnoredRanges }
     var hasServerIgnoredRanges: Bool { lock.lock(); defer { lock.unlock() }; return serverIgnoredRanges }
     var fatalError: Error? { lock.lock(); defer { lock.unlock() }; return fatal }
     var remainingBytes: Int64 {

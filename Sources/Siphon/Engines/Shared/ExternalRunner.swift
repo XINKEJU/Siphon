@@ -59,6 +59,8 @@ public final class ExternalRunner {
 
         process.executableURL = executable
         process.arguments = arguments
+        // curl / yt-dlp / gallery-dl / scp / rsync inherit the configured proxy.
+        process.environment = ProxyRouter.shared.processEnvironment
         process.standardOutput = outHandle
         process.standardError = errHandle
         try process.run()

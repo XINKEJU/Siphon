@@ -43,6 +43,7 @@ status.downloading	İndiriliyor
 status.stopped	Durduruldu
 status.complete	Tamamlandı
 status.error	Hata
+status.removed	Kaldırıldı
 column.fileName	Dosya adı
 column.queue	Kuyruk
 column.size	Boyut

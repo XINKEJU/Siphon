@@ -332,10 +332,12 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
     /// 空格键：暂停 / 继续小窗当前展示的任务。
     private func toggleFocusedTask() {
         guard let store else { return }
-        let task = store.tasks.first { $0.id == focus.taskID }
-            ?? store.tasks.last { $0.state == .active }
-            ?? store.tasks.last
-        guard let task else { return }
+        // Only the task this panel is showing (or an active one it owns) may be
+        // toggled. Never fall back to "the last task in the list": typing a
+        // space while the main window's search field has focus must not pause
+        // an unrelated download.
+        guard let task = store.tasks.first(where: { $0.id == focus.taskID })
+                ?? store.tasks.first(where: { $0.state == .active }) else { return }
         switch task.state {
         case .active, .pending: store.pause(task.id)
         case .paused, .error:   store.resume(task.id)
@@ -351,10 +353,27 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
 
     // MARK: - Esc 收起
 
+    /// The popup's shortcuts are local to the popup itself. Being merely visible
+    /// is not enough: with the panel floating over the main window, swallowing
+    /// Space/Return/⌘W globally broke text fields, sheets and window controls.
+    private func shouldHandleKey(_ event: NSEvent) -> Bool {
+        guard let panel, panel.isVisible, panel.isKeyWindow,
+              NSApp.keyWindow === panel, event.window === panel else { return false }
+        guard NSApp.mainWindow?.attachedSheet == nil,
+              !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) else { return false }
+        // Let text fields inside the popup keep Space and Return (and let the
+        // input method consume Esc while composing).
+        if let responder = panel.firstResponder,
+           responder is NSTextInputClient || responder is NSTextField || responder is NSTextView {
+            return false
+        }
+        return true
+    }
+
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel?.isVisible == true else { return event }
+            guard let self, self.shouldHandleKey(event) else { return event }
             let cmd = event.modifierFlags.contains(.command)
             switch event.keyCode {
             case 53:                                    // Esc

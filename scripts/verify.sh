@@ -5,7 +5,36 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# Some Command Line Tools updates leave two module maps declaring SwiftBridging.
+# build-app.sh shadows the stale one with a VFS overlay; do the same here so the
+# swiftc type-check fallback and every unit-test compilation use one toolchain.
+SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$ROOT/.build/vfs-overlay.json}"
+if [[ ! -f "$SDK_OVERLAY" ]]; then
+    CLT_INCLUDE="$(cd "$(dirname "$(xcrun --find swiftc)")/../include/swift" 2>/dev/null && pwd || true)"
+    if [[ -n "$CLT_INCLUDE" && -f "$CLT_INCLUDE/module.modulemap" \
+          && -f "$CLT_INCLUDE/bridging.modulemap" ]] \
+       && grep -q "module SwiftBridging" "$CLT_INCLUDE/module.modulemap" \
+       && grep -q "module SwiftBridging" "$CLT_INCLUDE/bridging.modulemap"; then
+        mkdir -p "$ROOT/.build"
+        : > "$ROOT/.build/empty.modulemap"
+        cat > "$SDK_OVERLAY" <<JSON
+{
+  "version": 0,
+  "roots": [
+    { "type": "file", "name": "$CLT_INCLUDE/bridging.modulemap",
+      "external-contents": "$ROOT/.build/empty.modulemap" }
+  ]
+}
+JSON
+    fi
+fi
+if [[ -f "$SDK_OVERLAY" ]]; then
+    swiftc() { xcrun swiftc -vfsoverlay "$SDK_OVERLAY" "$@"; }
+fi
+
 MODELS=(Sources/Siphon/Models/*.swift)
+# DownloadState.displayName now resolves through the shared i18n catalog.
+MODELS+=(Sources/Siphon/MDM/I18n.swift)
 ED2K=(Sources/Siphon/Engines/ED2K/MD4.swift
       Sources/Siphon/Engines/ED2K/ED2KHash.swift
       Sources/Siphon/Engines/ED2K/ED2KURI.swift)
@@ -16,6 +45,9 @@ SHARED=(Sources/Siphon/Engines/Engine.swift
         Sources/Siphon/Managers/SpeedLimitController.swift
         Sources/Siphon/Protocols/NetRC.swift
         Sources/Siphon/Protocols/CredentialScope.swift
+        Sources/Siphon/Protocols/ProxyRouter.swift
+        Sources/Siphon/Protocols/PACResolver.swift
+        Sources/Siphon/Managers/Keychain.swift
         Sources/Siphon/Engines/HLS/HLSParser.swift
         Sources/Siphon/Engines/DASH/DASHMPDParser.swift)
 # HTTPDownloadEngine pulls in PAC/proxy routing and the per-host override store.
@@ -106,8 +138,12 @@ if command -v aria2c >/dev/null 2>&1; then
         if curl -sf -o /dev/null http://127.0.0.1:18766/file.bin; then break; fi
         python3 -c 'import time; time.sleep(0.1)'
     done
-    swiftc -o "$TMP/aria2e2e" Tests/Aria2RPCTests/main.swift \
+    swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCore \
+        -o "$TMP/aria2e2e" Tests/Aria2RPCTests/main.swift \
         "${MODELS[@]}" Sources/Siphon/Engines/Engine.swift \
+        Sources/Siphon/Protocols/DNSConfig.swift \
+        Sources/Siphon/Protocols/ProxyRouter.swift \
+        Sources/Siphon/Protocols/PACResolver.swift \
         "${KEYCHAIN[@]}" \
         Sources/Siphon/Engines/Shared/NetFailure.swift \
         Sources/Siphon/Engines/Shared/ChecksumVerifier.swift \
@@ -140,6 +176,9 @@ PROTOCOL_SOURCES=(
     Sources/Siphon/Protocols/NetRC.swift
     Sources/Siphon/Protocols/S3Signer.swift
     Sources/Siphon/Protocols/ProtocolSettings.swift
+    Sources/Siphon/Protocols/DNSConfig.swift
+    Sources/Siphon/Protocols/ProxyRouter.swift
+    Sources/Siphon/Protocols/PACResolver.swift
     "${KEYCHAIN[@]}"
     Sources/Siphon/Protocols/URINormalizer.swift
     Sources/Siphon/SiteAdapters/SiteAdapterRegistry.swift
@@ -163,12 +202,14 @@ PROTOCOL_SOURCES=(
     Sources/Siphon/Engines/Aria2/Aria2RPC.swift
     Sources/Siphon/Engines/Aria2/Aria2Engine.swift
 )
-swiftc -o "$TMP/protocols" Tests/ProtocolTests/main.swift "${PROTOCOL_SOURCES[@]}"
+swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCore \
+    -o "$TMP/protocols" Tests/ProtocolTests/main.swift "${PROTOCOL_SOURCES[@]}"
 "$TMP/protocols"
 
 echo "== [8/34] ED2K engine (resume destination regression) =="
 swiftc -o "$TMP/ed2kengine" Tests/ED2KTests/main.swift \
     Sources/Siphon/Models/*.swift \
+    Sources/Siphon/MDM/I18n.swift \
     Sources/Siphon/Engines/Engine.swift \
     Sources/Siphon/Managers/SpeedLimitController.swift \
     Sources/Siphon/Engines/Shared/NetFailure.swift \
@@ -182,6 +223,8 @@ swiftc -framework Network -o "$TMP/nativemsg" \
     Sources/Siphon/BrowserExtension/NativeMessagingServer.swift \
     Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift \
     Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift \
+    Sources/Siphon/MDM/ProductIdentity.swift \
+    Sources/Siphon/MDM/I18n.swift \
     "${KEYCHAIN[@]}"
 "$TMP/nativemsg"
 
@@ -286,6 +329,7 @@ for _ in $(seq 1 50); do
 done
 swiftc -o "$TMP/ed2knative" Tests/ED2KNativeTests/main.swift \
     Sources/Siphon/Models/*.swift \
+    Sources/Siphon/MDM/I18n.swift \
     Sources/Siphon/Engines/Engine.swift \
     Sources/Siphon/Managers/SpeedLimitController.swift \
     Sources/Siphon/Engines/Shared/NetFailure.swift \
@@ -307,13 +351,17 @@ SMOKE=(Sources/Siphon/Engines/Engine.swift
        Sources/Siphon/Protocols/NetRC.swift
        Sources/Siphon/Protocols/S3Signer.swift
        Sources/Siphon/Protocols/ProtocolSettings.swift
+       Sources/Siphon/Protocols/DNSConfig.swift
+       Sources/Siphon/Protocols/ProxyRouter.swift
+       Sources/Siphon/Protocols/PACResolver.swift
        "${KEYCHAIN[@]}"
        Sources/Siphon/Engines/Shared/ExternalRunner.swift
        Sources/Siphon/Engines/Shared/CompletionSizePolicy.swift
        Sources/Siphon/Managers/SpeedLimitController.swift
        Sources/Siphon/Engines/Local/LocalEngine.swift
        Sources/Siphon/Engines/External/CurlEngine.swift)
-swiftc -o "$TMP/smoke" Tests/TransferSmokeTests/main.swift "${SMOKE[@]}"
+swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCore \
+    -o "$TMP/smoke" Tests/TransferSmokeTests/main.swift "${SMOKE[@]}"
 "$TMP/smoke"
 kill "$SERVER4_PID" 2>/dev/null || true
 
@@ -343,8 +391,12 @@ swiftc -framework SystemConfiguration -framework JavaScriptCore -o "$TMP/resume"
 "$TMP/resume"
 
 echo "== [15/34] yt-dlp resolver (stub binary, offline) =="
-swiftc -o "$TMP/ytdlp" Tests/YtDlpTests/main.swift \
+swiftc -framework SystemConfiguration -framework JavaScriptCore \
+    -o "$TMP/ytdlp" Tests/YtDlpTests/main.swift \
     Sources/Siphon/Protocols/YtDlpResolver.swift \
+    Sources/Siphon/Protocols/ProxyRouter.swift \
+    Sources/Siphon/Protocols/PACResolver.swift \
+    "${KEYCHAIN[@]}" \
     Sources/Siphon/Engines/Shared/ExternalRunner.swift "${MODELS[@]}"
 "$TMP/ytdlp"
 
@@ -359,10 +411,14 @@ swiftc -framework Network -o "$TMP/feeds" \
 "$TMP/feeds"
 
 echo "== [18/34] FTP directory listing (MLSD/LIST/NLST parser) =="
-swiftc -o "$TMP/ftplist" Tests/FTPListerTests/main.swift \
+swiftc -framework SystemConfiguration -framework JavaScriptCore \
+    -o "$TMP/ftplist" Tests/FTPListerTests/main.swift \
     Sources/Siphon/Models/*.swift \
+    Sources/Siphon/MDM/I18n.swift \
     Sources/Siphon/Protocols/FTPDirectoryLister.swift \
     Sources/Siphon/Protocols/ProtocolSettings.swift \
+    Sources/Siphon/Protocols/ProxyRouter.swift \
+    Sources/Siphon/Protocols/PACResolver.swift \
     "${KEYCHAIN[@]}" \
     Sources/Siphon/Protocols/S3Signer.swift \
     Sources/Siphon/Engines/Shared/ExternalRunner.swift
@@ -400,6 +456,8 @@ swiftc -framework Network -o "$TMP/localauth" \
     Sources/Siphon/BrowserExtension/NativeMessagingServer.swift \
     Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift \
     Sources/Siphon/BrowserExtension/MCPServer.swift \
+    Sources/Siphon/MDM/ProductIdentity.swift \
+    Sources/Siphon/MDM/I18n.swift \
     "${KEYCHAIN[@]}"
 "$TMP/localauth"
 
@@ -562,6 +620,43 @@ grep -q "LocalAuthBootstrap.read()" Sources/Siphon/Managers/LocalAuthToken.swift
 grep -q 'LocalAuthBootstrap.read(fileName: fileName)' Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
 ! grep -q "Keychain.secret" Sources/Siphon/Managers/LocalAuthToken.swift
 ! grep -q "Keychain.secret" Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
+# ---- Regression guards for the settings/state-machine audit (P0..P2) ----
+# P0-1: a fatal worker must stop the whole pool, or the TaskGroup spins forever.
+grep -q "var isStopped: Bool" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -q "if coordinator.isStopped { return }" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+# P0-2: "all done" actions must require *completed*, not merely "no active/pending".
+grep -q 'tasks.allSatisfy({ $0.state == .completed })' Sources/Siphon/Managers/DownloadStore.swift
+# P0-3: the properties dialog edits in place instead of remove()+add().
+grep -q "public func updateTask(id:" Sources/Siphon/Managers/DownloadStore.swift
+! grep -q "store.remove(task.id)" Sources/Siphon/Views/MDM/MDMDialogs.swift
+# P0-4/5: DASH parse failure must throw, and scheduling writes through a fresh index.
+grep -q "throw URLError(.cannotParseResponse)" Sources/Siphon/Engines/DASH/DASHEngine.swift
+grep -q "private func markTaskError" Sources/Siphon/Managers/DownloadStore.swift
+# P0-6: popup shortcuts only apply while the popup itself is key and has no sheet.
+grep -q "private func shouldHandleKey" Sources/Siphon/Managers/DownloadPopupController.swift
+# P1: daemon-death detection, persisted caps, real BT listen port, UDP mapping.
+grep -q "exitedUnexpectedly" Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
+grep -q "static let speedLimitText" Sources/Siphon/Managers/DownloadStore.swift
+grep -Fq -- '--listen-port=\(Self.btListenPort)' Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
+grep -q 'uniquingKeysWith' Sources/Siphon/Engines/NativeHTTP/MirrorSelector.swift
+grep -q "proxyPasswordAccount" Sources/Siphon/Protocols/ProxyRouter.swift
+# NAT-PMP (RFC 6886 §3.3): op 1=UDP, 2=TCP; reply op is 128+op, not 128.
+grep -q 'proto == "UDP" ? 1 : 2' Sources/Siphon/Managers/PortMapper.swift
+grep -q '128 + opcode' Sources/Siphon/Managers/PortMapper.swift
+grep -q "natPMPExternalAddress" Sources/Siphon/Managers/PortMapper.swift
+# P2: unknown-size progress, RPC id lock, localized state labels, timer teardown.
+grep -q "public var isIndeterminate: Bool { totalBytes <= 0 }" Sources/Siphon/Models/DownloadProgress.swift
+grep -q "private func nextID()" Sources/Siphon/Engines/Aria2/Aria2RPC.swift
+grep -q 'MDMI18n.t("status.removed")' Sources/Siphon/Models/DownloadState.swift
+grep -q "schedulerTimer?.cancel()" Sources/Siphon/Managers/DownloadStore.swift
+# P2-24: the new key must be registered in all embedded catalogs and every
+# shipped TSV, else non-Chinese UIs fall back to English or a raw key.
+[[ $(grep -c '"status.removed"' Sources/Siphon/MDM/I18n.swift) -eq 3 ]]
+[[ $(grep -l '^status.removed' Resources/i18n/*.tsv | wc -l) -eq 92 ]]
+# P1-11: the settings page maps the port aria2 actually listens on, and the
+# onChange guard must ignore the onAppear replay (no spurious NAT overwrite).
+grep -q "port != Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView.swift
 # A stale `captureAll: false` in extension storage silently disables capture;
 # keep the one-time upgrade repair and the version bump that triggers it.
 grep -q "CAPTURE_MIGRATION_KEY" Resources/BrowserExtension/background.js
@@ -621,9 +716,11 @@ grep -q "case status, limiter, completion" Sources/Siphon/Views/MDM/MDMProgressP
 grep -q "func mdmRecentAnswer" Sources/Siphon/MDM/StoreMDMBridge.swift
 grep -q 'case ("GET", "/recent")' Sources/Siphon/Managers/DownloadStore.swift
 grep -q 'case "recent"' Sources/SiphonNM/main.swift
-grep -q 'data-tab="main">Downloads' Resources/BrowserExtension/popup.html
-grep -q 'data-tab="media">This page' Resources/BrowserExtension/popup.html
-grep -q 'data-tab="config">Settings' Resources/BrowserExtension/popup.html
+# The three popup tabs are localised at build time; assert on the structural
+# markers, not on any particular language's label ("下载" / "Downloads").
+grep -q 'data-tab="main"' Resources/BrowserExtension/popup.html
+grep -q 'data-tab="media"' Resources/BrowserExtension/popup.html
+grep -q 'data-tab="config"' Resources/BrowserExtension/popup.html
 # Extension locales: 51 Chrome `_locales` directories (en/zh_CN/zh_TW are
 # hand-written, the rest fall back to English) wired through the manifest and
 # used at runtime by both the popup and the in-page script.
@@ -641,6 +738,19 @@ grep -q 'type === "setSiteCapture"' Resources/BrowserExtension/background.js
 grep -q 'if (result.ok)' Resources/BrowserExtension/background.js
 grep -q 'chrome.downloads.cancel(item.id)' Resources/BrowserExtension/background.js
 python3 tools/i18n/extract.py >/dev/null
+# Every extracted key must have an English value in the embedded catalog;
+# an untranslated key would surface as a raw "status.removed" in the UI.
+python3 - <<'PY'
+import sys
+for line in open("i18n/en.tsv", encoding="utf-8"):
+    line = line.rstrip("\n")
+    if not line or line.startswith("#"):
+        continue
+    key, _, value = line.partition("\t")
+    if key == value:
+        print("untranslated key in generated catalog: " + key, file=sys.stderr)
+        sys.exit(1)
+PY
 # Stage 3: unified torrent backend and five-tab progress window.
 grep -q "protocol TorrentBackend" Sources/Siphon/Engines/Torrent/TorrentBackend.swift
 grep -q "struct TorrentSnapshot" Sources/Siphon/Engines/Torrent/TorrentBackend.swift

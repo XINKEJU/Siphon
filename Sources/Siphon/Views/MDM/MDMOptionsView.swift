@@ -1039,17 +1039,23 @@ private struct MDMConnectionPage: View {
                 case .custom:
                     TextField("DNS 服务器（逗号分隔，如 1.1.1.1, 8.8.8.8）", text: $dns.servers)
                         .textFieldStyle(.roundedBorder)
-                    Text("启动 aria2 时传入 --async-dns-server；修改后需重启下载引擎。")
+                    Text("启动 aria2 时传入 --async-dns-server；curl 通过 --resolve 绑定解析结果；修改后需重启下载引擎。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                    Text(EngineCapabilities.summary(.customDNS))
                         .font(.caption).foregroundStyle(.tertiary)
                 case .doh:
                     TextField("DoH 地址", text: $dns.dohURL)
                         .textFieldStyle(.roundedBorder)
                     Text("curl 引擎使用 --doh-url；aria2 与系统引擎不支持 DoH，仍走系统 DNS。")
                         .font(.caption).foregroundStyle(.tertiary)
+                    Text(EngineCapabilities.summary(.doh))
+                        .font(.caption).foregroundStyle(.tertiary)
                 case .dot:
                     TextField("DoT 主机", text: $dns.dotHost)
                         .textFieldStyle(.roundedBorder)
-                    Text("DoT 用于应用内解析与测试；传输引擎仍走各自支持的 DNS 方式。")
+                    Text("DoT 用于应用内解析与测试；curl 通过 --resolve 使用解析结果。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                    Text(EngineCapabilities.summary(.dot))
                         .font(.caption).foregroundStyle(.tertiary)
                 }
                 HStack(spacing: 8) {
@@ -1474,6 +1480,8 @@ private struct MDMProxySocksPage: View {
                     set: { ProxyRouter.shared.enabled = $0 }))
                 Text("开启后下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(EngineCapabilities.summary(.pacProxy))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
             Section("手动代理") {
                 Toggle("启用手动代理", isOn: Binding(
@@ -1496,8 +1504,10 @@ private struct MDMProxySocksPage: View {
                     Button("保存") { save() }
                         .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty
                                   || Int(port) == nil)
-                    Text("手动代理优先于系统 PAC；留空用户名即无认证。")
+                    Text("手动代理优先于系统 PAC；留空用户名即无认证，密码保存在系统钥匙串。")
                         .font(.caption).foregroundStyle(.secondary)
+                    Text(EngineCapabilities.summary(.manualProxy))
+                        .font(.caption).foregroundStyle(.tertiary)
                 }
             }
             Section {

@@ -20,7 +20,49 @@ public final class HLSEngine: DownloadEngine {
     private let assembler = SegmentAssembler(concurrency: 6)
     private var outputs: [UUID: URL] = [:]
     private var livePolls: [UUID: Task<Void, Never>] = [:]
-    private var liveContext: [UUID: (url: URL, options: [String: String])] = [:]
+    private var liveContext: [UUID: (url: URL, options: [String: String], origin: URL)] = [:]
+    /// Segments already appended, kept across pause/resume so a resumed live
+    /// recording does not duplicate the current playlist window.
+    private var liveKnown: [UUID: Set<URL>] = [:]
+    /// The poll task runs off the main actor while pause/remove come from the UI.
+    /// Locks are used only inside synchronous helpers: NSLock's lock/unlock are
+    /// unavailable directly in async contexts under Swift 6 concurrency rules.
+    private let liveLock = NSLock()
+
+    private func liveSnapshot(_ id: UUID) -> (context: (url: URL, options: [String: String], origin: URL)?, known: [URL]) {
+        liveLock.lock(); defer { liveLock.unlock() }
+        return (liveContext[id], Array(liveKnown[id] ?? []))
+    }
+
+    /// Cancel only the polling task; keep context/known so resume can restart
+    /// the live recording without duplicating segments.
+    private func liveCancelPoll(_ id: UUID) -> Task<Void, Never>? {
+        liveLock.lock(); defer { liveLock.unlock() }
+        return livePolls.removeValue(forKey: id)
+    }
+
+    private func liveDetach(_ id: UUID) -> Task<Void, Never>? {
+        liveLock.lock(); defer { liveLock.unlock() }
+        let poll = livePolls.removeValue(forKey: id)
+        liveContext.removeValue(forKey: id)
+        liveKnown.removeValue(forKey: id)
+        return poll
+    }
+
+    private func liveStore(_ id: UUID, context: (url: URL, options: [String: String], origin: URL),
+                           known: Set<URL>) {
+        liveLock.lock(); defer { liveLock.unlock() }
+        liveContext[id] = context
+        liveKnown[id] = known
+    }
+
+    private func liveSetKnown(_ id: UUID, _ known: Set<URL>) {
+        liveLock.lock(); liveKnown[id] = known; liveLock.unlock()
+    }
+
+    private func liveStorePoll(_ id: UUID, _ poll: Task<Void, Never>) {
+        liveLock.lock(); livePolls[id] = poll; liveLock.unlock()
+    }
 
     public init() {}
     public func canHandle(_ p: DownloadProtocol) -> Bool { p == .hls }
@@ -36,6 +78,9 @@ public final class HLSEngine: DownloadEngine {
         return pl.isMaster ? pl.variants : []
     }
     public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {}
+    public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
+        PerTaskSpeedLimitController.shared.setLimit(id, bytesPerSec)
+    }
 
     public func submit(_ task: DownloadTask) async throws {
         if outputs[task.id] != nil { try await assembler.resume(task.id); return }
@@ -112,20 +157,32 @@ public final class HLSEngine: DownloadEngine {
         }
     }
 
-    public func pause(_ id: UUID) async { assembler.pause(id) }
+    public func pause(_ id: UUID) async {
+        // Pausing must stop the 4-second playlist poll as well: without this a
+        // paused live recording kept appending segments forever.
+        liveCancelPoll(id)?.cancel()
+        assembler.pause(id)
+    }
 
     public func resume(_ id: UUID) async {
-        do { try await assembler.resume(id) } catch {
+        do {
+            try await assembler.resume(id)
+            let snapshot = liveSnapshot(id)
+            if let ctx = snapshot.context {
+                assembler.setLive(true)
+                startLivePoll(id, mediaURL: ctx.url, options: ctx.options,
+                              origin: ctx.origin, known: snapshot.known)
+            }
+        } catch {
             await delegate?.engineDidChangeState(taskID: id, state: .error, error: error)
         }
     }
 
     public func remove(_ id: UUID) async {
-        livePolls[id]?.cancel()
-        livePolls.removeValue(forKey: id)
-        liveContext.removeValue(forKey: id)
+        liveDetach(id)?.cancel()
         assembler.remove(id)
         outputs.removeValue(forKey: id)
+        PerTaskSpeedLimitController.shared.remove(id)
     }
 
     // MARK: - live (HLS live recording)
@@ -137,8 +194,9 @@ public final class HLSEngine: DownloadEngine {
     private func startLivePoll(_ id: UUID, mediaURL: URL, options: [String: String],
                               origin: URL, known initial: [URL]) {
         var knownSeen = Set(initial)
-        liveContext[id] = (url: mediaURL, options: options)
-        livePolls[id] = Task { [weak self] in
+        liveStore(id, context: (url: mediaURL, options: options, origin: origin),
+                  known: knownSeen)
+        let poll = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { break }
@@ -154,6 +212,7 @@ public final class HLSEngine: DownloadEngine {
                                              mediaSequence: Int64(pl.mediaSequence) + Int64(idx))
                     }
                     if !newReqs.isEmpty {
+                        self.liveSetKnown(id, knownSeen)
                         self.assembler.appendSegments(newReqs)
                         await self.delegate?.engineDidChangeState(taskID: id, state: .active, error: nil)
                     }
@@ -167,6 +226,7 @@ public final class HLSEngine: DownloadEngine {
                 }
             }
         }
+        liveStorePoll(id, poll)
     }
 
     // MARK: - HLS specifics
@@ -185,7 +245,7 @@ public final class HLSEngine: DownloadEngine {
         for (k, v) in scoped where !["dir", "out"].contains(k.lowercased()) {
             req.setValue(v, forHTTPHeaderField: k)
         }
-        let (data, _) = try await CredentialScope.session.data(for: req)
+        let (data, _) = try await CredentialScope.proxySession(for: url).data(for: req)
         return data
     }
 

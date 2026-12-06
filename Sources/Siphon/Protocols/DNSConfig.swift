@@ -57,6 +57,26 @@ public struct DNSConfig: Codable, Equatable, Sendable {
         guard mode == .doh, let url = URL(string: dohURL), url.scheme == "https" else { return [] }
         return ["--doh-url", dohURL]
     }
+
+    /// curl supports both DoH (`--doh-url`) and fixed host→IP pins
+    /// (`--resolve`). Custom/DoT modes used to have no effect on curl beyond
+    /// the "test resolution" button; pin the destination to the addresses our
+    /// own resolver returns so those modes actually steer the transfer.
+    public func resolvedCurlArguments(for url: URL) async -> [String] {
+        var args = curlArguments
+        guard let host = url.host, !host.isEmpty,
+              mode == .custom || mode == .dot else { return args }
+        let port = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+        if let addresses = try? await DNSResolver.resolve(host) {
+            for address in addresses {
+                // curl expects two separate argv entries; IPv6 literals must be
+                // bracketed inside the HOST:PORT:ADDRESS triplet.
+                let pinned = address.contains(":") ? "[\(address)]" : address
+                args += ["--resolve", "\(host):\(port):\(pinned)"]
+            }
+        }
+        return args
+    }
 }
 
 /// Minimal DNS client for the settings "test resolution" button and for DoH/DoT

@@ -31,6 +31,64 @@ public struct SegmentSnapshot: Sendable, Identifiable, Equatable {
     }
 }
 
+/// Declarative capability matrix shared by the engines and the settings UI.
+/// Settings text used to promise behaviour that only one engine implemented;
+/// every network-related capability now has one authoritative definition.
+public struct EngineCapability: Hashable, Sendable {
+    public let id: String
+    public init(_ id: String) { self.id = id }
+
+    public static let manualProxy = EngineCapability("manualProxy")
+    public static let pacProxy = EngineCapability("pacProxy")
+    public static let customDNS = EngineCapability("customDNS")
+    public static let doh = EngineCapability("doh")
+    public static let dot = EngineCapability("dot")
+    public static let perTaskLimit = EngineCapability("perTaskLimit")
+    public static let btInboundPort = EngineCapability("btInboundPort")
+}
+
+public enum EngineCapabilities {
+    /// Engine names are the `DownloadEngine.name` values (plus the external
+    /// tool names) so the declaration stays adjacent to the implementations.
+    public static let support: [EngineCapability: Set<String>] = [
+        .manualProxy: ["http", "hls", "dash", "aria2", "curl", "yt-dlp", "gallery-dl"],
+        .pacProxy: ["http", "hls", "dash"], // CFNetwork dictionary: URLSession engines only
+        .customDNS: ["aria2", "curl"],
+        .doh: ["curl"],
+        .dot: ["curl"], // resolved by our DoT client, then pinned via curl --resolve
+        .perTaskLimit: ["http", "hls", "dash", "aria2", "curl", "yt-dlp"],
+        .btInboundPort: ["aria2"]
+    ]
+
+    public static func supports(_ capability: EngineCapability, engine: String) -> Bool {
+        support[capability]?.contains(engine) ?? false
+    }
+
+    /// One-sentence UI copy derived from the matrix instead of hand-maintained
+    /// prose that drifts away from what the engines actually do.
+    public static func summary(_ capability: EngineCapability) -> String {
+        let names = (support[capability] ?? []).sorted().joined(separator: "、")
+        switch capability {
+        case .manualProxy:
+            return "手动代理适用于 \(names)。"
+        case .pacProxy:
+            return "系统 PAC 自动脚本仅适用于 \(names)（URLSession 引擎）；其他引擎只接受固定代理地址。"
+        case .customDNS:
+            return "自定义 DNS 服务器作用于 \(names)；原生 HTTP/HLS/DASH 使用系统解析。"
+        case .doh:
+            return "DoH 作用于 \(names)。"
+        case .dot:
+            return "DoT 解析结果作用于 \(names)（curl --resolve）；其他传输引擎仍走各自的 DNS 方式。"
+        case .perTaskLimit:
+            return "单任务 / 队列限速适用于 \(names)；gallery-dl、eD2K 与系统传输暂不支持。"
+        case .btInboundPort:
+            return "BT 监听端口由 \(names) 使用（TCP 与 UDP/DHT 分别映射到同一端口），修改后需重启引擎。"
+        default:
+            return ""
+        }
+    }
+}
+
 public protocol DownloadEngine: AnyObject {
     var name: String { get }
     var supportedProtocols: Set<DownloadProtocol> { get }

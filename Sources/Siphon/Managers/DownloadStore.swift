@@ -42,7 +42,15 @@ public final class DownloadStore: EngineDelegate {
     public var startupError: String?
     /// Last link-normalization failure (bad vendor link, missing S3 credentials, …).
     public var lastError: String?
-    public var speedLimitText: String = ""
+    /// Manual global cap in bytes/sec as text. Persisted: the UI promise was a
+    /// restart-resistant limit, but the value used to live only in memory.
+    public var speedLimitText: String =
+        UserDefaults.standard.string(forKey: PrefKey.speedLimitText) ?? "" {
+        didSet {
+            guard speedLimitText != oldValue else { return }
+            UserDefaults.standard.set(speedLimitText, forKey: PrefKey.speedLimitText)
+        }
+    }
     /// MDM's "only while I'm using the computer": lift the global cap when there
     /// has been no keyboard/mouse input for a minute. Re-evaluated on the 15 s tick.
     public var limitOnlyWhenActive: Bool =
@@ -152,6 +160,7 @@ public final class DownloadStore: EngineDelegate {
         static let ytdlp = "Siphon.ytdlp"
         static let turtle = "Siphon.turtleConfig"
         static let limitOnlyActive = "Siphon.globalLimitOnlyActive"
+        static let speedLimitText = "Siphon.globalSpeedLimitText"
         static let autoResumeInterrupted = "Siphon.autoResumeInterrupted"
         static let hourlyQuotaMB = "Siphon.hourlyQuotaMB"
         static let downloadDirectory = "Siphon.downloadDirectory"
@@ -227,6 +236,9 @@ public final class DownloadStore: EngineDelegate {
         ytdlpEngine.delegate = self
         galleryEngine.delegate = self
         await startAria2()
+        // Engines are new objects after a restart: replay the persisted manual
+        // and turtle caps instead of relying on a settings-change callback.
+        applyEffectiveGlobalLimit()
         restoreIntegrations()
         startSchedulerTick()
         startFeedPolling()
@@ -395,10 +407,13 @@ public final class DownloadStore: EngineDelegate {
                 applyEffectiveGlobalLimit()
             }
         }
-        // Completion action: everything terminal → run the configured action once.
+        // Completion action: only a fully successful batch may trigger it.
+        // "No active/pending task" is NOT the same thing — a user who pauses
+        // everything (or whose downloads all failed) would get an automatic
+        // shutdown/sleep 15 seconds later.
         if completionAction != .none,
            !tasks.isEmpty,
-           !tasks.contains(where: { $0.state == .active || $0.state == .pending }),
+           tasks.allSatisfy({ $0.state == .completed }),
            UserDefaults.standard.object(forKey: PrefKey.actionFired) == nil {
             UserDefaults.standard.set(true, forKey: PrefKey.actionFired)
             let action = completionAction
@@ -533,8 +548,16 @@ public final class DownloadStore: EngineDelegate {
     }
 
     public func restartAria2() async {
+        let wasActive = tasks.filter { $0.state == .active }.map(\.id)
         Aria2Bootstrap.shared.stop()
         await startAria2()
+        // adoptPersistedSessions calls forcePauseAll on every session GID, so
+        // restarting the engine used to leave previously active tasks paused
+        // in aria2 while the UI still claimed "downloading". Re-arm them; if a
+        // GID could not be adopted, schedule() submits a fresh one instead.
+        for id in wasActive where tasks.first(where: { $0.id == id })?.state == .active {
+            resume(id)
+        }
     }
 
     private func startAria2() async {
@@ -552,6 +575,7 @@ public final class DownloadStore: EngineDelegate {
             aria2Status = "已连接 aria2（用于 BT/Magnet/Metalink/SFTP）"
             aria2Ready = true
             startupError = nil
+            Task { await engine.setGlobalConcurrent(queues.globalConcurrent) }
             // aria2 reloaded its session file (--input-file): re-bind the persisted
             // GIDs to the restored tasks and keep them paused until the user resumes.
             let sourcesByTask = Dictionary(tasks.map { ($0.id, $0.source.absoluteString) },
@@ -594,6 +618,15 @@ public final class DownloadStore: EngineDelegate {
         aria2?.suspendPolling()
         aria2Ready = false
         aria2Status = "已停止"
+        // Every start() re-creates these; leaving the old subscriptions alive
+        // made a second start tick twice (double scheduling / speed samples).
+        schedulerTimer?.cancel(); schedulerTimer = nil
+        speedTimer?.cancel(); speedTimer = nil
+        feedRefreshTimer?.cancel(); feedRefreshTimer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
         didStart = false   // allow a clean re-start if the window reappears
     }
 
@@ -912,6 +945,33 @@ public final class DownloadStore: EngineDelegate {
         }
     }
 
+    /// Edit task metadata in place. The properties dialog used to do
+    /// `remove(id) + add(updated)`: `remove` deletes the engine's `.part` and
+    /// control files while `add` restores the stale `.active` state, so an
+    /// active task ended up stuck at "downloading" with no engine behind it,
+    /// and a paused task lost all of its progress. Only the four fields the
+    /// dialog actually edits are copied; state, progress and engine job stay put.
+    public func updateTask(id: UUID, name: String, queueName: String,
+                           priority: Int, connections: Int) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        let oldQueue = tasks[i].queueName
+        let oldPriority = tasks[i].priority
+        tasks[i].name = name
+        tasks[i].queueName = queueName
+        tasks[i].priority = priority
+        // Connection count is read by the engine when it starts/resumes; do not
+        // tear down a live transfer just to change the next run's setting.
+        tasks[i].connections = min(128, max(1, connections))
+        save()
+        broadcastTask(tasks[i])
+        SystemPresence.shared.refresh(tasks: tasks)
+        if oldQueue != queueName {
+            Task { await self.reapplyTaskCaps(); await self.schedule() }
+        } else if oldPriority != priority {
+            Task { await self.schedule() }
+        }
+    }
+
     /// Ask the server for `Content-Disposition` only when the URL path cannot
     /// name the file (`/download?id=123`, `/file/`, `/stream`). Normal URLs are
     /// left untouched, so adding a task does not pay an extra network round-trip.
@@ -1058,11 +1118,15 @@ public final class DownloadStore: EngineDelegate {
 
     public func pause(_ id: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        let engine = engine(for: tasks[i])
         tasks[i].state = .paused
+        tasks[i].progress.speedBytesPerSec = 0
+        tasks[i].progress.uploadSpeedBytesPerSec = nil
         save()
         broadcastTask(tasks[i])
         SystemPresence.shared.refresh(tasks: tasks)
-        Task { await engine(for: tasks[i])?.pause(id) }
+        // Capture the engine by value: `tasks[i]` may shift before this Task runs.
+        Task { await engine?.pause(id) }
         // The queue's cap now has one fewer consumer; redistribute it.
         Task { await reapplyTaskCaps() }
     }
@@ -1160,18 +1224,24 @@ public final class DownloadStore: EngineDelegate {
             destination.appendingPathExtension("aria2"),
             URL(fileURLWithPath: destination.path + ".siphon-resume.json")
         ]
+        // Capture the engine before remove() drops the task: the files must
+        // not be trashed while a worker still has an open handle on the .part.
+        let engine = engine(for: t)
         remove(id)
-        // macOS 的删除约定是「进废纸篓」：用户误删一个 20 GB 的镜像时，
-        // 直接 unlink 没有第二次机会，废纸篓有。
-        for url in [destination, part] {
-            Self.moveToTrash(url)
+        Task {
+            await engine?.remove(id)
+            // macOS 的删除约定是「进废纸篓」：用户误删一个 20 GB 的镜像时，
+            // 直接 unlink 没有第二次机会，废纸篓有。
+            for url in [destination, part] {
+                Self.moveToTrash(url)
+            }
+            // 引擎的断点控制文件不是用户数据，直接删掉。
+            for url in controlFiles {
+                try? FileManager.default.removeItem(at: url)
+            }
+            Sidecar.clear(for: destination)
+            Sidecar.clear(for: part)
         }
-        // 引擎的断点控制文件不是用户数据，直接删掉。
-        for url in controlFiles {
-            try? FileManager.default.removeItem(at: url)
-        }
-        Sidecar.clear(for: destination)
-        Sidecar.clear(for: part)
     }
 
     /// 能进废纸篓就进；跨卷/无权限等情况下才退回直接删除（否则删除按钮会静默失效）。
@@ -1325,6 +1395,17 @@ public final class DownloadStore: EngineDelegate {
         return engines[task.protocol]
     }
 
+    /// Record a scheduling failure without writing through a stale index. A task
+    /// that was paused or removed while its engine was starting keeps that state.
+    private func markTaskError(_ id: UUID, _ message: String) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }),
+              tasks[i].state == .pending || tasks[i].state == .active else { return }
+        tasks[i].state = .error
+        tasks[i].errorDescription = message
+        broadcastTask(tasks[i])
+        SystemPresence.shared.refresh(tasks: tasks)
+    }
+
     /// Start pending tasks up to available slots (queue-aware). A task that was already
     /// submitted is *resumed*, never re-submitted. Re-entrant calls (engine callbacks
     /// arrive while we are awaiting `submit`) are coalesced into one follow-up pass.
@@ -1350,19 +1431,31 @@ public final class DownloadStore: EngineDelegate {
         for id in ids {
             if let boostID, boostID != id { continue }
             guard let i = tasks.firstIndex(where: { $0.id == id }) else { continue }
+            // Copy the task value: every await below lets UI code mutate `tasks`
+            // (pause/remove/reorder). A cached index is therefore unsafe.
             let task = tasks[i]
             guard let eng = engine(for: task) else {
-                tasks[i].state = .error
-                tasks[i].errorDescription = "没有可处理 \(task.protocol.displayName) 的引擎"
+                markTaskError(id, "没有可处理 \(task.protocol.displayName) 的引擎")
                 continue
             }
-            tasks[i].lastAttemptAt = Date()
+            if let attemptIndex = tasks.firstIndex(where: { $0.id == id }) {
+                tasks[attemptIndex].lastAttemptAt = Date()
+            }
             do {
                 if submitted.contains(id) {
                     await eng.resume(id)
                 } else {
                     try await eng.submit(task)
                     submitted.insert(id)
+                }
+                // The task may have been paused, removed or failed by an engine
+                // callback while we awaited. Never write through the old index.
+                guard tasks.first(where: { $0.id == id })?.state == .pending else {
+                    if !tasks.contains(where: { $0.id == id }) {
+                        submitted.remove(id)
+                        await eng.remove(id)
+                    }
+                    continue
                 }
                 // Re-apply the saved per-task cap, folded under the queue's
                 // aggregate cap (shared evenly among its running tasks).
@@ -1372,11 +1465,16 @@ public final class DownloadStore: EngineDelegate {
                 if let cap {
                     await eng.setTaskSpeedLimit(id, bytesPerSec: cap)
                 }
+                guard let finalIndex = tasks.firstIndex(where: { $0.id == id }),
+                      tasks[finalIndex].state == .pending else { continue }
+                tasks[finalIndex].state = .active
                 startingByQueue[task.queueName, default: 0] += 1
-                tasks[i].state = .active
             } catch {
-                tasks[i].state = .error
-                tasks[i].errorDescription = error.localizedDescription
+                markTaskError(id, error.localizedDescription)
+                if !tasks.contains(where: { $0.id == id }) {
+                    submitted.remove(id)
+                    await eng.remove(id)
+                }
             }
         }
         save()
@@ -1414,6 +1512,30 @@ public final class DownloadStore: EngineDelegate {
     public func refreshQueueLimits() {
         Task { await reapplyTaskCaps() }
         Task { await schedule() }
+        Task { await aria2?.setGlobalConcurrent(queues.globalConcurrent) }
+    }
+
+    /// Commit a queue-definition edit from Settings, migrating tasks that
+    /// reference a renamed queue. `QueueManager.replaceAll` only rewrites the
+    /// definitions; without this migration a renamed queue leaves its pending
+    /// tasks permanently invisible to `nextToStart`.
+    public func replaceQueues(_ newQueues: [DownloadQueue]) {
+        var renames: [String: String] = [:]
+        for candidate in newQueues where !candidate.name.isEmpty {
+            guard let old = queues.queues.first(where: { $0.id == candidate.id }),
+                  old.name != candidate.name,
+                  !newQueues.contains(where: { $0.id != candidate.id && $0.name == candidate.name })
+            else { continue }
+            renames[old.name] = candidate.name
+        }
+        if !renames.isEmpty {
+            for i in tasks.indices {
+                if let newName = renames[tasks[i].queueName] { tasks[i].queueName = newName }
+            }
+            save()
+        }
+        queues.replaceAll(newQueues)
+        refreshQueueLimits()
     }
 
     /// Delete a queue. Tasks reference queues by name, so they must be moved
@@ -1447,7 +1569,17 @@ public final class DownloadStore: EngineDelegate {
             noteQuota(bytes: delta)
         }
         statsLastBytes[taskID] = progress.downloadedBytes
-        tasks[i].progress = progress
+        // A paused/completed engine can keep reporting its last sampled speed
+        // (aria2's poll does). Clear it so the table stops showing a live rate
+        // and ETA for a task that is not transferring anything.
+        if tasks[i].state == .active {
+            tasks[i].progress = progress
+        } else {
+            var settled = progress
+            settled.speedBytesPerSec = 0
+            settled.uploadSpeedBytesPerSec = nil
+            tasks[i].progress = settled
+        }
         // Feed the streaming server: it may only serve up to the bytes the engine
         // reports as downloaded (preallocated `.part` files are full-size from byte 0).
         PreviewRegistry.shared.update(taskID: taskID,
@@ -2368,14 +2500,27 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             return
         }
         didLoadTasks = true
-        tasks = records.map { $0.task }
+        // A hand-edited/corrupted tasks.json may repeat an id. Keep the first
+        // record: Dictionary(uniqueKeysWithValues:) below would trap on launch,
+        // and duplicate id→index bookkeeping would corrupt progress updates.
+        var seenIDs = Set<UUID>()
+        let uniqueRecords = records.filter { seenIDs.insert($0.id).inserted }
+        if uniqueRecords.count != records.count {
+            startupError = "任务列表中有重复的任务 id，已忽略 \(records.count - uniqueRecords.count) 条重复记录"
+        }
+        tasks = uniqueRecords.map { $0.task }
+        // A batch that was already complete before this launch must not fire a
+        // shutdown/sleep action on the first tick after startup.
+        if !tasks.isEmpty, tasks.allSatisfy({ $0.state == .completed }) {
+            UserDefaults.standard.set(true, forKey: PrefKey.actionFired)
+        }
         // Selection is per-session view state; a restored list must not inherit
         // ids the user picked before quitting.
         selectedTaskIDs = []
         // Remember which tasks were mid-flight; `start()` resumes them once
         // engines are ready. Records without the marker (older files) stay paused.
-        interruptedIDs = Set(records.filter { $0.wasInterrupted }.map { $0.id })
-        taskSpeedLimits = Dictionary(uniqueKeysWithValues: records.compactMap { r in
+        interruptedIDs = Set(uniqueRecords.filter { $0.wasInterrupted }.map { $0.id })
+        taskSpeedLimits = Dictionary(uniqueKeysWithValues: uniqueRecords.compactMap { r in
             r.speedLimit.map { (r.id, $0) }
         })
     }

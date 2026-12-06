@@ -150,6 +150,8 @@ struct IntegrationSettingsView: View {
                     .onChange(of: proxyPACEnabled) { _, new in
                         ProxyRouter.shared.enabled = new
                     }
+                Text(EngineCapabilities.summary(.pacProxy))
+                    .font(.caption).foregroundStyle(.tertiary)
                 Toggle("手动代理", isOn: $proxyManualEnabled)
                     .onChange(of: proxyManualEnabled) { _, new in
                         ProxyRouter.shared.manualEnabled = new
@@ -178,8 +180,10 @@ struct IntegrationSettingsView: View {
                     }
                     .disabled(proxyHost.trimmingCharacters(in: .whitespaces).isEmpty
                               || Int(proxyPort) == nil)
-                    Text("手动代理优先于系统 PAC；留空用户名即无认证。")
+                    Text("手动代理优先于系统 PAC；留空用户名即无认证，密码保存在系统钥匙串。")
                         .font(.caption).foregroundStyle(.secondary)
+                    Text(EngineCapabilities.summary(.manualProxy))
+                        .font(.caption).foregroundStyle(.tertiary)
                 }
                 HStack(spacing: 8) {
                     Circle()
@@ -545,11 +549,14 @@ struct IntegrationSettingsView: View {
                         natResult = "NAT：\(t.rawValue)  外网 IP：\(PortMapper.shared.externalIP ?? "—")"
                     }
                     Button("映射端口") {
-                        let port = UInt16(btPortText) ?? 6881
+                        // Map exactly the port aria2 is configured to listen on,
+                        // not the raw text field (which may hold an uncommitted
+                        // or invalid value while `btListenPort` stays valid).
+                        let port = Aria2Bootstrap.btListenPort
                         Task {
                             let ok = await PortMapper.shared.mapPortAsync(internalPort: port, description: "Siphon")
                             natResult = ok
-                                ? "已映射 TCP \(port) via \(PortMapper.shared.natType.rawValue)  外网 IP：\(PortMapper.shared.externalIP ?? "—")"
+                                ? "已映射 TCP/UDP \(port) via \(PortMapper.shared.natType.rawValue)  外网 IP：\(PortMapper.shared.externalIP ?? "—")"
                                 : "映射失败：\(PortMapper.shared.lastError ?? "未知原因")"
                         }
                     }
@@ -557,7 +564,9 @@ struct IntegrationSettingsView: View {
                 if !natResult.isEmpty {
                     Text(natResult).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射，提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。")
+                Text("为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射（TCP 与 UDP/DHT），提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                Text(EngineCapabilities.summary(.btInboundPort))
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section("eD2K 服务器与 Kad 引导（原生 P2P 后端）") {
@@ -725,6 +734,7 @@ struct IntegrationSettingsView: View {
             trackerBlacklistText = TrackerManager.shared.blacklist.joined(separator: "\n")
             seedRatio = UserDefaults.standard.double(forKey: "Siphon.seedRatio")
             seedTime = UserDefaults.standard.integer(forKey: "Siphon.seedTime")
+            btPortText = String(Aria2Bootstrap.btListenPort)
             perHostRules = PerHostSettings.shared.rules
             autoExtract = UserDefaults.standard.bool(forKey: ArchiveManager.autoExtractKey)
             postProcessEnabled = UserDefaults.standard.bool(forKey: ArchiveManager.postProcessKey)
@@ -753,6 +763,14 @@ struct IntegrationSettingsView: View {
             // Notifications (default on)
             notificationsEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
                 || UserDefaults.standard.bool(forKey: "Siphon.notificationsEnabled")
+        }
+        .onChange(of: btPortText) { _, newValue in
+            guard let port = UInt16(newValue), port > 0,
+                  // `onAppear` replays the saved port into the text field; that
+                  // is not a user edit and must not overwrite a NAT result.
+                  port != Aria2Bootstrap.btListenPort else { return }
+            Aria2Bootstrap.btListenPort = port
+            natResult = "BT 监听端口已设为 \(port)；重启 aria2 引擎后生效。"
         }
     }
 

@@ -336,4 +336,33 @@ extension CredentialScope {
         configure(c)
         return URLSession(configuration: c, delegate: CredentialRedirectGuard(), delegateQueue: nil)
     }
+
+    private static let proxySessionLock = NSLock()
+    private static var proxySessions: [String: URLSession] = [:]
+
+    /// Proxy-aware variant of `session`, used by the playlist/segment engines
+    /// (HLS, DASH, SegmentAssembler). Before this existed only the native HTTP
+    /// engine honoured the proxy settings; manifest and segment fetches always
+    /// went direct. Sessions are cached per resolved proxy dictionary so a
+    /// multi-segment download does not create hundreds of URLSession objects.
+    public static func proxySession(for url: URL) -> URLSession {
+        guard let dict = ProxyRouter.shared.proxyDictionary(for: url), !dict.isEmpty else {
+            return session
+        }
+        let key = dict.keys.sorted().map { "\($0)=\(dict[$0]!)" }.joined(separator: "&")
+        // Build under the lock: a lock-less double-checked variant could create
+        // two sessions on a cold race and leak the discarded one (URLSession
+        // strongly retains its delegate until invalidated).
+        proxySessionLock.lock()
+        defer { proxySessionLock.unlock() }
+        if let cached = proxySessions[key] { return cached }
+        let c = URLSessionConfiguration.ephemeral
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.timeoutIntervalForRequest = 60
+        c.connectionProxyDictionary = dict
+        let configured = URLSession(configuration: c,
+                                    delegate: CredentialRedirectGuard(), delegateQueue: nil)
+        proxySessions[key] = configured
+        return configured
+    }
 }

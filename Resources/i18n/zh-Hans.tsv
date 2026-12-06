@@ -43,6 +43,7 @@ status.downloading	下载中
 status.stopped	已停止
 status.complete	已完成
 status.error	出错
+status.removed	已移除
 column.fileName	文件名
 column.queue	队列
 column.size	大小

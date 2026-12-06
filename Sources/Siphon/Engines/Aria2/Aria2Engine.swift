@@ -47,6 +47,13 @@ public final class Aria2Engine: DownloadEngine {
             lock.lock(); defer { lock.unlock() }
             return byGid
         }
+        func allTasks() -> Set<UUID> {
+            lock.lock(); defer { lock.unlock() }
+            return Set(byTask.keys)
+        }
+        func clear() {
+            lock.lock(); byTask.removeAll(); byGid.removeAll(); lock.unlock()
+        }
     }
 
     private let gidMap = GidMap()
@@ -293,6 +300,13 @@ public final class Aria2Engine: DownloadEngine {
         try? await rpc.setMaxOverallDownloadLimit(bytesPerSec ?? 0)
     }
 
+    /// The settings page allows a global concurrency up to 20, but aria2 used
+    /// to stay at its bootstrap value of 8. Push the live value over RPC.
+    public func setGlobalConcurrent(_ n: Int) async {
+        try? await rpc.changeGlobalOption(
+            ["max-concurrent-downloads": String(max(1, n))])
+    }
+
     /// Per-task cap via `aria2.changeOption` (`max-download-limit`), keyed off the
     /// task's GID. Folds under the global limit on the aria2 side.
     public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
@@ -373,8 +387,15 @@ public final class Aria2Engine: DownloadEngine {
                 + rpc.tellWaiting()
                 + rpc.tellStopped()
         } catch {
-            // Routine while the optional aria2 daemon is stopped; debug, not error.
-            aria2Log.debug("aria2 poll failed: \(error.localizedDescription, privacy: .public)")
+            // A daemon that died on its own must not leave its GID-bound tasks
+            // at "downloading" forever: fail them and drop the stale bindings
+            // so a restarted aria2 gets fresh submissions instead of dead GIDs.
+            if Aria2Bootstrap.shared.exitedUnexpectedly {
+                await handleDaemonLoss()
+            } else {
+                // Routine while the optional aria2 daemon is stopped; debug, not error.
+                aria2Log.debug("aria2 poll failed: \(error.localizedDescription, privacy: .public)")
+            }
             return false
         }
 
@@ -393,6 +414,20 @@ public final class Aria2Engine: DownloadEngine {
             await delegate?.engineDidChangeState(taskID: taskID, state: state, error: err)
         }
         return hasActive
+    }
+
+    /// Report an unexpected aria2 exit for every task whose GID lived in that
+    /// process. Called from the poll loop once the termination handler has
+    /// marked the exit as unexpected.
+    private func handleDaemonLoss() async {
+        let affected = gidMap.allTasks()
+        guard !affected.isEmpty else { return }
+        gidMap.clear()
+        aria2Log.error("aria2 exited unexpectedly; failing \(affected.count) task(s)")
+        for id in affected {
+            await delegate?.engineDidChangeState(taskID: id, state: .error,
+                                                  error: Aria2Error.notRunning)
+        }
     }
 
     private static func progress(from s: [String: Any]) -> DownloadProgress {

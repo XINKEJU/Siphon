@@ -45,7 +45,18 @@ public struct SegmentRequest: Sendable {
 public final class SegmentAssembler {
     private final class Active {
         var requests: [SegmentRequest]
-        var handle: FileHandle
+        private let stateLock = NSLock()
+        private var _handle: FileHandle
+        /// The handle is reopened on resume and closed on remove while the run
+        /// loop may still be unwinding. Guard the reference with a lock.
+        var handle: FileHandle {
+            get { stateLock.lock(); defer { stateLock.unlock() }; return _handle }
+            set { stateLock.lock(); _handle = newValue; stateLock.unlock() }
+        }
+        func closeHandle() {
+            stateLock.lock(); let h = _handle; stateLock.unlock()
+            try? h.close()
+        }
         let outURL: URL
         let headers: [String: String]
         /// URL the headers were captured for (the playlist / manifest). Segments
@@ -56,11 +67,19 @@ public final class SegmentAssembler {
         /// Real payload bytes written to disk. Progress, speed and ETA must be
         /// byte-based — segment counts made a 1.4 MB stream report "180 / 180".
         var writtenBytes: Int64
-        var cancelled = false
+        private var _cancelled = false
+        var cancelled: Bool {
+            get { stateLock.lock(); defer { stateLock.unlock() }; return _cancelled }
+            set { stateLock.lock(); _cancelled = newValue; stateLock.unlock() }
+        }
         /// Live mode: keep the run loop alive and wait for `appendSegments` to add
         /// new requests (HLS/DASH live recording). When false the loop exits after
         /// the initial batch, exactly as before.
-        var live = false
+        private var _live = false
+        var live: Bool {
+            get { stateLock.lock(); defer { stateLock.unlock() }; return _live }
+            set { stateLock.lock(); _live = newValue; stateLock.unlock() }
+        }
         var lastBytes: Int64 = 0
         var lastTime = Date()
         var task: Task<Void, Never>?
@@ -73,10 +92,18 @@ public final class SegmentAssembler {
         var lastSidecarWrite = Date.distantPast
         /// Set by `remove`: the run loop may still be unwinding, and it must not
         /// write a sidecar (or keep one) for a task the user deleted.
-        var removed = false
+        private var _removed = false
+        var removed: Bool {
+            get { stateLock.lock(); defer { stateLock.unlock() }; return _removed }
+            set { stateLock.lock(); _removed = newValue; stateLock.unlock() }
+        }
         /// 正常跑完（非取消）时置 true；`remove` 只在未完成时删除输出文件，
         /// 避免「移除 / 清理已完成」误删成品。
-        var completed = false
+        private var _completed = false
+        var completed: Bool {
+            get { stateLock.lock(); defer { stateLock.unlock() }; return _completed }
+            set { stateLock.lock(); _completed = newValue; stateLock.unlock() }
+        }
 
         private let appendLock = NSLock()
         private var pendingAppends: [[SegmentRequest]] = []
@@ -98,7 +125,7 @@ public final class SegmentAssembler {
              writtenCount: Int, writtenBytes: Int64 = 0,
              sidecarURL: URL? = nil, resumeKind: String? = nil,
              resumeSource: String? = nil, fingerprint: String? = nil) {
-            self.requests = requests; self.handle = handle; self.outURL = outURL
+            self.requests = requests; self._handle = handle; self.outURL = outURL
             self.headers = headers; self.credentialOrigin = credentialOrigin
             self.transform = transform
             self.writtenCount = writtenCount; self.writtenBytes = writtenBytes
@@ -110,7 +137,6 @@ public final class SegmentAssembler {
 
     public weak var delegate: (any EngineDelegate)?
     private var active: [UUID: Active] = [:]
-    private let session = CredentialScope.session
     private let concurrency: Int
 
     public init(concurrency: Int = 6) { self.concurrency = max(1, concurrency) }
@@ -214,7 +240,7 @@ public final class SegmentAssembler {
         s.cancelled = true
         s.task?.cancel()
         discardSidecar(s)
-        try? s.handle.close()
+        s.closeHandle()
         if !s.completed { try? FileManager.default.removeItem(at: s.outURL) }
     }
 
@@ -268,6 +294,7 @@ public final class SegmentAssembler {
                                 let d = try await self.fetch(req, headers: s.headers,
                                                              origin: s.credentialOrigin)
                                 await SpeedLimitController.shared.consume(d.count)
+                                await PerTaskSpeedLimitController.shared.consume(taskID, d.count)
                                 return (order, d)
                             }
                         }
@@ -427,7 +454,7 @@ public final class SegmentAssembler {
         for (k, v) in scoped where !["dir", "out"].contains(k.lowercased()) {
             r.setValue(v, forHTTPHeaderField: k)
         }
-        let (data, response) = try await session.data(for: r)
+        let (data, response) = try await CredentialScope.proxySession(for: req.url).data(for: r)
         // A 404/403 error page must never be concatenated into the output as a
         // media segment.
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

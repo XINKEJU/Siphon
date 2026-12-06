@@ -43,6 +43,7 @@ status.downloading	جارٍ التنزيل
 status.stopped	متوقف
 status.complete	مكتمل
 status.error	خطأ
+status.removed	تمت الإزالة
 column.fileName	اسم الملف
 column.queue	الطابور
 column.size	الحجم

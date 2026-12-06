@@ -58,9 +58,9 @@ menu.resumeSelected	Resume selected
 menu.scheduler	Scheduler…
 menu.showInspector	Preview pane
 menu.showPopup	Download popup
+menu.speedLimiter	Speed limit
 menu.tasks	Tasks
 menu.verifyChecksum	Verify checksum…
-menu.view	View
 options.accounts	Accounts
 options.archives	Archives
 options.browserExtension	Extensions
@@ -89,8 +89,8 @@ status.complete	Complete
 status.downloading	Downloading
 status.error	Error
 status.queued	Queued
+status.removed	Removed
 status.stopped	Stopped
-theme.highContrast	High contrast
 torrent.connected	%@ connected
 torrent.downSpeed	Down speed
 torrent.downloaded	Downloaded

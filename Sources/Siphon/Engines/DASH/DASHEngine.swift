@@ -24,12 +24,16 @@ public final class DASHEngine: @preconcurrency DownloadEngine {
     public init() {}
     public func canHandle(_ p: DownloadProtocol) -> Bool { p == .dash }
     public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {}
+    public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
+        PerTaskSpeedLimitController.shared.setLimit(id, bytesPerSec)
+    }
 
     public func submit(_ task: DownloadTask) async throws {
         if outputs[task.id] != nil {
-            do { try await assembler.resume(task.id) } catch {
-                delegate?.engineDidChangeState(taskID: task.id, state: .error, error: error)
-            }
+            // Propagate the failure: the scheduler unconditionally marks a task
+            // that returns from submit() as .active, which would pin a failed
+            // parse/resume at zero progress forever.
+            try await assembler.resume(task.id)
             return
         }
 
@@ -37,9 +41,7 @@ public final class DASHEngine: @preconcurrency DownloadEngine {
         guard let xml = String(data: data, encoding: .utf8),
               let best = DASHMPDParser.parse(xml, baseURL: task.source)
                 .max(by: { $0.bandwidth < $1.bandwidth }) else {
-            delegate?.engineDidChangeState(taskID: task.id, state: .error,
-                                             error: URLError(.cannotParseResponse))
-            return
+            throw URLError(.cannotParseResponse)
         }
 
         var out = task.destination
@@ -70,6 +72,7 @@ public final class DASHEngine: @preconcurrency DownloadEngine {
     public func remove(_ id: UUID) async {
         assembler.remove(id)
         outputs.removeValue(forKey: id)
+        PerTaskSpeedLimitController.shared.remove(id)
     }
 
     private static func fetchData(_ url: URL, options: [String: String]) async throws -> Data {
@@ -78,7 +81,7 @@ public final class DASHEngine: @preconcurrency DownloadEngine {
         for (k, v) in options where !["dir", "out"].contains(k.lowercased()) {
             req.setValue(v, forHTTPHeaderField: k)
         }
-        let (data, _) = try await CredentialScope.session.data(for: req)
+        let (data, _) = try await CredentialScope.proxySession(for: url).data(for: req)
         return data
     }
 }

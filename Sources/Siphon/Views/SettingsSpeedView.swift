@@ -55,8 +55,10 @@ struct SpeedSettingsView: View {
                         .textFieldStyle(.roundedBorder)
                     Button("应用") { store.applySpeedLimit(limitText) }
                 }
-                Text("同时作用于 aria2（--max-overall-download-limit）与原生 HLS/DASH 引擎（令牌桶）。")
+                Text("同时作用于 aria2（--max-overall-download-limit）、原生 HTTP/HLS/DASH（令牌桶）与外部工具。")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(EngineCapabilities.summary(.perTaskLimit))
+                    .font(.caption).foregroundStyle(.tertiary)
                 Toggle("仅在我使用电脑时应用全局限速", isOn: Binding(
                     get: { store.limitOnlyWhenActive },
                     set: { store.limitOnlyWhenActive = $0 }))

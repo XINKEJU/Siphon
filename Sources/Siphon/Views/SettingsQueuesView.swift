@@ -61,8 +61,9 @@ struct SettingsQueuesView: View {
         }
         .onChange(of: draft) { _, newValue in
             guard loaded else { return }
-            store.queues.replaceAll(newValue)
-            store.refreshQueueLimits()
+            // Goes through the store so renamed queues migrate their tasks;
+            // replaceAll alone strands every pending task under the old name.
+            store.replaceQueues(newValue)
         }
     }
 }

@@ -493,13 +493,10 @@ struct MDMPropertiesDialog: View {
                 Spacer()
                 Button(MDMI18n.t("action.cancel")) { isPresented = false }
                 Button("应用") {
-                    var updated = task
-                    updated.name = name
-                    updated.queueName = queue
-                    updated.priority = priority
-                    updated.connections = connections
-                    store.remove(task.id)
-                    store.add(updated)
+                    // In-place edit: remove+add here deleted the engine's .part
+                    // and reset progress while keeping the old state.
+                    store.updateTask(id: task.id, name: name, queueName: queue,
+                                     priority: priority, connections: connections)
                     isPresented = false
                 }
                 .keyboardShortcut(.defaultAction)

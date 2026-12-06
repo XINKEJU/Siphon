@@ -65,6 +65,9 @@ public final class ProxyRouter: @unchecked Sendable {
     private static let enabledKey = "Siphon.proxyPACEnabled"
     private static let manualEnabledKey = "Siphon.manualProxyEnabled"
     private static let manualProxyKey = "Siphon.manualProxy"
+    /// Proxy credentials are secrets: keep the password in the Keychain and
+    /// store only host/port/user in UserDefaults.
+    private static let proxyPasswordAccount = "proxy.password"
 
     private let lock = NSLock()
     private var pacResolver: PACResolver?
@@ -91,16 +94,86 @@ public final class ProxyRouter: @unchecked Sendable {
     public var manualProxy: ManualProxy {
         get {
             guard let data = UserDefaults.standard.data(forKey: Self.manualProxyKey),
-                  let p = try? JSONDecoder().decode(ManualProxy.self, from: data) else {
+                  var p = try? JSONDecoder().decode(ManualProxy.self, from: data) else {
                 return ManualProxy()
             }
+            // One-time migration from the old plaintext blob.
+            if !p.password.isEmpty {
+                if Keychain.setSecret(p.password, account: Self.proxyPasswordAccount) {
+                    p.password = ""
+                    if let clean = try? JSONEncoder().encode(p) {
+                        UserDefaults.standard.set(clean, forKey: Self.manualProxyKey)
+                    }
+                } else {
+                    // Keychain write failed (locked, ACL prompt denied). Keep the
+                    // legacy plaintext value instead of returning an empty
+                    // password that would silently break proxy authentication.
+                    return p
+                }
+            }
+            p.password = Keychain.secret(account: Self.proxyPasswordAccount) ?? ""
             return p
         }
         set {
-            if let data = try? JSONEncoder().encode(newValue) {
+            var stored = newValue
+            if !stored.password.isEmpty {
+                // Never persist the password in UserDefaults. If the Keychain
+                // write fails, keep the old blob value instead of losing it.
+                guard Keychain.setSecret(stored.password,
+                                         account: Self.proxyPasswordAccount) else { return }
+                stored.password = ""
+            } else {
+                Keychain.setSecret("", account: Self.proxyPasswordAccount)
+            }
+            if let data = try? JSONEncoder().encode(stored) {
                 UserDefaults.standard.set(data, forKey: Self.manualProxyKey)
             }
         }
+    }
+
+    /// Proxy as a URL for engines that take a proxy string rather than a
+    /// CFNetwork dictionary (aria2, curl, yt-dlp, gallery-dl). PAC scripts
+    /// cannot be represented this way; only the manual and static system proxy
+    /// are promoted to subprocess engines.
+    public var processProxyURL: String? {
+        if manualEnabled {
+            let p = manualProxy
+            guard p.isValid else { return nil }
+            return Self.urlString(scheme: p.type == .socks5 ? "socks5" : "http",
+                                  host: p.host, port: p.port,
+                                  username: p.username, password: p.password)
+        }
+        guard enabled, let sp = systemProxy else { return nil }
+        return Self.urlString(scheme: "http", host: sp.host, port: sp.port,
+                              username: "", password: "")
+    }
+
+    /// aria2 only speaks HTTP/HTTPS proxies (no SOCKS upstream support), so a
+    /// SOCKS5 selection is deliberately not forwarded to it.
+    public var aria2ProxyURL: String? {
+        if manualEnabled, manualProxy.type == .socks5 { return nil }
+        return processProxyURL
+    }
+
+    private static func urlString(scheme: String, host: String, port: Int,
+                                  username: String, password: String) -> String {
+        let user = username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? username
+        let pass = password.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? password
+        let credentials = username.isEmpty ? "" : "\(user):\(pass)@"
+        return "\(scheme)://\(credentials)\(host):\(port)"
+    }
+
+    /// Environment inherited by every external transfer process. Setting these
+    /// makes curl, yt-dlp, gallery-dl, scp and rsync honour the same manual
+    /// proxy as the native engine; loopback traffic stays direct.
+    public var processEnvironment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        guard let proxy = processProxyURL else { return env }
+        env["HTTP_PROXY"] = proxy
+        env["HTTPS_PROXY"] = proxy
+        env["ALL_PROXY"] = proxy
+        env["NO_PROXY"] = "localhost,127.0.0.1,::1,.local"
+        return env
     }
 
     /// Whether `host` is a loopback / local address that must go DIRECT.

@@ -43,6 +43,7 @@ status.downloading	下載中
 status.stopped	已停止
 status.complete	已完成
 status.error	錯誤
+status.removed	已移除
 column.fileName	檔案名稱
 column.queue	佇列
 column.size	大小
