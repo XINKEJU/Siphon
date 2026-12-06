@@ -288,7 +288,13 @@ struct MDMProgressView: View {
             Text("全局限速（字节/秒，留空为不限速）").font(.subheadline.weight(.semibold))
             HStack {
                 TextField("例如 1048576", text: $limitText).textFieldStyle(.roundedBorder)
-                Button("应用") { store.applySpeedLimit(limitText) }
+                Button("应用") {
+                    store.applySpeedLimit(limitText)
+                    if store.speedLimitError == nil { limitText = store.speedLimitText }
+                }
+            }
+            if let err = store.speedLimitError {
+                Text(err).font(.caption).foregroundStyle(.red)
             }
             Divider()
             Text("此任务").font(.subheadline.weight(.semibold))

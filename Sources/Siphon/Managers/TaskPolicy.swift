@@ -143,7 +143,10 @@ public enum SoundEvent: String, CaseIterable, Identifiable {
     public var isEnabled: Bool {
         get {
             if let v = UserDefaults.standard.object(forKey: enabledKey) as? Bool { return v }
-            // Migrate the old single completion toggle.
+            // Migration-only read, intentionally kept: builds before the
+            // per-event toggles stored a single `Siphon.soundsEnabled`.
+            // New writes go to `Siphon.sound.<event>.enabled` above, and
+            // `play()` is the real consumer. Do not "clean up" this key.
             return self == .completed
                 && UserDefaults.standard.bool(forKey: "Siphon.soundsEnabled")
         }

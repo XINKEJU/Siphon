@@ -16,6 +16,7 @@ public enum BrowserCaptureRules {
     static let torrentsKey = "Siphon.captureTorrents"
     static let browsersKey = "Siphon.captureBrowsersEnabled"
     static let panelSizeKey = "Siphon.videoPanelSize"
+    static let videoLookupKey = "Siphon.videoLookup"
     static let seenKey = "Siphon.extensionSeen"
 
     /// The usual types, matching MDM's shipped list. Stored as an uppercase,
@@ -96,6 +97,18 @@ public enum BrowserCaptureRules {
         set { UserDefaults.standard.set(min(max(newValue, 0.7), 1.6), forKey: panelSizeKey) }
     }
 
+    /// Whether the extension injects the floating "send to Siphon" button over
+    /// videos. The wire answer used to hard-code `false`, so the field was dead.
+    /// Now Settings writes it, `answer()` forwards it, and `page.js` reads it
+    /// from the cached rules before injecting anything.
+    public static var videoLookup: Bool {
+        get {
+            let d = UserDefaults.standard
+            return d.object(forKey: videoLookupKey) == nil ? true : d.bool(forKey: videoLookupKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: videoLookupKey) }
+    }
+
     public static func browserEnabled(_ name: String) -> Bool {
         guard !name.isEmpty else { return true }
         return enabledBrowsers.contains(name)
@@ -126,7 +139,7 @@ public enum BrowserCaptureRules {
             "opened": takesOpenedFiles,
             "minKb": minKb,
             "torrents": takesTorrents,
-            "videoLookup": false,
+            "videoLookup": videoLookup,
             "panelSize": panelSize,
         ]
         if !capture {

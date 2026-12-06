@@ -97,6 +97,15 @@ public enum NativeMessagingHostInstaller {
     /// authoritative. Older builds stored a hand-copied ID here; it is ignored.
     public static var extensionID: String { chromiumExtensionID }
 
+    /// The ID last written into a native-messaging manifest. Diagnostic only:
+    /// the pinned ID above always wins for the whitelist, but this is the
+    /// read-side consumer of `Siphon.extensionID` (which used to be write-only).
+    /// The `/ping` security test also relies on this key never being rebound by
+    /// a forged Origin header.
+    public static var lastInstalledExtensionID: String? {
+        UserDefaults.standard.string(forKey: extensionIDKey)
+    }
+
     // MARK: - browsers
 
     /// Every supported free browser, installed or not.

@@ -16,9 +16,9 @@ struct SettingsQueuesView: View {
                         store.queues.setGlobalConcurrent($0)
                         store.refreshQueueLimits()
                     }), in: 1...20) {
-                    Text("全局最大同时下载：\(store.queues.globalConcurrent)")
+                    Text("最多同时下载：\(store.queues.globalConcurrent) 个")
                 }
-                Text("所有队列共享这一上限；每个队列另有自己的并发数与时段。")
+                Text("所有队列共享这个上限；每个队列还能单独设置数量和时间段。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
@@ -49,7 +49,7 @@ struct SettingsQueuesView: View {
             }
 
             Section {
-                Text("调度顺序：任务优先级（高→低）→ 队列优先级（高→低）→ 创建时间。队列总限速会平均分配给该队列内所有活动任务；单任务限速仍可再压低。时段支持跨零点，例如 23 点至 7 点。")
+                Text("任务按优先级排队；给队列设置的速度上限会平均分给队列里的下载。时间段可以跨午夜，例如 23 点到次日 7 点。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
@@ -78,7 +78,7 @@ private struct QueueEditorRow: View {
             TextField("队列名称", text: $queue.name)
                 .textFieldStyle(.roundedBorder)
             Stepper(value: $queue.maxConcurrent, in: 1...20) {
-                Text("并发数：\(queue.maxConcurrent)")
+                Text("同时下载：\(queue.maxConcurrent) 个")
             }
             Toggle("顺序下载（同一时间只跑一个）", isOn: $queue.isSequential)
             Picker("队列优先级", selection: $queue.priority) {
@@ -99,6 +99,8 @@ private struct QueueEditorRow: View {
                 TextField("结束小时（0–23）", text: hourBinding(\.endHour))
                     .textFieldStyle(.roundedBorder)
             }
+            Text("当前时段：\(queue.startHour.map(String.init) ?? "不限") – \(queue.endHour.map(String.init) ?? "不限")；填 0–23 之间的小时，开始与结束相同视为全天。")
+                .font(.caption2).foregroundStyle(.tertiary)
             Text("时段外队列内的待下载任务不会启动；支持跨零点（如 23–7）。")
                 .font(.caption2).foregroundStyle(.tertiary)
         } label: {
@@ -119,6 +121,13 @@ private struct QueueEditorRow: View {
 
     private func hourBinding(_ keyPath: WritableKeyPath<DownloadQueue, Int?>) -> Binding<String> {
         Binding(get: { queue[keyPath: keyPath].map(String.init) ?? "" },
-                set: { queue[keyPath: keyPath] = $0.isEmpty ? nil : Int($0) })
+                set: { raw in
+                    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                    // Never store an out-of-range hour: `isActive()` would be
+                    // false forever and pending tasks would never start.
+                    if trimmed.isEmpty { queue[keyPath: keyPath] = nil; return }
+                    guard let n = Int(trimmed) else { return }
+                    queue[keyPath: keyPath] = min(23, max(0, n))
+                })
     }
 }

@@ -58,28 +58,96 @@ public final class UnavailableED2KBackend: ED2KBackend {
 }
 
 /// UI-facing eD2K engine. Parses links, tracks GIDs, and delegates the actual transfer.
+///
+/// All mutable state is guarded by `lock`: `ED2KServerList.didChange` arrives on
+/// the posting thread while `submit`/`pause`/`resume`/`remove` are async, so
+/// they can interleave. Lock access is confined to *synchronous* helpers —
+/// an `NSLock` must never be held across an `await`.
 public final class ED2KEngine: DownloadEngine {
     public let name = "ed2k"
     public let supportedProtocols: Set<DownloadProtocol> = [.ed2k]
     public weak var delegate: (any EngineDelegate)?
 
+    private let lock = NSLock()
     private var backend: ED2KBackend
     private var links: [UUID: ED2KLink] = [:]
     private var destinations: [UUID: URL] = [:]
     private var running: Set<UUID> = []
+    /// A server-list change that arrived mid-transfer. Swapping the backend
+    /// while a socket is live would orphan it: pause/cancel would reach a
+    /// different instance than the one writing the file. Apply it when idle.
+    private var pendingServers: [(host: String, port: Int)]?
+    /// An injected backend (tests) must never be replaced by a native one.
+    private let ownsBackend: Bool
 
     public init(backend: ED2KBackend? = nil) {
+        self.ownsBackend = backend == nil
         self.backend = backend ?? NativeED2KBackend(servers: ED2KServerList.shared.servers)
         NotificationCenter.default.addObserver(
             forName: ED2KServerList.didChange, object: nil, queue: nil
         ) { [weak self] _ in
-            self?.reloadServers()
+            self?.applyServerChange()
         }
     }
 
-    /// Rebuild the transfer backend with the latest configured servers/Kad nodes.
-    private func reloadServers() {
-        backend = NativeED2KBackend(servers: ED2KServerList.shared.servers)
+    // MARK: - synchronized state helpers (no await inside)
+
+    private func applyServerChange() {
+        guard ownsBackend else { return }
+        let servers = ED2KServerList.shared.servers
+        lock.lock(); defer { lock.unlock() }
+        if running.isEmpty {
+            backend = NativeED2KBackend(servers: servers)
+            pendingServers = nil
+        } else {
+            pendingServers = servers
+        }
+    }
+
+    private func backendSnapshot() -> ED2KBackend {
+        lock.lock(); defer { lock.unlock() }
+        return backend
+    }
+
+    private func begin(_ task: DownloadTask, link: ED2KLink) -> ED2KBackend {
+        lock.lock(); defer { lock.unlock() }
+        links[task.id] = link
+        destinations[task.id] = task.destination
+        running.insert(task.id)
+        return backend
+    }
+
+    private func markRunning(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        running.insert(id)
+    }
+
+    /// Drop a task from the live set and flush any deferred server change once
+    /// the last transfer is idle. The success path used to forget this, leaving
+    /// `running` permanently non-empty.
+    private func finish(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        running.remove(id)
+        if running.isEmpty, let servers = pendingServers {
+            backend = NativeED2KBackend(servers: servers)
+            pendingServers = nil
+        }
+    }
+
+    private func link(for id: UUID) -> ED2KLink? {
+        lock.lock(); defer { lock.unlock() }
+        return links[id]
+    }
+
+    private func destination(for id: UUID) -> URL? {
+        lock.lock(); defer { lock.unlock() }
+        return destinations[id]
+    }
+
+    private func takeLink(for id: UUID) -> ED2KLink? {
+        lock.lock(); defer { lock.unlock() }
+        destinations.removeValue(forKey: id)
+        return links.removeValue(forKey: id)
     }
 
     public func canHandle(_ p: DownloadProtocol) -> Bool { p == .ed2k }
@@ -87,9 +155,10 @@ public final class ED2KEngine: DownloadEngine {
 
     public func submit(_ task: DownloadTask) async throws {
         let link = try ED2KURI.parse(task.source)
-        links[task.id] = link
-        destinations[task.id] = task.destination
-        running.insert(task.id)
+        // Snapshot the backend once: every wire call for this transfer must go
+        // to the same instance, even if the user edits servers mid-download.
+        let backend = begin(task, link: link)
+        defer { finish(task.id) }
 
         // Provide real, useful progress even before a backend exists: report the
         // target size so the UI can render a 0% task with the correct total.
@@ -130,7 +199,6 @@ public final class ED2KEngine: DownloadEngine {
             }
             await delegate?.engineDidChangeState(taskID: task.id, state: .completed, error: nil)
         } catch {
-            running.remove(task.id)
             if case ED2KTransportError.cancelled = error {
                 await delegate?.engineDidChangeState(taskID: task.id, state: .paused, error: nil)
             } else {
@@ -140,34 +208,37 @@ public final class ED2KEngine: DownloadEngine {
     }
 
     public func pause(_ id: UUID) async {
-        running.remove(id)
-        // Actually stop the wire transfer, not just the bookkeeping — otherwise
-        // the download keeps running at full speed while marked paused, and a
-        // later resume spawns a second concurrent writer on the same file.
-        if let link = links[id] {
+        // Cancel on the instance that owns the live socket BEFORE finishing
+        // (which may swap in a fresh backend once the wire is idle).
+        let backend = backendSnapshot()
+        if let link = link(for: id) {
             await backend.cancel(fileHashHex: link.hashHex)
         }
+        finish(id)
         await delegate?.engineDidChangeState(taskID: id, state: .paused, error: nil)
     }
 
     public func resume(_ id: UUID) async {
-        guard let link = links[id], let destination = destinations[id] else { return }
+        guard let link = link(for: id), let destination = destination(for: id) else { return }
+        let backend = backendSnapshot()
         await backend.resumeTransfer(fileHashHex: link.hashHex)
-        running.insert(id)
+        markRunning(id)
         do {
             try await backend.download(link, destination: destination) { _ in }
+            finish(id)
             await delegate?.engineDidChangeState(taskID: id, state: .active, error: nil)
         } catch {
+            finish(id)
             await delegate?.engineDidChangeState(taskID: id, state: .error, error: error)
         }
     }
 
     public func remove(_ id: UUID) async {
-        if let link = links.removeValue(forKey: id) {
+        let backend = backendSnapshot()
+        if let link = takeLink(for: id) {
             await backend.cancel(fileHashHex: link.hashHex)
         }
-        destinations.removeValue(forKey: id)
-        running.remove(id)
+        finish(id)
     }
 
     /// Public helper used by the UI / tests: compute the eD2K hash of a local file.

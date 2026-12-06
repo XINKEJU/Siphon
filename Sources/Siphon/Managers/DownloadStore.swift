@@ -51,6 +51,9 @@ public final class DownloadStore: EngineDelegate {
             UserDefaults.standard.set(speedLimitText, forKey: PrefKey.speedLimitText)
         }
     }
+    /// Validation feedback for the global-cap text field. An invalid string is
+    /// rejected instead of being persisted and silently treated as unlimited.
+    public var speedLimitError: String?
     /// MDM's "only while I'm using the computer": lift the global cap when there
     /// has been no keyboard/mouse input for a minute. Re-evaluated on the 15 s tick.
     public var limitOnlyWhenActive: Bool =
@@ -1528,9 +1531,25 @@ public final class DownloadStore: EngineDelegate {
             else { continue }
             renames[old.name] = candidate.name
         }
-        if !renames.isEmpty {
+        // A queue removed by a wholesale replace must not strand its tasks:
+        // `nextToStart` skips any task whose queue name no longer resolves.
+        // The Settings UI deletes through `deleteQueue`, but replaceQueues is a
+        // public API (automation/MDM can call it), so it must migrate too.
+        let survivingIDs = Set(newQueues.map(\.id))
+        let newNames = Set(newQueues.map(\.name))
+        // A queue recreated under the same name still resolves, so its tasks
+        // must stay put — only genuinely vanished names fall back to Default.
+        let removedNames = Set(queues.queues
+            .filter { !survivingIDs.contains($0.id) && !newNames.contains($0.name) }
+            .map(\.name))
+        if !renames.isEmpty || !removedNames.isEmpty {
             for i in tasks.indices {
-                if let newName = renames[tasks[i].queueName] { tasks[i].queueName = newName }
+                let name = tasks[i].queueName
+                if removedNames.contains(name) {
+                    tasks[i].queueName = "Default"
+                } else if let newName = renames[name] {
+                    tasks[i].queueName = newName
+                }
             }
             save()
         }
@@ -1828,8 +1847,22 @@ public final class DownloadStore: EngineDelegate {
     }
 
     // MARK: - speed limit
+    /// Validate before persisting. A non-numeric string used to be stored and
+    /// then silently become "unlimited" via `Int64(...)`, leaving the user
+    /// believing a cap was active. Keep the previous valid value and surface
+    /// an error the settings UI (and the MDM progress panel) can display.
     public func applySpeedLimit(_ text: String) {
-        speedLimitText = text
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty {
+            guard let value = Int64(trimmed), value >= 0 else {
+                speedLimitError = "请输入 0 或正整数（字节/秒）；留空表示不限速。"
+                return
+            }
+            speedLimitText = String(value)
+        } else {
+            speedLimitText = ""
+        }
+        speedLimitError = nil
         applyEffectiveGlobalLimit()
     }
 
@@ -1844,11 +1877,16 @@ public final class DownloadStore: EngineDelegate {
         }
     }
 
+    /// `~0` is Quartz's "any event" sentinel. The failable initializer could
+    /// return nil on a future SDK, so keep a safe fallback instead of
+    /// force-unwrapping on every idle check.
+    private static let anyEventType: CGEventType = CGEventType(rawValue: ~0) ?? .null
+
     /// Whether the user touched the keyboard/mouse in the last minute. MDM treats
-/// that as "at the computer" for its `global_only_active` limit.
+    /// that as "at the computer" for its `global_only_active` limit.
     private static func userIsActive() -> Bool {
         let idle = CGEventSource.secondsSinceLastEventType(
-            .combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            .combinedSessionState, eventType: Self.anyEventType)
         return idle < 60
     }
 
@@ -1857,7 +1895,10 @@ public final class DownloadStore: EngineDelegate {
     private func applyEffectiveGlobalLimit() {
         lastActiveState = Self.userIsActive()
         let trimmed = speedLimitText.trimmingCharacters(in: .whitespaces)
-        let manual: Int64? = trimmed.isEmpty ? nil : Int64(trimmed)
+        // A value persisted by an older build may still be malformed; never let
+        // it silently turn into "unlimited" without the UI saying so.
+        let manual: Int64? = trimmed.isEmpty
+            ? nil : Int64(trimmed).flatMap { $0 >= 0 ? $0 : nil }
         let turtle = turtleConfig.effectiveLimit()
         let effective: Int64?
         if limitOnlyWhenActive && !lastActiveState {

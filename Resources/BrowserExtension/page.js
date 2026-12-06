@@ -178,10 +178,16 @@
   const IDLE_LABEL = t("page_btnIdle", "发送到 Siphon");
 
   const entries = new Map();   // video → { host, button, state, timer }
-  const marked = new WeakSet();
+  // A Set (not a WeakSet) so the button can be removed and re-added when the
+  // user flips the app's "videoLookup" rule without reloading the page.
+  const marked = new Set();
   let positionFrame = 0;
   let scanFrame = 0;
   let ticker = 0;
+  // BrowserCaptureRules.videoLookup, delivered in the cached `rules` reply.
+  // Defaults to true so the button works before the first rules refresh.
+  let videoLookupEnabled = true;
+  let lookupStarted = false;
 
   function videoSource(video) {
     const direct = video.currentSrc || video.src
@@ -306,13 +312,14 @@
   }
 
   function attach(video) {
-    if (!isCandidate(video) || marked.has(video)) return;
+    if (!videoLookupEnabled || !isCandidate(video) || marked.has(video)) return;
     createEntry(video);
     if (video.mediaKeys) markDrm(entries.get(video));
     schedulePosition();
   }
 
   function scan() {
+    if (!videoLookupEnabled) return;
     for (const video of document.querySelectorAll("video")) attach(video);
   }
 
@@ -338,6 +345,7 @@
       if (!video.isConnected) {
         entry.host.remove();
         entries.delete(video);
+        marked.delete(video);
         continue;
       }
       const rect = video.getBoundingClientRect();
@@ -381,27 +389,78 @@
     }, 800);
   }
 
-  if (document.documentElement) {
-    new MutationObserver(scheduleScan).observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-  }
-  document.addEventListener("play", event => {
-    if (event.target instanceof HTMLVideoElement) {
-      attach(event.target);
-      schedulePosition();
+  /// Turn the floating button on/off at runtime. Removing the hosts and
+  /// clearing `marked` lets the very same videos be re-attached when the rule
+  /// is switched back on, without a page reload.
+  function setVideoLookup(enabled) {
+    if (enabled === videoLookupEnabled) return;
+    videoLookupEnabled = enabled;
+    if (!enabled) {
+      for (const [, entry] of entries) entry.host.remove();
+      entries.clear();
+      marked.clear();
+      if (ticker) { clearInterval(ticker); ticker = 0; }
+      if (scanFrame) { cancelAnimationFrame(scanFrame); scanFrame = 0; }
+      if (positionFrame) { cancelAnimationFrame(positionFrame); positionFrame = 0; }
+    } else {
+      scan();
     }
-  }, true);
-  document.addEventListener("encrypted", event => {
-    const video = event.target;
-    if (!(video instanceof HTMLVideoElement)) return;
-    attach(video);
-    markDrm(entries.get(video));
-  }, true);
-  document.addEventListener("fullscreenchange", rehost);
-  window.addEventListener("scroll", schedulePosition, true);
-  window.addEventListener("resize", schedulePosition, true);
-  scan();
-  document.addEventListener("DOMContentLoaded", scan);
+  }
+
+  function startVideoLookup() {
+    if (lookupStarted) return;
+    lookupStarted = true;
+    if (document.documentElement) {
+      new MutationObserver(scheduleScan).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+      });
+    }
+    document.addEventListener("play", event => {
+      if (event.target instanceof HTMLVideoElement) {
+        attach(event.target);
+        schedulePosition();
+      }
+    }, true);
+    document.addEventListener("encrypted", event => {
+      const video = event.target;
+      if (!(video instanceof HTMLVideoElement)) return;
+      attach(video);
+      markDrm(entries.get(video));
+    }, true);
+    document.addEventListener("fullscreenchange", rehost);
+    window.addEventListener("scroll", schedulePosition, true);
+    window.addEventListener("resize", schedulePosition, true);
+    scan();
+    document.addEventListener("DOMContentLoaded", scan);
+  }
+
+  // Read the app's rule before injecting anything, so a disabled button never
+  // flashes on page load. The worker caches the hello/rules reply in storage.
+  function initVideoLookup() {
+    try {
+      const stored = api.storage && api.storage.local;
+      if (stored) {
+        stored.get("rules").then(result => {
+          const r = result && result.rules;
+          videoLookupEnabled = !(r && r.videoLookup === false);
+          startVideoLookup();
+        }).catch(() => startVideoLookup());
+      } else {
+        startVideoLookup();
+      }
+    } catch (_) {
+      startVideoLookup();
+    }
+  }
+  initVideoLookup();
+
+  // Live toggle: the app pushes new rules via refreshRules.
+  try {
+    api.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.rules) return;
+      const r = changes.rules.newValue;
+      setVideoLookup(!(r && r.videoLookup === false));
+    });
+  } catch (_) {}
 })();

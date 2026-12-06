@@ -387,6 +387,30 @@ do {
     check(got == fixture, "restarted download is byte-exact (poison ignored)")
 }
 
+// MARK: - malformed sidecar rows must never crash the decoder
+// A truncated / hand-edited .siphon-meta used to be decoded and then indexed
+// as row[0..2], crashing the whole engine on resume.
+do {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory() + "siphon-sidecar-robustness.bin.part")
+    let meta = Sidecar.path(for: url)
+    // Mirror the exact key set JSONEncoder emits (including resumeAttempts):
+    // synthesized Decodable still requires non-optional keys with defaults.
+    let json = #"{"version":1,"total":100,"etag":null,"lastModified":null,"resumeAttempts":0,"parts":[[0,10],[0,5,99],[0,120,99],[0,0,99],[0,0,101]]}"#
+    guard let data = json.data(using: .utf8) else {
+        check(false, "malformed sidecar fixture encoding")
+        exit(1)
+    }
+    try data.write(to: meta)
+    let sc = Sidecar.load(for: url)
+    check(sc != nil, "malformed sidecar still decodes")
+    check(sc?.parts.allSatisfy { $0.count >= 3 } == true,
+          "short rows dropped: every surviving row is indexable")
+    check((sc?.parts.count ?? 0) > 0, "valid rows survive validation")
+    try? FileManager.default.removeItem(at: meta)
+} catch {
+    check(false, "malformed sidecar fixture: \(error)")
+}
+
 if failCount == 0 {
     print("ALL NATIVE-HTTP-RESUME CHECKS PASSED")
 } else {

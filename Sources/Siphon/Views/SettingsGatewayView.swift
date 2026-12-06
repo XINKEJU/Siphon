@@ -52,7 +52,7 @@ struct GatewaySettingsView: View {
             Section {
                 HStack {
                     Button(settingsSaved ? "已保存" : "保存设置") { saveGatewaySettings() }
-                        .glassButton(prominent: true)
+                        .controlSize(.small)
                     if settingsSaved {
                         Text("已生效").font(.caption).foregroundStyle(.secondary)
                     }

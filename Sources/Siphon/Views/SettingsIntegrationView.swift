@@ -569,7 +569,7 @@ struct IntegrationSettingsView: View {
                 Text(EngineCapabilities.summary(.btInboundPort))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("eD2K 服务器与 Kad 引导（原生 P2P 后端）") {
+            Section("eD2K 服务器（原生 P2P 后端）") {
                 HStack {
                     TextField("eD2K 服务器（每行 host:port，默认端口 4661）",
                               text: $ed2kServersText, axis: .vertical)
@@ -580,17 +580,24 @@ struct IntegrationSettingsView: View {
                             ed2kServersText.components(separatedBy: .newlines))
                     }
                 }
+                Text("链接未内嵌 |sources,host:port| 时，原生 eD2K 后端会用这些服务器做 OP_GETSOURCES 寻源；服务器变更会在当前传输结束后生效，不会打断正在下载的任务。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                // Kad is a stored-only preference: the DHT is not implemented,
+                // so an editable "Apply" UI was a dead switch. Keep the saved
+                // value visible (and clearable) but make it explicitly inert.
                 HStack {
-                    TextField("Kad 引导节点（每行 host:port，可选）",
+                    TextField("Kad 引导节点（暂未实现，仅供留存）",
                               text: $ed2kKadText, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(2...4)
-                    Button("应用") {
-                        ED2KServerList.shared.setKadBootstrap(
-                            ed2kKadText.components(separatedBy: .newlines))
+                        .disabled(true)
+                    Button("清除") {
+                        ED2KServerList.shared.setKadBootstrap([])
+                        ed2kKadText = ""
                     }
+                    .disabled(ed2kKadText.isEmpty)
                 }
-                Text("链接未内嵌 |sources,host:port| 时，原生 eD2K 后端会用这些服务器做 OP_GETSOURCES 寻源；Kad DHT 引导暂未实现，因此无内嵌源且无服务器的链接仍会报 noSources。")
+                Text("Kad / UDP DHT 引导尚未实现：这里只展示历史保存的配置，不会用于寻源，也不会影响后端。无内嵌源且未配置服务器的链接仍会报 noSources。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section("插件沙箱（JavaScript 解析器 · API v2）") {
@@ -713,18 +720,14 @@ struct IntegrationSettingsView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(12)
-                .glassCard(cornerRadius: 12)
 
                 Text("aria2c 随应用打包（GPLv2，独立进程），仅用于 BitTorrent / Magnet / Metalink / SFTP。HTTP/HTTPS/FTP、eD2K 等由原生 Swift 引擎处理，无需任何外部依赖。")
                     .font(.caption).foregroundStyle(.secondary)
-                GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
                     Button("重新启动引擎") { Task { await store.restartAria2() } }
                         .controlSize(.small)
-                        .glassButton()
                     Button("停止引擎", role: .destructive) { store.stop() }
                         .controlSize(.small)
-                        .glassButton()
                 }
             }
         }
@@ -840,6 +843,7 @@ struct BrowserExtensionSettingsView: View {
     @State private var captureOpened = BrowserCaptureRules.takesOpenedFiles
     @State private var captureTorrents = BrowserCaptureRules.takesTorrents
     @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
+    @State private var videoLookup = BrowserCaptureRules.videoLookup
     @State private var keepPrivateDownloads = {
         let d = UserDefaults.standard
         return d.object(forKey: "Siphon.keepPrivateDownloads") == nil
@@ -847,45 +851,67 @@ struct BrowserExtensionSettingsView: View {
     }()
 
     private var gatewayInstalled: Bool { NativeMessagingHostInstaller.isInstalled }
+    private var connectedBrowsers: Int { BrowserCaptureRules.seen().count }
 
     var body: some View {
         Form {
-            Section("状态") {
+            Section("连接状态") {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(gatewayInstalled ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    Text(gatewayInstalled ? "原生网关已安装" : "原生网关未安装")
+                    Image(systemName: connectedBrowsers > 0
+                          ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(connectedBrowsers > 0 ? .green : .orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(connectedBrowsers > 0
+                             ? "已连接 \(connectedBrowsers) 个浏览器"
+                             : "还没有浏览器连上")
+                            .font(.subheadline)
+                        Text("连上后，浏览器里的下载会自动交给 Siphon。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("重新检测") {
                         seenSummary = BrowserCaptureRules.seenSummary()
                     }
                     .controlSize(.small)
                 }
-                Text("网关：\(NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                Text("已连接的浏览器：\n" + seenSummary)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("当前已安装清单：\n" + NativeMessagingHostInstaller.installedManifestSummary())
-                    .font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置。")
-                    .font(.caption).foregroundStyle(.tertiary)
+                AdvancedDetails("高级：连接状态与技术参数") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(gatewayInstalled ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
+                            Text(gatewayInstalled ? "原生网关已安装" : "原生网关未安装")
+                        }
+                        Text("网关：\(NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Text("上次写入清单的扩展 ID：\(NativeMessagingHostInstaller.lastInstalledExtensionID ?? "尚未写入")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Text("已连接的浏览器：\n" + seenSummary)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("当前已安装清单：\n" + NativeMessagingHostInstaller.installedManifestSummary())
+                            .font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置。")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
             }
-            Section("安装 / 更新（Chrome / Edge / Brave / Firefox 等）") {
+            Section("连接浏览器") {
                 BrowserExtensionInstallPanel()
             }
-            Section("浏览器接管规则") {
-                Text("扩展在每次启动时用 hello / rules 取这一份规则；改完立即生效，不需要重启浏览器。")
+            Section("哪些下载交给 Siphon") {
+                Text("改动会立即生效，不需要重启浏览器。不确定就保持默认设置。")
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("自动接管的文件类型（空格分隔）", text: $captureTypes)
                     .textFieldStyle(.roundedBorder)
@@ -937,6 +963,12 @@ struct BrowserExtensionSettingsView: View {
                     .onChange(of: captureTorrents) { _, new in
                         BrowserCaptureRules.takesTorrents = new
                     }
+                Toggle("在网页视频上显示「发送到 Siphon」浮钮", isOn: $videoLookup)
+                    .onChange(of: videoLookup) { _, new in
+                        BrowserCaptureRules.videoLookup = new
+                    }
+                Text("关闭后，网页视频上不再显示这个按钮。")
+                    .font(.caption).foregroundStyle(.tertiary)
                 Toggle("在列表中保留隐私窗口的下载（关闭则退出时清除）",
                        isOn: $keepPrivateDownloads)
                     .onChange(of: keepPrivateDownloads) { _, new in

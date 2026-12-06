@@ -45,6 +45,7 @@ public struct EngineCapability: Hashable, Sendable {
     public static let dot = EngineCapability("dot")
     public static let perTaskLimit = EngineCapability("perTaskLimit")
     public static let btInboundPort = EngineCapability("btInboundPort")
+    public static let lowSpeedCutoff = EngineCapability("lowSpeedCutoff")
 }
 
 public enum EngineCapabilities {
@@ -57,7 +58,9 @@ public enum EngineCapabilities {
         .doh: ["curl"],
         .dot: ["curl"], // resolved by our DoT client, then pinned via curl --resolve
         .perTaskLimit: ["http", "hls", "dash", "aria2", "curl", "yt-dlp"],
-        .btInboundPort: ["aria2"]
+        .btInboundPort: ["aria2"],
+        // Only the native segmented HTTP engine consults LowSpeedPolicy.
+        .lowSpeedCutoff: ["http"]
     ]
 
     public static func supports(_ capability: EngineCapability, engine: String) -> Bool {
@@ -83,6 +86,8 @@ public enum EngineCapabilities {
             return "单任务 / 队列限速适用于 \(names)；gallery-dl、eD2K 与系统传输暂不支持。"
         case .btInboundPort:
             return "BT 监听端口由 \(names) 使用（TCP 与 UDP/DHT 分别映射到同一端口），修改后需重启引擎。"
+        case .lowSpeedCutoff:
+            return "低速熔断仅作用于 \(names)（原生 HTTP 分段下载）；aria2、HLS/DASH 与外部工具不受此阈值影响。"
         default:
             return ""
         }

@@ -673,8 +673,22 @@ public final class HTTPDownloadEngine: DownloadEngine {
 
         var parts: [SegmentCoordinator.Part]
         var multiNicTail: SecondaryPath?
-        if canRange, let sc = sidecar, !sc.parts.isEmpty {
-            parts = sc.parts.map { SegmentCoordinator.Part(start: $0[0], cursor: $0[1], end: $0[2]) }
+        // Rebuild parts defensively: reject inverted ranges and rows that reach
+        // past the size the server reports now. If nothing survives, fall
+        // through to a fresh full-range split rather than handing the
+        // coordinator an empty or out-of-bounds part list.
+        let resumedParts: [SegmentCoordinator.Part] = {
+            guard canRange, let sc = sidecar else { return [] }
+            return sc.parts.compactMap { row -> SegmentCoordinator.Part? in
+                guard row.count >= 3 else { return nil }
+                let start = row[0], cursor = row[1], end = row[2]
+                guard start >= 0, cursor >= start, end >= cursor else { return nil }
+                guard info.total <= 0 || end <= info.total - 1 else { return nil }
+                return SegmentCoordinator.Part(start: start, cursor: cursor, end: end)
+            }
+        }()
+        if !resumedParts.isEmpty {
+            parts = resumedParts
             // A multi-NIC download's curl half lives outside the sidecar; a
             // resumed task must re-claim the uncovered tail natively.
             let covered = parts.map { $0.end }.max() ?? -1
@@ -1539,7 +1553,9 @@ public final class HTTPDownloadEngine: DownloadEngine {
     }
 
     private func maxPartCursor(_ sc: DownloadSidecar) -> Int64 {
-        sc.parts.map { $0[1] }.max() ?? 0
+        // Sidecar.load guarantees >= 3 entries, but this helper is also called
+        // from tests with hand-built payloads; stay defensive.
+        sc.parts.compactMap { $0.count >= 3 ? $0[1] : nil }.max() ?? 0
     }
 
     private func report(_ state: DownloadState, for id: UUID, error: Error? = nil) async {
@@ -1974,8 +1990,15 @@ enum Sidecar {
     }
 
     static func load(for destination: URL) -> DownloadSidecar? {
-        guard let data = try? Data(contentsOf: path(for: destination)) else { return nil }
-        return try? JSONDecoder().decode(DownloadSidecar.self, from: data)
+        guard let data = try? Data(contentsOf: path(for: destination)),
+              var sc = try? JSONDecoder().decode(DownloadSidecar.self, from: data) else { return nil }
+        // A sidecar is untrusted on-disk input: it can be truncated, hand-edited
+        // or written by an older build. Every consumer indexes row[0..2], so
+        // drop short rows here instead of crashing on resume. Numeric sanity
+        // (cursor <= end, end within total) is still checked by the existing
+        // resume-validation path and again when parts are rebuilt below.
+        sc.parts = sc.parts.filter { $0.count >= 3 }
+        return sc
     }
 
     static func save(_ sc: DownloadSidecar, for destination: URL) {

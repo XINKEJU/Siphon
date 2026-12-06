@@ -20,7 +20,7 @@ enum MDMOptionsPage: Int, CaseIterable, Identifiable {
         case .downloads: return MDMI18n.t("options.downloads")
         case .connection: return MDMI18n.t("options.connection")
         case .remote: return MDMI18n.t("options.remote")
-        case .proxySocks: return "\(MDMI18n.t("options.proxy")) / \(MDMI18n.t("options.socks"))"
+        case .proxySocks: return MDMI18n.t("options.proxy")
         case .sitesLogins: return MDMI18n.t("options.sitesLogins")
         case .accounts: return MDMI18n.t("options.accounts")
         case .sounds: return MDMI18n.t("options.sounds")
@@ -35,8 +35,19 @@ struct MDMOptionsView: View {
     @Binding var isPresented: Bool
     @State private var page: MDMOptionsPage = .general
     @ObservedObject private var theme = MDMThemeStore.shared
+    @ObservedObject private var experience = SettingsExperience.shared
 
-    private let columns = Array(repeating: GridItem(.fixed(78), spacing: 2), count: 7)
+    /// 简洁模式只露出六个常用页面；其余页面仍能通过「高级」进入，功能不变。
+    private var visiblePages: [MDMOptionsPage] {
+        experience.advanced
+            ? MDMOptionsPage.allCases
+            : [.general, .browserExtension, .saveTo, .downloads, .sounds, .regional]
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 60), spacing: 2),
+              count: experience.advanced ? 7 : 6)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,10 +59,20 @@ struct MDMOptionsView: View {
                     .padding(16)
             }
             Divider()
-            HStack {
+            HStack(spacing: 10) {
                 Text("Siphon \(MDMProduct.version) · \(MDMI18n.t("app.name"))")
                     .font(.caption2).foregroundStyle(.tertiary)
+                Text(experience.advanced ? "已显示全部设置" : "只显示常用设置")
+                    .font(.caption2).foregroundStyle(.tertiary)
                 Spacer()
+                Picker("设置详略", selection: $experience.advanced) {
+                    Text("简洁").tag(false)
+                    Text("高级").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 132)
+                .help("简洁：只显示常用设置，隐藏技术参数；高级：显示全部设置与排障信息")
                 Button(MDMI18n.t("action.close")) { isPresented = false }
                     .keyboardShortcut(.escape)
             }
@@ -59,11 +80,15 @@ struct MDMOptionsView: View {
         }
         .frame(width: 620, height: 560)
         .background(theme.color(.surface))
+        .environment(\.settingsAdvanced, experience.advanced)
+        .onChange(of: experience.advanced) { _, _ in
+            if !visiblePages.contains(page) { page = .general }
+        }
     }
 
     private var tabGrid: some View {
         LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(MDMOptionsPage.allCases) { item in
+            ForEach(visiblePages) { item in
                 Button {
                     page = item
                 } label: {
@@ -114,8 +139,7 @@ private struct MDMFileTypesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("自动开始规则由浏览器扩展执行；改完后在扩展下次握手（打开浏览器或刷新扩展规则）时生效。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("这里决定哪些文件会自动交给 Siphon 下载。改完重新打开浏览器即可生效。")
 
             MDMSection("自动开始下载以下文件类型") {
                 TextEditor(text: $types)
@@ -129,11 +153,11 @@ private struct MDMFileTypesPage: View {
                         BrowserCaptureRules.types = types
                     }
                     Spacer()
-                    Text("空格分隔，扩展名大写").font(.caption).foregroundStyle(.tertiary)
+                    Text("用空格分开，例如 ZIP MP4 DMG").font(.caption).foregroundStyle(.tertiary)
                 }
             }
 
-            MDMSection("以下站点不自动开始") {
+            MDMSection("这些网站不自动接管") {
                 TextField("example.com *.example.com", text: $excludedSites)
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: excludedSites) { _, new in
@@ -145,11 +169,11 @@ private struct MDMFileTypesPage: View {
                         BrowserCaptureRules.excludedSites = ""
                     }
                     Spacer()
-                    Text("空格分隔，子域一并生效").font(.caption).foregroundStyle(.tertiary)
+                    Text("用空格分开，子网站同样生效").font(.caption).foregroundStyle(.tertiary)
                 }
             }
 
-            MDMSection("以下完整地址不自动开始") {
+            MDMSection("这些具体链接不自动接管") {
                 HStack {
                     Text(addresses.isEmpty ? "尚未添加地址" : "已添加 \(addresses.count) 条地址")
                         .font(.caption).foregroundStyle(.secondary)
@@ -190,8 +214,8 @@ private struct MDMAddressListSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("不自动开始的完整地址").font(.headline)
-            Text("每行一个完整 URL；匹配时忽略大小写。").font(.caption).foregroundStyle(.secondary)
+            Text("不自动接管的链接").font(.headline)
+            Text("每行填一个完整链接，大小写不影响。").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $text)
                 .font(.caption.monospaced())
                 .frame(height: 180)
@@ -219,10 +243,12 @@ private struct MDMAddressListSheet: View {
     }
 }
 
-/// Dedicated entry for the bundled browser extension: connection status,
-/// install/repair, and a shortcut to the capture rules. Previously this lived
-/// only inside the Sites / Logins page, where nobody looking for "browser
-/// extension" would find it.
+/// Dedicated entry for the bundled browser extension.
+///
+/// The default presentation is a status card plus one guided action. Everything
+/// a developer would recognise (extension ID, native-host manifests, filesystem
+/// paths, CRX / manifest.json notes) lives in `AdvancedDetails`, so the page is
+/// readable without knowing how browser extensions are wired up.
 private struct MDMBrowserExtensionPage: View {
     @Environment(DownloadStore.self) private var store
     let onOpenFileTypes: () -> Void
@@ -241,67 +267,95 @@ private struct MDMBrowserExtensionPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Chrome / Edge / Brave / Opera / Vivaldi / Chromium 与 Firefox 系浏览器的接管扩展。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("让浏览器里的下载自动交给 Siphon：分多段加速、暂停后续传，并在一个窗口里查看进度。")
 
-            MDMSection("状态") {
-                Toggle("启用本地控制接口", isOn: Binding(
-                    get: { store.browserCaptureEnabled },
-                    set: { store.setBrowserCaptureEnabled($0) }))
-                statusLine(ok: gatewayInstalled,
-                           title: gatewayInstalled ? "原生网关已安装" : "原生网关未安装",
-                           detail: NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")
-                Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                HStack(alignment: .top, spacing: 8) {
-                    statusDot(ok: connectedBrowsers > 0)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(connectedBrowsers > 0
-                             ? "\(connectedBrowsers) 个浏览器已连接"
-                             : "还没有扩展连接过")
-                            .font(.subheadline)
-                        Text(seen)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Button {
-                        refresh()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .help("重新读取网关清单与连接记录")
-                }
-                Text("已安装清单：\n" + manifests)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            statusCard
 
-            MDMSection("安装扩展") {
+            MDMSection("开启浏览器扩展") {
                 BrowserExtensionInstallPanel()
             }
 
-            MDMSection("接管规则") {
-                HStack {
-                    Text("自动接管 \(typeCount) 种文件类型 · 排除 \(excludedSiteCount) 个站点 · 小于 \(BrowserCaptureRules.minKb) KB 留给浏览器")
+            MDMSection("哪些下载交给 Siphon") {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("自动接管 \(typeCount) 类文件 · 排除 \(excludedSiteCount) 个网站 · 小于 \(BrowserCaptureRules.minKb) KB 的小文件仍由浏览器自己下载")
                         .font(.caption)
-                    Spacer()
-                    Button("编辑文件类型规则…") { onOpenFileTypes() }
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("修改…") { onOpenFileTypes() }
                 }
-                Text("扩展在每次启动时读取这些规则，改完立即生效。")
-                    .font(.caption).foregroundStyle(.tertiary)
+                MDMHint(text: "不确定就保持默认：压缩包、视频、安装包等常见文件会自动交给 Siphon。")
             }
 
-            Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置；其余浏览器使用同一个扩展目录。")
-                .font(.caption).foregroundStyle(.tertiary)
+            AdvancedDetails("高级：连接状态与技术参数") {
+                technicalDetails
+            }
         }
         .onAppear { refresh() }
+    }
+
+    /// One sentence, one state, one action — inside the same MDMSection card
+    /// used by every other tab, so switching pages keeps one visual language.
+    private var statusCard: some View {
+        MDMSection("连接状态") {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: connectedBrowsers > 0
+                      ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.body)
+                    .foregroundStyle(connectedBrowsers > 0 ? .green : .orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(connectedBrowsers > 0
+                         ? "已连接 \(connectedBrowsers) 个浏览器"
+                         : "还没有浏览器连上")
+                        .font(.subheadline.weight(.semibold))
+                    Text("连上之后，浏览器里的下载会自动交给 Siphon：可以分多段加速、暂停后续传，还能在一个窗口里统一查看进度。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .help("重新检查连接状态")
+            }
+        }
+    }
+
+    /// The original diagnostic view, preserved verbatim behind the disclosure.
+    private var technicalDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("启用本地控制接口", isOn: Binding(
+                get: { store.browserCaptureEnabled },
+                set: { store.setBrowserCaptureEnabled($0) }))
+            statusLine(ok: gatewayInstalled,
+                       title: gatewayInstalled ? "原生网关已安装" : "原生网关未安装",
+                       detail: NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")
+            Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Text("上次写入清单的扩展 ID：\(NativeMessagingHostInstaller.lastInstalledExtensionID ?? "尚未写入")")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Text(seen)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("已安装清单：\n" + manifests)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Safari 扩展需要 Apple 开发者账号与 Xcode 包装，当前未内置；其余浏览器使用同一个扩展目录。")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func statusDot(ok: Bool) -> some View {
@@ -328,6 +382,21 @@ private struct MDMBrowserExtensionPage: View {
     private func refresh() {
         manifests = NativeMessagingHostInstaller.installedManifestSummary()
         seen = BrowserCaptureRules.seenSummary()
+    }
+}
+
+/// Every Options page opens with the same one-sentence explanation, so
+/// switching tabs never changes the visual rhythm.
+private struct MDMPageIntro: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -366,10 +435,9 @@ private struct MDMGeneralPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("启动、托盘、全局热键与浏览器接管。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("开机启动、菜单栏、快捷键，以及浏览器下载接管。")
 
-            MDMSection("启动与托盘") {
+            MDMSection("启动与菜单栏") {
                 Toggle("开机自动启动", isOn: Binding(
                     get: { launchAtLogin },
                     set: { on in
@@ -401,7 +469,7 @@ private struct MDMGeneralPage: View {
                     set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
                 Text("关闭后，点击图标改为显示 / 隐藏主窗口（与 MDM 的托盘设置一致）。")
                     .font(.caption).foregroundStyle(.tertiary)
-                Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
+                Toggle("按 \(GlobalHotKeyManager.displayText) 快速显示 / 隐藏窗口", isOn: Binding(
                     get: { GlobalHotKeyManager.isEnabled },
                     set: { GlobalHotKeyManager.shared.setEnabled($0) }))
             }
@@ -443,16 +511,18 @@ private struct MDMGeneralPage: View {
                         }))
                 }
                 HStack(spacing: 10) {
-                    Button("测试浏览器集成…") { testIntegration() }
+                    Button("检查连接状态…") { testIntegration() }
                     Button("按键…") { showKeys = true }
                     Spacer()
                 }
                 if !integrationStatus.isEmpty {
-                    Text(integrationStatus)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    AdvancedDetails("高级：检查结果") {
+                        Text(integrationStatus)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -466,7 +536,7 @@ private struct MDMGeneralPage: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Text("扩展在视频上显示的「发送到 Siphon」按钮会按此比例缩放，重新打开浏览器或刷新扩展规则后生效。")
+                Text("调整网页视频上「发送到 Siphon」按钮的大小；改完重新打开浏览器生效。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
@@ -499,8 +569,8 @@ private struct MDMCaptureKeysSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("浏览器按键与接管").font(.headline)
-            Text("Option/Alt + 点击始终留给浏览器；其余链接按下列规则交给 Siphon。")
+            Text("哪些链接交给 Siphon").font(.headline)
+            Text("按住 Option（Alt）再点击的链接始终由浏览器自己下载；其余链接按下面的规则交给 Siphon。")
                 .font(.caption).foregroundStyle(.secondary)
 
             Text("自动接管的文件类型").font(.subheadline.weight(.semibold))
@@ -520,7 +590,7 @@ private struct MDMCaptureKeysSheet: View {
 
             Toggle("也接管浏览器会直接打开的文件（PDF、音视频等）", isOn: $takesOpened)
                 .onChange(of: takesOpened) { _, new in BrowserCaptureRules.takesOpenedFiles = new }
-            Toggle("接管 .torrent（关闭后交给浏览器的种子程序）", isOn: $takesTorrents)
+            Toggle("接管种子文件（关闭后由浏览器自己的工具处理）", isOn: $takesTorrents)
                 .onChange(of: takesTorrents) { _, new in BrowserCaptureRules.takesTorrents = new }
 
             HStack {
@@ -549,10 +619,9 @@ private struct MDMSaveToPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("分类、文件类型与目录共用一套规则：编辑立即影响新任务，已有文件不移动。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("按文件类型把下载自动放进不同文件夹。改动只影响新下载，已下载的文件不会移动。")
 
-            MDMSection("Save To…") {
+            MDMSection("保存位置") {
                 HStack(spacing: 8) {
                     Picker("分类", selection: $selectedKey) {
                         ForEach(categories) { cat in
@@ -611,11 +680,11 @@ private struct MDMSaveToPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("文件属性") {
+            MDMSection("下载文件的安全标记") {
                 Toggle("按服务器提供的日期设置文件创建时间", isOn: Binding(
                     get: { DownloadDefaults.setServerCreationDate },
                     set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.setServerDateKey) }))
-                Toggle("标记下载文件来自互联网（Gatekeeper 隔离属性）", isOn: Binding(
+                Toggle("打开下载的文件时提示安全警告", isOn: Binding(
                     get: {
                         UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true
                     },
@@ -624,10 +693,14 @@ private struct MDMSaveToPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("临时目录") {
-                Text("不单独使用临时目录：每个连接直接写入与成品同目录的 .part 文件，完成后原子重命名为最终文件，因此无需拼接步骤。开始前引擎会检查剩余空间，空间不足时以明确错误停止，不会把磁盘写满。")
+            MDMSection("下载过程") {
+                Text("下载中的文件直接写入目标文件夹，完成后自动改名，不需要额外整理。")
                     .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                AdvancedDetails("高级：临时文件与磁盘空间检查") {
+                    Text("不单独使用临时目录：每个连接直接写入与成品同目录的 .part 文件，完成后原子重命名为最终文件，因此无需拼接步骤。开始前引擎会检查剩余空间，空间不足时以明确错误停止，不会把磁盘写满。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             HStack {
@@ -786,19 +859,20 @@ private struct MDMDownloadsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("进度窗口、完成动作与新建下载的默认行为。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("进度窗口、完成动作与新建下载的默认行为。")
 
-            MDMSection("图库下载（gallery-dl）") {
-                Toggle("自动把图库站点交给 gallery-dl", isOn: Binding(
+            MDMSection("图库批量下载") {
+                Toggle("自动批量下载图库网站的图片", isOn: Binding(
                     get: { GalleryDlResolver.enabled },
                     set: { GalleryDlResolver.enabled = $0 }))
                 if let path = GalleryDlResolver.binaryPath() {
-                    Text(path)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                    AdvancedDetails("高级：组件路径") {
+                        Text(path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
-                    Text("未找到 gallery-dl；安装后（brew install gallery-dl）即可自动识别 Pixiv、DeviantArt、ArtStation、Instagram 等图库。")
+                    Text("还没有安装图库下载组件，安装后就能自动识别 Pixiv、DeviantArt、Instagram 等图库。")
                         .font(.caption).foregroundStyle(.tertiary)
                 }
                 Text("任务会为每个帖子建立独立文件夹；移除任务不会删除已下载的图片。")
@@ -833,7 +907,7 @@ private struct MDMDownloadsPage: View {
                     .labelsHidden()
                     Spacer()
                 }
-                Text("任务全部进入终态时执行一次；「无」以外才生效。")
+                Text("所有下载结束后执行一次；选「无」则不执行任何操作。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
@@ -843,11 +917,11 @@ private struct MDMDownloadsPage: View {
                     set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
                 }
-                Text("「询问」只在 Siphon 位于前台时弹框；后台接口与浏览器扩展按「跳过」处理。")
+                Text("选「询问」时，只有 Siphon 在前台才会弹窗询问。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("User-Agent（手动添加的下载）") {
+            AdvancedDetails("高级：伪装成浏览器（User-Agent）") {
                 Toggle("自动使用默认浏览器的 User-Agent", isOn: $userAgentAuto)
                     .onChange(of: userAgentAuto) { _, on in
                         UserDefaults.standard.set(on, forKey: DownloadDefaults.userAgentAutoKey)
@@ -883,7 +957,7 @@ private struct MDMDownloadsPage: View {
                     Button("编辑…") {}
                         .disabled(true)
                 }
-                Text("Siphon 不内置杀毒引擎；需要时可在「归档」页的完成后处理命令里调用本机扫描器。")
+                Text("Siphon 不自带杀毒软件。高级模式的「归档」页可以设置完成后自动调用本机杀毒软件。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
@@ -917,8 +991,7 @@ private struct MDMConnectionPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("连接数、服务器例外、下载限额与站点规则。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("调整连接数、服务器例外、下载限额与站点规则。")
 
             MDMSection("最大连接数") {
                 HStack {
@@ -1158,22 +1231,28 @@ private struct MDMRemotePage: View {
     @Environment(DownloadStore.self) private var store
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("本机接口 127.0.0.1:17801 使用 0600 令牌文件；远程配对使用设备码。")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("浏览器接管（原生消息）", isOn: Binding(
-                get: { store.browserCaptureEnabled },
-                set: { store.setBrowserCaptureEnabled($0) }
-            ))
-            Toggle("自动化 API / MCP", isOn: Binding(
-                get: { store.mcpEnabled },
-                set: { store.setMCPEnabled($0) }
-            ))
-            Toggle("远程设备配对（MDXP）", isOn: Binding(
-                get: { store.mdxpEnabled },
-                set: { store.setMDXPEnabled($0) }
-            ))
-            Spacer(minLength: 20)
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("让 Siphon 接收来自浏览器或自动化工具的任务。")
+
+            MDMSection("连接方式") {
+                Toggle("浏览器接管（原生消息）", isOn: Binding(
+                    get: { store.browserCaptureEnabled },
+                    set: { store.setBrowserCaptureEnabled($0) }
+                ))
+                Toggle("自动化 API / MCP", isOn: Binding(
+                    get: { store.mcpEnabled },
+                    set: { store.setMCPEnabled($0) }
+                ))
+                Toggle("远程设备配对（MDXP）", isOn: Binding(
+                    get: { store.mdxpEnabled },
+                    set: { store.setMDXPEnabled($0) }
+                ))
+                AdvancedDetails("高级：接口与令牌") {
+                    Text("本机接口 127.0.0.1:17801 使用 0600 令牌文件；远程配对使用设备码。")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
@@ -1187,11 +1266,10 @@ private struct MDMAccountsPage: View {
     @State private var testing: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("凭据只存系统钥匙串；列表、API 与日志都不会回显令牌。")
-                    .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("账号与令牌只保存在系统钥匙串，不会出现在列表或日志里。")
 
+            MDMSection("网盘加速解析") {
                 Toggle("启用网盘加速解析", isOn: Binding(
                     get: { debrid.enabled },
                     set: { debrid.enabled = $0 }
@@ -1201,9 +1279,9 @@ private struct MDMAccountsPage: View {
                     providerRow(provider)
                 }
 
-                Divider()
+            }
 
-                Text("Click'n'Load 2").font(.headline)
+            MDMSection("Click'n'Load 2") {
                 Toggle("启用本地接收（127.0.0.1:\(String(cnl.port)))", isOn: Binding(
                     get: { cnl.enabled },
                     set: { cnl.enabled = $0 }
@@ -1244,7 +1322,6 @@ private struct MDMAccountsPage: View {
                     }
                 }
 
-                Spacer(minLength: 0)
             }
         }
         .onAppear(perform: loadTokens)
@@ -1312,44 +1389,47 @@ private struct MDMSoundsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("下载完成 / 失败时推送系统通知", isOn: $notifyEnabled)
-                .onChange(of: notifyEnabled) { _, new in
-                    UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
-                }
-            Text("首次使用需授权；关闭后不再弹出横幅。通知偏好由 SystemPresence 读取，与提示音相互独立。")
-                .font(.caption).foregroundStyle(.secondary)
+            MDMPageIntro("下载完成或失败时，可以用系统通知或提示音提醒你。")
 
-            Divider()
-            Text("事件提示音").font(.subheadline.weight(.semibold))
-            ForEach(SoundEvent.allCases) { event in
-                HStack(spacing: 8) {
-                    Toggle(event.title, isOn: enabledBinding(event))
-                        .frame(width: 132, alignment: .leading)
-                    Picker("", selection: nameBinding(event)) {
-                        ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+            MDMSection("通知") {
+                Toggle("下载完成 / 失败时推送系统通知", isOn: $notifyEnabled)
+                    .onChange(of: notifyEnabled) { _, new in
+                        UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
                     }
-                    .labelsHidden()
-                    .frame(width: 110)
-                    .disabled(!(enabled[event] ?? false) || !(files[event] ?? "").isEmpty)
-                    Button("试听") { event.play() }
-                        .disabled(!(enabled[event] ?? false))
-                    Button(files[event].map { ($0 as NSString).lastPathComponent } ?? "选择文件…") {
-                        chooseFile(for: event)
-                    }
-                    .font(.caption)
-                    if !(files[event] ?? "").isEmpty {
-                        Button("用系统声音") {
-                            event.customFile = nil
-                            files[event] = ""
+                Text("第一次使用需要允许通知；关闭后不再弹出横幅。提示音与通知互不影响。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            MDMSection("事件提示音") {
+                ForEach(SoundEvent.allCases) { event in
+                    HStack(spacing: 8) {
+                        Toggle(event.title, isOn: enabledBinding(event))
+                            .frame(width: 132, alignment: .leading)
+                        Picker("", selection: nameBinding(event)) {
+                            ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 110)
+                        .disabled(!(enabled[event] ?? false) || !(files[event] ?? "").isEmpty)
+                        Button("试听") { event.play() }
+                            .disabled(!(enabled[event] ?? false))
+                        Button(files[event].map { ($0 as NSString).lastPathComponent } ?? "选择文件…") {
+                            chooseFile(for: event)
                         }
                         .font(.caption)
+                        if !(files[event] ?? "").isEmpty {
+                            Button("用系统声音") {
+                                event.customFile = nil
+                                files[event] = ""
+                            }
+                            .font(.caption)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
                 }
+                Text("可为下载完成、失败、队列开始 / 结束分别设置提示音，不需要通知权限。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Text("事件与 MDM 一致：完成、失败、队列开始、队列停止/完成。可选择系统声音或任意音频文件；不依赖通知权限。")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
         }
         .onAppear {
             notifyEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
@@ -1399,46 +1479,47 @@ private struct MDMRegionalPage: View {
     @ObservedObject private var theme = MDMThemeStore.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Picker("界面语言", selection: $selected) {
-                ForEach(languages) { Text($0.name).tag($0.code) }
-            }
-            .onChange(of: selected) { _, newValue in MDMI18n.shared.language = newValue }
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("选择界面语言、配色主题和显示大小。")
 
-            if MDMI18n.rtlLanguages.contains(selected) {
-                Label("该语言使用从右到左布局（RTL），界面将自动镜像。", systemImage: "arrow.left.arrow.right")
+            MDMSection("语言与外观") {
+                Picker("界面语言", selection: $selected) {
+                    ForEach(languages) { Text($0.name).tag($0.code) }
+                }
+                .onChange(of: selected) { _, newValue in MDMI18n.shared.language = newValue }
+
+                if MDMI18n.rtlLanguages.contains(selected) {
+                    Label("该语言使用从右到左布局（RTL），界面将自动镜像。", systemImage: "arrow.left.arrow.right")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Picker("主题", selection: $theme.theme) {
+                    ForEach(MDMTheme.allCases) { Text($0.displayName).tag($0) }
+                }
+                HStack(spacing: 8) {
+                    Button("导入主题…") { importTheme() }
+                    if let custom = theme.customTheme {
+                        Text(custom.name).font(.caption).foregroundStyle(.secondary)
+                        Button("移除") { theme.clearCustomTheme() }.font(.caption)
+                    }
+                }
+                Text("可以从文件导入自己配好的配色方案。")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                Picker("外观", selection: $theme.appearance) {
+                    Text("跟随系统").tag(MDMAppearance.system)
+                    Text("浅色").tag(MDMAppearance.light)
+                    Text("深色").tag(MDMAppearance.dark)
+                }
+
+                VStack(alignment: .leading) {
+                    Text("界面缩放：\(Int(theme.scale * 100))%")
+                    Slider(value: $theme.scale, in: 1.0...2.0, step: 0.05)
+                }
+
+                Text("共 \(MDMI18n.availableLanguages.count) 种语言，常用的 12 种已人工校对。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-
-            Divider()
-
-            Picker("主题", selection: $theme.theme) {
-                ForEach(MDMTheme.allCases) { Text($0.displayName).tag($0) }
-            }
-            HStack(spacing: 8) {
-                Button("导入主题…") { importTheme() }
-                if let custom = theme.customTheme {
-                    Text(custom.name).font(.caption).foregroundStyle(.secondary)
-                    Button("移除") { theme.clearCustomTheme() }.font(.caption)
-                }
-            }
-            Text("支持 JSON / TOML 角色映射、Base16（base00–base0F）与 pywal 导出；导入后自动切换到 Custom。")
-                .font(.caption).foregroundStyle(.secondary)
-
-            Picker("外观", selection: $theme.appearance) {
-                Text("跟随系统").tag(MDMAppearance.system)
-                Text("浅色").tag(MDMAppearance.light)
-                Text("深色").tag(MDMAppearance.dark)
-            }
-
-            VStack(alignment: .leading) {
-                Text("界面缩放：\(Int(theme.scale * 100))%")
-                Slider(value: $theme.scale, in: 1.0...2.0, step: 0.05)
-            }
-
-            Text("共 \(MDMI18n.availableLanguages.count) 种语言，核心 12 种已人工校对，其余为机器初译并标记状态。")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
         }
     }
 
@@ -1473,8 +1554,10 @@ private struct MDMProxySocksPage: View {
     @State private var password = ""
 
     var body: some View {
-        Form {
-            Section("系统代理 / PAC") {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("设置下载时使用的网络代理。")
+
+            MDMSection("系统代理 / PAC") {
                 Toggle("自动使用系统代理 / PAC 脚本", isOn: Binding(
                     get: { ProxyRouter.shared.enabled },
                     set: { ProxyRouter.shared.enabled = $0 }))
@@ -1483,7 +1566,7 @@ private struct MDMProxySocksPage: View {
                 Text(EngineCapabilities.summary(.pacProxy))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("手动代理") {
+            MDMSection("手动代理") {
                 Toggle("启用手动代理", isOn: Binding(
                     get: { ProxyRouter.shared.manualEnabled },
                     set: { ProxyRouter.shared.manualEnabled = $0 }))
@@ -1510,14 +1593,13 @@ private struct MDMProxySocksPage: View {
                         .font(.caption).foregroundStyle(.tertiary)
                 }
             }
-            Section {
+            MDMSection("当前状态") {
                 HStack(spacing: 8) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(statusText).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear { load() }
     }
 
@@ -1567,8 +1649,10 @@ private struct MDMArchivesPage: View {
     @State private var archiveStatus = ""
 
     var body: some View {
-        Form {
-            Section("归档自动解压") {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("下载完成后自动解压，或运行你确认过的命令。")
+
+            MDMSection("归档自动解压") {
                 Toggle("下载完成后自动解压归档文件", isOn: Binding(
                     get: { autoExtract },
                     set: { autoExtract = $0
@@ -1576,7 +1660,7 @@ private struct MDMArchivesPage: View {
                 Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z（需安装 p7zip）。解压到同名文件夹，原文件保留；rar 暂不支持。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("完成后处理命令") {
+            MDMSection("完成后处理命令") {
                 Toggle("启用后处理命令", isOn: Binding(
                     get: { postProcessEnabled },
                     set: { postProcessEnabled = $0
@@ -1605,7 +1689,6 @@ private struct MDMArchivesPage: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             autoExtract = UserDefaults.standard.bool(forKey: ArchiveManager.autoExtractKey)
             postProcessEnabled = UserDefaults.standard.bool(forKey: ArchiveManager.postProcessKey)
@@ -1629,8 +1712,10 @@ private struct MDMSitesLoginsPage: View {
     @State private var apiToken = ""
 
     var body: some View {
-        Form {
-            Section("剪贴板监听") {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("管理剪贴板链接、视频解析与站点规则。")
+
+            MDMSection("剪贴板监听") {
                 Toggle("自动捕获复制的下载链接", isOn: Binding(
                     get: { store.clipboardEnabled },
                     set: { store.setClipboardEnabled($0) }))
@@ -1648,7 +1733,7 @@ private struct MDMSitesLoginsPage: View {
                 }
                 .pickerStyle(.menu)
             }
-            Section("视频站解析（yt-dlp）") {
+            MDMSection("视频站解析（yt-dlp）") {
                 Toggle("解析视频站链接为直链", isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.ytdlp") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.ytdlp") }))
@@ -1659,7 +1744,7 @@ private struct MDMSitesLoginsPage: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("本地控制接口") {
+            MDMSection("本地控制接口") {
                 Toggle("启用本地控制接口", isOn: Binding(
                     get: { store.browserCaptureEnabled },
                     set: { store.setBrowserCaptureEnabled($0) }))
@@ -1679,7 +1764,7 @@ private struct MDMSitesLoginsPage: View {
                 Text("除 /ping 外所有请求需带 Authorization: Bearer <令牌>。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("浏览器扩展") {
+            MDMSection("浏览器扩展") {
                 HStack {
                     Text("安装、连接状态与接管规则已移到独立的「浏览器扩展」页。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1687,7 +1772,7 @@ private struct MDMSitesLoginsPage: View {
                     Button("打开浏览器扩展设置") { onOpenExtension() }
                 }
             }
-            Section("站点规则（Referer / 文件名 / 请求头）") {
+            MDMSection("站点规则（Referer / 文件名 / 请求头）") {
                 ForEach($siteRules) { $rule in
                     DisclosureGroup($rule.wrappedValue.host.isEmpty ? "未命名站点" : $rule.wrappedValue.host) {
                         TextField("主机（example.com 或 *.example.com）", text: $rule.host)
@@ -1734,7 +1819,6 @@ private struct MDMSitesLoginsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             siteRules = SiteRuleStore.shared.rules
             cookieHostCount = CookieJar.shared.hostCount

@@ -45,8 +45,28 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
         speedLimit = (try? c.decode(Int64.self, forKey: .speedLimit)) ?? 0
     }
 
+    /// Clamp every user-editable field to its valid domain. A malformed
+    /// persisted queue (startHour 25 from a text field, a negative speed cap)
+    /// would otherwise make `isActive()` permanently false and strand every
+    /// pending task in that queue.
+    public func normalized() -> DownloadQueue {
+        var q = self
+        q.maxConcurrent = min(20, max(1, maxConcurrent))
+        q.speedLimit = max(0, speedLimit)
+        if let s = startHour { q.startHour = min(23, max(0, s)) }
+        if let e = endHour { q.endHour = min(23, max(0, e)) }
+        return q
+    }
+
     public func isActive(at date: Date = Date()) -> Bool {
-        guard let s = startHour, let e = endHour else { return true }
+        guard let rawStart = startHour, let rawEnd = endHour else { return true }
+        // Defend at the point of use too: values can arrive from an old JSON
+        // snapshot or a hand-edited defaults file, bypassing the UI.
+        let s = min(23, max(0, rawStart))
+        let e = min(23, max(0, rawEnd))
+        // Equal endpoints are not a zero-length window; treating them as
+        // "always active" stops a typo from freezing every pending task.
+        if s == e { return true }
         let hour = Calendar.current.component(.hour, from: date)
         // Window may wrap midnight (e.g. 23:00–07:00).
         if s <= e { return hour >= s && hour < e }
@@ -81,12 +101,14 @@ public final class QueueManager {
         queues.append(DownloadQueue(name: name, maxConcurrent: maxConcurrent,
                                     isSequential: isSequential,
                                     startHour: startHour, endHour: endHour,
-                                    priority: priority, speedLimit: speedLimit))
+                                    priority: priority, speedLimit: speedLimit).normalized())
         save()
     }
 
     public func update(_ queue: DownloadQueue) {
-        if let i = queues.firstIndex(where: { $0.id == queue.id }) { queues[i] = queue; save() }
+        if let i = queues.firstIndex(where: { $0.id == queue.id }) {
+            queues[i] = queue.normalized(); save()
+        }
     }
 
     /// Replace the whole set (Settings edits a local draft, then commits).
@@ -97,7 +119,7 @@ public final class QueueManager {
         if !q.contains(where: { $0.name == "Default" }) {
             q.append(DownloadQueue(name: "Default", maxConcurrent: 3))
         }
-        queues = q
+        queues = q.map { $0.normalized() }
         save()
     }
 
@@ -153,6 +175,6 @@ public final class QueueManager {
         guard let d = UserDefaults.standard.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([DownloadQueue].self, from: d),
               !decoded.isEmpty else { return }
-        queues = decoded
+        queues = decoded.map { $0.normalized() }
     }
 }

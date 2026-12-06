@@ -649,6 +649,60 @@ grep -q "public var isIndeterminate: Bool { totalBytes <= 0 }" Sources/Siphon/Mo
 grep -q "private func nextID()" Sources/Siphon/Engines/Aria2/Aria2RPC.swift
 grep -q 'MDMI18n.t("status.removed")' Sources/Siphon/Models/DownloadState.swift
 grep -q "schedulerTimer?.cancel()" Sources/Siphon/Managers/DownloadStore.swift
+# ---- Regression guards for the UI→backend / defensive audit ----
+# A1: Kad nodes are a stored-only preference. An editable "Apply" switch was a
+# dead control, and its didChange post rebuilt the eD2K backend mid-transfer.
+grep -Fq -- 'Kad 引导节点（暂未实现，仅供留存）' Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -Fq -- 'setKadBootstrap([])' Sources/Siphon/Views/SettingsIntegrationView.swift
+python3 - <<'PY'
+import re, sys
+s = open("Sources/Siphon/Engines/ED2K/ED2KServerList.swift", encoding="utf-8").read()
+m = re.search(r"func setKadBootstrap.*?\n    \}", s, re.S)
+if not m or "NotificationCenter" in m.group(0):
+    sys.exit("FAIL  setKadBootstrap must not post didChange (live backend swap)")
+PY
+# The engine serializes its state and defers server changes until idle.
+grep -Fq -- 'private let lock = NSLock()' Sources/Siphon/Engines/ED2K/ED2KEngine.swift
+grep -q "pendingServers" Sources/Siphon/Engines/ED2K/ED2KEngine.swift
+grep -Fq -- 'defer { finish(task.id) }' Sources/Siphon/Engines/ED2K/ED2KEngine.swift
+# D1: a malformed .siphon-meta must never reach row[0..2] indexing.
+grep -Fq -- 'sc.parts = sc.parts.filter { $0.count >= 3 }' \
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -Fq -- 'let resumedParts: [SegmentCoordinator.Part] = {' \
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -Fq -- 'compactMap { $0.count >= 3 ? $0[1] : nil }' \
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -q "siphon-sidecar-robustness" Tests/NativeHTTPResumeTests/main.swift
+# D6: no force-unwrap of the Quartz "any event" sentinel.
+! grep -Fq -- 'CGEventType(rawValue: ~0)!' Sources/Siphon/Managers/DownloadStore.swift
+grep -Fq -- 'CGEventType(rawValue: ~0) ?? .null' Sources/Siphon/Managers/DownloadStore.swift
+# D3: a non-numeric global cap is rejected with visible feedback, not silently
+# persisted as "unlimited".
+grep -Fq -- 'public var speedLimitError: String?' Sources/Siphon/Managers/DownloadStore.swift
+grep -Fq -- 'speedLimitError = "请输入' Sources/Siphon/Managers/DownloadStore.swift
+grep -q "store.speedLimitError == nil" Sources/Siphon/Views/SettingsSpeedView.swift
+grep -q "store.speedLimitError" Sources/Siphon/Views/MDM/MDMProgressPanel.swift
+# D2/D5: hours are clamped everywhere and a wholesale queue replace migrates
+# tasks out of removed queues instead of stranding them as pending forever.
+grep -Fq -- 'public func normalized() -> DownloadQueue' Sources/Siphon/Managers/QueueManager.swift
+grep -Fq -- 'if s == e { return true }' Sources/Siphon/Managers/QueueManager.swift
+grep -Fq -- 'min(23, max(0, n))' Sources/Siphon/Views/SettingsQueuesView.swift
+grep -q "removedNames" Sources/Siphon/Managers/DownloadStore.swift
+# Low-speed cutoff copy must match the capability matrix (native HTTP only).
+grep -q "lowSpeedCutoff" Sources/Siphon/Engines/Engine.swift
+grep -q "EngineCapabilities.summary(.lowSpeedCutoff)" Sources/Siphon/Views/SettingsSpeedView.swift
+! grep -q "aria2 lowest-speed-limit 模型" Sources/Siphon/Views/SettingsSpeedView.swift
+# Dead fields/keys: videoLookup is now a real setting consumed by page.js,
+# Siphon.extensionID has a read-side consumer, and the sound migration key is
+# documented rather than deleted.
+grep -Fq -- '"videoLookup": videoLookup' Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift
+grep -q "videoLookupKey" Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift
+grep -q "BrowserCaptureRules.videoLookup" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -Fq -- 'videoLookup === false' Resources/BrowserExtension/page.js
+grep -q "setVideoLookup" Resources/BrowserExtension/page.js
+grep -q "lastInstalledExtensionID" Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift
+grep -q "lastInstalledExtensionID" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "Migration-only read" Sources/Siphon/Managers/TaskPolicy.swift
 # P2-24: the new key must be registered in all embedded catalogs and every
 # shipped TSV, else non-Chinese UIs fall back to English or a raw key.
 [[ $(grep -c '"status.removed"' Sources/Siphon/MDM/I18n.swift) -eq 3 ]]
@@ -844,6 +898,63 @@ swiftc -o "$TMP/stage2" Tests/Stage2Tests/main.swift \
     Sources/Siphon/SiteAdapters/SiteAdapterRegistry.swift \
     Sources/Siphon/SiteAdapters/SiteAdapters.swift
 "$TMP/stage2"
+
+echo
+echo
+echo "== user-friendly settings regression guards =="
+# The default experience is 简洁 (false) and survives restarts.
+grep -q 'static let defaultsKey = "Siphon.settingsAdvancedMode"' Sources/Siphon/Views/MDM/SettingsExperience.swift
+grep -q 'advanced = UserDefaults.standard.bool(forKey: Self.defaultsKey)' Sources/Siphon/Views/MDM/SettingsExperience.swift
+grep -q 'static let defaultValue = false' Sources/Siphon/Views/MDM/SettingsExperience.swift
+# Both settings windows inject the mode and expose the switch.
+grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/SettingsView.swift
+grep -q 'Text("简洁").tag(false)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -q 'Text("高级").tag(true)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# 简洁 collapses the tab set and hides the two developer-only panes.
+grep -q 'if experience.advanced {' Sources/Siphon/Views/SettingsView.swift
+grep -q 'visiblePages' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# Extension IDs / manifests / paths live behind a disclosure, not on the surface.
+grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q 'if advanced { developerBody } else { friendlyBody }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -q '"开始连接"' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# browserCaptureEnabled defaults to false and gates the loopback server and the
+# bootstrap token. Hiding its switch in simple mode would make "开始连接" a
+# no-op, so the plain-language toggle must stay on the surface and the primary
+# action must enable capture itself.
+grep -Fq 'Toggle("让浏览器里的下载交给 Siphon"' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -Fq 'autoEnableCaptureIfNeeded()' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+# The About page no longer opens with a list of engine internals.
+grep -Fq 'AdvancedDetails("高级：下载内核与协议清单")' Sources/Siphon/Views/SettingsAboutView.swift
+echo "PASS  user-friendly settings guards"
+
+echo
+echo "== settings visual consistency guards =="
+# Every Options page uses one skeleton: MDMPageIntro + MDMSection cards.
+# A second visual system (Form, glassCard, or an ad-hoc rounded card) must not
+# creep back in, or switching tabs changes the whole look again.
+grep -Fq 'private struct MDMPageIntro' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'init(_ text: String) { self.text = text }' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("连接状态")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("通知")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("事件提示音")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("语言与外观")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("连接方式")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'MDMSection("网盘加速解析")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+! grep -q '        Form {' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+! grep -q 'formStyle(.grouped)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+! grep -q 'glassCard' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+! grep -q 'RoundedRectangle(cornerRadius: 10)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# The ⌘, window is uniformly Form + grouped; no glass controls in any tab.
+grep -Fq '.formStyle(.grouped)' Sources/Siphon/Views/SettingsAboutView.swift
+! grep -q 'glassCard' Sources/Siphon/Views/SettingsAboutView.swift
+! grep -q 'GlassGroup' Sources/Siphon/Views/SettingsSpeedView.swift
+! grep -q 'glassButton' Sources/Siphon/Views/SettingsGatewayView.swift
+! grep -q 'glassCard' Sources/Siphon/Views/SettingsIntegrationView.swift
+echo "PASS  settings visual consistency guards"
 
 echo
 echo "ALL CHECKS PASSED"
