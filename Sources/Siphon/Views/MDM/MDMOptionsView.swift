@@ -44,9 +44,21 @@ struct MDMOptionsView: View {
             : [.general, .browserExtension, .saveTo, .downloads, .sounds, .regional]
     }
 
+    /// A page reached through an in-page shortcut (e.g. 浏览器扩展 > 修改…)
+    /// may be hidden in simple mode. Keep it in the tab strip so the strip
+    /// always has a selected item and the user can navigate back.
+    private var tabPages: [MDMOptionsPage] {
+        var pages = visiblePages
+        if !pages.contains(page) { pages.append(page) }
+        return pages
+    }
+
+    /// 每行固定 7 个标签：高级模式 13 页由 LazyVGrid 自动分成 7 + 6 两行，
+    /// 简洁模式 6 个（页内跳转时最多 7 个）保持单行。
+    /// 列数不能随 tabPages.count 增长，否则高级模式会生成 13 列，
+    /// 13 个标签全挤在一行、宽度超出 620pt 窗口而被裁掉且不再换行。
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(minimum: 60), spacing: 2),
-              count: experience.advanced ? 7 : 6)
+        Array(repeating: GridItem(.flexible(minimum: 60), spacing: 2), count: 7)
     }
 
     var body: some View {
@@ -88,7 +100,7 @@ struct MDMOptionsView: View {
 
     private var tabGrid: some View {
         LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(visiblePages) { item in
+            ForEach(tabPages) { item in
                 Button {
                     page = item
                 } label: {

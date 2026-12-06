@@ -540,8 +540,8 @@ struct ContentView: View {
         }
     }
 
-    /// Search field on the right, 300pt like the detail column; the toolbar
-    /// gives it the native liquid-glass capsule.
+    /// Search field on the right, 290pt (10pt narrower than the 300pt detail
+    /// column); the toolbar gives it the native liquid-glass capsule.
     @ToolbarContentBuilder
     private var toolbarSearch: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -570,7 +570,7 @@ struct ContentView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(width: 300, height: 28)
+            .frame(width: 200, height: 28)
     }
 
     @ViewBuilder

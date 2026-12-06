@@ -926,7 +926,8 @@ grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/MDM/
 # action must enable capture itself.
 grep -Fq 'Toggle("让浏览器里的下载交给 Siphon"' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
-grep -Fq 'autoEnableCaptureIfNeeded()' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+! grep -Fq 'autoEnableCaptureIfNeeded()' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -Fq '注意：「让浏览器里的下载交给 Siphon」目前是关闭的' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 # The About page no longer opens with a list of engine internals.
 grep -Fq 'AdvancedDetails("高级：下载内核与协议清单")' Sources/Siphon/Views/SettingsAboutView.swift
 echo "PASS  user-friendly settings guards"
@@ -955,6 +956,21 @@ grep -Fq '.formStyle(.grouped)' Sources/Siphon/Views/SettingsAboutView.swift
 ! grep -q 'glassButton' Sources/Siphon/Views/SettingsGatewayView.swift
 ! grep -q 'glassCard' Sources/Siphon/Views/SettingsIntegrationView.swift
 echo "PASS  settings visual consistency guards"
+
+echo
+echo "== settings behaviour guards =="
+# A hidden page reached via an in-page shortcut must still appear in the tab
+# strip, otherwise its content is on screen while no tab is selected.
+grep -Fq 'private var tabPages: [MDMOptionsPage]' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'ForEach(tabPages)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# The tab strip must stay at a fixed 7 columns so the 13 advanced pages wrap
+# into a second row. Deriving the count from tabPages.count produces 13 columns
+# in one row, which overflows the 620pt window and clips the outer tabs.
+grep -Fq 'count: 7)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+! grep -Fq 'max(experience.advanced ? 7 : 6, tabPages.count)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+# The primary action must still auto-enable capture (first-run reachability).
+grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+echo "PASS  settings behaviour guards"
 
 echo
 echo "ALL CHECKS PASSED"

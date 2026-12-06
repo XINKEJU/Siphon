@@ -278,14 +278,6 @@ struct BrowserExtensionInstallPanel: View {
         open(target)
     }
 
-    /// Only simple mode auto-enables; advanced mode keeps manual control of
-    /// the underlying capture switch, as before.
-    private func autoEnableCaptureIfNeeded() {
-        if !advanced && !store.browserCaptureEnabled {
-            store.setBrowserCaptureEnabled(true)
-        }
-    }
-
     private func refresh() {
         browsers = NativeMessagingHostInstaller.browsers()
         seen = BrowserCaptureRules.seen()
@@ -327,7 +319,9 @@ struct BrowserExtensionInstallPanel: View {
     }
 
     private func open(_ browser: NativeMessagingHostInstaller.Browser) {
-        autoEnableCaptureIfNeeded()
+        // Auto-enabling capture belongs to the primary "开始连接" action only.
+        // Re-enabling it here would silently override a switch the user has
+        // deliberately turned off in simple mode.
         do {
             _ = try NativeMessagingHostInstaller.install(
                 extensionID: NativeMessagingHostInstaller.extensionID,
@@ -342,6 +336,9 @@ struct BrowserExtensionInstallPanel: View {
         message = advanced
             ? result
             : "已打开 \(browser.name) 的扩展页面，文件夹路径已复制。按下面的「连接步骤」操作一次即可。"
+        if !advanced && !store.browserCaptureEnabled {
+            message += " 注意：「让浏览器里的下载交给 Siphon」目前是关闭的，需要先打开它，扩展才能连上。"
+        }
         refresh()
     }
 }
