@@ -271,6 +271,9 @@ struct ContentView: View {
         HStack(spacing: 16) {
             let active = store.tasks.filter { $0.state == .active }
             let totalSpeed = active.map { $0.progress.speedBytesPerSec }.reduce(Int64(0), +)
+            let totalRemaining = active.reduce(Int64(0)) {
+                $0 + max(0, $1.progress.totalBytes - $1.progress.downloadedBytes)
+            }
             let queued = store.tasks.filter { $0.state == .pending || $0.state == .paused }.count
 
             Label {
@@ -320,6 +323,16 @@ struct ContentView: View {
                 } icon: {
                     Image(systemName: "speedometer").foregroundStyle(.blue).font(theme.font(size: 10))
                 }
+            }
+
+            if totalSpeed > 0, totalRemaining > 0 {
+                Label {
+                    Text("剩余 \(Formatting.eta(downloaded: 0, total: totalRemaining, speed: totalSpeed))")
+                        .font(theme.monoFont(size: 11))
+                } icon: {
+                    Image(systemName: "hourglass").foregroundStyle(.secondary).font(theme.font(size: 10))
+                }
+                .help("按当前总速度估算的剩余时间")
             }
 
             Spacer()
@@ -424,22 +437,15 @@ struct ContentView: View {
     }
 
     private var sidebarLeftButton: some View {
-        Button {
+        ToolbarGhostButton(symbol: "sidebar.left",
+                           help: showSidebar ? "收起分类栏" : "展开分类栏") {
             withAnimation(.easeInOut(duration: 0.18)) { showSidebar.toggle() }
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
-                .background(.ultraThinMaterial, in: Circle())
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .help(showSidebar ? "收起分类栏" : "展开分类栏")
     }
 
     private var sidebarRightButton: some View {
-        Button {
+        ToolbarGhostButton(symbol: "sidebar.right",
+                           help: (showingInspector || showingPreview) ? "收起详情栏" : "展开详情栏") {
             withAnimation(.easeInOut(duration: 0.18)) {
                 if showingInspector || showingPreview {
                     showingPreview = false
@@ -448,16 +454,30 @@ struct ContentView: View {
                     showingInspector = true
                 }
             }
-        } label: {
-            Image(systemName: "sidebar.right")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
-                .background(.ultraThinMaterial, in: Circle())
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .help((showingInspector || showingPreview) ? "收起详情栏" : "展开详情栏")
+    }
+
+    /// 窗口级开关：默认无底，悬停才浮出浅底，和中间的玻璃操作按钮区分主次。
+    private struct ToolbarGhostButton: View {
+        let symbol: String
+        let help: String
+        let action: () -> Void
+        @State private var hovering = false
+
+        var body: some View {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(hovering ? Color.primary.opacity(0.08) : Color.clear,
+                                in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            .onHover { hovering = $0 }
+        }
     }
 
     @ToolbarContentBuilder
@@ -483,7 +503,7 @@ struct ContentView: View {
                 Image(systemName: canPauseSelection ? "pause.fill" : "play.fill")
                     .font(.system(size: 13))
                     .foregroundStyle(canPauseSelection ? Color.orange
-                                     : (canResumeSelection ? Color.green : Color.secondary))
+                                     : (canResumeSelection ? Color.green : Color.green.opacity(0.35)))
             }
             .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
             .disabled(!canPauseSelection && !canResumeSelection)
@@ -498,7 +518,7 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 13))
-                    .foregroundStyle(store.selectedTaskIDs.isEmpty ? Color.secondary : Color.red)
+                    .foregroundStyle(Color.red.opacity(store.selectedTaskIDs.isEmpty ? 0.35 : 1))
             }
             .help("删除所选任务 (⌘⌫)")
             .disabled(store.selectedTaskIDs.isEmpty)
@@ -550,7 +570,7 @@ struct ContentView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(width: 300, height: 26)
+            .frame(width: 300, height: 28)
     }
 
     @ViewBuilder

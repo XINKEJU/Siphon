@@ -78,6 +78,7 @@ struct MDMCategoryTreeView: View {
             }
         }
         .listStyle(.sidebar)
+        .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(theme.color(.listBackground))
         .frame(width: theme.scaled(143))

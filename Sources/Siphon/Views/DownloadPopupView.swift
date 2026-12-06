@@ -23,6 +23,8 @@ struct DownloadPopupView: View {
 
     static let width: CGFloat = 400
     static let height: CGFloat = 468
+    static let minWidth: CGFloat = 360
+    static let minHeight: CGFloat = 380
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +47,8 @@ struct DownloadPopupView: View {
             Divider()
             footer
         }
-        .frame(width: Self.width, height: Self.height)
+        .frame(minWidth: Self.minWidth, maxWidth: .infinity,
+               minHeight: Self.minHeight, maxHeight: .infinity)
         .background { PopupSurface() }
         .foregroundStyle(theme.color(.text))
         .dynamicTypeSize(theme.dynamicTypeSize)
@@ -60,17 +63,20 @@ struct DownloadPopupView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(theme.font(size: 16))
-                .foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Siphon 下载").font(theme.font(size: 12, weight: .semibold))
-                Text(headerSubtitle)
-                    .font(theme.font(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            HStack(spacing: 9) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(theme.font(size: 16))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Siphon 下载").font(theme.font(size: 12, weight: .semibold))
+                    Text(headerSubtitle)
+                        .font(theme.font(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
             }
-            Spacer(minLength: 6)
+            .overlay(WindowDragHandle())
             Button { onOpenMain() } label: {
                 Image(systemName: "macwindow")
                     .font(theme.font(size: 12, weight: .medium))
@@ -126,6 +132,7 @@ struct DownloadPopupView: View {
                 Spacer(minLength: 4)
                 PopupSparkline(samples: history)
                     .frame(width: 132, height: 40)
+                    .allowsHitTesting(false)
             }
             HStack(spacing: 10) {
                 Text("峰值 \(Formatting.speed(peak))")
@@ -155,6 +162,7 @@ struct DownloadPopupView: View {
                     .monospacedDigit()
             }
             PopupProgressTrack(fraction: total > 0 ? fraction : nil)
+                .allowsHitTesting(false)
             HStack(spacing: 8) {
                 Text("\(Formatting.bytes(done)) / \(total > 0 ? Formatting.bytes(total) : "—")")
                 Spacer()
@@ -205,9 +213,11 @@ struct DownloadPopupView: View {
                 }
 
                 PopupProgressTrack(fraction: task.progress.totalBytes > 0 ? task.progress.percent : nil)
+                    .allowsHitTesting(false)
 
                 Text("分段进度").font(.caption2).foregroundStyle(.secondary)
                 PopupSegmentBar(taskID: task.id, connectionCount: task.connections)
+                    .allowsHitTesting(false)
 
                 if let error = task.errorDescription, !error.isEmpty {
                     Text(error)
@@ -257,28 +267,48 @@ struct DownloadPopupView: View {
     // MARK: - Footer
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Button { toggleFocusedTask() } label: {
-                Label(canPauseFocused ? "暂停" : "继续",
-                      systemImage: canPauseFocused ? "pause.fill" : "play.fill")
+        HStack(spacing: 4) {
+            PopupFooterButton(title: canPauseFocused ? "暂停" : "继续",
+                              symbol: canPauseFocused ? "pause.fill" : "play.fill",
+                              tint: canPauseFocused ? .orange : .green,
+                              isEnabled: canPauseFocused || canResumeFocused) {
+                toggleFocusedTask()
             }
-            .disabled(!canPauseFocused && !canResumeFocused)
 
-            Button { revealFocusedTask() } label: {
-                Label("在访达中显示", systemImage: "folder")
+            PopupFooterButton(title: hasRunning ? "全部暂停" : "全部继续",
+                              symbol: hasRunning ? "pause.circle" : "play.circle",
+                              tint: hasRunning ? .orange : .green,
+                              isEnabled: hasRunning || hasResumable) {
+                if hasRunning { store.pauseAll() } else { store.resumeAll() }
             }
-            .disabled(focusTask == nil)
 
-            Spacer(minLength: 4)
+            PopupFooterButton(title: "访达", symbol: "folder",
+                              isEnabled: focusTask != nil) {
+                revealFocusedTask()
+            }
 
-            Button { onOpenMain() } label: {
-                Label("主窗口", systemImage: "arrow.up.right.square")
+            PopupFooterButton(title: "链接", symbol: "link",
+                              isEnabled: focusTask != nil) {
+                if let id = focusTask?.id { _ = store.copyLinks([id]) }
+            }
+
+            Spacer(minLength: 2)
+
+            PopupFooterButton(title: "主窗口", symbol: "arrow.up.right.square",
+                              tint: .accentColor) {
+                onOpenMain()
             }
         }
-        .font(.caption)
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 13)
-        .frame(height: 42)
+        .padding(.horizontal, 10)
+        .frame(height: 44)
+    }
+
+    private var hasRunning: Bool {
+        store.tasks.contains { $0.state == .active || $0.state == .pending }
+    }
+
+    private var hasResumable: Bool {
+        store.tasks.contains { $0.state == .paused || $0.state == .error }
     }
 
     // MARK: - Derived state / actions
@@ -328,6 +358,56 @@ struct DownloadPopupView: View {
         case .paused: return .orange
         default: return .secondary
         }
+    }
+}
+
+// MARK: - 标题栏拖拽区
+
+/// 只有标题栏可以拖动窗口，内容区不再被窗口拖动抢事件。
+private struct WindowDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragView: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
+// MARK: - 底部按钮
+
+/// 小窗底部按钮：默认无底，悬停才出现浅色底；禁用时保留 35% 的状态色，
+/// 让人一眼看出「这里有个动作，只是现在不能用」。
+private struct PopupFooterButton: View {
+    let title: String
+    let symbol: String
+    var tint: Color = .secondary
+    var isEnabled: Bool = true
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isEnabled ? tint : tint.opacity(0.35))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(hovering && isEnabled ? Color.primary.opacity(0.07) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .onHover { hovering = $0 }
     }
 }
 
