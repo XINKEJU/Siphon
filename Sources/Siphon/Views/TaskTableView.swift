@@ -156,10 +156,22 @@ private final class TaskNativeTableView: NSTableView {
     var dropProviders: @MainActor ([NSItemProvider]) -> Bool = { _ in false }
     var dropTargeted: @MainActor (Bool) -> Void = { _ in }
     var cancelSelection: @MainActor () -> Void = {}
+    var appearanceChanged: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         registerForDraggedTypes([.fileURL, .URL, .string])
+    }
+
+    /// Row views and cells cache their palette; AppKit redraws the table chrome
+    /// on an appearance switch but never re-asks the data source, so the
+    /// coordinator has to repaint them itself.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let appearanceChanged else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { appearanceChanged() }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -270,6 +282,7 @@ extension TaskTableRepresentable {
         private var filters: [String: String] = [:]
         private var isConfiguring = false
         private var isSynchronizingSelection = false
+        private var lastDarkState: Bool?
 
         private let dateFormatter: DateFormatter = {
             let formatter = DateFormatter()
@@ -352,6 +365,7 @@ extension TaskTableRepresentable {
                 guard let self, let selection = self.selection else { return }
                 if selection.wrappedValue.count > 1 { self.store?.clearSelection() }
             }
+            table.appearanceChanged = { [weak self] in self?.appearanceDidChange() }
 
             for name in [NSTableView.columnDidMoveNotification, NSTableView.columnDidResizeNotification] {
                 let observer = NotificationCenter.default.addObserver(
@@ -395,8 +409,29 @@ extension TaskTableRepresentable {
             tableView.rowHeight = theme.scaled(22)
             tableView.intercellSpacing = NSSize(width: theme.scaled(6), height: theme.scaled(2))
             scrollView?.backgroundColor = color(.listBackground)
+            // Neither reloadData nor reloadData(forRowIndexes:) recreates row
+            // views, so their cached backgrounds would keep the old palette.
+            tableView.enumerateAvailableRowViews { rowView, row in
+                guard let rowView = rowView as? TaskTableRowView else { return }
+                rowView.rowBackground = self.color(row.isMultiple(of: 2) ? .listRow : .listRowAlternate)
+                rowView.selectionBackground = self.color(.selection)
+                rowView.needsDisplay = true
+            }
             headerView.sync(columns: tableView.tableColumns, theme: theme)
             scrollView?.tile()
+            lastDarkState = theme.isDark
+        }
+
+        /// Triggered by the table view's own appearance change (system dark/light
+        /// switch or an in-app appearance choice). Repaints cells and row views
+        /// even if SwiftUI has not re-evaluated the representable yet.
+        private func appearanceDidChange() {
+            guard let tableView else { return }
+            let dark = theme.isDark
+            guard dark != lastDarkState else { return }
+            applyTheme()
+            refreshRows()
+            tableView.needsDisplay = true
         }
 
         private func color(_ role: MDMRole) -> NSColor {
@@ -922,6 +957,7 @@ extension TaskTableRepresentable {
             tableView?.dropProviders = { _ in false }
             tableView?.dropTargeted = { _ in }
             tableView?.cancelSelection = {}
+            tableView?.appearanceChanged = nil
             headerView?.visibilityMenu = nil
             store = nil
             onOpen = nil

@@ -76,6 +76,12 @@ public final class MDMThemeStore: ObservableObject {
 
     private static let customThemeKey = "Siphon.mdm.customTheme"
 
+    /// `isDark` reads `NSApp.effectiveAppearance`, which changes without any
+    /// @Published value being written when the app follows the system. Without
+    /// this bridge SwiftUI keeps the previous palette while AppKit-drawn chrome
+    /// (toolbar, menus, scrollers) switches, leaving a half-dark window.
+    private var appearanceObservation: NSKeyValueObservation?
+
     public func importCustomTheme(from url: URL) throws {
         let data = try Data(contentsOf: url)
         let parsed = try MDMCustomThemeParser.parse(data: data, filename: url.lastPathComponent)
@@ -101,6 +107,11 @@ public final class MDMThemeStore: ObservableObject {
         // settings), not just the main view. Setting the application appearance
         // makes AppKit controls and system semantic colours follow as well.
         applyAppearance()
+        appearanceObservation = NSApplication.shared.observe(
+            \.effectiveAppearance, options: [.new]
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        }
     }
 
     private func applyAppearance() {
