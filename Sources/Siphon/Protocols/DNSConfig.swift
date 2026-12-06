@@ -233,40 +233,34 @@ public enum DNSResolver {
         let connection = NWConnection(host: NWEndpoint.Host(host),
                                       port: NWEndpoint.Port(rawValue: port)!, using: parameters)
         return try await withCheckedThrowingContinuation { continuation in
-            let lock = NSLock()
-            var finished = false
-            func finish(_ result: Result<Data, Error>) {
-                lock.lock()
-                if finished { lock.unlock(); return }
-                finished = true
-                lock.unlock()
-                connection.cancel()
-                continuation.resume(with: result)
-            }
+            // 回调来自 Network 的串行队列和全局超时队列，finish 必须能被多线程
+            // 并发调用且只生效一次；用加锁的 Sendable Resumer 代替闭包内局部
+            // 函数，既不触发 Swift 6 的并发诊断，也不会重复 resume。
+            let resumer = DNSExchangeResumer(continuation: continuation, connection: connection)
             connection.stateUpdateHandler = { state in
-                if case .failed(let error) = state { finish(.failure(error)) }
-                if case .waiting(let error) = state { finish(.failure(error)) }
+                if case .failed(let error) = state { resumer.finish(.failure(error)) }
+                if case .waiting(let error) = state { resumer.finish(.failure(error)) }
             }
             connection.start(queue: .global())
             connection.send(content: payload, completion: .contentProcessed { error in
-                if let error { finish(.failure(error)); return }
+                if let error { resumer.finish(.failure(error)); return }
                 var buffer = Data()
                 func receive() {
                     connection.receive(minimumIncompleteLength: 1, maximumLength: 65535) {
                         data, _, isComplete, error in
                         if let data { buffer.append(data) }
-                        if let error { finish(.failure(error)); return }
-                        if !tls, !buffer.isEmpty { finish(.success(buffer)); return }
+                        if let error { resumer.finish(.failure(error)); return }
+                        if !tls, !buffer.isEmpty { resumer.finish(.success(buffer)); return }
                         if tls, buffer.count >= 2 {
                             let length = Int(buffer[0]) << 8 | Int(buffer[1])
                             if buffer.count >= 2 + length {
-                                finish(.success(buffer))
+                                resumer.finish(.success(buffer))
                                 return
                             }
                         }
                         if isComplete {
-                            finish(buffer.isEmpty ? .failure(ResolveError.server("连接已关闭"))
-                                                 : .success(buffer))
+                            resumer.finish(buffer.isEmpty ? .failure(ResolveError.server("连接已关闭"))
+                                                         : .success(buffer))
                         } else {
                             receive()
                         }
@@ -275,8 +269,31 @@ public enum DNSResolver {
                 receive()
             })
             DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
-                finish(.failure(ResolveError.timeout))
+                resumer.finish(.failure(ResolveError.timeout))
             }
         }
+    }
+}
+
+/// 一次性、线程安全的 continuation 恢复器：先到先得，后到的调用直接丢弃，
+/// 首个调用负责 cancel 连接再 resume。
+private final class DNSExchangeResumer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private let connection: NWConnection
+    private let continuation: CheckedContinuation<Data, Error>
+
+    init(continuation: CheckedContinuation<Data, Error>, connection: NWConnection) {
+        self.continuation = continuation
+        self.connection = connection
+    }
+
+    func finish(_ result: Result<Data, Error>) {
+        lock.lock()
+        if finished { lock.unlock(); return }
+        finished = true
+        lock.unlock()
+        connection.cancel()
+        continuation.resume(with: result)
     }
 }
