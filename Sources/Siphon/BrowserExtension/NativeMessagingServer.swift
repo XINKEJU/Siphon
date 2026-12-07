@@ -576,9 +576,9 @@ public final class NativeMessagingServer {
             let bodyStart = raw.range(of: "\r\n\r\n")?.upperBound ?? raw.endIndex
             let body = raw[bodyStart...].data(using: .utf8) ?? Data()
             let response = apiHandler(method, path, body)
-            let status = String(data: response, encoding: .utf8)!.contains("\"ok\":false")
-                ? "400 Bad Request" : "200 OK"
-            return finalized(http(status, String(data: response, encoding: .utf8) ?? "{}"))
+            let text = String(data: response, encoding: .utf8) ?? "{}"
+            let status = text.contains("\"ok\":false") ? "400 Bad Request" : "200 OK"
+            return finalized(http(status, text))
         }
         return http("404 Not Found", #"{"ok":false,"error":"not found"}"#)
     }

@@ -211,6 +211,11 @@ public final class DownloadStore: EngineDelegate {
     /// Throttled progress persistence: last write time and the byte counts it
     /// was based on, so an idle or unchanged list is not re-encoded at all.
     private var lastProgressSaveAt: Date = .distantPast
+    /// 批量操作期间抑制逐条保存，结束时只落盘一次。
+    private var saveSuppressionDepth = 0
+    /// 磁盘上当前主文件是否为 `[]`，用于决定下一次保存是否轮转备份。
+    /// 保存时直接读文件再解码曾让每次写盘多出数次磁盘 IO。
+    private var lastPersistedWasEmpty = false
     private var lastSavedProgress: [UUID: Int64] = [:]
 
     /// Rolling aggregate-speed samples for the live sparkline (HyperDM speed_graph).
@@ -242,26 +247,34 @@ public final class DownloadStore: EngineDelegate {
     public func start() async {
         guard !didStart else { return }
         didStart = true
-        // Engines are re-created after stop()/start(): the submitted set still
-        // points at objects that no longer exist, and active tasks would never
-        // be picked up again (schedule only looks at pending). Put them back in
-        // the pending pool so they are re-submitted instead of silently stuck.
+        // 只有 aria2 会在 stop()/start() 之间真正重启：旧 GID 全部失效，
+        // 需要把任务放回 pending 并重新 submit。原生 / curl / system 引擎实例
+        // 在下面被复用，它们的 Job 和 submitted 标记仍然有效；若一并清空，
+        // 同一目标会被新旧两个引擎实例同时写入。
         if didStartBefore {
-            submitted.removeAll()
-            for i in tasks.indices where tasks[i].state == .active {
+            let aria2IDs = Set(tasks
+                .filter { $0.protocol.transport == .aria2 }
+                .map(\.id))
+            submitted.subtract(aria2IDs)
+            for i in tasks.indices
+            where tasks[i].state == .active && tasks[i].protocol.transport == .aria2 {
                 tasks[i].state = .pending
             }
         }
         didStartBefore = true
 
-        let nativeEngines: [any DownloadEngine] = [
-            HLSEngine(), DASHEngine(), ED2KEngine(),
-            CurlEngine(), SystemTransferEngine(), LocalEngine(),
-            HTTPDownloadEngine()
-        ]
-        for engine in nativeEngines {
-            engine.delegate = self
-            for p in engine.supportedProtocols { engines[p] = engine }
+        // stop() 只真正关闭了 aria2；原生引擎的下载任务仍由原对象持有。
+        // 这里复用已有实例，避免 old job 变孤儿、重新 submit 造成重复写入。
+        if engines.isEmpty {
+            let nativeEngines: [any DownloadEngine] = [
+                HLSEngine(), DASHEngine(), ED2KEngine(),
+                CurlEngine(), SystemTransferEngine(), LocalEngine(),
+                HTTPDownloadEngine()
+            ]
+            for engine in nativeEngines {
+                engine.delegate = self
+                for p in engine.supportedProtocols { engines[p] = engine }
+            }
         }
         ytdlpEngine.delegate = self
         galleryEngine.delegate = self
@@ -354,6 +367,8 @@ public final class DownloadStore: EngineDelegate {
     }
     /// Tasks auto-paused by the schedule window; resumed when it reopens.
     private var autoPausedByWindow: Set<UUID> = []
+    /// 因所属队列时段结束而被自动暂停的任务；时段重新开启后恢复。
+    private var autoPausedByQueue: Set<UUID> = []
     /// 被网络事件（断网 / 计费网络）自动暂停的任务。只恢复这一组：
     /// 用户自己按暂停的任务不该被“网络恢复”偷偷继续。
     private var autoPausedByNetwork: Set<UUID> = []
@@ -415,6 +430,33 @@ public final class DownloadStore: EngineDelegate {
                     autoPausedByWindow.insert(t.id)
                     pause(t.id)
                 }
+            }
+        }
+        // 队列自身的时段也必须停掉已在运行的任务：nextToStart 只拦住新任务，
+        // 否则窗口结束后该队列里的下载仍会继续跑到完成。
+        for t in tasks where t.state == .active {
+            guard let q = queues.queue(named: t.queueName) ?? queues.queues.first else { continue }
+            if !q.isActive() {
+                autoPausedByQueue.insert(t.id)
+                pause(t.id)
+            }
+        }
+        if !autoPausedByQueue.isEmpty {
+            var toResume: [UUID] = []
+            var stale: [UUID] = []
+            for id in autoPausedByQueue {
+                guard let t = tasks.first(where: { $0.id == id }) else { stale.append(id); continue }
+                let q = queues.queue(named: t.queueName) ?? queues.queues.first
+                if t.state == .paused, let q, q.isActive() {
+                    toResume.append(id)
+                } else if t.state != .paused || q == nil {
+                    stale.append(id)
+                }
+            }
+            for id in stale { autoPausedByQueue.remove(id) }
+            for id in toResume {
+                autoPausedByQueue.remove(id)
+                resume(id)
             }
         }
         // Keep-awake while anything is active (ABD KeepAwakeManager).
@@ -929,6 +971,13 @@ public final class DownloadStore: EngineDelegate {
         // default browser unless the caller (extension / API / per-host rule)
         // supplied an explicit User-Agent.
         var task = task
+        // A queue may have been deleted while a task still references its name
+        // (old import, automation input). Normalize at enqueue time so the UI,
+        // filters and the scheduler all agree on one queue.
+        if queues.queue(named: task.queueName) == nil,
+           let fallback = queues.queues.first?.name {
+            task.queueName = fallback
+        }
         if !task.options.keys.contains(where: { $0.lowercased() == "user-agent" }) {
             task.options["User-Agent"] = DownloadDefaults.userAgent
         }
@@ -1202,14 +1251,18 @@ public final class DownloadStore: EngineDelegate {
     }
 
     public func pauseAll() {
-        for t in tasks where t.state == .active || t.state == .pending {
-            pause(t.id)
+        suppressingIntermediateSaves {
+            for t in tasks where t.state == .active || t.state == .pending {
+                pause(t.id)
+            }
         }
     }
 
     public func resumeAll() {
-        for t in tasks where t.state == .paused || t.state == .error {
-            resume(t.id)
+        suppressingIntermediateSaves {
+            for t in tasks where t.state == .paused || t.state == .error {
+                resume(t.id)
+            }
         }
     }
 
@@ -1217,10 +1270,12 @@ public final class DownloadStore: EngineDelegate {
     /// Passing nil targets every queue.
     public func startQueue(_ name: String?) {
         var changed = false
-        for t in tasks where t.state == .paused || t.state == .error {
-            if let name, t.queueName != name { continue }
-            resume(t.id)
-            changed = true
+        suppressingIntermediateSaves {
+            for t in tasks where t.state == .paused || t.state == .error {
+                if let name, t.queueName != name { continue }
+                resume(t.id)
+                changed = true
+            }
         }
         if changed { SoundEvent.queueStarted.play() }
     }
@@ -1228,10 +1283,12 @@ public final class DownloadStore: EngineDelegate {
     /// MDM's "Stop queue": pause everything still waiting or running in a queue.
     public func stopQueue(_ name: String?) {
         var changed = false
-        for t in tasks where t.state == .active || t.state == .pending {
-            if let name, t.queueName != name { continue }
-            pause(t.id)
-            changed = true
+        suppressingIntermediateSaves {
+            for t in tasks where t.state == .active || t.state == .pending {
+                if let name, t.queueName != name { continue }
+                pause(t.id)
+                changed = true
+            }
         }
         if changed { SoundEvent.queueStopped.play() }
     }
@@ -1323,7 +1380,9 @@ public final class DownloadStore: EngineDelegate {
     }
 
     public func removeCompleted() {
-        for t in tasks where t.state == .completed { remove(t.id) }
+        suppressingIntermediateSaves {
+            for t in tasks where t.state == .completed { remove(t.id) }
+        }
     }
 
     // MARK: - 批量操作（列表多选 / 右键菜单 / 「任务」菜单共用）
@@ -1345,27 +1404,35 @@ public final class DownloadStore: EngineDelegate {
     }
 
     public func pauseTasks(_ ids: Set<UUID>) {
-        for t in tasks where ids.contains(t.id) && (t.state == .active || t.state == .pending) {
-            pause(t.id)
+        suppressingIntermediateSaves {
+            for t in tasks where ids.contains(t.id) && (t.state == .active || t.state == .pending) {
+                pause(t.id)
+            }
         }
     }
 
     public func resumeTasks(_ ids: Set<UUID>) {
-        for t in tasks where ids.contains(t.id) && (t.state == .paused || t.state == .error) {
-            resume(t.id)
+        suppressingIntermediateSaves {
+            for t in tasks where ids.contains(t.id) && (t.state == .paused || t.state == .error) {
+                resume(t.id)
+            }
         }
     }
 
     /// 只移出列表，保留磁盘文件。
     public func removeTasks(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        for id in tasks.map(\.id) where ids.contains(id) { remove(id) }
+        suppressingIntermediateSaves {
+            for id in tasks.map(\.id) where ids.contains(id) { remove(id) }
+        }
     }
 
     /// 移出列表并删除磁盘文件（成品 / .part / 续传 sidecar）。
     public func deleteTasks(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        for id in tasks.map(\.id) where ids.contains(id) { removeAndDelete(id) }
+        suppressingIntermediateSaves {
+            for id in tasks.map(\.id) where ids.contains(id) { removeAndDelete(id) }
+        }
         pendingDeleteIDs = []
     }
 
@@ -1490,6 +1557,10 @@ public final class DownloadStore: EngineDelegate {
     /// submitted is *resumed*, never re-submitted. Re-entrant calls (engine callbacks
     /// arrive while we are awaiting `submit`) are coalesced into one follow-up pass.
     private func schedule() async {
+        // 全局下载时段之外一律不启动新任务。tick() 仍会在时段重新开启后触发
+        // 调度；若不在这里拦截，时段外的 pending 任务会被每个 tick 启动一次、
+        // 再被下一个 tick 暂停，形成周期性的偷偷下载。
+        if scheduleWindow.isValid, !scheduleWindow.contains() { return }
         if isScheduling { needsReschedule = true; return }
         isScheduling = true
         defer {
@@ -1523,7 +1594,16 @@ public final class DownloadStore: EngineDelegate {
             }
             do {
                 if submitted.contains(id) {
-                    await eng.resume(id)
+                    // aria2 的 submitted 标记可能指向一个已经失效的 GID（adopt
+                    // 未匹配、aria2 在 restartAria2 之外重启）。resume() 找不到
+                    // GID 会静默返回，任务却会被标成 active，永远卡在“下载中”。
+                    if task.protocol.transport == .aria2, aria2?.hasSession(for: id) != true {
+                        submitted.remove(id)
+                        try await eng.submit(task)
+                        submitted.insert(id)
+                    } else {
+                        await eng.resume(id)
+                    }
                 } else {
                     try await eng.submit(task)
                     submitted.insert(id)
@@ -1706,9 +1786,11 @@ public final class DownloadStore: EngineDelegate {
         if state == .error, retryWithFinalURL(index: i) { return }
         // Engines that move bytes through an external process cannot verify inline.
         // Hold the completion transition until the store's own hash check finishes.
-        if state == .completed,
-           needsPostCompletionChecksum(tasks[i]),
-           !checksumVerifying.contains(taskID) {
+        if state == .completed, needsPostCompletionChecksum(tasks[i]) {
+            // 引擎在校验期间可能重复上报 completed（aria2 轮询每秒一次）。
+            // 必须等哈希结果再发布完成，否则归档/Webhook/完成动作会提前触发，
+            // 随后校验失败又把任务改回 error。
+            guard !checksumVerifying.contains(taskID) else { return }
             checksumVerifying.insert(taskID)
             let spec = tasks[i].checksum ?? ""
             let destination = tasks[i].destination
@@ -2637,31 +2719,52 @@ public func setKeepPrivateDownloads(_ on: Bool) {
     }
 
     /// 保留三代备份：当前 bak 降级为 bak2，bak2 降级为 bak3，旧主文件成为新 bak。
-    private func rotateBackups(with oldPrimary: Data) {
-        if let oldSecond = try? Data(contentsOf: tasksSecondBackupURL) {
-            do {
-                try oldSecond.write(to: tasksThirdBackupURL, options: .atomic)
-            } catch {
-                storeLog.error("task list backup rotation (bak3) failed: \(error.localizedDescription, privacy: .public)")
+    /// 用文件移动/复制代替「读出全部字节再重写」，避免每次保存产生 6 次整文件 IO。
+    private func rotateBackups() {
+        let fm = FileManager.default
+        func attempt(_ step: String, _ body: () throws -> Void) {
+            do { try body() } catch {
+                storeLog.error("task list backup rotation (\(step)) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
-        if let oldBackup = try? Data(contentsOf: tasksBackupURL) {
-            do {
-                try oldBackup.write(to: tasksSecondBackupURL, options: .atomic)
-            } catch {
-                storeLog.error("task list backup rotation failed: \(error.localizedDescription, privacy: .public)")
+        attempt("bak3") {
+            if fm.fileExists(atPath: tasksThirdBackupURL.path) {
+                try fm.removeItem(at: tasksThirdBackupURL)
             }
         }
-        do {
-            try oldPrimary.write(to: tasksBackupURL, options: .atomic)
-        } catch {
-            storeLog.error("task list backup failed: \(error.localizedDescription, privacy: .public)")
+        attempt("bak2→bak3") {
+            if fm.fileExists(atPath: tasksSecondBackupURL.path) {
+                try fm.moveItem(at: tasksSecondBackupURL, to: tasksThirdBackupURL)
+            }
         }
+        attempt("bak→bak2") {
+            if fm.fileExists(atPath: tasksBackupURL.path) {
+                try fm.moveItem(at: tasksBackupURL, to: tasksSecondBackupURL)
+            }
+        }
+        attempt("primary→bak") {
+            guard fm.fileExists(atPath: tasksFileURL.path) else { return }
+            if fm.fileExists(atPath: tasksBackupURL.path) {
+                try fm.removeItem(at: tasksBackupURL)
+            }
+            try fm.copyItem(at: tasksFileURL, to: tasksBackupURL)
+        }
+    }
+
+    /// 批量操作期间把逐条 save() 合并成一次写盘。
+    private func suppressingIntermediateSaves<T>(_ body: () -> T) -> T {
+        saveSuppressionDepth += 1
+        defer {
+            saveSuppressionDepth -= 1
+            if saveSuppressionDepth == 0 { save() }
+        }
+        return body()
     }
 
     /// `rotateHistory == false` 用于「刚从备份恢复」或「从旧版迁移」：
     /// 此时主文件可能正是要丢弃的坏数据，不能让它覆盖掉唯一的好备份。
     private func save(rotateHistory: Bool = true) {
+        if saveSuppressionDepth > 0 { return }
         if !didLoadTasks && tasks.isEmpty { return }
         // MDM keeps private-window downloads in the list by default and forgets
         // them at quit when the user turns that off; the file itself still stays.
@@ -2694,13 +2797,8 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         // 加载失败后的第一次写入也不轮转：此时主文件正是已归档的坏数据，
         // 把它推进 .bak 会把仅存的好备份逐代挤掉。
         if rotateHistory, !firstWriteAfterUnreadableLoad,
-           let old = try? Data(contentsOf: tasksFileURL) {
-            let oldRecords = try? JSONDecoder().decode([TaskRecord].self, from: old)
-            if oldRecords?.isEmpty == true && !codable.isEmpty {
-                // 保留现有备份，不轮转。
-            } else {
-                rotateBackups(with: old)
-            }
+           !(lastPersistedWasEmpty && !codable.isEmpty) {
+            rotateBackups()
         }
         do {
             try d.write(to: tasksFileURL, options: .atomic)
@@ -2708,6 +2806,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             defaults.set(codable.count, forKey: PrefKey.persistedTaskCount)
             // 当前内存列表已成为磁盘上的事实来源：后续保存恢复正常轮转。
             didLoadTasks = true
+            lastPersistedWasEmpty = codable.isEmpty
         } catch {
             startupError = "任务列表保存失败：\(error.localizedDescription)"
         }
@@ -2715,6 +2814,7 @@ public func setKeepPrivateDownloads(_ on: Bool) {
 
     private func load() {
         let primary = decodeTaskRecords(at: tasksFileURL)
+        lastPersistedWasEmpty = primary?.isEmpty ?? false
         let backup = decodeTaskRecords(at: tasksBackupURL)
         let secondBackup = decodeTaskRecords(at: tasksSecondBackupURL)
         let thirdBackup = decodeTaskRecords(at: tasksThirdBackupURL)

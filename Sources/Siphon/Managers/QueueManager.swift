@@ -136,8 +136,14 @@ public final class QueueManager {
     /// queue's concurrency, sequential mode, schedule window, and the global cap.
     /// Order: task priority desc → queue priority desc → creation time.
     public func nextToStart(from tasks: [DownloadTask], slots: Int) -> [UUID] {
-        let activeByQueue = Dictionary(grouping: tasks.filter { $0.state == .active }) { $0.queueName }
-            .mapValues(\.count)
+        // Group by the queue that will actually schedule the task: a task whose
+        // queue was deleted falls back to the first queue below, so it must be
+        // counted against that queue too. Otherwise the fallback queue's running
+        // count is under-reported and it can exceed maxConcurrent.
+        let fallbackName = queues.first?.name
+        let activeByQueue = Dictionary(grouping: tasks.filter { $0.state == .active }) {
+            queue(named: $0.queueName)?.name ?? fallbackName ?? $0.queueName
+        }.mapValues(\.count)
         let globalActive = tasks.filter { $0.state == .active }.count
         var remaining = max(0, min(slots, globalConcurrent - globalActive))
         guard remaining > 0 else { return [] }

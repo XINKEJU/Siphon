@@ -890,10 +890,19 @@ public final class HTTPDownloadEngine: DownloadEngine {
             }
             diagnostics.withLock { $0.segmentCount = coordinator.peakConnections }
             Sidecar.clear(for: out)
-            // Publish: .part → final name via atomic rename.
+            // Publish: .part → final name. Never delete the existing file first:
+            // if the replacement fails (disk full, permissions), the old file
+            // must survive and the caller must see the error.
             if out != finalURL {
-                try? FileManager.default.removeItem(at: finalURL)
-                try? FileManager.default.moveItem(at: out, to: finalURL)
+                do {
+                    if FileManager.default.fileExists(atPath: finalURL.path) {
+                        _ = try FileManager.default.replaceItemAt(finalURL, withItemAt: out)
+                    } else {
+                        try FileManager.default.moveItem(at: out, to: finalURL)
+                    }
+                } catch {
+                    return .failed(error)
+                }
             }
             // Options → Save to: keep the server's Last-Modified as the file's
             // creation date, as MDM's "Set file creation date" does.

@@ -55,6 +55,22 @@ public final class UpdateChecker {
 
     public init() {}
 
+    /// An update moves the running bundle to `<app>.old` before installing the
+    /// new one. If the process died between the two moves — or the swap simply
+    /// succeeded — that sibling is left behind; remove it once the new bundle
+    /// is actually running.
+    nonisolated static func cleanupStaleBackup() {
+        let backup = URL(fileURLWithPath: Bundle.main.bundlePath)
+            .appendingPathExtension("old")
+        guard FileManager.default.fileExists(atPath: backup.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: backup)
+            updaterLog.info("removed stale update backup at \(backup.path, privacy: .public)")
+        } catch {
+            updaterLog.error("stale update backup cleanup failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     /// Current marketing version from the bundle ("1.2.3"); "0" when unbundled.
     public static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"

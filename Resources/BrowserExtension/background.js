@@ -921,6 +921,15 @@ chrome.downloads.onCreated.addListener(async item => {
     bumpStat("skipped");
     return;
   }
+  // Browser startup replays downloads restored from the previous session.
+  // Their startTime is the original timestamp, not now, while a real click
+  // creates the item immediately. Ignore anything older than the grace window
+  // so deleting a task in Siphon cannot resurrect it on the next launch.
+  const startedAt = Date.parse(item.startTime || "");
+  if (Number.isFinite(startedAt) && Date.now() - startedAt > 15000) {
+    bumpStat("skipped");
+    return;
+  }
   if (!await shouldIntercept(item, config)) {
     bumpStat("skipped");
     return;
