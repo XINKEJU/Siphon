@@ -180,13 +180,9 @@ struct GeneralSettingsView: View {
             }
             Section("自动化") {
                 Toggle("启动时自动恢复未完成任务", isOn: Binding(
-                    get: {
-                        let d = UserDefaults.standard
-                        return d.object(forKey: "Siphon.autoResumeInterrupted") == nil
-                            || d.bool(forKey: "Siphon.autoResumeInterrupted")
-                    },
+                    get: { UserDefaults.standard.bool(forKey: "Siphon.autoResumeInterrupted") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.autoResumeInterrupted") }))
-                Text("退出时没下完的任务，下次启动会自动从已下载的进度继续。")
+                Text("默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("按类型自动归类子文件夹", isOn: Binding(

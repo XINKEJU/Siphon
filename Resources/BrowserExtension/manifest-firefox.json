@@ -23,8 +23,11 @@
     "notifications"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*",
-    "*://*/*"
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "scripts": [
@@ -32,18 +35,6 @@
     ],
     "type": "module"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "page.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true
-    }
-  ],
   "action": {
     "default_title": "__MSG_extName__",
     "default_popup": "popup.html",

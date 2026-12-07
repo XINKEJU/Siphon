@@ -113,6 +113,11 @@ public final class NativeMessagingServer {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "Siphon.NativeMessaging")
     private var onURL: ((String, [String: String], String?, [String]) -> Void)?
+    /// Optional synchronous gate. A URL rejected here is answered with
+    /// `ok:false` instead of being forwarded, so a browser that handed the
+    /// download over keeps its own copy (answering ok and failing later would
+    /// silently lose the file).
+    private var urlValidator: ((String) -> Bool)?
     /// Optional richer API surface (task list / pause / resume), wired to the store.
     private var apiHandler: ((String, String, Data) -> Data)?
     /// Optional MDXP JSON-RPC endpoint (`POST /mdxp`).
@@ -167,6 +172,12 @@ public final class NativeMessagingServer {
     /// Enable `Idempotency-Key` replay on mutating requests.
     public func setIdempotency(_ store: AutomationIdempotency?) {
         idempotency = store
+    }
+
+    /// Install the pre-handoff feasibility check (see `urlValidator`). Pass nil
+    /// to accept everything again.
+    public func setURLValidator(_ validator: ((String) -> Bool)?) {
+        urlValidator = validator
     }
 
     /// Test seam: install the handlers without binding the port, so `process`
@@ -264,6 +275,7 @@ public final class NativeMessagingServer {
     /// Paths handed to the async handler. Kept in one predicate so `handle` and
     /// the tests agree on what bypasses the synchronous `process` hop.
     private static func isAsyncPath(method: String, path: String) -> Bool {
+        if method == "POST" && path == "/browser/add" { return true }
         if method == "POST" && path == "/video/info" { return true }
         if method == "GET" && path == "/torrents" { return true }
         if method == "GET" && path.hasPrefix("/torrents/") { return true }
@@ -537,6 +549,14 @@ public final class NativeMessagingServer {
             let mirrors = (json["mirrors"] as? [String]) ?? []
             // Batch form: {"urls":["…","…"]}. Useful for automation / MCP-less scripts.
             if let urls = json["urls"] as? [String], !urls.isEmpty {
+                // Validate the whole batch first: a partially accepted batch
+                // would report ok while silently dropping the rejected URLs.
+                for u in urls where !u.isEmpty {
+                    guard urlValidator?(sanitized(u)) ?? true else {
+                        return http("400 Bad Request",
+                                    #"{"ok":false,"error":"unsupported url"}"#)
+                    }
+                }
                 for u in urls where !u.isEmpty {
                     onURL?(sanitized(u), options, checksum, mirrors.map(sanitized))
                 }
@@ -544,6 +564,9 @@ public final class NativeMessagingServer {
             }
             guard let url = json["url"] as? String, !url.isEmpty else {
                 return http("400 Bad Request", #"{"ok":false,"error":"missing url"}"#)
+            }
+            guard urlValidator?(sanitized(url)) ?? true else {
+                return http("400 Bad Request", #"{"ok":false,"error":"unsupported url"}"#)
             }
             onURL?(sanitized(url), options, checksum, mirrors.map(sanitized))
             return finalized(http("200 OK", #"{"ok":true}"#))

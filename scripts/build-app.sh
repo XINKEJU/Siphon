@@ -104,6 +104,16 @@ if [[ -f "$BIN_DIR/SiphonCLI" ]]; then
     cp "$BIN_DIR/SiphonCLI" "$CONTENTS/MacOS/SiphonCLI"
 fi
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+# Self-update trust: the Ed25519 release public key (base64, 32 raw bytes) is
+# shipped in Resources/Info.plist. SIPHON_UPDATE_PUBLIC_KEY overrides it when
+# rotating the key. The private key stays offline and signs
+# "version\nsha256\nurl" with scripts/update-sign.swift; without a valid
+# signature the updater refuses the package.
+if [[ -n "${SIPHON_UPDATE_PUBLIC_KEY:-}" ]]; then
+    /usr/libexec/PlistBuddy -c "Set :SiphonUpdatePublicKey $SIPHON_UPDATE_PUBLIC_KEY" \
+        "$CONTENTS/Info.plist"
+    echo "==> Embedded update signing public key (override)"
+fi
 # 87-language catalog: TSV files are loaded at runtime by MDMI18n.
 if [[ -d "$ROOT/Resources/i18n" ]]; then
     cp -R "$ROOT/Resources/i18n" "$CONTENTS/Resources/i18n"

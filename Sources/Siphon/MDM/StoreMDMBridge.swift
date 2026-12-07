@@ -117,12 +117,42 @@ extension DownloadStore {
     /// browser download and a remote add take one code path.
     ///
     /// Returns immediately: the browser cancels its own copy once we answer ok,
-    /// exactly as the legacy `/add` path has always behaved.
+    /// exactly as the legacy `/add` path has always behaved. The async variant
+    /// (`mdmBrowserAddAsync`) is preferred for real hand-offs: it waits for the
+    /// enqueue result so a normalisation/conflict failure is still reported as
+    /// `ok:false` and the browser keeps its download.
     public func mdmBrowserAdd(_ json: [String: Any]) -> [String: Any] {
+        guard let command = mdmBrowserCommand(json) else {
+            return ["ok": false, "error": "missing or unsupported url"]
+        }
+        Task { _ = await self.addMDMCommand(command) }
+        return ["ok": true]
+    }
+
+    /// Await the real enqueue result before answering the hand-off.
+    public func mdmBrowserAddAsync(_ json: [String: Any]) async -> [String: Any] {
+        guard let command = mdmBrowserCommand(json) else {
+            return ["ok": false, "error": "missing or unsupported url", "code": "unsupported"]
+        }
+        let answer = await addMDMCommand(command)
+        guard answer.ok else {
+            return ["ok": false, "error": answer.note ?? "not enqueued", "code": "not_enqueued"]
+        }
+        return ["ok": true, "id": answer.id ?? ""]
+    }
+
+    /// Validate and map the flat browser payload onto the shared command model.
+    /// Returns nil when the URL is missing or no engine can route it right now.
+    public func mdmBrowserCommand(_ json: [String: Any]) -> MDMCommand? {
         guard let raw = (json["url"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return ["ok": false, "error": "missing url"]
+            return nil
         }
+        // Answer before the task is actually created, so the browser cancels its
+        // own copy once we say ok. Refuse URLs this app cannot route *now*
+        // (unknown scheme, missing engine) so the browser keeps its download
+        // instead of dropping it on a promise we cannot keep.
+        guard canAcceptBrowserURL(raw) else { return nil }
         var command = MDMCommand(url: raw)
         command.referer = (json["referrer"] as? String) ?? (json["pageUrl"] as? String)
         command.pageUrl = json["pageUrl"] as? String
@@ -142,9 +172,7 @@ extension DownloadStore {
             command.name = json["filename"] as? String
         }
         command.cookies = Self.cookieDictionary(from: json)
-
-        Task { _ = await self.addMDMCommand(command) }
-        return ["ok": true]
+        return command
     }
 
     /// `cookieJar` (domains and flags) wins over the flat `cookies` header

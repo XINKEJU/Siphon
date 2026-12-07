@@ -20,6 +20,9 @@ struct DownloadPopupView: View {
     let focus: DownloadPopupFocus
     let onClose: () -> Void
     let onOpenMain: () -> Void
+    /// 「链接」按钮复制后短暂变成「已复制」：只写剪贴板没有任何视觉反馈，
+    /// 用户会以为按钮没反应。
+    @State private var linkCopied = false
 
     static let width: CGFloat = 400
     static let height: CGFloat = 468
@@ -77,16 +80,6 @@ struct DownloadPopupView: View {
                 Spacer(minLength: 6)
             }
             .overlay(WindowDragHandle())
-            Button { onOpenMain() } label: {
-                Image(systemName: "macwindow")
-                    .font(theme.font(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("打开 Siphon 完整主窗口")
-
             Button { onClose() } label: {
                 Image(systemName: "xmark")
                     .font(theme.font(size: 11, weight: .semibold))
@@ -287,9 +280,10 @@ struct DownloadPopupView: View {
                 revealFocusedTask()
             }
 
-            PopupFooterButton(title: "链接", symbol: "link",
+            PopupFooterButton(title: linkCopied ? "已复制" : "链接",
+                              symbol: linkCopied ? "checkmark" : "link",
                               isEnabled: focusTask != nil) {
-                if let id = focusTask?.id { _ = store.copyLinks([id]) }
+                copyFocusedLink()
             }
 
             Spacer(minLength: 2)
@@ -314,8 +308,11 @@ struct DownloadPopupView: View {
     // MARK: - Derived state / actions
 
     private var focusTask: DownloadTask? {
-        if let id = focus.taskID, let task = store.tasks.first(where: { $0.id == id }) {
-            return task
+        // A focus id that no longer resolves means the task was deleted. Do not
+        // fall back to the last task: the 访达 / 链接 / 暂停 buttons would then
+        // silently act on an unrelated download.
+        if let id = focus.taskID {
+            return store.tasks.first { $0.id == id }
         }
         return store.tasks.last { $0.state == .active } ?? store.tasks.last
     }
@@ -335,9 +332,36 @@ struct DownloadPopupView: View {
         if canPauseFocused { store.pause(task.id) } else { store.resume(task.id) }
     }
 
+    private func copyFocusedLink() {
+        guard let id = focusTask?.id, store.copyLinks([id]) > 0 else {
+            NSSound.beep()
+            return
+        }
+        linkCopied = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            linkCopied = false
+        }
+    }
+
     private func revealFocusedTask() {
         guard let task = focusTask else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([task.destination])
+        let fm = FileManager.default
+        // 未完成的任务只有 `<目标>.part`，成品路径还不存在；对不存在的路径
+        // 调用 activateFileViewerSelecting 什么都不会发生，按钮看起来就像坏了。
+        let part = URL(fileURLWithPath: task.destination.path + ".part")
+        let existing = [task.destination, part].filter { fm.fileExists(atPath: $0.path) }
+        if !existing.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(existing)
+            return
+        }
+        // 一点数据都还没有（或文件已被移走）时，至少把下载目录打开。
+        let dir = task.destination.deletingLastPathComponent()
+        if fm.fileExists(atPath: dir.path) {
+            NSWorkspace.shared.open(dir)
+        } else {
+            NSSound.beep()
+        }
     }
 
     private func icon(for task: DownloadTask) -> String {

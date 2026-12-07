@@ -128,8 +128,12 @@ function hasHeader(headers, name) {
 // MARK: - configuration
 
 const DEFAULTS = {
-  captureAll: true,
-  minFileSize: 0,
+  // Intercepting every browser download by default turned idle/restored
+  // downloads into surprise transfers. Safe default: explicit user actions
+  // (early click, context menu, popup) are still handed over; only the
+  // downloads-API path is opt-in.
+  captureAll: false,
+  minFileSize: 1048576,
   excludeHosts: [],
   excludeExts: [],
   notifyOnCapture: true,
@@ -144,7 +148,7 @@ const DEFAULTS = {
 // combination silently lets every browser download through, so repair the
 // capture defaults exactly once on upgrade. Explicit user changes made after
 // the migration are preserved.
-const CAPTURE_MIGRATION_KEY = "captureDefaultsV2";
+const CAPTURE_MIGRATION_KEY = "captureDefaultsV3";
 
 async function getConfig() {
   const stored = await chrome.storage.local.get(
@@ -155,9 +159,11 @@ async function getConfig() {
     if (v !== undefined) config[k] = v;
   }
   if (!stored[CAPTURE_MIGRATION_KEY]) {
+    // Migrate to the safe defaults once. Users who really want every download
+    // can re-enable it in the popup; automatic/resumed downloads stay ignored.
     const repaired = {
-      captureAll: true,
-      minFileSize: 0,
+      captureAll: false,
+      minFileSize: 1048576,
       notifyOnCapture: true,
       [CAPTURE_MIGRATION_KEY]: true,
     };
@@ -168,6 +174,56 @@ async function getConfig() {
   }
   return config;
 }
+
+// MARK: - optional site access
+
+// Broad site access is optional: the extension installs with loopback-only
+// host permissions and asks for http(s) access from the popup when the user
+// enables capture or media sniffing. Without the grant, page.js is not
+// injected and webRequest events stay empty — the browser keeps working.
+const SITE_MATCHES = ["http://*/*", "https://*/*"];
+const SITE_ORIGINS = ["http://*/*", "https://*/*"];
+const PAGE_SCRIPT_ID = "siphon-page";
+
+async function siteAccessGranted() {
+  try {
+    return await chrome.permissions.contains({ origins: SITE_ORIGINS });
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Keep the dynamically registered content script in sync with the grant.
+/// `chrome.scripting.registerContentScripts` requires the host permission to be
+/// present at registration time, which is why this cannot live in the manifest.
+async function ensureSiteScripts() {
+  if (!chrome.scripting?.registerContentScripts) return;
+  const granted = await siteAccessGranted();
+  let registered = [];
+  try {
+    registered = await chrome.scripting.getRegisteredContentScripts({ ids: [PAGE_SCRIPT_ID] });
+  } catch (_) {}
+  try {
+    if (granted && !registered.length) {
+      await chrome.scripting.registerContentScripts([{
+        id: PAGE_SCRIPT_ID,
+        matches: SITE_MATCHES,
+        js: ["page.js"],
+        runAt: "document_start",
+        allFrames: true,
+        persistAcrossSessions: true,
+      }]);
+    } else if (!granted && registered.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: [PAGE_SCRIPT_ID] });
+    }
+  } catch (_) {}
+}
+
+ensureSiteScripts();
+try {
+  chrome.permissions.onAdded.addListener(() => ensureSiteScripts());
+  chrome.permissions.onRemoved.addListener(() => ensureSiteScripts());
+} catch (_) {}
 
 // MARK: - statistics
 
@@ -828,14 +884,17 @@ function legacyShouldIntercept(item, config) {
 /// downloads-API path, which can see Content-Type, size and final URLs.
 async function shouldTakeEarly(url) {
   const config = await getConfig();
-  if (!config.captureAll) return false;
+  // An early click is an explicit user gesture, so it does not require the
+  // "capture every download" opt-in.
   if (!url || BAD_URL_RE.test(url)) return false;
   const ext = getExt(url);
   if (!ext || !DOWNLOAD_EXTS.has(ext)) return false;
   if (isExcluded(url, config)) return false;
 
   const r = await loadRules();
-  if (!r || !r.ok || typeof r.capture !== "boolean") return true;
+  // No answer from the app (integration off / never ran): let the browser
+  // handle it rather than intercepting on a guess.
+  if (!r || !r.ok || typeof r.capture !== "boolean") return false;
   if (!r.capture) return false;
   if (r.torrents === false && ext === "torrent") return false;
   const types = new Set(String(r.types || "").toLowerCase().split(/\s+/).filter(Boolean));
@@ -853,6 +912,15 @@ async function shouldTakeEarly(url) {
 
 chrome.downloads.onCreated.addListener(async item => {
   const config = await getConfig();
+  // Downloads created by another extension (including Siphon's own re-issue)
+  // are not user clicks.
+  if (item.byExtensionId) { bumpStat("skipped"); return; }
+  // A non-zero starting byte count means the browser resumed a download it
+  // already knew about (session restore / auto-resume), not a fresh click.
+  if (Number(item.bytesReceived || 0) > 0 || Number(item.fileSize || 0) > 0) {
+    bumpStat("skipped");
+    return;
+  }
   if (!await shouldIntercept(item, config)) {
     bumpStat("skipped");
     return;

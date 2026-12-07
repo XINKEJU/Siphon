@@ -73,6 +73,11 @@ public final class Aria2Engine: DownloadEngine {
     /// GID currently bound to a task, if any. Used by the torrent backend.
     public func gid(for taskID: UUID) -> String? { gidMap.gid(forTask: taskID) }
 
+    /// Whether this engine instance still has a live GID for the task. After a
+    /// restart the new instance only knows the GIDs it adopted from aria2's
+    /// session file; calling `resume` without one would silently do nothing.
+    public func hasSession(for taskID: UUID) -> Bool { gidMap.gid(forTask: taskID) != nil }
+
     /// Begin the polling loop and the WebSocket event listener. Call once after
     /// aria2 is bootstrapped. Polling is adaptive: 1s while any tracked download is
     /// active (progress needs polling — aria2 pushes no progress notifications),

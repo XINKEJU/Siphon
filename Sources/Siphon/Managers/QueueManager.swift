@@ -153,13 +153,18 @@ public final class QueueManager {
         }
         for task in pending {
             guard remaining > 0 else { break }
-            guard let q = queue(named: task.queueName), q.isActive() else { continue }
+            // A task can carry a queue name that no longer exists (queue deleted,
+            // list imported from an older build). Falling back to the default
+            // queue keeps it schedulable instead of stranding it forever.
+            let q = queue(named: task.queueName) ?? queues.first
+            guard let q, q.isActive() else { continue }
+            let queueKey = q.name
             let limit = q.isSequential ? 1 : q.maxConcurrent
-            let running = activeByQueue[task.queueName, default: 0]
-                + (queuedByQueue[task.queueName] ?? 0)
+            let running = activeByQueue[queueKey, default: 0]
+                + (queuedByQueue[queueKey] ?? 0)
             if running < limit {
                 result.append(task.id)
-                queuedByQueue[task.queueName, default: 0] += 1
+                queuedByQueue[queueKey, default: 0] += 1
                 remaining -= 1
             }
         }

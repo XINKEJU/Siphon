@@ -355,15 +355,13 @@ public final class HTTPDownloadEngine: DownloadEngine {
         if let job {
             job.cancelled = true
             job.handle?.cancel()
-            // 已完成的任务只从列表移除，成品文件必须保留；只有未完成的中途数据
-            // （.part / 续传 sidecar）才随任务一起清理。
-            if job.lastOutcome != .completed {
-                try? FileManager.default.removeItem(at: job.task.destination)
-                let writing = writingURL(for: job.task.destination)
-                try? FileManager.default.removeItem(at: writing)
-                Sidecar.clear(for: writing)
-                Sidecar.clear(for: job.task.destination)
-            }
+            // 从列表移除只清理未完成的中途数据（.part / 续传 sidecar）；
+            // 成品 destination 永远不在这里删——删除文件是 removeAndDelete 的职责，
+            // 且应走废纸篓，不能因为 lastOutcome 未及时标记就静默 unlink 成品。
+            let writing = writingURL(for: job.task.destination)
+            try? FileManager.default.removeItem(at: writing)
+            Sidecar.clear(for: writing)
+            Sidecar.clear(for: job.task.destination)
         }
     }
 
@@ -387,14 +385,32 @@ public final class HTTPDownloadEngine: DownloadEngine {
             return
         }
 
-        // An already-renamed complete file short-circuits everything.
-        if fileSize(out) != nil, Sidecar.load(for: writingURL(for: out)) == nil,
+        // An already-renamed complete file short-circuits everything. Only a
+        // regular file counts, and its size must match a known expectation:
+        // `progress.totalBytes` (restored task) or the browser-supplied
+        // `Siphon.ExpectedSize`. With no expectation at all the file is not
+        // trusted — downloading again is cheaper than treating a stale
+        // same-name file as finished (which would fire completion actions).
+        let expectedSize: Int64 = {
+            if task.progress.totalBytes > 0 { return task.progress.totalBytes }
+            if let raw = task.options.first(where: {
+                $0.key.caseInsensitiveCompare("Siphon.ExpectedSize") == .orderedSame
+            })?.value, let n = Int64(raw), n > 0 { return n }
+            return 0
+        }()
+        if expectedSize > 0,
+           Sidecar.load(for: writingURL(for: out)) == nil,
            Sidecar.load(for: out) == nil,
            let attrs = try? FileManager.default.attributesOfItem(atPath: out.path),
-           (attrs[.size] as? NSNumber)?.int64Value ?? 0 > 0 {
+           (attrs[.type] as? FileAttributeType) == .typeRegular,
+           let size = (attrs[.size] as? NSNumber)?.int64Value,
+           size == expectedSize {
             var p = DownloadProgress()
-            p.totalBytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            p.downloadedBytes = p.totalBytes
+            p.totalBytes = size
+            p.downloadedBytes = size
+            // 短路路径同样要标记完成：remove()/重试循环都依赖 lastOutcome，
+            // 否则「目标文件已存在」的任务会以 nil 收尾，被误判为未完成。
+            job.lastOutcome = .completed
             await delegate?.engineDidUpdate(taskID: task.id, progress: p)
             await report(.completed, for: task.id)
             return

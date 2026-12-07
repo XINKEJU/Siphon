@@ -16,6 +16,10 @@ public final class ClipboardMonitor {
     private var timer: Timer?
     private var lastChangeCount: Int
     private var seen: Set<String> = []
+    /// Insertion order backing `seen`; the oldest entry is evicted first once
+    /// the window is full (a plain removeAll forgot recent URLs too, so the
+    /// same copied link was re-detected right after the 200th one).
+    private var seenOrder: [String] = []
 
     public init() { lastChangeCount = NSPasteboard.general.changeCount }
 
@@ -104,6 +108,17 @@ public final class ClipboardMonitor {
 
     // MARK: - polling
 
+    /// Record a detected string, keeping only the most recent 200 (LRU-style).
+    private func remember(_ url: String) {
+        seen.insert(url)
+        seenOrder.append(url)
+        let overflow = seenOrder.count - 200
+        if overflow > 0 {
+            for old in seenOrder.prefix(overflow) { seen.remove(old) }
+            seenOrder.removeFirst(overflow)
+        }
+    }
+
     private func check() {
         let pb = NSPasteboard.general
         guard pb.changeCount != lastChangeCount else { return }
@@ -116,8 +131,7 @@ public final class ClipboardMonitor {
               let url = URL(string: trimmed),
               Self.hasSupportedScheme(url) else { return }
         guard !seen.contains(trimmed) else { return }
-        seen.insert(trimmed)
-        if seen.count > 200 { seen.removeAll() }
+        remember(trimmed)
 
         let isDefiniteDownload = Self.isDownloadURL(url)
 

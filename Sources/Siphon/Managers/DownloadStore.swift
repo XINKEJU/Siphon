@@ -17,6 +17,10 @@ public final class DownloadStore: EngineDelegate {
     /// overwrite a real tasks.json with an empty array (e.g. a second instance
     /// or a quit during startup).
     private var didLoadTasks = false
+    /// 加载失败时是否已把不可读的主文件另存。未另存前禁止覆盖，避免把唯一现场写丢。
+    private var archivedUnreadableTasksFile = false
+    /// 归档失败时置位：宁可本次会话不落盘，也不能用新列表覆盖掉唯一的现场文件。
+    private var persistenceBlocked = false
     /// 列表选中项。批量暂停 / 继续 / 删除 / 拷贝链接都以这组 id 为准；
     /// 单选只是它的退化情形，所以选择状态只存这一份，避免两套状态漂移。
     public var selectedTaskIDs: Set<UUID> = []
@@ -126,8 +130,9 @@ public final class DownloadStore: EngineDelegate {
         var dir = downloadDirectory
         if UserDefaults.standard.bool(forKey: PrefKey.autoCategorize),
            !UserDefaults.standard.bool(forKey: PrefKey.oneFolder),
-           let sub = CategoryStore.shared.category(for: fileName)?.folderName, !sub.isEmpty {
-            dir = dir.appendingPathComponent(sub, isDirectory: true)
+           let sub = CategoryStore.shared.category(for: fileName)?.folderName,
+           let safeSub = CategoryStore.safeFolderName(sub) {
+            dir = dir.appendingPathComponent(safeSub, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
@@ -143,8 +148,10 @@ public final class DownloadStore: EngineDelegate {
         var dir = root
         if UserDefaults.standard.bool(forKey: PrefKey.autoCategorize),
            !UserDefaults.standard.bool(forKey: PrefKey.oneFolder) {
-            let sub = CategoryStore.shared.folderName(forKey: category)
-                ?? CategoryStore.shared.category(for: fileName)?.folderName
+            var sub = CategoryStore.shared.folderName(forKey: category)
+            if sub == nil, let folder = CategoryStore.shared.category(for: fileName)?.folderName {
+                sub = CategoryStore.safeFolderName(folder)
+            }
             if let sub, !sub.isEmpty {
                 dir = root.appendingPathComponent(sub, isDirectory: true)
             }
@@ -169,6 +176,8 @@ public final class DownloadStore: EngineDelegate {
         static let downloadDirectory = "Siphon.downloadDirectory"
         static let keepPrivate = "Siphon.keepPrivateDownloads"
         static let oneFolder = "Siphon.oneDownloadFolder"
+        /// 上一次成功写盘的任务条数。用于区分「用户主动删空」和「启动时被误写空」。
+        static let persistedTaskCount = "Siphon.persistedTaskCount"
     }
     /// Tasks already handed to an engine. Resuming these must call `resume(id)`,
     /// never `submit(task)` again (that would create a duplicate aria2 GID).
@@ -189,6 +198,9 @@ public final class DownloadStore: EngineDelegate {
     /// Throttles SSE progress frames to ~1 Hz per task instead of每次轮询.
     private var lastProgressPush: [UUID: Date] = [:]
     private var didStart = false
+    /// True once start() has run at least once. Distinguishes a cold launch
+    /// (nothing was submitted yet) from a stop()/start() cycle.
+    private var didStartBefore = false
     private var isScheduling = false
     private var needsReschedule = false
     private var lastTurtleEffective: Int64?
@@ -196,6 +208,10 @@ public final class DownloadStore: EngineDelegate {
     private var boostPausedIDs: Set<UUID> = []
     /// 每个任务上次记账的已下载字节数，用于持久化传输统计的增量。
     private var statsLastBytes: [UUID: Int64] = [:]
+    /// Throttled progress persistence: last write time and the byte counts it
+    /// was based on, so an idle or unchanged list is not re-encoded at all.
+    private var lastProgressSaveAt: Date = .distantPast
+    private var lastSavedProgress: [UUID: Int64] = [:]
 
     /// Rolling aggregate-speed samples for the live sparkline (HyperDM speed_graph).
     public var speedHistory: [Int64] = []
@@ -226,6 +242,17 @@ public final class DownloadStore: EngineDelegate {
     public func start() async {
         guard !didStart else { return }
         didStart = true
+        // Engines are re-created after stop()/start(): the submitted set still
+        // points at objects that no longer exist, and active tasks would never
+        // be picked up again (schedule only looks at pending). Put them back in
+        // the pending pool so they are re-submitted instead of silently stuck.
+        if didStartBefore {
+            submitted.removeAll()
+            for i in tasks.indices where tasks[i].state == .active {
+                tasks[i].state = .pending
+            }
+        }
+        didStartBefore = true
 
         let nativeEngines: [any DownloadEngine] = [
             HLSEngine(), DASHEngine(), ED2KEngine(),
@@ -429,7 +456,25 @@ public final class DownloadStore: EngineDelegate {
         if tasks.contains(where: { $0.state == .pending }) {
             Task { await schedule() }
         }
+        persistProgressIfNeeded()
         enforceBoost()
+    }
+
+    /// Progress-only persistence, throttled to once per 30 s and skipped when
+    /// no active download moved a single byte. Writing the whole list on every
+    /// scheduler pass was a steady background cost with no user-visible gain.
+    private func persistProgressIfNeeded() {
+        let now = Date()
+        guard now.timeIntervalSince(lastProgressSaveAt) >= 30 else { return }
+        let active = tasks.filter { $0.state == .active }
+        guard !active.isEmpty else { return }
+        let changed = active.contains {
+            lastSavedProgress[$0.id] != $0.progress.downloadedBytes
+        }
+        guard changed else { return }
+        lastProgressSaveAt = now
+        for t in active { lastSavedProgress[t.id] = t.progress.downloadedBytes }
+        save()
     }
 
     // MARK: - 每小时下载限额（J7）
@@ -559,6 +604,15 @@ public final class DownloadStore: EngineDelegate {
         // in aria2 while the UI still claimed "downloading". Re-arm them; if a
         // GID could not be adopted, schedule() submits a fresh one instead.
         for id in wasActive where tasks.first(where: { $0.id == id })?.state == .active {
+            // The new aria2 instance only knows the GIDs it adopted from the
+            // session file. For anything it did not adopt, drop the submitted
+            // flag so schedule() re-adds the download instead of calling
+            // resume() on a GID that does not exist in this instance.
+            if let task = tasks.first(where: { $0.id == id }),
+               task.protocol.transport == .aria2,
+               aria2?.hasSession(for: id) != true {
+                submitted.remove(id)
+            }
             resume(id)
         }
     }
@@ -603,13 +657,12 @@ public final class DownloadStore: EngineDelegate {
     private func autoResumeInterrupted() {
         let ids = interruptedIDs
         interruptedIDs.removeAll()
-        let d = UserDefaults.standard
-        // Absent means "on" (the feature is opt-out). `bool(forKey:)` alone would
-        // read an absent key as false, and `object(forKey:) as? Bool` ignores the
-        // NSArgumentDomain form (`-Siphon.autoResumeInterrupted NO`) used by the
-        // GUI restart verification script.
-        let enabled = d.object(forKey: PrefKey.autoResumeInterrupted) == nil
-            || d.bool(forKey: PrefKey.autoResumeInterrupted)
+        // 默认关闭（opt-in）：以前默认开启，导致应用每次启动（例如浏览器把下载
+        // 交给本应用而拉起进程时）都会自动把上次没下完的任务全部重新跑一遍，
+        // 用户看到的就是「一打开浏览器就开始下载一堆东西」。需要时可在
+        // 设置 → 自动化 里手动打开，或直接点「全部继续」。
+        // `bool(forKey:)` 也会读取 NSArgumentDomain，命令行开关照常生效。
+        let enabled = UserDefaults.standard.bool(forKey: PrefKey.autoResumeInterrupted)
         guard enabled, !ids.isEmpty else { return }
         for id in ids where tasks.first(where: { $0.id == id })?.state == .paused {
             resume(id)
@@ -1188,6 +1241,13 @@ public final class DownloadStore: EngineDelegate {
             broadcastTask(t, stateOverride: "removed")
             Task { await engine(for: t)?.remove(id) }
         }
+        removeFromList(id)
+    }
+
+    /// Drop every in-memory reference to a task without touching its engine.
+    /// Callers that already own the engine teardown use this directly so the
+    /// engine's `remove` is not invoked twice for the same task.
+    private func removeFromList(_ id: UUID) {
         submitted.remove(id)
         taskSpeedLimits.removeValue(forKey: id)
         checksumVerifying.remove(id)
@@ -1196,6 +1256,7 @@ public final class DownloadStore: EngineDelegate {
         PreviewRegistry.shared.unregister(taskID: id)
         boostPausedIDs.remove(id)
         statsLastBytes.removeValue(forKey: id)
+        lastSavedProgress.removeValue(forKey: id)
         tasks.removeAll { $0.id == id }
         // 选中的任务被删掉后必须从选择集合里剔除，否则批量操作会拿着幽灵 id
         // 到处跑（数量对不上、按钮状态也不对）。
@@ -1227,10 +1288,13 @@ public final class DownloadStore: EngineDelegate {
             destination.appendingPathExtension("aria2"),
             URL(fileURLWithPath: destination.path + ".siphon-resume.json")
         ]
-        // Capture the engine before remove() drops the task: the files must
-        // not be trashed while a worker still has an open handle on the .part.
+        // Capture the engine before the list is cleared: the files must not be
+        // trashed while a worker still has an open handle on the .part. This is
+        // the single engine teardown for the task — removeFromList does not
+        // touch the engine, so it is not called twice.
         let engine = engine(for: t)
-        remove(id)
+        broadcastTask(t, stateOverride: "removed")
+        removeFromList(id)
         Task {
             await engine?.remove(id)
             // macOS 的删除约定是「进废纸篓」：用户误删一个 20 GB 的镜像时，
@@ -1398,6 +1462,19 @@ public final class DownloadStore: EngineDelegate {
         return engines[task.protocol]
     }
 
+    /// 浏览器接管前的同步可行性判断。必须在 HTTP 应答里给出结论：一旦回了
+    /// `ok`，浏览器就会取消自己的下载，之后任何失败都等于把文件丢掉。
+    /// 这里只判断能瞬间确定的部分（scheme 是否认识、当前有没有对应引擎）；
+    /// `normalize()` 网关解析失败等异步错误仍发生在应答之后，属于已知限制。
+    public func canAcceptBrowserURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              URISchemes.all.contains(scheme) else { return false }
+        return engines[DownloadProtocol.detect(from: url)] != nil
+    }
+
     /// Record a scheduling failure without writing through a stale index. A task
     /// that was paused or removed while its engine was starting keeps that state.
     private func markTaskError(_ id: UUID, _ message: String) {
@@ -1480,7 +1557,6 @@ public final class DownloadStore: EngineDelegate {
                 }
             }
         }
-        save()
     }
 
     /// Effective per-task cap = min(saved per-task cap, queue share). The queue
@@ -1664,6 +1740,9 @@ public final class DownloadStore: EngineDelegate {
                     applyState(index: index, state: .completed, error: nil)
                 case .mismatched:
                     checksumFailed.insert(taskID)
+                    // Quarantine the bad single file: leaving it at the real
+                    // destination would let a retry treat it as already done.
+                    Self.quarantineCorruptFile(at: destination)
                     applyState(index: index, state: .error,
                                error: NetFailure.checksumMismatch)
                 case .unverifiable:
@@ -1675,6 +1754,24 @@ public final class DownloadStore: EngineDelegate {
             return
         }
         applyState(index: i, state: state, error: error)
+    }
+
+    /// Move a single-file failed download aside as `<name>.corrupt` so it is not
+    /// mistaken for a valid result and a retry cannot short-circuit on it.
+    /// Directories (multi-file torrents) and missing paths are left alone.
+    private static func quarantineCorruptFile(at url: URL) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return }
+        let dir = url.deletingLastPathComponent()
+        let base = url.lastPathComponent + ".corrupt"
+        var candidate = dir.appendingPathComponent(base)
+        var n = 1
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base)-\(n)")
+            n += 1
+        }
+        try? FileManager.default.moveItem(at: url, to: candidate)
     }
 
     /// One-shot fallback to the browser's final URL. Only retried before any byte
@@ -2078,6 +2175,12 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         }
         // Retried POSTs with the same Idempotency-Key replay the first answer.
         server.setIdempotency(AutomationService.shared.idempotency)
+        // Legacy `/add` answers before the task exists; refuse URLs we cannot
+        // route right now so the caller keeps its own download instead.
+        server.setURLValidator { [weak self] url in
+            guard let self else { return false }
+            return runOnMainActor { self.canAcceptBrowserURL(url) } ?? false
+        }
         // Attach or detach the MDXP handler + device-token verifier on every
         // refresh, so toggling MDXP off (while browser capture keeps the shared
         // server alive) actually closes the /mdxp surface.
@@ -2356,6 +2459,14 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         }
 
         switch (method, path) {
+        case ("POST", "/browser/add"):
+            // Wait for the real enqueue result: the browser only cancels its
+            // own copy after seeing ok, so a failure here must be reported as
+            // ok:false rather than promised before normalisation runs.
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+                return fail("invalid_params", "malformed json")
+            }
+            return reply(await mdmBrowserAddAsync(json))
         case ("POST", "/video/info"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let urlString = json["url"] as? String, !urlString.isEmpty else {
@@ -2452,8 +2563,13 @@ public func setKeepPrivateDownloads(_ on: Bool) {
 
         if notifyMode == "auto" {
             // Legacy: auto-create paused task with priority boost for clipboard captures.
-            let destination = downloadDirectory.appendingPathComponent(
-                url.lastPathComponent.isEmpty ? "download" : url.lastPathComponent)
+            // Route through the same categorized/unique destination logic as an
+            // explicit add: raw lastPathComponent used to bypass both, so a
+            // capture could overwrite an existing file or sit outside the
+            // configured category folder.
+            let raw = url.lastPathComponent.isEmpty ? "download" : url.lastPathComponent
+            let dir = categorizedDirectory(for: raw)
+            guard let destination = uniqueDestination(for: raw, in: dir) else { return }
             var t = DownloadTask(source: url, destination: destination)
             t.state = .paused
             t.priority = 1
@@ -2481,7 +2597,71 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         tasksFileURL.deletingLastPathComponent().appendingPathComponent("tasks.json.bak")
     }
 
-    private func save() {
+    /// 第二代备份：任何一次坏保存都不该同时毁掉两份历史数据。
+    private var tasksSecondBackupURL: URL {
+        tasksFileURL.deletingLastPathComponent().appendingPathComponent("tasks.json.bak2")
+    }
+
+    /// 第三代备份：主文件 + 两代备份全部被写坏时仍有回滚点。
+    private var tasksThirdBackupURL: URL {
+        tasksFileURL.deletingLastPathComponent().appendingPathComponent("tasks.json.bak3")
+    }
+
+    /// 读取并解码一份任务列表。文件不存在、不可读、JSON 损坏都返回 nil，
+    /// 调用方据此区分「合法的空列表」和「读不出来」。
+    private func decodeTaskRecords(at url: URL) -> [TaskRecord]? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([TaskRecord].self, from: d)
+    }
+
+    /// 把读不出来的主文件另存一份现场，之后才允许覆盖。
+    /// 用 copy 而不是 move：归档失败或进程在保存前退出时，原文件仍在原处。
+    private func archiveUnreadableTasksFile() -> Bool {
+        guard FileManager.default.fileExists(atPath: tasksFileURL.path) else {
+            archivedUnreadableTasksFile = true
+            return true
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let archive = tasksFileURL.deletingLastPathComponent()
+            .appendingPathComponent("tasks.json.corrupt-\(stamp)-\(UUID().uuidString.prefix(8))")
+        do {
+            try FileManager.default.copyItem(at: tasksFileURL, to: archive)
+            archivedUnreadableTasksFile = true
+            storeLog.error("unreadable tasks.json archived at \(archive.path, privacy: .public)")
+            return true
+        } catch {
+            storeLog.error("archiving unreadable tasks.json failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// 保留三代备份：当前 bak 降级为 bak2，bak2 降级为 bak3，旧主文件成为新 bak。
+    private func rotateBackups(with oldPrimary: Data) {
+        if let oldSecond = try? Data(contentsOf: tasksSecondBackupURL) {
+            do {
+                try oldSecond.write(to: tasksThirdBackupURL, options: .atomic)
+            } catch {
+                storeLog.error("task list backup rotation (bak3) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if let oldBackup = try? Data(contentsOf: tasksBackupURL) {
+            do {
+                try oldBackup.write(to: tasksSecondBackupURL, options: .atomic)
+            } catch {
+                storeLog.error("task list backup rotation failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        do {
+            try oldPrimary.write(to: tasksBackupURL, options: .atomic)
+        } catch {
+            storeLog.error("task list backup failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// `rotateHistory == false` 用于「刚从备份恢复」或「从旧版迁移」：
+    /// 此时主文件可能正是要丢弃的坏数据，不能让它覆盖掉唯一的好备份。
+    private func save(rotateHistory: Bool = true) {
         if !didLoadTasks && tasks.isEmpty { return }
         // MDM keeps private-window downloads in the list by default and forgets
         // them at quit when the user turns that off; the file itself still stays.
@@ -2498,40 +2678,105 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             storeLog.error("task list encoding failed: \(error.localizedDescription, privacy: .public)")
             return
         }
-        // 覆盖前先把上一份留作备份：写失败或文件损坏时还能回滚。
-        if let old = try? Data(contentsOf: tasksFileURL) {
-            do {
-                try old.write(to: tasksBackupURL, options: .atomic)
-            } catch {
-                storeLog.error("task list backup failed: \(error.localizedDescription, privacy: .public)")
+        // 启动时读不出文件：必须先把原文件另存一份现场，才允许覆盖。
+        // 否则一次「加载失败 + 新建任务」就会把完整列表换成只剩这一条。
+        let firstWriteAfterUnreadableLoad = !didLoadTasks
+        if persistenceBlocked || (!didLoadTasks && !archivedUnreadableTasksFile) {
+            guard archiveUnreadableTasksFile() else {
+                persistenceBlocked = true
+                startupError = "任务列表无法读取，已暂停保存以避免覆盖原文件：\(tasksFileURL.path)"
+                return
+            }
+            persistenceBlocked = false
+        }
+        // 覆盖前先留备份。上一份若是空数组而新列表非空（典型：从备份恢复后），
+        // 不要拿它覆盖掉可能仍完好的旧备份。
+        // 加载失败后的第一次写入也不轮转：此时主文件正是已归档的坏数据，
+        // 把它推进 .bak 会把仅存的好备份逐代挤掉。
+        if rotateHistory, !firstWriteAfterUnreadableLoad,
+           let old = try? Data(contentsOf: tasksFileURL) {
+            let oldRecords = try? JSONDecoder().decode([TaskRecord].self, from: old)
+            if oldRecords?.isEmpty == true && !codable.isEmpty {
+                // 保留现有备份，不轮转。
+            } else {
+                rotateBackups(with: old)
             }
         }
         do {
             try d.write(to: tasksFileURL, options: .atomic)
+            // 记录「上一份成功落盘的条数」，下次启动区分「用户删空」和「被写空」。
+            defaults.set(codable.count, forKey: PrefKey.persistedTaskCount)
+            // 当前内存列表已成为磁盘上的事实来源：后续保存恢复正常轮转。
+            didLoadTasks = true
         } catch {
             startupError = "任务列表保存失败：\(error.localizedDescription)"
         }
     }
 
     private func load() {
+        let primary = decodeTaskRecords(at: tasksFileURL)
+        let backup = decodeTaskRecords(at: tasksBackupURL)
+        let secondBackup = decodeTaskRecords(at: tasksSecondBackupURL)
+        let thirdBackup = decodeTaskRecords(at: tasksThirdBackupURL)
         var records: [TaskRecord]?
-        if let d = try? Data(contentsOf: tasksFileURL),
-           let decoded = try? JSONDecoder().decode([TaskRecord].self, from: d) {
-            records = decoded
-        } else if let d = try? Data(contentsOf: tasksBackupURL),
-                  let decoded = try? JSONDecoder().decode([TaskRecord].self, from: d) {
-            // 主文件损坏时用备份恢复，并立刻覆盖主文件，避免下次保存把坏文件再备份一次。
-            records = decoded
-            do {
-                try d.write(to: tasksFileURL, options: .atomic)
-            } catch {
-                storeLog.error("restoring tasks.json from backup failed: \(error.localizedDescription, privacy: .public)")
+        var restoredFromBackup = false
+        var migratedFromDefaults = false
+
+        if let primary {
+            // 主文件是合法空数组、备份里却有任务：旧版本曾把 tasks.json 写成 []，
+            // 直接接受空数组会让任务「永久消失」。用「上次成功保存的条数」作基线：
+            // 只有基线 > 0 才说明空文件是异常写空，从备份恢复；基线为 0（或首次
+            // 升级还没建立基线）说明用户自己删空了，尊重当前空列表。
+            let defaults = UserDefaults.standard
+            let expectedCount = defaults.integer(forKey: PrefKey.persistedTaskCount)
+            if primary.isEmpty, expectedCount > 0 {
+                if let backup, !backup.isEmpty {
+                    records = backup
+                    restoredFromBackup = true
+                    startupError = "任务列表主文件为空，已从备份恢复 \(backup.count) 条任务"
+                } else if let secondBackup, !secondBackup.isEmpty {
+                    records = secondBackup
+                    restoredFromBackup = true
+                    startupError = "任务列表主文件为空，已从第二代备份恢复 \(secondBackup.count) 条任务"
+                } else if let thirdBackup, !thirdBackup.isEmpty {
+                    records = thirdBackup
+                    restoredFromBackup = true
+                    startupError = "任务列表主文件为空，已从第三代备份恢复 \(thirdBackup.count) 条任务"
+                } else {
+                    records = primary
+                }
+            } else {
+                records = primary
             }
-        } else if let d = UserDefaults.standard.data(forKey: defaultsKey),
-                  let decoded = try? JSONDecoder().decode([TaskRecord].self, from: d) {
+        } else {
+            // 主文件读不出来：先留现场，再从两代备份里按「非空优先」恢复。
+            if FileManager.default.fileExists(atPath: tasksFileURL.path),
+               !archiveUnreadableTasksFile() {
+                // 现场没存成也不影响先从备份恢复；save() 会在归档成功前拒绝覆盖。
+                persistenceBlocked = true
+                startupError = "任务列表读取失败，且无法另存现场；已暂停保存以避免覆盖"
+            }
+            if let backup, !backup.isEmpty {
+                records = backup
+                restoredFromBackup = true
+            } else if let secondBackup, !secondBackup.isEmpty {
+                records = secondBackup
+                restoredFromBackup = true
+            } else if let thirdBackup, !thirdBackup.isEmpty {
+                records = thirdBackup
+                restoredFromBackup = true
+            } else if let backup {
+                records = backup
+                restoredFromBackup = true
+            }
+        }
+
+        if records == nil,
+           let d = UserDefaults.standard.data(forKey: defaultsKey),
+           let decoded = try? JSONDecoder().decode([TaskRecord].self, from: d) {
             // One-time migration from the old UserDefaults blob.
             records = decoded
-            save()
+            migratedFromDefaults = true
         }
         guard let records else {
             // 读不出来时保留现场：不要静默清空列表，并提示用户。
@@ -2550,6 +2795,9 @@ public func setKeepPrivateDownloads(_ on: Bool) {
             startupError = "任务列表中有重复的任务 id，已忽略 \(records.count - uniqueRecords.count) 条重复记录"
         }
         tasks = uniqueRecords.map { $0.task }
+        // 建立「上次成功加载条数」基线：首次运行新版本时也写入，之后若文件被
+        // 异常写成 []，下一次启动就能凭这条基线识别并从备份恢复。
+        UserDefaults.standard.set(uniqueRecords.count, forKey: PrefKey.persistedTaskCount)
         // A batch that was already complete before this launch must not fire a
         // shutdown/sleep action on the first tick after startup.
         if !tasks.isEmpty, tasks.allSatisfy({ $0.state == .completed }) {
@@ -2564,6 +2812,11 @@ public func setKeepPrivateDownloads(_ on: Bool) {
         taskSpeedLimits = Dictionary(uniqueKeysWithValues: uniqueRecords.compactMap { r in
             r.speedLimit.map { (r.id, $0) }
         })
+        // 从备份恢复 / 旧版迁移后立刻写回主文件，否则下次启动还会再走同一条恢复路径。
+        // 不轮转备份：当前主文件正是要丢弃的坏数据，不能让它覆盖唯一的好备份。
+        if restoredFromBackup || migratedFromDefaults {
+            save(rotateHistory: false)
+        }
     }
 }
 

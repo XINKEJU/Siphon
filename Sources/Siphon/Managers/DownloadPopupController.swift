@@ -336,8 +336,7 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         // toggled. Never fall back to "the last task in the list": typing a
         // space while the main window's search field has focus must not pause
         // an unrelated download.
-        guard let task = store.tasks.first(where: { $0.id == focus.taskID })
-                ?? store.tasks.first(where: { $0.state == .active }) else { return }
+        guard let task = focusedTask(in: store) else { return }
         switch task.state {
         case .active, .pending: store.pause(task.id)
         case .paused, .error:   store.resume(task.id)
@@ -345,10 +344,30 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The task this panel is showing. When the panel was opened for a specific
+    /// task that has since been deleted, report nil instead of silently acting
+    /// on an unrelated download; only an unset focus falls back to the first
+    /// active task.
+    private func focusedTask(in store: DownloadStore) -> DownloadTask? {
+        if let id = focus.taskID {
+            return store.tasks.first { $0.id == id }
+        }
+        return store.tasks.first { $0.state == .active }
+    }
+
     // MARK: - 主窗口
 
     private func openMainWindow() {
-        (NSApp.delegate as? AppDelegate)?.showMainWindow()
+        // 只收起小窗还不够：主窗口被用户关掉后 SwiftUI 可能已经把它释放，
+        // 这时小窗再一收，应用就成了「没有窗口」的状态并直接退出。
+        // AppDelegate.showMainWindow 会按固定 id 查找窗口，找不到时用
+        // 捕获的 openWindow 动作真正重建它，因此这里不再预先 beep 放弃。
+        hide()
+        guard let delegate = NSApp.delegate as? AppDelegate else {
+            NSSound.beep()
+            return
+        }
+        delegate.showMainWindow()
     }
 
     // MARK: - Esc 收起
@@ -383,10 +402,7 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
                 MainActor.assumeIsolated { self.toggleFocusedTask() }
                 return nil
             case 36 where !cmd:                         // Return：打开主窗口
-                MainActor.assumeIsolated {
-                    self.openMainWindow()
-                    self.hide()
-                }
+                MainActor.assumeIsolated { self.openMainWindow() }
                 return nil
             case 13 where cmd:                          // ⌘W：收起小窗
                 MainActor.assumeIsolated { self.hide() }

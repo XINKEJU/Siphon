@@ -122,6 +122,9 @@ const tokenStatusEl = document.getElementById("tokenStatus");
 const extensionIdEl = document.getElementById("extensionId");
 const copyExtensionIdBtn = document.getElementById("copyExtensionId");
 const diagTextEl = document.getElementById("diagText");
+const siteAccessStateEl = document.getElementById("siteAccessState");
+const grantSiteAccessBtn = document.getElementById("grantSiteAccess");
+const revokeSiteAccessBtn = document.getElementById("revokeSiteAccess");
 
 const statEls = {
   intercepted: document.getElementById("stat-intercepted"),
@@ -497,6 +500,45 @@ function fmtBytes(n) {
   return (n / 1073741824).toFixed(2) + " GB";
 }
 
+// MARK: - optional site access
+
+// Keep in sync with manifest `optional_host_permissions`. The extension ships
+// without site access; these origins are requested only from a user click.
+const SITE_ORIGINS = ["http://*/*", "https://*/*"];
+
+async function refreshSiteAccessUI() {
+  let granted = false;
+  try {
+    granted = await chrome.permissions.contains({ origins: SITE_ORIGINS });
+  } catch (_) {}
+  if (siteAccessStateEl) {
+    siteAccessStateEl.textContent = granted
+      ? t("popup_siteAccessGranted", "已授权")
+      : t("popup_siteAccessMissing", "未授权");
+    siteAccessStateEl.style.color = granted ? "#0f6e56" : "#a32d2d";
+  }
+  if (grantSiteAccessBtn) grantSiteAccessBtn.disabled = granted;
+  if (revokeSiteAccessBtn) revokeSiteAccessBtn.disabled = !granted;
+}
+
+if (grantSiteAccessBtn) {
+  grantSiteAccessBtn.addEventListener("click", async () => {
+    try {
+      await chrome.permissions.request({ origins: SITE_ORIGINS });
+    } catch (_) {}
+    await refreshSiteAccessUI();
+  });
+}
+
+if (revokeSiteAccessBtn) {
+  revokeSiteAccessBtn.addEventListener("click", async () => {
+    try {
+      await chrome.permissions.remove({ origins: SITE_ORIGINS });
+    } catch (_) {}
+    await refreshSiteAccessUI();
+  });
+}
+
 // MARK: - config
 
 async function loadConfig() {
@@ -584,6 +626,17 @@ addExcludeExtBtn.addEventListener("click", () => {
 });
 
 saveConfigBtn.addEventListener("click", async () => {
+  // Enabling "capture every download" is useless without site access; ask in
+  // the same click gesture (a later request would be treated as non-user
+  // initiated and rejected).
+  if (captureAllEl.checked) {
+    try {
+      if (!await chrome.permissions.contains({ origins: SITE_ORIGINS })) {
+        await chrome.permissions.request({ origins: SITE_ORIGINS });
+      }
+    } catch (_) {}
+    await refreshSiteAccessUI();
+  }
   const mb = parseFloat(minFileSizeEl.value) || 0;
   const config = {
     captureAll: captureAllEl.checked,
@@ -814,6 +867,7 @@ saveTokenBtn.addEventListener("click", () => {
 
 (async () => {
   await loadConfig();
+  await refreshSiteAccessUI();
   await Promise.all([loadStats(), loadRecent(), refreshList(), loadSiteInfo()]);
   refreshConnectionState();
 })();

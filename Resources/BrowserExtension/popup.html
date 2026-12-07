@@ -435,6 +435,15 @@
         <p class="help">扩展优先执行 Siphon 下发的接管规则（文件类型、站点、最小体积等）；这里的开关是本地兜底。只有 Siphon 接受任务后，扩展才会取消浏览器下载；失败时浏览器下载继续并弹出提示。</p>
       </div>
       <div class="section">
+        <p class="section-title">站点访问权限</p>
+        <div class="conn-row"><span>授权状态</span><strong id="siteAccessState">检查中…</strong></div>
+        <div class="btn-row">
+          <button class="btn-secondary" id="grantSiteAccess">授予站点访问权限</button>
+          <button class="btn-secondary" id="revokeSiteAccess">撤销权限</button>
+        </div>
+        <p class="help">仅在需要识别网页下载链接、嗅探媒体和转发 Cookie 时申请 http(s) 站点访问，安装扩展本身不申请全站权限。授权后已打开的页面需刷新一次才会生效；不授权时仍可通过右键菜单手动发送链接，页面悬浮按钮需要本站访问权限。</p>
+      </div>
+      <div class="section">
         <p class="section-title">本机连接</p>
         <div class="conn-row"><span>发送到本机</span><strong id="transportInfo">检查中…</strong></div>
         <div class="conn-row"><span>浏览器代理</span><strong id="proxyInfo">读取中…</strong></div>

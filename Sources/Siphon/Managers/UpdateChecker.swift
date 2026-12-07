@@ -18,9 +18,11 @@ private let updaterLog = Logger(subsystem: "com.xinkeju.siphon.macos", category:
 /// or a local process could point the updater at any `.app` and have it run.
 /// Now the transport is TLS, the hash is mandatory, and the replacement bundle
 /// must have the same bundle ID and the same signing identity as the running
-/// app before anything is moved. For an adhoc-signed build the HTTPS feed hash
-/// remains the only trust root; a distributed build must use a Developer ID
-/// signature + notarization (see `scripts/build-app.sh`).
+/// app before anything is moved. The release must also carry an Ed25519
+/// signature that verifies against the public key baked into this app
+/// (`SiphonUpdatePublicKey`), so a compromised feed cannot authorise its own
+/// package. The private key is kept offline and used by
+/// `scripts/update-sign.swift`.
 ///
 /// The feed is empty by default — the updater stays inert until the user points
 /// it at e.g. a GitHub Releases `latest.json`.
@@ -35,6 +37,10 @@ public final class UpdateChecker {
         public var url: String
         public var sha256: String?
         public var notes: String?
+        /// Base64 Ed25519 signature over `"<version>\n<sha256>\n<url>"`.
+        /// Verified against the public key baked into the running app, so the
+        /// feed alone cannot authorise a package.
+        public var signature: String?
     }
 
     public var status: String = ""
@@ -82,7 +88,9 @@ public final class UpdateChecker {
               let url = payload["url"] as? String, !url.isEmpty else { return nil }
         return UpdateInfo(version: version, url: url,
                           sha256: payload["sha256"] as? String,
-                          notes: payload["notes"] as? String)
+                          notes: payload["notes"] as? String,
+                          signature: (payload["signature"] as? String)
+                              ?? (payload["sig"] as? String))
     }
 
     /// A digest is only usable if it is exactly 64 hex characters. Feeds that
@@ -139,6 +147,13 @@ public final class UpdateChecker {
                 status = "更新源缺少有效的 SHA-256 校验值，已拒绝更新"
                 return
             }
+            // With a key baked into this build, an unsigned feed is unusable:
+            // refuse it during the check instead of downloading and failing.
+            if Self.updatePublicKey != nil,
+               (info.signature ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                status = "更新源缺少签名，已拒绝更新"
+                return
+            }
             guard Self.trustedURL(info.url) != nil else {
                 status = "更新包地址必须是 HTTPS 地址（不接受本地/内网地址）"
                 return
@@ -193,6 +208,26 @@ public final class UpdateChecker {
         guard Self.sha256Hex(of: zip) == expectedSHA else {
             status = "更新包校验失败（SHA-256 不匹配），已取消"
             return
+        }
+        // Feed-independent trust: the release signature must verify against the
+        // Ed25519 public key baked into this app. A feed that rewrites both the
+        // hash and the package cannot produce a valid signature. When the key
+        // is missing the updater is disabled rather than falling back to the
+        // feed hash alone.
+        let signedPayload = Data("\(info.version)\n\(expectedSHA)\n\(info.url)".utf8)
+        let signatureVerdict = Self.verifyUpdateSignature(info.signature, payload: signedPayload)
+        switch signatureVerdict {
+        case .missing:
+            status = "更新源缺少签名，已取消"
+            return
+        case .invalid:
+            status = "更新包签名校验失败，已取消"
+            return
+        case .unavailable:
+            status = "此构建未内置更新公钥，已禁用自动更新"
+            return
+        case .valid:
+            break
         }
         status = "正在解压更新…"
         let staging = tmp.appendingPathComponent("staged")
@@ -328,11 +363,41 @@ public final class UpdateChecker {
             let alert = NSAlert()
             alert.messageText = "安装 Siphon \(version)？"
             alert.informativeText = "来源：\(host)\nSHA-256：\(digest.prefix(16))…\n\n"
-                + "更新包已通过哈希与代码签名校验。替换当前应用后将自动重启。"
+                + "更新包已通过签名、哈希与代码签名校验。替换当前应用后将自动重启。"
             alert.addButton(withTitle: "安装并重启")
             alert.addButton(withTitle: "取消")
             continuation.resume(returning: alert.runModal() == .alertFirstButtonReturn)
         }
+    }
+
+    // MARK: - release signature (Ed25519, CryptoKit)
+
+    nonisolated enum SignatureVerdict: Equatable {
+        case valid, invalid, missing, unavailable
+    }
+
+    /// Base64 Ed25519 public key (32 raw bytes) from the app's Info.plist.
+    /// `nil` means this build was produced without a release key, so signature
+    /// verification is unavailable (not silently "passed").
+    nonisolated static var updatePublicKey: Data? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "SiphonUpdatePublicKey")
+                as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = Data(base64Encoded: trimmed),
+              data.count == 32 else { return nil }
+        return data
+    }
+
+    nonisolated static func verifyUpdateSignature(_ signature: String?,
+                                                  payload: Data) -> SignatureVerdict {
+        guard let keyData = updatePublicKey else { return .unavailable }
+        guard let raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return .missing }
+        guard let sig = Data(base64Encoded: raw),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
+            return .invalid
+        }
+        return key.isValidSignature(sig, for: payload) ? .valid : .invalid
     }
 
     nonisolated static func sha256Hex(of url: URL) -> String {

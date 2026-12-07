@@ -344,13 +344,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Captured from the SwiftUI environment by the main window's root view.
+    /// Once the user closes the main window, the `Window` scene is released and
+    /// cannot be recovered from `NSApp.windows`; only this action can reopen it.
+    private var openMainWindowAction: (() -> Void)?
+
+    func registerMainWindowOpener(_ action: @escaping () -> Void) {
+        openMainWindowAction = action
+    }
+
+    private func mainWindow() -> NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.contains("main-window") == true }
+    }
+
     /// 主窗口的唯一打开路径：菜单栏、Dock 重新激活、下载弹窗的「主窗口」按钮
     /// 都走这里，避免三份各自实现的窗口查找逻辑逐步漂移。
     func showMainWindow() {
+        // 菜单栏模式（.accessory）或用户把窗口留在了别的 Space 时，只调用
+        // makeKeyAndOrderFront 不一定能把窗口带到眼前；先取消隐藏，再显式地
+        // 置前，避免「点了主窗口却没反应」。
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
-        let main = NSApp.windows.first { $0.identifier?.rawValue.contains("main-window") == true }
-            ?? NSApp.windows.first { $0.canBecomeMain }
-        main?.makeKeyAndOrderFront(nil)
+        if let main = mainWindow() {
+            main.makeKeyAndOrderFront(nil)
+            main.orderFrontRegardless()
+            return
+        }
+        // 窗口已被真正关闭（scene 释放）：用捕获的 openWindow 重建它。
+        openMainWindowAction?()
+        Task { @MainActor in
+            // SwiftUI 建窗是异步的，等一拍再置前。
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if let main = self.mainWindow() {
+                main.makeKeyAndOrderFront(nil)
+                main.orderFrontRegardless()
+            } else {
+                NSSound.beep()
+            }
+        }
     }
 
     /// Global hotkey target: one chord both reveals and dismisses the window,
