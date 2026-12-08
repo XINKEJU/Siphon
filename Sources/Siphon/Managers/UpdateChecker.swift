@@ -56,6 +56,45 @@ public final class UpdateChecker {
         /// Verified against the public key baked into the running app, so the
         /// feed alone cannot authorise a package.
         public var signature: String?
+        /// Release page (GitHub only), used when a build cannot auto-install.
+        public var pageURL: String?
+        /// Where this came from. A GitHub release is authorised by its asset
+        /// digest plus the staged-bundle checks; a custom feed additionally
+        /// needs the Ed25519 signature.
+        public var origin: Origin = .feed
+
+        public init(version: String, url: String, sha256: String? = nil,
+                    notes: String? = nil, signature: String? = nil,
+                    pageURL: String? = nil, origin: Origin = .feed) {
+            self.version = version
+            self.url = url
+            self.sha256 = sha256
+            self.notes = notes
+            self.signature = signature
+            self.pageURL = pageURL
+            self.origin = origin
+        }
+    }
+
+    /// Which publisher an update came from, because the two have different
+    /// trust anchors (see `downloadAndInstall`).
+    public enum Origin: String, Codable, Sendable {
+        case feed, github
+    }
+
+    /// Where to look for updates. GitHub is the default: the app ships with no
+    /// feed and "check for updates" used to be a dead button until the user
+    /// pasted a JSON URL.
+    public enum SourceChoice: String, CaseIterable, Sendable {
+        case github, feed, disabled
+
+        public var title: String {
+            switch self {
+            case .github: return "GitHub Releases"
+            case .feed: return "自定义 JSON 更新源"
+            case .disabled: return "不检查"
+            }
+        }
     }
 
     /// Outcome of `verifyUpdateSignature`. `unavailable` means this build has no
@@ -91,6 +130,44 @@ public final class UpdateChecker {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    // MARK: - source
+
+    static let sourceKey = "Siphon.updateSource"
+
+    /// `owner/repo` for GitHub releases. Overridable from Info.plist so a fork
+    /// does not have to edit code to point the updater at itself.
+    nonisolated public static var githubRepo: String {
+        let configured = (Bundle.main.object(forInfoDictionaryKey: "SiphonUpdateRepo") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return configured.isEmpty ? "XINKEJU/Siphon" : configured
+    }
+
+    nonisolated public static var githubReleaseAPI: URL? {
+        trustedURL("https://api.github.com/repos/\(githubRepo)/releases/latest")
+    }
+
+    /// No-quota fallback used when the REST API answers 403/429.
+    nonisolated public static var githubAtomFeed: URL? {
+        trustedURL("https://github.com/\(githubRepo)/releases.atom")
+    }
+
+    /// Which publisher to ask. A feed the user configured wins over the default
+    /// so an existing setup keeps working after the GitHub default lands.
+    public var sourceChoice: SourceChoice {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: Self.sourceKey),
+               let choice = SourceChoice(rawValue: raw) {
+                return choice
+            }
+            let configured = (UserDefaults.standard.object(forKey: Self.feedKey) as? String) ?? ""
+            if !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .feed
+            }
+            return .github
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Self.sourceKey) }
+    }
+
     /// Whether a launch check runs. On unless the user turned it off.
     public var autoCheckEnabled: Bool {
         get {
@@ -109,9 +186,7 @@ public final class UpdateChecker {
     /// in `available`, which the About tab and the update banner already show.
     @discardableResult
     public func checkOnLaunch() async -> Bool {
-        guard autoCheckEnabled else { return false }
-        let feed = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !feed.isEmpty else { return false }
+        guard autoCheckEnabled, sourceChoice != .disabled else { return false }
         let now = Date()
         let last = UserDefaults.standard.object(forKey: Self.lastAutoCheckKey) as? Date
         if let last, now.timeIntervalSince(last) < Self.autoCheckInterval { return false }
@@ -137,6 +212,88 @@ public final class UpdateChecker {
         checking = true
         available = nil
         defer { checking = false }
+        switch sourceChoice {
+        case .disabled:
+            status = "更新检查已关闭"
+        case .github:
+            await checkGitHub()
+        case .feed:
+            await checkFeed()
+        }
+    }
+
+    /// GitHub Releases: `GET /repos/{owner}/{repo}/releases/latest`.
+    ///
+    /// This is the shipped default. `releases/latest` already excludes drafts
+    /// and prereleases, so the tag is the newest published one; the asset list
+    /// carries the download URL and (when GitHub provides it) a sha256 digest.
+    private func checkGitHub() async {
+        guard let url = Self.githubReleaseAPI else {
+            status = "更新源地址无效"
+            return
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("Siphon/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse {
+                switch http.statusCode {
+                case 200...299: break
+                case 404: status = "GitHub 上还没有发布版本"; return
+                case 403, 429:
+                    await checkGitHubAtom()
+                    return
+                default: status = "GitHub 返回 HTTP \(http.statusCode)"; return
+                }
+            }
+            guard let info = Self.parseGitHubRelease(data) else {
+                status = "GitHub 返回了无法识别的内容"
+                return
+            }
+            if Self.isNewer(info.version, than: Self.currentVersion) {
+                available = info
+                status = "发现新版本 \(info.version)"
+            } else {
+                status = "已是最新版本（\(Self.currentVersion)）"
+            }
+        } catch {
+            // Offline, DNS failure, TLS hiccup: the Atom feed is a different
+            // host path and often still works, so try it before reporting.
+            await checkGitHubAtom(message: error.localizedDescription)
+        }
+    }
+
+    /// `releases.atom` fallback. It carries no assets, so the update is
+    /// announced and installed by opening the release page.
+    private func checkGitHubAtom(message: String? = nil) async {
+        guard let url = Self.githubAtomFeed else {
+            status = message.map { "检查更新失败：\($0)" } ?? "更新源地址无效"
+            return
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                status = "检查更新失败：GitHub 返回 HTTP \(http.statusCode)"
+                return
+            }
+            guard let info = Self.parseGitHubAtom(data, repo: Self.githubRepo) else {
+                status = message.map { "检查更新失败：\($0)" } ?? "GitHub 返回了无法识别的内容"
+                return
+            }
+            if Self.isNewer(info.version, than: Self.currentVersion) {
+                available = info
+                status = "发现新版本 \(info.version)（GitHub 接口限流，自动安装改为打开发布页面）"
+            } else {
+                status = "已是最新版本（\(Self.currentVersion)）"
+            }
+        } catch {
+            status = "检查更新失败：\(message ?? error.localizedDescription)"
+        }
+    }
+
+    private func checkFeed() async {
         let feed = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !feed.isEmpty, let url = Self.trustedURL(feed) else {
             status = feed.isEmpty ? "未配置更新源" : "更新源必须是 HTTPS 地址（不接受本地/内网地址）"

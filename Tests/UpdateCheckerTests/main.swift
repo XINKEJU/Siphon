@@ -82,5 +82,65 @@ check("sha256Hex missing file empty", UpdateChecker.sha256Hex(
     of: tmp.appendingPathExtension("nope")) == "")
 try? FileManager.default.removeItem(at: tmp)
 
+// GitHub Releases payload (the shipped default source).
+let hex = String(repeating: "b", count: 64)
+let releaseJSON = """
+{"tag_name":"v0.7.0","html_url":"https://github.com/XINKEJU/Siphon/releases/tag/v0.7.0",
+ "body":"- 设置合并；主题名中文化","draft":false,"prerelease":false,
+ "assets":[
+  {"name":"checksums.txt","browser_download_url":"https://github.com/x/X/checksums.txt"},
+  {"name":"Siphon-0.7.0.zip","browser_download_url":"https://github.com/x/Siphon-0.7.0.zip",
+   "digest":"sha256:\(hex.uppercased())"}
+ ]}
+"""
+guard let gh = UpdateChecker.parseGitHubRelease(Data(releaseJSON.utf8)) else {
+    fatalError("parseGitHubRelease failed")
+}
+check("github strips the v prefix", gh.version == "0.7.0")
+check("github picks the app zip, not checksums.txt",
+      gh.url == "https://github.com/x/Siphon-0.7.0.zip")
+check("github takes the asset digest as sha256", gh.sha256 == hex)
+check("github keeps release notes", gh.notes?.contains("设置合并") == true)
+check("github records the release page",
+      gh.pageURL == "https://github.com/XINKEJU/Siphon/releases/tag/v0.7.0")
+check("github origin is github", gh.origin == .github)
+check("github release newer than 0.6.2", UpdateChecker.isNewer(gh.version, than: "0.6.2"))
+
+// Drafts and prereleases must never be offered, and an unusable digest must
+// degrade to "open the page" rather than to an unchecked install.
+check("prerelease ignored", UpdateChecker.parseGitHubRelease(Data(
+    #"{"tag_name":"v1.0","prerelease":true,"html_url":"https://github.com/x/y"}"#.utf8)) == nil)
+check("draft ignored", UpdateChecker.parseGitHubRelease(Data(
+    #"{"tag_name":"v1.0","draft":true,"html_url":"https://github.com/x/y"}"#.utf8)) == nil)
+check("release without assets keeps the page",
+      UpdateChecker.parseGitHubRelease(Data(
+        #"{"tag_name":"v1.0","html_url":"https://github.com/x/y","body":"n"}"#.utf8))?
+        .url == "https://github.com/x/y")
+check("sha512 digest is not a sha256",
+      UpdateChecker.sha256Digest("sha512:" + String(repeating: "c", count: 128)) == nil)
+check("bare hex digest rejected", UpdateChecker.sha256Digest(hex) == nil)
+check("uppercase algorithm accepted",
+      UpdateChecker.sha256Digest("SHA256:" + hex) == hex)
+
+// releases.atom fallback: the REST API is rate-limited per IP, so a 403 must
+// still yield a version (without an asset digest, hence "open the page").
+let atom = """
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry><id>tag:github.com,2008:Repository/1/v0.6.0</id>
+  <link rel="alternate" href="https://github.com/XINKEJU/Siphon/releases/tag/v0.6.0"/>
+  <title>Siphon 0.6.0</title></entry>
+ <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/v0.5.1"/></entry>
+</feed>
+"""
+let feedInfo = UpdateChecker.parseGitHubAtom(Data(atom.utf8), repo: "XINKEJU/Siphon")
+check("atom fallback yields the newest tag", feedInfo?.version == "0.6.0")
+check("atom fallback points at the release page",
+      feedInfo?.url == "https://github.com/XINKEJU/Siphon/releases/tag/v0.6.0")
+check("atom fallback has no digest", feedInfo?.sha256 == nil)
+check("atom fallback is github origin", feedInfo?.origin == .github)
+check("atom without tags rejected",
+      UpdateChecker.parseGitHubAtom(Data("<feed/>".utf8), repo: "XINKEJU/Siphon") == nil)
+
 print("PASS: \(pass)  FAIL: \(fail)")
 exit(fail == 0 ? 0 : 1)
