@@ -10,13 +10,13 @@
           AllowDrop="True" DragOver="RootLayout_DragOver" Drop="RootLayout_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 自定义标题栏：品牌标识 + 主题切换，其余区域可拖动窗口。 -->
+        <!-- 自定义标题栏：品牌标识 + 主菜单 + 搜索 + 主题切换，中间留白可拖动窗口。 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,140,0" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -37,9 +37,9 @@
                 </Border>
             </StackPanel>
 
-            <Grid x:Name="TitleBarDragRegion" Grid.Column="2" Background="Transparent" />
+            <Grid x:Name="TitleBarDragRegion" Grid.Column="3" Background="Transparent" />
 
-            <AutoSuggestBox x:Name="SearchBox" AutomationProperties.Name="搜索任务名或 URL" Grid.Column="3" Width="228" Height="30"
+            <AutoSuggestBox x:Name="SearchBox" AutomationProperties.Name="搜索任务名或 URL" Grid.Column="4" Width="228" Height="30"
                             VerticalAlignment="Center" PlaceholderText="搜索任务名或 URL"
                             TextChanged="SearchBox_TextChanged">
                 <AutoSuggestBox.QueryIcon>
@@ -47,7 +47,7 @@
                 </AutoSuggestBox.QueryIcon>
             </AutoSuggestBox>
 
-            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <DropDownButton x:Name="ThemeButton" Padding="10,5" CornerRadius="7"
                                 Background="{ThemeResource SiphonAccentSoftBrush}" BorderThickness="0">
                     <DropDownButton.Content>
@@ -65,14 +65,10 @@
                     </DropDownButton.Flyout>
                 </DropDownButton>
             </StackPanel>
-        </Grid>
 
-        <!-- 五组菜单：所有动作都接到真实实现，快捷键共 20 个。 -->
-        <Border Grid.Row="1"
-                Background="{ThemeResource SiphonSurfaceBrush}"
-                BorderBrush="{ThemeResource SiphonDividerBrush}"
-                BorderThickness="0,0,0,1">
-            <MenuBar x:Name="MainMenu" Background="Transparent" Height="34" Padding="8,0">
+            <!-- 主菜单并入标题栏，省掉一整行（原为独立的 34px 菜单行）。 -->
+            <MenuBar x:Name="MainMenu" Grid.Column="2" Height="32" Padding="0"
+                     Background="Transparent" VerticalAlignment="Center" Margin="4,0,0,0">
                 <MenuBarItem Title="文件">
                     <MenuFlyoutItem Text="添加 URL…" Click="AddUrl_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
@@ -212,11 +208,11 @@
                     <MenuFlyoutItem Text="关于 Siphon…" Click="About_Click" />
                 </MenuBarItem>
             </MenuBar>
-        </Border>
+        </Grid>
 
         <NavigationView
             x:Name="NavView"
-            Grid.Row="2"
+            Grid.Row="1"
             PaneDisplayMode="Left"
             IsPaneOpen="True"
             IsPaneToggleButtonVisible="False"
@@ -290,10 +286,10 @@
                         Background="{ThemeResource SiphonSurfaceBrush}"
                         BorderBrush="{ThemeResource SiphonDividerBrush}"
                         BorderThickness="0,0,0,1">
-                    <Grid Padding="10,4,14,4">
+                    <Grid Padding="10,2,14,2">
                         <CommandBar DefaultLabelPosition="Collapsed" IsDynamicOverflowEnabled="False"
                                     OverflowButtonVisibility="Collapsed"
-                                    Background="Transparent" Height="46" VerticalAlignment="Center"
+                                    Background="Transparent" Height="36" VerticalAlignment="Center"
                                     HorizontalAlignment="Left">
                             <CommandBar.PrimaryCommands>
                                 <AppBarButton x:Name="AddUrlButton" Label="添加 URL" AutomationProperties.Name="添加 URL" ToolTipService.ToolTip="添加 URL：输入下载地址或 magnet 链接" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
