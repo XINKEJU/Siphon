@@ -26,6 +26,7 @@ build/
 .idea/
 .vscode/
 .workbuddy/
+.trae/
 
 # Test fixtures are generated deterministically by scripts/verify.sh
 Tests/fixtures-http/big.bin
