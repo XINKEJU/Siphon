@@ -6,9 +6,9 @@
     Siphon for Windows 安装包（per-user，无需管理员权限）。
 
     默认安装到 %LOCALAPPDATA%\Programs\Siphon，安装向导里可改目录。
-    可选功能（默认不勾选，界面里勾选，或静默安装时传对应属性）：
-      DESKTOP_SHORTCUT=1   桌面快捷方式
-      NATIVE_MESSAGING=1   注册浏览器原生消息宿主 com.xinkeju.siphon（Chrome / Edge）
+    可选功能（界面里可取消勾选，或静默安装时传对应属性）：
+      DESKTOP_SHORTCUT=0   不创建桌面快捷方式（默认创建）
+      NATIVE_MESSAGING=1   注册浏览器原生消息宿主 com.xinkeju.siphon（Chrome / Edge，默认不注册）
   -->
   <Package Name="Siphon"
            Manufacturer="XINKEJU"
@@ -26,7 +26,12 @@
       InstallFiles 认为组件「已安装」跳过复制，随后 RemoveExistingProducts 删掉旧版文件，
       结果升级完 Siphon.exe / Siphon.dll 直接消失。
     -->
+    <!--
+      AllowSameVersionUpgrades：每次构建的 ProductCode 都不同，若版本号没变（同版本重打），
+      不开这个开关会变成「并排安装两份」，卸载项里出现两条 Siphon。开了则先卸旧再装新。
+    -->
     <MajorUpgrade Schedule="afterInstallValidate"
+                  AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="已安装更高版本的 Siphon，请先卸载后再安装。" />
     <MediaTemplate EmbedCab="yes" />
 
@@ -34,12 +39,17 @@
     <Property Id="ARPPRODUCTICON" Value="SiphonIcon" />
     <Property Id="ARPHELPLINK" Value="https://github.com/XINKEJU/Siphon" />
     <Property Id="ARPNOREPAIR" Value="1" />
+    <!-- 「设置 → 应用 → 打开文件位置」需要一个安装目录，否则该菜单项是灰的。 -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
 
-    <!-- 强制 per-user：ALLUSERS 置空，即使安装进程被提权也按当前用户安装。 -->
-    <Property Id="ALLUSERS" Secure="yes" />
+    <!--
+      per-user 由 Package/@Scope="perUser" 负责（WiX 会写 ALLUSERS=2 + MSIINSTALLPERUSER=1）。
+      这里不要额外声明空的 ALLUSERS：那会让 Windows Installer 把卸载项写进 HKLM，
+      出现「文件装在 %LOCALAPPDATA%、卸载项在 HKLM、卸载要提权」的错位。
+    -->
 
-    <!-- 安装选项的默认值：0 = 不勾选。 -->
-    <Property Id="DESKTOP_SHORTCUT" Value="0" Secure="yes" />
+    <!-- 安装选项的默认值：桌面快捷方式默认创建（下载器的常规预期），原生消息宿主默认不注册。 -->
+    <Property Id="DESKTOP_SHORTCUT" Value="1" Secure="yes" />
     <Property Id="NATIVE_MESSAGING" Value="0" Secure="yes" />
 
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
@@ -77,6 +87,17 @@
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
+    <!--
+      App Paths：让「Win+R → siphon」和开始菜单搜索能命中，也方便外部程序按名字找主程序。
+      缺这一项时，安装完只能靠快捷方式启动，搜索框里输 siphon 经常什么都出不来。
+    -->
+    <Component Id="AppPaths" Directory="INSTALLDIR" Guid="B3E1C7A4-58D2-4F19-8E6B-7A9C0D3F5B21">
+      <RegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\Siphon.exe">
+        <RegistryValue Type="string" Value="[INSTALLDIR]Siphon.exe" KeyPath="yes" />
+        <RegistryValue Name="Path" Type="string" Value="[INSTALLDIR]" />
+      </RegistryKey>
+    </Component>
+
     <Component Id="NativeMessagingManifest" Directory="INSTALLDIR" Guid="3BF251CB-5950-4832-ADAE-ADA3C0CE5A47"
                Condition="NATIVE_MESSAGING = 1">
       <File Id="NativeMessagingManifestFile"
@@ -107,6 +128,7 @@
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="AppPaths" />
       <ComponentRef Id="NativeMessagingManifest" />
       <ComponentRef Id="NativeMessagingChrome" />
       <ComponentRef Id="NativeMessagingEdge" />

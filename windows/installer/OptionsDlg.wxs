@@ -16,7 +16,7 @@
 
         <Control Id="DesktopCheckBox" Type="CheckBox" X="25" Y="62" Width="320" Height="18"
                  Property="DESKTOP_SHORTCUT" CheckBoxValue="1"
-                 Text="{\SiphonBodyStyle}在桌面创建 Siphon 快捷方式（可选）" />
+                 Text="{\SiphonBodyStyle}在桌面创建 Siphon 快捷方式" />
 
         <Control Id="NativeCheckBox" Type="CheckBox" X="25" Y="92" Width="320" Height="18"
                  Property="NATIVE_MESSAGING" CheckBoxValue="1"

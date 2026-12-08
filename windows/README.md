@@ -90,13 +90,16 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 | 图形安装 | `msiexec /i Siphon-0.6.2-x64.msi` |
 | 静默安装（默认选项） | `msiexec /i Siphon-0.6.2-x64.msi /qn` |
 | 指定目录 | `msiexec /i Siphon-0.6.2-x64.msi INSTALLDIR="D:\Apps\Siphon"` |
-| 加桌面快捷方式 | `msiexec /i Siphon-0.6.2-x64.msi DESKTOP_SHORTCUT=1` |
+| 不要桌面快捷方式 | `msiexec /i Siphon-0.6.2-x64.msi DESKTOP_SHORTCUT=0` |
 | 加浏览器宿主注册 | `msiexec /i Siphon-0.6.2-x64.msi NATIVE_MESSAGING=1` |
 | 全部选项 | `msiexec /i Siphon-0.6.2-x64.msi DESKTOP_SHORTCUT=1 NATIVE_MESSAGING=1` |
 | 静默卸载 | `msiexec /x Siphon-0.6.2-x64.msi /qn` |
 
-`DESKTOP_SHORTCUT` 与 `NATIVE_MESSAGING` 都是公开属性，默认为 0（不勾选），
-图形安装时对应“安装选项”页上的两个复选框。
+`DESKTOP_SHORTCUT` 默认 **1**（下载器的常规预期是装完桌面就有图标），
+`NATIVE_MESSAGING` 默认 0；两者都是公开属性，图形安装时对应「安装选项」页上的复选框。
+安装同时会登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\Siphon.exe`，
+因此 `Win+R` 输入 `siphon` 可直接启动，开始菜单搜索也能命中。
+卸载项带 `InstallLocation`，「设置 → 应用 → 打开文件位置」可用。
 
 ### 浏览器原生消息宿主（可选）
 
@@ -668,6 +671,14 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
 - 干净安装 0.6.2：606 个文件、开始菜单快捷方式、ARP 条目正常，启动后界面完整。
 - 同版本重装、`msiexec /famus` 修复：均保持 606 文件不丢失。
 - 卸载：安装目录、ARP 条目、快捷方式全部清除，`%LOCALAPPDATA%\Siphon` 用户数据保留。
+- **装完桌面没有图标、系统里也搜不到**：`DESKTOP_SHORTCUT` 默认值写成了 0，安装选项页的复选框
+  默认不勾，用户不主动勾就永远没有桌面快捷方式；同时没登记 `App Paths`，开始菜单搜索和
+  `Win+R` 都找不到主程序；ARP 条目 `InstallLocation` 为空，「打开文件位置」是灰的。
+  已改：`DESKTOP_SHORTCUT` 默认 1、新增 `App Paths\Siphon.exe` 组件、`ARPINSTALLLOCATION`
+  在 `CostFinalize` 后写入；顺带去掉多余的空白 `ALLUSERS` 属性（它会把卸载项推到 HKLM），
+  并给 `MajorUpgrade` 加 `AllowSameVersionUpgrades="yes"`，避免同版本重打变成并排安装两份。
+  实测：静默安装后桌面出现 `Siphon.lnk`（指向 `%LOCALAPPDATA%\Programs\Siphon\Siphon.exe`），
+  `HKCU\...\App Paths\Siphon.exe` 就位，卸载项 `InstallLocation` 有值，且只有一条 Siphon 记录。
 - **安装版界面全是 `category.all` 这类资源键名**：`Localization` 靠从 exe 目录向上回溯找
   `Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
   打包脚本新增第 4 步，把 `windows/Resources/i18n`（93 个文件）复制进安装目录的
