@@ -11,11 +11,49 @@ public final class GalleryDlEngine: DownloadEngine {
     private var runners: [UUID: ExternalRunner] = [:]
     private var tasks: [UUID: DownloadTask] = [:]
     private var lastEmit: [UUID: Date] = [:]
+    private var limit: Int64?
+    /// Per-task caps (bytes/s); effective = `min(global, perTask)`.
+    private var perTaskLimit: [UUID: Int64] = [:]
+    /// Cap the running process was started with (0 = unlimited). gallery-dl only
+    /// accepts `-r` on the command line, so a relaunch is needed only when this
+    /// value actually changes — `reapplyTaskCaps` fires on every task transition.
+    private var appliedLimit: [UUID: Int64] = [:]
 
     public init() {}
 
     public func canHandle(_ p: DownloadProtocol) -> Bool { false }
-    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {}
+
+    /// gallery-dl was left out of the speed-limit story entirely: it ignored the
+    /// global cap and the per-task cap. Both now fold into `-r`.
+    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {
+        guard limit != bytesPerSec else { return }
+        limit = bytesPerSec
+        for id in Array(tasks.keys) { await applyLimitChange(id) }
+    }
+
+    public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
+        perTaskLimit[id] = bytesPerSec
+        await applyLimitChange(id)
+    }
+
+    private func effectiveLimit(for id: UUID) -> Int64? {
+        switch (limit, perTaskLimit[id]) {
+        case (.some(let g), .some(let t)): return min(g, t)
+        case (.some(let g), .none): return g
+        case (.none, .some(let t)): return t
+        case (.none, .none): return nil
+        }
+    }
+
+    private func applyLimitChange(_ id: UUID) async {
+        let want = effectiveLimit(for: id) ?? 0
+        guard appliedLimit[id] != want else { return }
+        appliedLimit[id] = want
+        guard tasks[id] != nil, runners[id] != nil else { return }
+        // Restarting is cheap here: gallery-dl skips files it already wrote, so
+        // only the in-flight file is fetched again.
+        await resume(id)
+    }
 
     public func submit(_ task: DownloadTask) async throws {
         guard GalleryDlResolver.binaryPath() != nil else {
@@ -42,6 +80,8 @@ public final class GalleryDlEngine: DownloadEngine {
         runners.removeValue(forKey: id)?.cancel()
         tasks.removeValue(forKey: id)
         lastEmit.removeValue(forKey: id)
+        perTaskLimit.removeValue(forKey: id)
+        appliedLimit.removeValue(forKey: id)
         // Deliberately leave downloaded images in place: MDM's "remove task"
         // never deletes finished gallery content.
     }
@@ -69,6 +109,13 @@ public final class GalleryDlEngine: DownloadEngine {
         if let ua = task.options.first(where: { $0.key.lowercased() == "user-agent" })?.value,
            !ua.isEmpty {
             args += ["--user-agent", ua]
+        }
+        // gallery-dl documents the rate as "500k"/"2.5M", so pass the KiB form
+        // instead of guessing how it reads a bare integer. 0 = unlimited.
+        let effective = effectiveLimit(for: task.id)
+        appliedLimit[task.id] = effective ?? 0
+        if let effective, effective > 0 {
+            args += ["--limit-rate", "\(max(1, effective / 1024))k"]
         }
         args.append(task.source.absoluteString)
 

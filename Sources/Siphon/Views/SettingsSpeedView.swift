@@ -62,7 +62,7 @@ struct SpeedSettingsView: View {
                 if let err = store.speedLimitError {
                     Text(err).font(.caption).foregroundStyle(.red)
                 }
-                Text("对所有下载方式都生效。")
+                Text(EngineCapabilities.summary(.globalLimit))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(EngineCapabilities.summary(.perTaskLimit))
                     .font(.caption).foregroundStyle(.tertiary)

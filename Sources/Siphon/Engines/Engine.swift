@@ -44,6 +44,7 @@ public struct EngineCapability: Hashable, Sendable {
     public static let doh = EngineCapability("doh")
     public static let dot = EngineCapability("dot")
     public static let perTaskLimit = EngineCapability("perTaskLimit")
+    public static let globalLimit = EngineCapability("globalLimit")
     public static let btInboundPort = EngineCapability("btInboundPort")
     public static let lowSpeedCutoff = EngineCapability("lowSpeedCutoff")
 }
@@ -57,7 +58,8 @@ public enum EngineCapabilities {
         .customDNS: ["aria2", "curl"],
         .doh: ["curl"],
         .dot: ["curl"], // resolved by our DoT client, then pinned via curl --resolve
-        .perTaskLimit: ["http", "hls", "dash", "aria2", "curl", "yt-dlp"],
+        .perTaskLimit: ["http", "hls", "dash", "aria2", "curl", "yt-dlp", "gallery-dl", "system"],
+        .globalLimit: ["http", "hls", "dash", "aria2", "curl", "yt-dlp", "gallery-dl", "system"],
         .btInboundPort: ["aria2"],
         // Only the native segmented HTTP engine consults LowSpeedPolicy.
         .lowSpeedCutoff: ["http"]
@@ -83,7 +85,9 @@ public enum EngineCapabilities {
         case .dot:
             return "DoT 解析结果作用于 \(names)（curl --resolve）；其他传输引擎仍走各自的 DNS 方式。"
         case .perTaskLimit:
-            return "单任务 / 队列限速适用于 \(names)；gallery-dl、eD2K 与系统传输暂不支持。"
+            return "单任务 / 队列限速适用于 \(names)；eD2K 不受限（多源并发尚未接入令牌桶）。scp 的限速在下次开始/续传时生效，它不支持断点续传，所以不会为改速度而中断已传完的部分。"
+        case .globalLimit:
+            return "全局限速适用于 \(names)；eD2K 暂不受限。"
         case .btInboundPort:
             return "BT 监听端口由 \(names) 使用（TCP 与 UDP/DHT 分别映射到同一端口），修改后需重启引擎。"
         case .lowSpeedCutoff:

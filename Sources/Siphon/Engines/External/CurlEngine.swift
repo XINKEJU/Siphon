@@ -17,27 +17,43 @@ public final class CurlEngine: DownloadEngine {
     private var tasks: [UUID: DownloadTask] = [:]
     private var limit: Int64?
     private var perTaskLimit: [UUID: Int64] = [:]
+    /// The cap the running process was started with (0 = unlimited). curl only
+    /// reads `--limit-rate` at startup, so a relaunch is worthwhile solely when
+    /// this value changes — `reapplyTaskCaps` calls in on every task transition,
+    /// and restarting the transfer each time threw away real progress.
+    private var appliedLimit: [UUID: Int64] = [:]
 
     private static let logger = Logger(subsystem: "com.xinkeju.siphon.macos",
                                        category: "curl-engine")
 
     public init() {}
     public func canHandle(_ p: DownloadProtocol) -> Bool { supportedProtocols.contains(p) }
-    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async { limit = bytesPerSec }
+
+    /// The global cap was only stored before, so lowering it left every running
+    /// curl process at its old speed. Re-apply to the live tasks now.
+    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {
+        guard limit != bytesPerSec else { return }
+        limit = bytesPerSec
+        for id in Array(tasks.keys) { await applyLimitChange(id) }
+    }
 
     /// Hot-updatable per-task cap. curl's `--limit-rate` only takes effect at
     /// process start, so changing it mid-flight relaunches the runner with the
-    /// folded value (`min(global, perTask)`).
+    /// folded value (`min(global, perTask)`) — but only when the folded value
+    /// really moved.
     public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
         perTaskLimit[id] = bytesPerSec
-        // Relaunch to apply; `launch` re-reads `effectiveLimit(for:)`.
-        if let task = tasks[id] {
-            if let old = runners[id] {
-                old.cancel()
-                _ = await old.wait()
-            }
-            await launch(task, resume: true)
-        }
+        await applyLimitChange(id)
+    }
+
+    private func applyLimitChange(_ id: UUID) async {
+        let want = effectiveLimit(for: id) ?? 0
+        guard appliedLimit[id] != want else { return }
+        appliedLimit[id] = want
+        guard let task = tasks[id], let old = runners[id] else { return }
+        old.cancel()
+        _ = await old.wait()
+        await launch(task, resume: true)
     }
 
     private func effectiveLimit(for id: UUID) -> Int64? {
@@ -73,6 +89,7 @@ public final class CurlEngine: DownloadEngine {
         runners.removeValue(forKey: id)?.cancel()
         tasks.removeValue(forKey: id)
         perTaskLimit.removeValue(forKey: id)
+        appliedLimit.removeValue(forKey: id)
     }
 
     private func launch(_ task: DownloadTask, resume: Bool) async {
@@ -99,7 +116,9 @@ public final class CurlEngine: DownloadEngine {
             ? (((try? fm.attributesOfItem(atPath: task.destination.path))?[.size]
                 as? NSNumber)?.int64Value ?? 0)
             : 0
-        if let eff = effectiveLimit(for: task.id), eff > 0 {
+        let effective = effectiveLimit(for: task.id)
+        appliedLimit[task.id] = effective ?? 0
+        if let eff = effective, eff > 0 {
             args += ["--limit-rate", String(eff)]
         }
         // netrc credentials (curl --netrc): only when the URL itself carries no
