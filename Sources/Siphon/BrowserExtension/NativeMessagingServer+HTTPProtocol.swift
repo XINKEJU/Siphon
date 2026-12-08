@@ -50,6 +50,7 @@ extension NativeMessagingServer {
     /// the tests agree on what bypasses the synchronous `process` hop.
     private static func isAsyncPath(method: String, path: String) -> Bool {
         if method == "POST" && path == "/browser/add" { return true }
+        if method == "POST" && path == "/browser/video" { return true }
         if method == "POST" && path == "/video/info" { return true }
         if method == "GET" && path == "/torrents" { return true }
         if method == "GET" && path.hasPrefix("/torrents/") { return true }

@@ -9,23 +9,30 @@ import SiphonBridge
 ///
 /// Two message families are accepted:
 ///
-/// - **MDM-style** flat JSON: `{hello|rules}`, `{recent}`, `{downloadAct}` and a
-///   download (`{url, referrer, cookies, userAgent, filename, …}` with no `type`).
-///   They are forwarded to the app's loopback API (`/rules`, `/recent`, `/act`,
-///   `/browser/add`) so the extension keeps one contract.
+/// - **MDM-style** flat JSON: `{hello|rules}`, `{recent}`, `{downloadAct}`,
+///   `{video}` (the button over a video: the app resolves the page with yt-dlp)
+///   and a download (`{url, referrer, cookies, userAgent, filename, …}` with no
+///   `type`). They are forwarded to the app's loopback API (`/rules`, `/recent`,
+///   `/act`, `/browser/video`, `/browser/add`) so the extension keeps one contract.
 /// - **Legacy Siphon**: `{type:"add"|"ping"|"recent"}` used by older builds and
 ///   by scripts that only know the small `add` shape.
 ///
 /// Exits when stdin reaches EOF.
 let baseURL = "http://127.0.0.1:17801"
 var cachedToken: String?
+/// `currentToken` is read from the read loop and from in-flight video work.
+let tokenLock = NSLock()
+/// Replies are written from both the read loop and video work.
+let writeQueue = DispatchQueue(label: "SiphonNM.stdout")
+/// In-flight video hand-offs; the gateway exits only after they answer.
+let videoWork = DispatchGroup()
 
 func request(_ method: String, _ path: String, body: [String: Any]? = nil,
-             token: String? = nil) -> (status: Int, data: Data) {
+             token: String? = nil, timeout: TimeInterval = 6) -> (status: Int, data: Data) {
     guard let url = URL(string: baseURL + path) else { return (0, Data()) }
     var req = URLRequest(url: url)
     req.httpMethod = method
-    req.timeoutInterval = 6
+    req.timeoutInterval = timeout
     if let token {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }
@@ -41,7 +48,7 @@ func request(_ method: String, _ path: String, body: [String: Any]? = nil,
         payload = data ?? Data()
         sem.signal()
     }.resume()
-    _ = sem.wait(timeout: .now() + 8)
+    _ = sem.wait(timeout: .now() + timeout + 2)
     return (status, payload)
 }
 
@@ -56,27 +63,38 @@ func fetchToken() -> String? {
 }
 
 func currentToken() -> String? {
+    tokenLock.lock()
+    defer { tokenLock.unlock() }
     if let cachedToken { return cachedToken }
     cachedToken = fetchToken()
     return cachedToken
 }
 
+func invalidateToken() {
+    tokenLock.lock()
+    cachedToken = nil
+    tokenLock.unlock()
+}
+
 /// Authenticated call with one retry: a token rotated while the app is running
 /// must not make every later hand-off fail until the browser restarts.
 func authed(_ method: String, _ path: String,
-            body: [String: Any]? = nil) -> (status: Int, data: Data) {
+            body: [String: Any]? = nil,
+            timeout: TimeInterval = 6) -> (status: Int, data: Data) {
     var token = currentToken()
-    var result = request(method, path, body: body, token: token)
+    var result = request(method, path, body: body, token: token, timeout: timeout)
     if result.status == 401 {
-        cachedToken = nil
+        invalidateToken()
         token = currentToken()
-        result = request(method, path, body: body, token: token)
+        result = request(method, path, body: body, token: token, timeout: timeout)
     }
     return result
 }
 
 func respond(_ object: [String: Any]) {
-    NativeMessagingFraming.writeMessage(object)
+    // Video work answers off the read loop; one frame at a time on stdout so
+    // two replies can never interleave.
+    writeQueue.sync { _ = NativeMessagingFraming.writeMessage(object) }
 }
 
 func jsonObject(_ data: Data) -> [String: Any]? {
@@ -140,12 +158,13 @@ func startAppIfNeeded() {
 
 /// A download hand-off may start the app; a control/monitoring message may not
 /// (MDM's `recent` and `downloadAct` never launch anything).
-func handoffCall(_ path: String, body: [String: Any]) -> (status: Int, data: Data) {
-    var result = authed("POST", path, body: body)
+func handoffCall(_ path: String, body: [String: Any],
+                 timeout: TimeInterval = 6) -> (status: Int, data: Data) {
+    var result = authed("POST", path, body: body, timeout: timeout)
     if result.status == 0 {
         startAppIfNeeded()
-        cachedToken = nil
-        result = authed("POST", path, body: body)
+        invalidateToken()
+        result = authed("POST", path, body: body, timeout: timeout)
     }
     return result
 }
@@ -171,6 +190,19 @@ func handleRecent() {
 
 func handleAct(_ act: [String: Any]) {
     let (status, data) = authed("POST", "/act", body: act)
+    guard status == 200, let reply = jsonObject(data) else {
+        respond(failure(status, data))
+        return
+    }
+    respond(reply)
+}
+
+/// The floating video button's hand-off: the app resolves the video's page with
+/// yt-dlp, which reads the site and can take far longer than a plain add. The
+/// app's answer already carries `why` (`no-ytdlp` / `unresolved` / `drm`), so it
+/// is forwarded untouched — the button turns it into a specific message.
+func handleVideo(_ message: [String: Any]) {
+    let (status, data) = handoffCall("/browser/video", body: message, timeout: 60)
     guard status == 200, let reply = jsonObject(data) else {
         respond(failure(status, data))
         return
@@ -217,6 +249,9 @@ func handle(_ message: [String: Any]) {
     case "recent":
         handleRecent()
 
+    case "video":
+        handleVideo(message)
+
     case "add":
         // Legacy shape. Kept for older extension builds and scripts.
         var payload: [String: Any] = [:]
@@ -238,6 +273,9 @@ func handle(_ message: [String: Any]) {
         // MDM's extension sends no `type`: the keys themselves say what it is.
         if isTrue(message["hello"]) || isTrue(message["rules"]) {
             handleRules(message)
+        } else if isTrue(message["video"]) {
+            // MDM's video button: `{video:true, url, src, title, cookies}`.
+            handleVideo(message)
         } else if message["recent"] != nil {
             handleRecent()
         } else if let act = message["downloadAct"] as? [String: Any] {
@@ -252,6 +290,24 @@ func handle(_ message: [String: Any]) {
     }
 }
 
-while let message = NativeMessagingFraming.readMessage() {
-    handle(message)
+/// A video hand-off waits on yt-dlp while the app reads the site, which takes
+/// seconds. Serving it inline would stall every other browser message behind it:
+/// a download clicked during a resolve would hit the extension's native timeout
+/// and be pushed onto the HTTP fallback. Only this family leaves the read loop.
+func isVideoHandoff(_ message: [String: Any]) -> Bool {
+    isTrue(message["video"]) || (message["type"] as? String) == "video"
 }
+
+while let message = NativeMessagingFraming.readMessage() {
+    if isVideoHandoff(message) {
+        videoWork.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            handle(message)
+            videoWork.leave()
+        }
+    } else {
+        handle(message)
+    }
+}
+// stdin closed: let outstanding video answers finish before the process ends.
+videoWork.wait()

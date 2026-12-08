@@ -196,6 +196,69 @@
     return /^https?:/i.test(direct || "") ? direct.split("#")[0] : "";
   }
 
+  // The address the app looks the video up by — the video's own page, not the
+  // page it happens to be played on. A player that plays from a blob: has no
+  // source address at all, so the page is the only thing yt-dlp can read; and a
+  // YouTube home, search, channel or playlist page carries a list in its
+  // address, which yt-dlp would take as "download the whole feed" instead of
+  // the one video the button is over. The player itself is asked in the
+  // background (its API lives in the page's own world) and this is the
+  // fallback for what the DOM names.
+  function videoPage(video) {
+    const watch = id =>
+      /^[\w-]+$/.test(id || "") ? `https://www.youtube.com/watch?v=${id}` : null;
+    try {
+      const url = new URL(location.href);
+      const name = url.hostname.replace(/^(www|m|music)\./, "");
+      if (name === "youtu.be") {
+        const id = url.pathname.split("/")[1];
+        if (watch(id)) return `https://youtu.be/${id}`;
+      }
+      if (name === "youtube.com" || name === "youtube-nocookie.com") {
+        if (url.pathname.startsWith("/embed/")) {
+          const id = watch(url.pathname.split("/")[2]);
+          if (id) return id;
+        }
+        const [, kind, pathId] = url.pathname.split("/");
+        if (kind === "shorts" || kind === "live") {
+          const id = watch(pathId);
+          if (id) return id;
+        }
+        if (url.pathname.startsWith("/watch")) {
+          const own = watch(url.searchParams.get("v"))
+            || watch(document.querySelector("ytd-watch-flexy")?.getAttribute("video-id"))
+            || watch(document.querySelector("#movie_player")?.getAttribute("video-id"));
+          if (own) return own;
+        }
+        // A player inside the card it belongs to (a feed, a search, a
+        // playlist): the card links to the video. Only a container that names
+        // exactly one video counts — walking on would find another card's link.
+        for (let node = video, i = 0; node && i < 12; i += 1, node = node.parentElement) {
+          const ids = new Set();
+          for (const a of node.querySelectorAll?.('a[href*="/watch?"], a[href*="youtu.be/"]') || []) {
+            const link = new URL(a.href, location.href);
+            const id = link.hostname.endsWith("youtu.be")
+              ? link.pathname.split("/")[1]
+              : link.searchParams.get("v");
+            if (watch(id)) ids.add(id);
+          }
+          if (ids.size === 1) return watch([...ids][0]);
+          if (ids.size > 1) break;
+        }
+        // A page that plays a video and names none: not the video's page.
+        return "";
+      }
+    } catch (_) {
+      // Not an address this page can reason about: its own follows.
+    }
+    return location.href;
+  }
+
+  function videoTitle() {
+    const og = document.querySelector('meta[property="og:title"]')?.content || "";
+    return (og || document.title || "").trim().slice(0, 300);
+  }
+
   function isCandidate(video) {
     if (!video || !(video instanceof HTMLVideoElement)) return false;
     if (videoSource(video)) return true;
@@ -287,20 +350,35 @@
       event.stopPropagation();
       if (entry.state === "sending") return;
       setState(entry, "sending", t("page_btnSending", "发送中…"));
+      // The middle of the video: where the background asks the page's own
+      // player what it plays (a feed's previews share one <video>).
+      const box = video.getBoundingClientRect();
       let reply = null;
       try {
         reply = await api.runtime.sendMessage({
           type: "pageMedia",
           pageUrl: location.href,
+          url: videoPage(video),
           src: videoSource(video),
+          title: videoTitle(),
+          at: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
         });
       } catch (_) {}
       if (reply && reply.ok) {
         setState(entry, "sent", t("page_btnSent", "已发送"));
       } else {
-        setState(entry, "failed", reply && reply.error
-          ? t("page_btnNoMedia", "未找到媒体")
-          : t("page_btnFailed", "发送失败"));
+        // The app's `why` decides the message: "no media here" and "yt-dlp is
+        // not installed" are different problems with different fixes.
+        const why = (reply && reply.why) || "";
+        setState(entry, "failed", why === "no-ytdlp"
+          ? t("page_btnNoYtdlp", "未安装 yt-dlp")
+          : why === "app-outdated"
+            ? t("page_btnAppOutdated", "请更新 Siphon")
+            : why === "unnamed"
+              ? t("page_btnUnnamed", "无法识别此视频")
+              : why === "not-running"
+                ? t("page_btnFailed", "发送失败")
+                : t("page_btnNoMedia", "未找到媒体"));
       }
     });
 

@@ -147,6 +147,25 @@ do {
     check(routedPath == "/act", "download act routed")
 }
 
+// MARK: - the video button's page-resolution path
+
+// `POST /browser/video` looks like a hand-off but waits on yt-dlp, so it must
+// reach the async surface; the sync hop would block the main actor for seconds.
+do {
+    let srv = NativeMessagingServer()
+    srv.setAsyncAPIHandler { _, _, _ in Data(#"{"ok":true}"#.utf8) }
+    func asyncPath(_ method: String, _ path: String) -> Bool {
+        let body = #"{"video":true,"url":"https://www.youtube.com/watch?v=abc123"}"#
+        let req = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            + "Authorization: Bearer t\r\nContent-Length: \(body.utf8.count)\r\n\r\n" + body
+        return srv.isAsyncRESTRequest(Data(req.utf8))
+    }
+    check(asyncPath("POST", "/browser/video"),
+          "video hand-off routed to the async surface")
+    check(asyncPath("POST", "/browser/add"), "flat hand-off stays async")
+    check(!asyncPath("POST", "/rules"), "rules stays on the sync path")
+}
+
 // MARK: - capture rules answer
 
 check(BrowserCaptureRules.browserName(
@@ -165,6 +184,8 @@ check(BrowserCaptureRules.browserName(
 let on = BrowserCaptureRules.answer(browser: "Google Chrome", appVersion: "9.9.9",
                                     integrationOn: true)
 check(on["ok"] as? Bool == true, "rules answer ok")
+check(on["videoIntent"] as? Bool == true,
+      "rules answer advertises the video hand-off capability")
 check(on["version"] as? String == "9.9.9", "rules answer carries app version")
 check(!(on["types"] as? String ?? "").isEmpty, "rules answer carries file types")
 check(on["capture"] as? Bool == true, "capture on when integration is on")

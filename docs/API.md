@@ -25,6 +25,20 @@ aria2 会话持久化：启动即带 `--save-session`（每 30 秒落盘），�
 
 网关同时接受 MDM 的扁平消息（无 `type`）：`hello` / `rules` → `POST /rules`，`recent` → `GET /recent`，`downloadAct` → `POST /act`，下载交接 → `POST /browser/add`（`referrer`、`cookies`/`cookieJar`、`userAgent`、`filename`、`finalUrl`、`size`、`mime`、`post`、`private`、`proxy` 等字段原样转发，App 侧按能力取用）。旧版 `{type:"add"|"ping"|"recent"}` 继续可用。
 
+网页视频用单独一类消息，因为播放器常常不给出可下载的地址：
+
+```http
+POST /browser/video
+{"video": true, "url": "https://www.youtube.com/watch?v=…", "src": "",
+ "title": "…", "referrer": "…", "cookieJar": [...], "private": false}
+→ {"ok": true, "via": "yt-dlp", "count": 1}
+→ {"ok": false, "why": "no-ytdlp", "error": "未安装 yt-dlp（brew install yt-dlp）"}
+```
+
+`url` 是视频自己的页面（不是它被播放所在的信息流 / 频道页），`src` 是 `<video>` 自己的直链（若有）。App 优先用 yt-dlp 解析页面并合并音视频，失败时用 `src` 直链兜底；两者都不可用时按 `why` 回报：`no-ytdlp`（二进制缺失）、`unresolved`（页面里没有可解析的媒体）、`drm`（受保护）、`refused`（缺 URL）。该路径不受 `knownHosts` 白名单与「自动解析视频站」开关约束——按一次浮钮就是一次明确请求。网关对此类消息异步处理，一次慢解析不会阻塞其他浏览器消息。
+
+嗅探结果由弹窗列出，媒体类型按响应分类：清单（HLS / DASH）优先于分片，分片与 byte-range 片段从不入列表。清单的地址可以完全没有扩展名（`/playlist?token=…`），所以判定以 `Content-Type` 为准、扩展名只作兜底。
+
 ### 命令行与启动开关
 
 `SiphonCLI` 覆盖 30 个子命令（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：

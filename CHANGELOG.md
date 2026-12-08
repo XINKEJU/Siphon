@@ -11,8 +11,13 @@
 - `docs/` 文档体系：`ARCHITECTURE.md`（分层、并发模型、状态机、持久化）、`PROTOCOLS.md`（协议矩阵与边界）、`API.md`（REST / MCP / CLI / 扩展握手）、`UI.md`（窗口代际与系统集成）、`DESIGN.md`（技术选型与 MDM 契约）、`TESTING.md`（34 步套件与回归断言）。
 - `CONTRIBUTING.md`：环境要求、构建打包、验证循环、代码组织规范、签名与公证、提交与发布流程。
 - `CHANGELOG.md`：本文件，补齐 v0.2.0 以来的版本变更。
+- **浏览器视频检测按响应分类（扩展 0.6.1）**：媒体判定由「地址扩展名」改为「`Content-Type` 为准」（对齐 MDM 的 `mediaKind`）——HLS / DASH / 视频 / 音频按响应头识别，分片（`m4s` / `ts` / `cmf*`、`video/mp2t`、`iso.segment`）与 byte-range 片段不入列表，无类型响应才回退到扩展名；疑似清单的文本响应按 4 KB 读取确认真身后再列。
+- **浮钮在无清单时改用 yt-dlp 解析视频页**：blob:/MSE 播放器（YouTube、B 站等）线上只有分片，任何地址都命名不了媒体；扩展改为把视频自己的页面地址、标题、Cookie 与（若有）直链交给 App 解析。`page.js` 推导 `youtu.be` / `watch` / `shorts` / `live` / `embed` 地址，信息流里的播放器由页面 MAIN world 的播放器 API 取 video id。
+- `POST /browser/video` 端点与网关 `{video:true}` 消息；该消息族在网关内异步处理，一次慢解析不再阻塞其他浏览器消息。
 
 ### Changed
+
+- 浮钮的失败提示按应用返回的 `why` 区分：`no-ytdlp` →「未安装 yt-dlp」、`unresolved` →「未找到媒体」、`drm` →「受 DRM 保护」、`unnamed` →「无法识别此视频」，不再把所有失败都说成「未找到媒体」。弹窗媒体列表按 `kind` 标注 HLS / DASH / 视频 / 音频。
 
 - README 由 587 行的单文件总文档瘦身为导览（定位、能力摘要、构建三步、目录索引、文档索引），技术细节迁入 `docs/` 对应专题。
 - `NativeHTTP/` 实际文件数由 14 增至 17（新增 `ProgressTracker`、`MirrorSelector`、`HostHealthStore`、`NetworkInterfaces`），文档同步修正。

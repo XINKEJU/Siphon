@@ -141,6 +141,11 @@ public enum BrowserCaptureRules {
             "torrents": takesTorrents,
             "videoLookup": videoLookup,
             "panelSize": panelSize,
+            // Capability, not a setting: the floating button sends
+            // `{video:true}` to `POST /browser/video`, and an app that predates
+            // that endpoint would read the message as a plain download and save
+            // the page's HTML. The extension refuses to send it without this.
+            "videoIntent": true,
         ]
         if !capture {
             reply["captureOff"] = integrationOn ? "browser" : "integration-off"

@@ -34,6 +34,10 @@ import CryptoKit
 ///              "checksum"?: "sha256:…"}                    -> {"ok":true}
 /// POST /browser/add  MDM flat hand-off (no `type`): url, referrer, cookies,
 ///              cookieJar, userAgent, filename, finalUrl, size, mime, post, …
+/// POST /browser/video  The floating button over a video: {video:true, url,
+///              src, title, referrer, cookies}. The app resolves the page with
+///              yt-dlp (`why` = no-ytdlp / unresolved / drm on failure) — a
+///              player that plays from a `blob:` has no address of its own.
 /// POST /rules {"hello":true|"rules":true,…} -> types/capture/excludedSites/…
 /// POST /extension-seen {"browser":"…","version":"…"}     -> seen summary
 /// POST /act   {"act":"pause|resume|remove|…","id":"uuid"} -> {"ok":true,"act":…}

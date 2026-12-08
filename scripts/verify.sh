@@ -610,6 +610,28 @@ grep -q "chrome.runtime.id" Resources/BrowserExtension/background.js
 grep -q "browser_specific_settings" Resources/BrowserExtension/manifest.json
 grep -q "installedManifestSummary" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 ! grep -q "自动绑定扩展 ID，无需手动填写" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+# Media sniffing must classify by Content-Type, not only by URL extension:
+# manifests and media are served from addresses with no extension, and segments
+# or byte ranges must never reach the list. Manifest probing and the yt-dlp
+# page hand-off are the two ways a blob:/MSE player is still made downloadable.
+grep -q "function classifyResponse" Resources/BrowserExtension/background.js
+grep -q "webRequest.onResponseStarted" Resources/BrowserExtension/background.js
+grep -q "function probeManifests" Resources/BrowserExtension/background.js
+grep -q "function sniffManifest" Resources/BrowserExtension/background.js
+grep -q "function videoHandoff" Resources/BrowserExtension/background.js
+grep -q 'BROWSER_VIDEO = "http://127.0.0.1:17801/browser/video"' Resources/BrowserExtension/background.js
+grep -q "SEGMENT_EXT" Resources/BrowserExtension/background.js
+! grep -Fq 'urls.filter(u => /\.(m3u8|mpd)' Resources/BrowserExtension/background.js
+grep -q "function videoPage" Resources/BrowserExtension/page.js
+grep -q "item.kind" Resources/BrowserExtension/popup.js
+# The video hand-off needs the app's capability flag: an older app would read
+# `{video:true}` as a plain download and save the page's HTML.
+grep -q '"videoIntent": true' Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift
+grep -q "videoIntent !== true" Resources/BrowserExtension/background.js
+grep -q "mdmBrowserVideoAsync" Sources/Siphon/MDM/StoreMDMBridge.swift
+grep -q '"/browser/video"' Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift
+grep -q '"/browser/video"' Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift
+grep -q '"/browser/video"' Sources/SiphonNM/main.swift
 # Download popup: every new task must surface the compact NDM-style panel
 # (speed / overall / per-segment), it must float without activating the app,
 # and a new download must no longer raise the full main window.
@@ -757,8 +779,8 @@ grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIn
 # A stale `captureAll: false` in extension storage silently disables capture;
 # keep the one-time upgrade repair and the version bump that triggers it.
 grep -q "CAPTURE_MIGRATION_KEY" Resources/BrowserExtension/background.js
-grep -q '"version": "0.6.0"' Resources/BrowserExtension/manifest.json
-grep -q '"version": "0.6.0"' Resources/BrowserExtension/manifest-firefox.json
+grep -q '"version": "0.6.1"' Resources/BrowserExtension/manifest.json
+grep -q '"version": "0.6.1"' Resources/BrowserExtension/manifest-firefox.json
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest.json"))'
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest-firefox.json"))'
 if command -v node >/dev/null 2>&1; then

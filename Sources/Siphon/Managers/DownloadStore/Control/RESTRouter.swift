@@ -190,6 +190,14 @@ final class RESTRouter {
                 return fail("invalid_params", "malformed json")
             }
             return reply(await store.mdmBrowserAddAsync(json))
+        case ("POST", "/browser/video"):
+            // The floating button over a video: resolve the page with yt-dlp,
+            // then enqueue. Waits for the real result so the button reports what
+            // happened (`no-ytdlp` / `unresolved` / `drm`), not a generic ok.
+            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+                return fail("invalid_params", "malformed json")
+            }
+            return reply(await store.mdmBrowserVideoAsync(json))
         case ("POST", "/video/info"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let urlString = json["url"] as? String, !urlString.isEmpty else {

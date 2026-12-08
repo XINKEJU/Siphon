@@ -111,3 +111,13 @@ HLS / DASH 共用 `SegmentAssembler`：有界并发、严格有序落盘、按�
 - **DRM**（Widevine / FairPlay / ClearKey 等）不在范围内。
 - **直播流**：无 `EXT-X-ENDLIST` 的 HLS 播放列表由 `HLSEngine.startLivePoll` 持续轮询录制新段（动态 MPD 同理按快照 + 手动刷新处理；持续录制 DASH 暂未做）。
 - HLS 转通用单文件 MP4 仍需重封装：若捆绑了 `ffmpeg` 可在落盘后加一步 `-c copy` 重封装以获得最佳兼容性（DASH 无此需要，见上）。
+
+## 从网页里认出清单
+
+网页里的流不是靠地址猜的。扩展在 `onResponseStarted` 上按 `Content-Type` 分类（`mpegurl` → HLS，`dash+xml` → DASH，`video/*` / `audio/*` → 单文件），地址扩展名只在响应没有类型时兜底——现代播放器的清单常常写作 `/playlist?token=…`，任何扩展名匹配都抓不到。三条硬性排除：
+
+- **分片不是媒体**：`video/mp2t`、`video/iso.segment`、`audio/iso.segment`，以及 `.ts` / `.m4s` / `.m4f` / `.cmf*` 一律不入列表；同目录下已有清单时，该目录里的文件也按分片处理。
+- **byte-range 片段不是媒体**：`206`、带 `Content-Range`、地址带 `range=` 的响应都跳过，除非它是 `<video>` 自己的请求（`type=media`）。
+- **疑似清单要读一眼**：类型是纯文本 / 无类型 / `octet-stream` / XML 的小响应先记为「可能是清单」，只在用户真的点了浮钮且没有已知清单时取前 4 KB 判断 `#EXTM3U` / `<MPD`，确认后才入列表。
+
+清单按帧记录，浮钮取该帧加载最早的那一条——master 播放列表先于其变体加载，取最新往往只拿到一个码率。播放器用 `blob:` 播放（MSE）时线上全是分片，没有任何地址能命名媒体，此时扩展把视频自己的页面地址交给 App，由 yt-dlp 解析（见 [API.md](API.md) 的 `/browser/video`）。

@@ -785,6 +785,28 @@ MESSAGES = {
         "zh-Hans": "受 DRM 保护的视频无法下载",
         "zh-Hant": "受 DRM 保護的影片無法下載",
     },
+    # The app's `why` on a video hand-off, told apart instead of one generic
+    # "no media found": yt-dlp missing, or a page whose video nothing names.
+    "page_btnNoYtdlp": {
+        "en": "yt-dlp not installed",
+        "zh-Hans": "未安装 yt-dlp",
+        "zh-Hant": "未安裝 yt-dlp",
+    },
+    "page_btnUnnamed": {
+        "en": "Can't name this video",
+        "zh-Hans": "无法识别此视频",
+        "zh-Hant": "無法辨識此影片",
+    },
+    "page_btnAppOutdated": {
+        "en": "Update Siphon first",
+        "zh-Hans": "请更新 Siphon",
+        "zh-Hant": "請更新 Siphon",
+    },
+    "bg_errAppOutdated": {
+        "en": "Siphon must be updated before it can resolve a video page",
+        "zh-Hans": "Siphon 需要更新后才能解析视频页",
+        "zh-Hant": "Siphon 需要更新後才能解析影片頁",
+    },
 }
 
 FALLBACK = "en"

@@ -682,12 +682,17 @@ resetStatsBtn.addEventListener("click", async () => {
 // MARK: - media sniff
 
 function mediaKind(item) {
+  // The response's own classification wins: a manifest or a stream is often
+  // served from an address with no extension at all.
+  const kind = String(item.kind || "").toLowerCase();
+  if (kind === "hls") return "HLS";
+  if (kind === "dash") return "DASH";
   const url = String(item.url || "").toLowerCase();
   if (/\.m3u8(\?|#|$)/.test(url)) return "HLS";
   if (/\.mpd(\?|#|$)/.test(url)) return "DASH";
-  const type = String(item.type || "").toLowerCase();
-  if (type.startsWith("audio/")) return t("popup_kindAudio", "音频");
-  if (type.startsWith("video/")) return t("popup_kindVideo", "视频");
+  const mime = String(item.mime || item.type || "").toLowerCase();
+  if (kind === "audio" || mime.startsWith("audio/")) return t("popup_kindAudio", "音频");
+  if (kind === "video" || mime.startsWith("video/")) return t("popup_kindVideo", "视频");
   return t("popup_kindMedia", "媒体");
 }
 

@@ -568,6 +568,149 @@ async function sendBatch(urls, { referrer = "", private: isPrivate = false,
   return { ok: sent > 0, sent, count: list.length };
 }
 
+const BROWSER_VIDEO = "http://127.0.0.1:17801/browser/video";
+
+/// JSON-answer variant of `sendHTTP`: the video hand-off needs the app's `why`,
+/// not only the status, so the button can say what actually went wrong.
+async function sendHTTPJSON(payload, endpoint) {
+  try {
+    const token = await getToken();
+    const r = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    let body = null;
+    try { body = await r.json(); } catch (_) {}
+    if (r.status === 401) {
+      return {
+        ok: false, status: 401,
+        error: token ? t("bg_errTokenRotated", "令牌无效或已轮换，请在 Siphon 设置 → 集成 复制后重新粘贴")
+                     : t("bg_errTokenMissing", "缺少令牌，请在扩展「设置」中粘贴 Siphon 的本地接口令牌"),
+      };
+    }
+    return {
+      ok: r.ok && (!body || body.ok !== false),
+      status: r.status,
+      why: (body && body.why) || "",
+      error: (body && body.error) || "",
+    };
+  } catch (_) {
+    return { ok: false, error: t("bg_errNativeMissing", "原生网关未安装或扩展 ID 不在白名单") };
+  }
+}
+
+/// A video hand-off: `{video:true, url, src, title, referrer, cookies}` — the
+/// app resolves the page with yt-dlp and enqueues the result. `why` is passed
+/// through untouched (`no-ytdlp`, `unresolved`, `drm`, `not-running`): the
+/// button tells them apart instead of a generic "未找到媒体".
+async function videoHandoff(options) {
+  const page = options.url;
+  if (!page || BAD_URL_RE.test(page)) {
+    return { ok: false, why: "refused", error: t("bg_errUnsupported", "不支持的地址") };
+  }
+  const jar = await cookieJarFor(options.src || page);
+  const payload = {
+    video: true,
+    v: APP_VERSION,
+    userAgent: navigator.userAgent,
+    brands: userAgentBrands(),
+    url: page,
+    pageUrl: options.pageUrl || page,
+    referrer: options.referrer || "",
+    title: options.title || "",
+    src: options.src || "",
+    private: !!options.private,
+  };
+  if (jar.length) {
+    payload.cookieJar = jar;
+    payload.cookies = jar.map(c => `${c.name}=${c.value}`).join("; ");
+  }
+  if (!payload.src) delete payload.src;
+  if (!payload.referrer) delete payload.referrer;
+  if (!payload.title) delete payload.title;
+  Object.assign(payload, await proxyContext(payload.private));
+
+  // Resolving a page can take a while (yt-dlp reads the site), so this wait is
+  // longer than a plain hand-off's; the gateway allows the same on its side.
+  const viaNative = await sendNative(payload, 45_000);
+  if (viaNative && viaNative.ok) return { ok: true, via: "native" };
+  if (viaNative && !viaNative.nativeError && viaNative.ok === false
+      && viaNative.why !== "not-running") {
+    return { ok: false, via: "native", why: viaNative.why || "",
+             error: viaNative.error || "" };
+  }
+  const viaHTTP = await sendHTTPJSON(payload, BROWSER_VIDEO);
+  if (viaHTTP.ok) return { ok: true, via: "http" };
+  return { ok: false, via: "http", why: viaHTTP.why || "", error: viaHTTP.error || "" };
+}
+
+// MARK: - the address a video is looked up by
+
+const isYouTubeSite = url =>
+  /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(siteOf(url));
+
+function siteOf(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch (_) { return ""; }
+}
+
+function youTubeWatch(id) {
+  return /^[\w-]{6,32}$/.test(id || "") ? `https://www.youtube.com/watch?v=${id}` : "";
+}
+
+/// What the page's own player plays, asked in the page's world (the player's
+/// API exists only there; content scripts are isolated from it). `at` is the
+/// video's middle in that frame. A feed's previews share one <video>, so this
+/// is asked per click, never kept.
+async function playingVideoInPage(sender, at) {
+  if (!at || !chrome.scripting || !sender || !sender.tab) return "";
+  try {
+    const [found] = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] },
+      world: "MAIN",
+      args: [Number(at.x) || 0, Number(at.y) || 0],
+      func: (x, y) => {
+        let best = null;
+        for (const v of document.querySelectorAll("video")) {
+          const r = v.getBoundingClientRect();
+          if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+          if (!best || r.width * r.height < best.area) best = { v, area: r.width * r.height };
+        }
+        const player = best && best.v.closest(".html5-video-player");
+        try {
+          return player && player.getVideoData
+            ? String(player.getVideoData().video_id || "") : "";
+        } catch (_) {
+          return "";
+        }
+      },
+    });
+    return youTubeWatch(found && found.result);
+  } catch (_) {
+    return "";
+  }
+}
+
+/// The one video's page the app looks up, never a list's. YouTube answers from
+/// the player (a home or channel page names a feed, and yt-dlp would take the
+/// whole feed); elsewhere the address page.js derived, if it is this site's.
+/// "" when the page plays a video and names none — the button says so.
+async function videoAddress(msg, pageUrl, sender) {
+  const named = typeof msg.url === "string" && /^https?:/i.test(msg.url) ? msg.url : "";
+  if (isYouTubeSite(pageUrl)) {
+    const playing = await playingVideoInPage(sender, msg.at);
+    if (playing) return playing;
+    const own = /[?&]v=|[/](shorts|live|embed)[/]/i.test(named);
+    return own ? named : "";
+  }
+  if (!named) return pageUrl;
+  const site = url => siteOf(url).replace(/^(www|m|music)\./, "");
+  return site(named) === site(pageUrl) ? named : pageUrl;
+}
+
 // MARK: - URL analysis helpers
 
 function getExt(url) {
@@ -747,30 +890,144 @@ try {
 }
 
 // MARK: - media sniffing
+//
+// A response is media when the answer says so, not when the address ends in a
+// known extension (MDM's rule). Modern players serve from addresses with no
+// extension at all — `videoplayback?…&mime=video%2Fmp4`, `/playlist?token=…` —
+// so an extension-only match finds nothing on exactly the sites people download
+// from. `classifyResponse` reads `Content-Type` and keeps the address only as a
+// fallback for an untyped answer. Segments and byte ranges are pieces of a
+// stream: they are never listed, and a manifest is preferred over them.
+
+const MEDIA_MAX = 60;
+const URL_MAX = 8192;
+/// A player's own fetch of a whole file is listed from this size (smaller ones are pieces).
+const FETCHED_MIN = 1 << 20;
+/// Less than this of a single file, played by the page itself: a sound effect.
+const SOUND_MIN = 64 << 10;
+const MANIFEST_MAX = 2 << 20;
+const MAYBE_MAX = 20;
+
+const MANIFEST_TYPE = /mpegurl|dash\+xml|dash\.mpd/;
+const SEGMENT_TYPE = /^(video\/mp2t|video\/iso\.segment|audio\/iso\.segment)$/;
+const SEGMENT_EXT = /\.(ts|m4s|m4f|cmfv|cmfa|cmft)$/i;
+const PLAIN_MEDIA_EXT = /\.(mp4|m4v|webm|mkv|mov|avi|wmv|flv|3gp|ogv|mp3|m4a|aac|ogg|oga|opus|flac|wav|wma)$/i;
+const AUDIO_ONLY_EXT = /^(mp3|m4a|aac|oga|ogg|opus|flac|wav|wma)$/i;
+/// Types a manifest is sometimes served as, besides its own: plain text, none,
+/// a file's, XML. Such an answer may be a manifest, and is only read when asked.
+const MAYBE_TYPE = /^(text\/plain|(application|binary)\/octet-stream|(application|text)\/xml|)$/;
+
+const STREAM_KINDS = new Set(["hls", "dash"]);
+const isStreamItem = item => STREAM_KINDS.has(item.kind);
+const pathOf = url => String(url).split(/[?#]/)[0].toLowerCase();
+
+/// The folder a manifest's pieces are in ("https://cdn/v/"), or "" for a site's
+/// root (every file of the site would be its piece).
+function folderOf(url) {
+  const p = pathOf(url);
+  const dir = p.slice(0, p.lastIndexOf("/") + 1);
+  return /^https?:\/\/[^/]+\/.+/i.test(dir) ? dir : "";
+}
+
+function responseHeader(details, name) {
+  const found = (details.responseHeaders || [])
+    .find(h => (h.name || "").toLowerCase() === name);
+  return (found && found.value) || "";
+}
+
+/// What a response is — {kind: "hls"|"dash"|"video"|"audio"|"maybe", mime, size}
+/// — or null (not media on its own: a page, a segment, a piece of a file, too
+/// small to be a file of its own).
+function classifyResponse(d) {
+  if (d.tabId < 0 || !/^https?:/i.test(d.url || "") || d.url.length > URL_MAX) return null;
+  if (d.statusCode && (d.statusCode < 200 || d.statusCode > 299)) return null;
+  const mime = responseHeader(d, "content-type").split(";")[0].trim().toLowerCase();
+  const path = pathOf(d.url);
+  // The address says manifest, the type says it isn't: a page or JSON that
+  // names one (a switcher answering …/dash-full.mpd with JSON naming the real
+  // manifest). Read before believed, like any `maybe`.
+  if (/\.(m3u8|mpd)$/.test(path) && !MANIFEST_TYPE.test(mime) && !MAYBE_TYPE.test(mime)) {
+    return Number(responseHeader(d, "content-length")) > MANIFEST_MAX
+      ? null : { kind: "maybe", mime, size: 0 };
+  }
+  if (/\.m3u8$/.test(path) || /mpegurl/.test(mime)) return { kind: "hls", mime, size: 0 };
+  if (/\.mpd$/.test(path) || /dash\+xml/.test(mime)) return { kind: "dash", mime, size: 0 };
+  if (SEGMENT_TYPE.test(mime) || SEGMENT_EXT.test(path)) return null;
+  const ext = (PLAIN_MEDIA_EXT.exec(path) || [])[1] || "";
+  // Maybe a manifest whose address and type don't say so: a player's own small
+  // text or untyped answer, read only when a stream is asked for and none is
+  // known (`probeManifests`).
+  if (d.type !== "media" && !ext && MAYBE_TYPE.test(mime)
+      && d.statusCode !== 206 && !responseHeader(d, "content-range")) {
+    const len = Number(responseHeader(d, "content-length"));
+    return len > MANIFEST_MAX ? null : { kind: "maybe", mime, size: 0 };
+  }
+  // A page's own short sound (a click, a voice-search chime), not media anyone
+  // came for: the list would show nothing else on a page whose video streams.
+  const whole = Number(responseHeader(d, "content-length"));
+  if (d.type === "media" && whole > 0 && whole < SOUND_MIN) return null;
+  const typed = /^(video|audio)\//.test(mime) || mime === "application/ogg";
+  const untyped = !mime || /^(application|binary)\/octet-stream$/.test(mime);
+  if (!typed && !(ext && untyped)) return null;
+  // The whole file's size: a range's total, else the length of a whole answer.
+  const total = /\/\s*(\d+)\s*$/.exec(responseHeader(d, "content-range"));
+  const size = total ? Number(total[1]) : d.statusCode === 206 ? 0 : whole || 0;
+  // A <video>'s or <audio>'s own file comes in ranges; a player's fetch of a
+  // range, or of a small file, is a piece of a stream.
+  if (d.type !== "media"
+      && (d.statusCode === 206 || total
+          || /[?&](range|bytestart|byterange)=/i.test(d.url)
+          || size < FETCHED_MIN)) {
+    return null;
+  }
+  const audio = mime.startsWith("audio/") || (!mime.startsWith("video/") && AUDIO_ONLY_EXT.test(ext));
+  return { kind: audio ? "audio" : "video", mime, size };
+}
 
 const sniffQueues = new Map();
 
 function sniffKey(tabId) { return `sniff:${tabId}`; }
+function maybeKey(tabId) { return `maybe:${tabId}`; }
 
-function addSniff(tabId, url, type = "media") {
+/// One write at a time per tab: the header listener, the early listener and the
+/// manifest probe all touch the same list.
+function queueSniff(tabId, work) {
   const prev = sniffQueues.get(tabId) || Promise.resolve();
-  const next = prev.then(() => doAddSniff(tabId, url, type)).catch(() => {});
+  const next = prev.then(work).catch(() => {});
   sniffQueues.set(tabId, next);
   return next;
 }
 
-async function doAddSniff(tabId, url, type = "media") {
+function addSniff(tabId, url, type = "media", extra = {}) {
+  return queueSniff(tabId, () => doAddSniff(tabId, url, type, extra));
+}
+
+/// Keeps a stream's manifest from being evicted by the many files a page loads.
+function trimSniffs(list) {
+  while (list.length > MEDIA_MAX) {
+    let i = list.length - 1;
+    while (i > 0 && isStreamItem(list[i])) i -= 1;
+    list.splice(i, 1);
+  }
+  return list;
+}
+
+async function doAddSniff(tabId, url, type = "media", extra = {}) {
   const key = sniffKey(tabId);
   const stored = await chrome.storage.session.get(key);
   let list = stored[key] || [];
-  const isSegment = /\.ts(\?|#|$)/i.test(url);
-  if (isSegment && list.some(item => /\.m3u8(\?|#|$)/i.test(item.url))) return;
+  const isSegment = /\.(ts|m4s)(\?|#|$)/i.test(url);
+  if (isSegment && list.some(item => isStreamItem(item))) return;
+  // A file inside a known stream's folder is one of its pieces (an init
+  // segment, a fragment): the list would show a hundred of them.
+  const dir = folderOf(url);
+  if (dir && list.some(item => isStreamItem(item) && folderOf(item.url) === dir)) return;
   list = list.filter(item => item.url !== url);
-  list.unshift({ url, type, at: Date.now() });
-  list = list.slice(0, 100);
+  list.unshift({ url, type, ...extra, at: Date.now() });
+  list = trimSniffs(list);
   await chrome.storage.session.set({ [key]: list });
   updateBadge(tabId, list.length);
-  if (type === "media") bumpStat("media");
+  if (type !== "maybe") bumpStat("media");
 }
 
 async function updateBadge(tabId, count) {
@@ -781,7 +1038,9 @@ async function updateBadge(tabId, count) {
 }
 
 async function clearSniff(tabId) {
-  try { await chrome.storage.session.remove(sniffKey(tabId)); } catch (_) {}
+  try {
+    await chrome.storage.session.remove([sniffKey(tabId), maybeKey(tabId)]);
+  } catch (_) {}
   updateBadge(tabId, 0);
 }
 
@@ -795,6 +1054,102 @@ async function listSniff(tabId) {
   }
 }
 
+async function listMaybe(tabId) {
+  if (tabId == null || tabId < 0) return [];
+  try {
+    const stored = await chrome.storage.session.get(maybeKey(tabId));
+    return stored[maybeKey(tabId)] || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+/// A response that may be a manifest, noted apart: never listed unread.
+function noteMaybe(details, found) {
+  return queueSniff(details.tabId, async () => {
+    const key = maybeKey(details.tabId);
+    const stored = await chrome.storage.session.get(key);
+    const list = (stored[key] || []).filter(m => m.url !== details.url);
+    list.push({ url: details.url, mime: found.mime, frameId: details.frameId || 0,
+                at: Date.now() });
+    await chrome.storage.session.set({ [key]: list.slice(-MAYBE_MAX) });
+  });
+}
+
+/// What a text starts as: an HLS playlist ("hls"), a DASH manifest ("dash"), or neither.
+function manifestKind(text) {
+  const t = String(text).replace(/^\uFEFF/, "").trimStart();
+  if (t.startsWith("#EXTM3U")) return "hls";
+  // An XML declaration, comments, then the MPD element (with a namespace prefix or not).
+  if (/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:[\w-]+:)?MPD[\s>/]/.test(t)) return "dash";
+  return "";
+}
+
+/// The start of a response (4 KB), fetched again with the site's cookies: what
+/// it is, or "" (not a manifest, refused, too slow). The rest is never read.
+const SNIFF_BYTES = 4096;
+
+async function sniffManifest(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  let reader = null;
+  try {
+    const r = await fetch(url, { credentials: "include", signal: controller.signal });
+    if (!r.ok) return "";
+    if (!r.body || !r.body.getReader) {
+      const text = await r.text();
+      return manifestKind(text.slice(0, SNIFF_BYTES));
+    }
+    reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    while (text.length < SNIFF_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+    }
+    return manifestKind(text);
+  } catch (_) {
+    return "";
+  } finally {
+    clearTimeout(timer);
+    if (reader) reader.cancel().catch(() => {});
+  }
+}
+
+/// The tab's possible manifests read, this frame's first: a player whose stream
+/// hid behind a plain-text answer is only found this way. One reading at a time
+/// per tab, and only when a stream is asked for and none is known.
+async function probeManifests(tabId, frameId) {
+  const list = await listMaybe(tabId);
+  const mine = list.filter(m => m.frameId === frameId);
+  const asked = (mine.length ? mine : list).slice(-MAYBE_MAX);
+  if (!asked.length) return 0;
+  const kinds = await Promise.all(asked.map(m => sniffManifest(m.url)));
+  let added = 0;
+  for (let i = 0; i < asked.length; i += 1) {
+    if (!kinds[i]) continue;
+    added += 1;
+    await addSniff(tabId, asked[i].url, "video", {
+      kind: kinds[i], mime: asked[i].mime, frameId: asked[i].frameId,
+    });
+  }
+  return added;
+}
+
+/// The stream a frame's player loaded first (its master playlist), else the
+/// tab's. A player fetches the master before its variants, and the list is kept
+/// newest-first, so the oldest manifest is the one to send.
+async function streamFor(tabId, frameId) {
+  const list = (await listSniff(tabId)).filter(isStreamItem);
+  const mine = list.filter(item => (item.frameId || 0) === (frameId || 0));
+  const chosen = (mine.length ? mine : list);
+  return chosen.length ? chosen[chosen.length - 1].url : "";
+}
+
+// A URL with a media extension is recorded as soon as it is requested, so the
+// badge answers before the response headers do. The header listener below is
+// what finds media served from addresses with no extension.
 function recordable(url) {
   return /^https?:/i.test(url) && MEDIA_RE.test(url) && !BAD_URL_RE.test(url);
 }
@@ -802,10 +1157,40 @@ function recordable(url) {
 chrome.webRequest.onBeforeRequest.addListener(
   details => {
     if (details.tabId < 0 || !recordable(details.url)) return;
-    addSniff(details.tabId, details.url, "media");
+    const m3u8 = /\.m3u8(\?|#|$)/i.test(details.url);
+    const mpd = /\.mpd(\?|#|$)/i.test(details.url);
+    addSniff(details.tabId, details.url, "media", {
+      ...(m3u8 ? { kind: "hls" } : mpd ? { kind: "dash" } : {}),
+      frameId: details.frameId || 0,
+    });
   },
   { urls: ["http://*/*", "https://*/*"] }
 );
+
+// The response decides what a URL actually is. `onResponseStarted` sees the
+// final hop with its Content-Type, Content-Length and Content-Range — the
+// three headers `classifyResponse` needs and `onBeforeRequest` cannot see.
+if (chrome.webRequest && chrome.webRequest.onResponseStarted) {
+  chrome.webRequest.onResponseStarted.addListener(
+    details => {
+      if (details.tabId < 0) return;
+      if (details.type === "main_frame" || details.type === "sub_frame") return;
+      const found = classifyResponse(details);
+      if (!found) return;
+      if (found.kind === "maybe") {
+        noteMaybe(details, found);
+        return;
+      }
+      addSniff(details.tabId, details.url, found.kind === "audio" ? "audio" : "video", {
+        kind: found.kind, mime: found.mime, size: found.size,
+        frameId: details.frameId || 0,
+      });
+    },
+    { urls: ["http://*/*", "https://*/*"],
+      types: ["xmlhttprequest", "media", "other"] },
+    ["responseHeaders"]
+  );
+}
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading" && changeInfo.url) clearSniff(tabId);
@@ -1358,35 +1743,68 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })();
     return true;
   }
-  // Floating video button (page.js): send the tab's sniffed stream, preferring
-  // HLS/DASH manifests, then fall back to the video's own http(s) source.
+  // Floating video button (page.js): the stream the page loaded, else the
+  // video's own page for the app to resolve with yt-dlp. A player that plays
+  // from a blob: (MSE) has no address of its own — everything the network saw
+  // is a segment — so only the page can name the video. That is MDM's split:
+  // sniff a manifest when there is one, resolve the page when there is not.
   if (msg?.type === "pageMedia") {
     (async () => {
       const tab = _sender?.tab;
+      const tabId = tab?.id;
+      const frameId = _sender?.frameId || 0;
       const pageUrl = msg.pageUrl || tab?.url || "";
-      let urls = [];
-      if (tab?.id != null) urls = (await listSniff(tab.id)).map(item => item.url);
-      const direct = String(msg.src || "");
-      if (/^https?:/i.test(direct)) urls.push(direct.split("#")[0]);
-      urls = [...new Set(urls.filter(u => /^https?:/i.test(u)))];
-      if (!urls.length && !/^https?:/i.test(direct)) {
-        reply({ ok: false, error: t("bg_errNoMedia", "未嗅探到媒体流") });
+      const direct = /^https?:/i.test(msg.src || "")
+        ? String(msg.src).split("#")[0] : "";
+      let chosen = "";
+      if (tabId != null) {
+        chosen = await streamFor(tabId, frameId);
+        if (!chosen && (await probeManifests(tabId, frameId)) > 0) {
+          chosen = await streamFor(tabId, frameId);
+        }
+      }
+      if (chosen) {
+        const result = await sendBatch([chosen], {
+          referrer: pageUrl, private: !!tab?.incognito, explicit: true,
+        });
+        if (result.ok) bumpStat("intercepted");
+        reply(result);
         return;
       }
-      // Prefer the oldest manifest: HLS/DASH pages fetch the master playlist
-      // before the variants, and the newest entry is often just one variant.
-      const manifests = urls.filter(u => /\.(m3u8|mpd)(\?|#|$)/i.test(u));
-      let chosen;
-      if (manifests.length) {
-        chosen = [manifests[manifests.length - 1]];
-      } else if (/^https?:/i.test(direct)) {
-        chosen = [direct];
-      } else {
-        chosen = urls.slice(0, 3);
+      // A `<video>` with a plain source whose response was classified as a
+      // whole file (not a range piece) is the file itself: send it directly,
+      // no page resolution needed.
+      if (direct && tabId != null) {
+        const whole = (await listSniff(tabId)).some(item =>
+          item.url === direct && (item.kind === "video" || item.kind === "audio"));
+        if (whole) {
+          const result = await sendBatch([direct], {
+            referrer: pageUrl, private: !!tab?.incognito, explicit: true,
+          });
+          if (result.ok) bumpStat("intercepted");
+          reply(result);
+          return;
+        }
       }
-      const result = await sendBatch(chosen, {
-        referrer: pageUrl,
-        private: !!tab?.incognito,
+      // No stream: the video's own page, which is what yt-dlp reads.
+      const own = await videoAddress(msg, pageUrl, _sender);
+      if (!own) {
+        reply({ ok: false, why: "unnamed", error: t("bg_errNoMedia", "未嗅探到媒体流") });
+        return;
+      }
+      // An app that predates `/browser/video` reads `{video:true}` as a plain
+      // download and saves the page's HTML. The capability is in the rules
+      // answer; ask once more before sending anything the app would misread.
+      let capability = await loadRules();
+      if (!capability || capability.videoIntent !== true) capability = await refreshRules();
+      if (!capability || capability.ok !== true || capability.videoIntent !== true) {
+        reply({ ok: false, why: "app-outdated",
+                error: t("bg_errAppOutdated", "Siphon 需要更新后才能解析视频页") });
+        return;
+      }
+      const result = await videoHandoff({
+        url: own, src: direct, title: msg.title || "",
+        referrer: pageUrl, pageUrl, private: !!tab?.incognito,
       });
       if (result.ok) bumpStat("intercepted");
       reply(result);

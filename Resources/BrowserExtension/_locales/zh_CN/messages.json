@@ -1,11 +1,4 @@
 {
-  "popup_tabDownloads": { "message": "下载" },
-  "popup_tabPage": { "message": "本页" },
-  "popup_tabSettings": { "message": "设置" },
-  "popup_filterAll": { "message": "全部" },
-  "popup_filterRunning": { "message": "进行中" },
-  "popup_filterDone": { "message": "已完成" },
-  "popup_filterFailed": { "message": "失败" },
   "extName": {
     "message": "Siphon Connector"
   },
@@ -452,5 +445,17 @@
   },
   "page_btnDrmTitle": {
     "message": "受 DRM 保护的视频无法下载"
+  },
+  "page_btnNoYtdlp": {
+    "message": "未安装 yt-dlp"
+  },
+  "page_btnUnnamed": {
+    "message": "无法识别此视频"
+  },
+  "page_btnAppOutdated": {
+    "message": "请更新 Siphon"
+  },
+  "bg_errAppOutdated": {
+    "message": "Siphon 需要更新后才能解析视频页"
   }
 }

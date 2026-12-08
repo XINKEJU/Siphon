@@ -445,5 +445,17 @@
   },
   "page_btnDrmTitle": {
     "message": "DRM-protected videos cannot be downloaded"
+  },
+  "page_btnNoYtdlp": {
+    "message": "yt-dlp not installed"
+  },
+  "page_btnUnnamed": {
+    "message": "Can't name this video"
+  },
+  "page_btnAppOutdated": {
+    "message": "Update Siphon first"
+  },
+  "bg_errAppOutdated": {
+    "message": "Siphon must be updated before it can resolve a video page"
   }
 }
