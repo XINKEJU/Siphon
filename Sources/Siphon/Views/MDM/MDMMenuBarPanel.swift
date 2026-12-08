@@ -155,7 +155,7 @@ struct MDMMenuBarPanelView: View {
             Button { onOpenSettings() } label: {
                 Image(systemName: "gearshape")
             }
-            .help("偏好设置")
+            .help("设置")
             Button { onQuit() } label: {
                 Image(systemName: "power")
             }

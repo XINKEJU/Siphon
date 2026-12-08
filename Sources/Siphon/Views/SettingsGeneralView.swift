@@ -41,7 +41,7 @@ struct GeneralSettingsPage: View {
                         }
                         NSApp.setActivationPolicy(on ? .accessory : .regular)
                     }))
-                Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、偏好设置与退出。")
+                Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("点击菜单栏图标显示下载面板", isOn: Binding(
