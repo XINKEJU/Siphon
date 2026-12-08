@@ -64,7 +64,10 @@ public final class ArchiveManager: @unchecked Sendable {
         case zip, tar, gzip, sevenZip, rar, unknown
 
         /// Whether this format is something we attempt to expand with a system tool.
-        var extractable: Bool { self != .unknown && self != .rar }
+        /// `rar` needs a decoder macOS does not ship — `resolve7z()` covers it
+        /// when p7zip is installed, and `extract` reports the missing dependency
+        /// instead of failing silently.
+        var extractable: Bool { self != .unknown }
     }
 
     /// Bounds for archive expansion. A hostile archive can otherwise write
@@ -162,6 +165,10 @@ public final class ArchiveManager: @unchecked Sendable {
     public func extract(_ archive: URL) -> URL? {
         let kind = self.kind(of: archive)
         guard kind.extractable else { return nil }
+        if let hint = missingTool(for: kind) {
+            setLastError("解压此格式需要 \(hint)（zip / tar / gz 为系统内置）")
+            return nil
+        }
         // Inspect *before* unpacking. The old code passed the archive straight
         // to unzip/tar, so a `../` entry or a symlink entry could write outside
         // the destination folder, and a zip bomb could fill the disk.
@@ -229,7 +236,10 @@ public final class ArchiveManager: @unchecked Sendable {
             return Inspection(names: names,
                               expandedBytes: Self.tarExpandedBytes(detail),
                               special: detail.contains { Self.isSpecialListingLine($0) })
-        case .sevenZip:
+        case .sevenZip, .rar:
+            // p7zip reads both containers; `-slt` gives a machine-readable
+            // listing on either. RAR is a decoder-only format here: there is no
+            // `rar` binary on macOS and Siphon never creates archives.
             guard let seven = resolve7z(),
                   let lines = capture(seven.path, ["l", "-slt", "-y", archive.path]) else { return nil }
             let names = lines.compactMap { line -> String? in
@@ -261,7 +271,17 @@ public final class ArchiveManager: @unchecked Sendable {
             let outName = ContentDisposition.safeName(
                 archive.deletingPathExtension().lastPathComponent) ?? "extracted"
             return Inspection(names: [outName], expandedBytes: size, special: false)
-        case .rar, .unknown:
+        case .unknown:
+            return nil
+        }
+    }
+
+    /// True when the format needs an external decoder that this machine lacks.
+    private func missingTool(for kind: ArchiveKind) -> String? {
+        switch kind {
+        case .sevenZip, .rar:
+            return resolve7z() == nil ? "brew install p7zip" : nil
+        default:
             return nil
         }
     }
@@ -381,11 +401,11 @@ public final class ArchiveManager: @unchecked Sendable {
             try? FileManager.default.removeItem(at: outURL)
             FileManager.default.createFile(atPath: outURL.path, contents: nil)
             proc.standardOutput = try? FileHandle(forWritingTo: outURL)
-        case .sevenZip:
+        case .sevenZip, .rar:
             guard let seven = resolve7z() else { return false }
             proc.executableURL = seven
             proc.arguments = ["x", "-y", file, "-o\(dir)"]
-        case .rar, .unknown:
+        case .unknown:
             return false
         }
         do {
