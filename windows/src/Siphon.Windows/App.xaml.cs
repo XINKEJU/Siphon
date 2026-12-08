@@ -105,7 +105,18 @@ public partial class App : Application
             return;
         }
 
-        var request = LaunchRequest.Parse(args);
-        window.DispatcherQueue.TryEnqueue(() => window.ApplyLaunchRequest(request, initial: false));
+        window.DispatcherQueue.TryEnqueue(() =>
+        {
+            // 先无条件把窗口拉回前台：关闭按钮只是「收起到托盘」，窗口此时是隐藏的，
+            // 用户双击桌面图标若只处理参数、不恢复窗口，表现就是「点了没反应」。
+            window.BringToFront();
+
+            if (args.Length == 0)
+            {
+                return;
+            }
+
+            window.ApplyLaunchRequest(LaunchRequest.Parse(args), initial: false);
+        });
     }
 }

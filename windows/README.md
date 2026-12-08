@@ -679,6 +679,18 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   并给 `MajorUpgrade` 加 `AllowSameVersionUpgrades="yes"`，避免同版本重打变成并排安装两份。
   实测：静默安装后桌面出现 `Siphon.lnk`（指向 `%LOCALAPPDATA%\Programs\Siphon\Siphon.exe`），
   `HKCU\...\App Paths\Siphon.exe` 就位，卸载项 `InstallLocation` 有值，且只有一条 Siphon 记录。
+- **图标是白的**：`Siphon.Windows.csproj` 从来没有设 `<ApplicationIcon>`，apphost 里没有图标资源，
+  桌面快捷方式、「设置 → 应用」、任务栏全是空白图标（`ARPPRODUCTICON` 也一起失效）。
+  已从 macOS 的 `Resources/AppIcon.iconset` 转出多尺寸 `Assets/AppIcon.ico`（16/32/64/128/256，
+  ICO 内嵌 PNG 负载）并设为 `ApplicationIcon`；实测 `Siphon.exe` 由 279,040 字节增至 386,560 字节，
+  内含 5 个 PNG 图标条目，MSI 体积 74.8 MB → 75.2 MB。
+- **双击图标「打不开」**：关闭按钮只是把窗口收进托盘（`AppWindow.Hide()`），但第二个实例转交命令行时
+  `OnForwardedArguments` 只处理参数、从不恢复窗口；更糟的是空命令行（普通双击）压根不会触发事件
+  （`if (args is { Length: > 0 })` 把它过滤掉了），于是「已有一个隐藏实例 → 双击毫无反应」。
+  已改：`SingleInstance` 空参数也回调、`App.OnForwardedArguments` 先 `window.BringToFront()`
+  再处理参数、`MainWindow` 暴露 `BringToFront()`（内部走 `ShowFromTray`）。
+  实测：`taskkill /PID`（不带 `/F`）让窗口收起到托盘后，再启动一次，窗口标题从 `SiphonTrayWindow`
+  变回 `Siphon`、主窗口句柄恢复，进程仍是原来那一个。
 - **安装版界面全是 `category.all` 这类资源键名**：`Localization` 靠从 exe 目录向上回溯找
   `Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
   打包脚本新增第 4 步，把 `windows/Resources/i18n`（93 个文件）复制进安装目录的

@@ -19,6 +19,9 @@
     <Version>0.6.2</Version>
     <AssemblyName>Siphon</AssemblyName>
     <ApplicationTitle>Siphon</ApplicationTitle>
+    <!-- 程序图标：由 macOS 的 AppIcon.iconset 转出的多尺寸 ICO（16/32/64/128/256）。
+         不设这一项时 apphost 没有图标资源，桌面快捷方式与「设置 → 应用」里显示空白图标。 -->
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

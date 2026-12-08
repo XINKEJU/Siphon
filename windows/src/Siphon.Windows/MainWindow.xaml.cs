@@ -2850,6 +2850,12 @@ public sealed partial class MainWindow : Window
         AppWindow.Hide();
     }
 
+    /// <summary>
+    /// 把窗口拉回前台。第二个实例转交命令行、或用户再次双击图标时调用：
+    /// 关闭按钮只是收起到托盘，窗口可能是隐藏或最小化的，需要先恢复再激活。
+    /// </summary>
+    internal void BringToFront() => ShowFromTray();
+
     private void ShowFromTray()
     {
         _hiddenToTray = false;

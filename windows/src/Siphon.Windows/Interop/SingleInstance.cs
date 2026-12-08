@@ -91,10 +91,10 @@ internal sealed class SingleInstance : IDisposable
                 }
 
                 var args = JsonSerializer.Deserialize<string[]>(payload);
-                if (args is { Length: > 0 })
-                {
-                    ArgumentsReceived?.Invoke(args);
-                }
+
+                // 空参数也要通知：用户双击桌面图标时命令行是空的，但首个实例可能
+                // 已经「关闭到托盘」——这时必须把窗口拉回来，否则双击看起来毫无反应。
+                ArgumentsReceived?.Invoke(args ?? Array.Empty<string>());
             }
             catch
             {
