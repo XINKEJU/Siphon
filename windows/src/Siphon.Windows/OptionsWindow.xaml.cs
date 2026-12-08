@@ -1236,6 +1236,20 @@ public sealed partial class OptionsWindow : Window
 
     private static string[] CaptureCanonical => CaptureCatalog.SelectMany(group => group.Types).ToArray();
 
+    static OptionsWindow()
+    {
+        // 设置页目录与 /rules 握手返回的默认白名单必须完全一致，否则用户在界面里
+        // 看到的「全部接管」和扩展实际拿到的白名单会不一致。
+        var catalog = CaptureCanonical;
+        var wire = BrowserCaptureTypes.Default;
+        if (!catalog.OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+                .SequenceEqual(wire.OrderBy(t => t, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "CaptureCatalog 与 BrowserCaptureTypes.Default 不一致，请同步两处类型表。");
+        }
+    }
+
     private static string NormalizeType(string value)
         => (value ?? "").Trim().TrimStart('.', '。').ToUpperInvariant();
 

@@ -545,7 +545,14 @@ async function loadConfig() {
   try {
     const res = await chrome.runtime.sendMessage({ type: "getConfig" });
     if (res?.ok && res.config) {
-      captureAllEl.checked = res.config.captureAll ?? true;
+      // While the user has never chosen, the app's integration switch decides,
+      // so show that effective state instead of the stored default — otherwise
+      // the switch reads "off" while downloads are in fact being captured.
+      const explicit = res.config.captureChoiceExplicit === true;
+      const appCapture = res.config.appCapture;
+      captureAllEl.checked = explicit
+        ? (res.config.captureAll ?? false)
+        : (typeof appCapture === "boolean" ? appCapture : false);
       notifyOnCaptureEl.checked = res.config.notifyOnCapture ?? true;
       minFileSizeEl.value = ((res.config.minFileSize ?? 0) / 1048576).toFixed(1);
       excludeHosts = res.config.excludeHosts || [];
@@ -644,6 +651,10 @@ saveConfigBtn.addEventListener("click", async () => {
     minFileSize: Math.round(mb * 1048576),
     excludeHosts,
     excludeExts,
+    // Saving is the moment the user states a preference. Until this is set the
+    // background treats `captureAll` as the shipped default and defers to the
+    // app's integration switch instead.
+    captureChoiceV4: true,
   };
   try {
     await chrome.runtime.sendMessage({ type: "setConfig", config });

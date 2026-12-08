@@ -150,14 +150,21 @@ const DEFAULTS = {
 // the migration are preserved.
 const CAPTURE_MIGRATION_KEY = "captureDefaultsV3";
 
+// Set only when the user saves the popup's Settings tab. Until then the local
+// `captureAll: false` is just the shipped default, not a decision, and must not
+// override an app that answers `capture: true` — otherwise a freshly installed
+// extension never intercepts anything until someone finds the switch.
+const CAPTURE_CHOICE_KEY = "captureChoiceV4";
+
 async function getConfig() {
   const stored = await chrome.storage.local.get(
-    [...Object.keys(DEFAULTS), CAPTURE_MIGRATION_KEY]);
+    [...Object.keys(DEFAULTS), CAPTURE_MIGRATION_KEY, CAPTURE_CHOICE_KEY]);
   const config = { ...DEFAULTS };
   for (const [k, v] of Object.entries(stored)) {
-    if (k === CAPTURE_MIGRATION_KEY) continue;
+    if (k === CAPTURE_MIGRATION_KEY || k === CAPTURE_CHOICE_KEY) continue;
     if (v !== undefined) config[k] = v;
   }
+  config.captureChoiceExplicit = stored[CAPTURE_CHOICE_KEY] === true;
   if (!stored[CAPTURE_MIGRATION_KEY]) {
     // Migrate to the safe defaults once. Users who really want every download
     // can re-enable it in the popup; automatic/resumed downloads stay ignored.
@@ -224,6 +231,14 @@ try {
   chrome.permissions.onAdded.addListener(() => ensureSiteScripts());
   chrome.permissions.onRemoved.addListener(() => ensureSiteScripts());
 } catch (_) {}
+
+// An MV3 service worker is torn down after ~30 s idle and re-evaluated on the
+// next event, so `onInstalled` / `onStartup` do not run for the download the
+// worker was woken for. Without a handshake here the worker would keep serving
+// whatever `rules` were cached in storage — including rules written by an older
+// app build whose wire format the current extension cannot parse, which silently
+// disables capture until the browser is restarted. Refresh on every wake.
+refreshRules();
 
 // MARK: - statistics
 
@@ -1212,7 +1227,6 @@ chrome.tabs.onRemoved.addListener(tabId => clearSniff(tabId));
 /// The app's `hello` / `rules` answer decides; local Settings remain the
 /// fallback while the app has never answered (MDM behaves the same way).
 async function shouldIntercept(item, config) {
-  if (!config.captureAll) return false;
   const url = item.finalUrl || item.url;
   if (!url || BAD_URL_RE.test(url)) return false;
   // Alt/Option click: the content script asked us to leave this one alone.
@@ -1224,7 +1238,10 @@ async function shouldIntercept(item, config) {
   const r = await loadRules();
 
   if (r && r.ok && typeof r.capture === "boolean") {
-    if (!r.capture) return false;                 // integration or this browser off
+    // An explicit popup choice always wins — including "off". Without one, the
+    // app's own integration switch decides, so a fresh install captures instead
+    // of silently passing every download through.
+    if (config.captureChoiceExplicit ? !config.captureAll : !r.capture) return false;
     if (isExcluded(url, config)) return false;    // local extra exclusions still win
 
     const ext = getExt(url);
@@ -1235,9 +1252,12 @@ async function shouldIntercept(item, config) {
     if (r.opened === false && !forced && browserWouldOpen(ext, ctype)) return false;
 
     const size = Number(item.totalBytes ?? item.fileSize ?? 0);
-    // Both sides can set a floor; the stricter one wins until the popup moves
-    // entirely to the app's rules in the next stage.
-    const min = Math.max(Number(config.minFileSize || 0), Number(r.minKb || 0) * 1024);
+    // The app's own floor decides once it has answered: its `minKb: 0` means
+    // "no limit", and taking the stricter of the two would let the extension's
+    // shipped 1 MiB default silently veto every small download the app was
+    // asked to capture. The local value stays as the fallback below.
+    const appMin = typeof r.minKb === "number" ? r.minKb * 1024 : null;
+    const min = appMin === null ? Number(config.minFileSize || 0) : appMin;
     if (size > 0 && min > 0 && size < min) return false;
 
     const host = getHost(url).toLowerCase();
@@ -1255,7 +1275,10 @@ async function shouldIntercept(item, config) {
 }
 
 function legacyShouldIntercept(item, config) {
-  if (!config.captureAll) return false;
+  // Reached only when the app has never answered, so there is no app rule to
+  // defer to: without an explicit popup choice nothing is captured, matching
+  // the shipped safe default. An explicit choice is honoured either way.
+  if (config.captureChoiceExplicit ? !config.captureAll : true) return false;
   if (!item.url || BAD_URL_RE.test(item.url)) return false;
   if (isExcluded(item.url, config)) return false;
 
@@ -1878,7 +1901,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     return true;
   }
   if (msg?.type === "getConfig") {
-    getConfig().then(config => reply({ ok: true, config }));
+    // `appCapture` lets the popup show the state that is actually in effect
+    // while the user has never saved a choice of their own.
+    getConfig().then(async config => {
+      const r = await loadRules();
+      config.appCapture = r && r.ok && typeof r.capture === "boolean" ? r.capture : null;
+      reply({ ok: true, config });
+    });
     return true;
   }
   if (msg?.type === "setConfig") {

@@ -814,15 +814,40 @@ public sealed class LoopbackApiServer : IDisposable
 
         if (path == "/rules" && method is "GET" or "POST")
         {
+            // 线上格式必须与 macOS BrowserCaptureRules.answer 完全一致：扩展按
+            // 「空格分隔的扩展名白名单」解析 types，并读取 opened / minKb / torrents /
+            // excludedAddresses / videoLookup / panelSize / videoIntent。旧实现把 types
+            // 发成协议名数组（http/https/ftp…），扩展解析后与任何扩展名都不匹配，
+            // 于是 shouldIntercept 对每个下载都返回 false —— 表现为「完全不接管」。
+            var config = _manager.Config;
+            IEnumerable<string> whitelist = config.CaptureExtensions.Count == 0
+                ? BrowserCaptureTypes.Default
+                : config.CaptureExtensions;
+            var minKb = config.CaptureMinSize <= 0
+                ? 0
+                : (int)Math.Ceiling(config.CaptureMinSize / 1024.0);
+            var excludedSites = string.Join(
+                " ",
+                config.ExcludedSites
+                    .Select(site => (site ?? "").Trim().TrimStart('.').ToLowerInvariant())
+                    .Where(site => site.Length > 0));
+
             return Ok(new
             {
                 ok = true,
-                types = new[] { "http", "https", "ftp", "magnet", "torrent", "metalink" },
+                version = "0.6.2",
+                types = string.Join(" ", whitelist.Select(t => t.Trim().TrimStart('.').ToUpperInvariant())),
                 capture = true,
-                excludedSites = _manager.Config.ExcludedSites,
-                captureExtensions = _manager.Config.CaptureExtensions,
-                captureMinSize = _manager.Config.CaptureMinSize,
-                version = "0.6.2"
+                excludedSites,
+                excludedAddresses = Array.Empty<string>(),
+                opened = true,
+                minKb,
+                torrents = true,
+                videoLookup = true,
+                panelSize = 1.0,
+                // 能力声明而非设置：页面浮钮会发 {video:true} 到 POST /browser/video，
+                // 缺少该字段时扩展拒绝发送（否则旧应用会把视频当普通下载存下 HTML）。
+                videoIntent = true
             });
         }
 
