@@ -135,5 +135,12 @@ let English: [String: String] = [
     "torrent.noPieces": "No piece data.",
     "torrent.connected": "%@ connected",
     "torrent.selectedCount": "%1$@/%2$@ selected",
+    "torrent.seeding": "Seeding",
+    "torrent.seedRatioTarget": "Target share ratio",
+    "torrent.seedTimeTarget": "Seed time (minutes)",
+    "torrent.uploadLimit": "Upload limit (bytes/s)",
+    "torrent.applySeeding": "Apply seeding settings",
+    "torrent.seedingHint": "0 means unlimited; seeding stops once the target is reached. aria2 rejects changes after a download finishes, so pause the task first.",
+    "torrent.seedingFailed": "Seeding settings were not applied: %@",
     "torrent.perTaskUploadNote": "Per-task upload limit requires the librqbit helper."
 ]

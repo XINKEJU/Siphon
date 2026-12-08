@@ -148,8 +148,13 @@ extension HTTPDownloadEngine {
                     return
                 }
                 // Retry with exponential backoff + jitter; progress resets the count
-                // (ABD's downloadFailedRetryOrPause semantics).
-                if let delay = failure.retryDelay(jittered: true) {
+                // (ABD's downloadFailedRetryOrPause semantics). `retryWait` from
+                // Options → 连接 is a floor, never a ceiling: a 429's 2 s backoff
+                // must not be shortened to 0 by a user who set a small wait.
+                let floor = TimeInterval(DownloadDefaults.retryWait)
+                let backoff = failure.retryDelay(jittered: true) ?? 0
+                let delay = max(backoff, floor)
+                if delay > 0 {
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 }
                 coordinator.requeueRemainder(of: part)

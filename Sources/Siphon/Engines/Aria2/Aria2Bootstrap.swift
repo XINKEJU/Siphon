@@ -135,9 +135,10 @@ public final class Aria2Bootstrap: @unchecked Sendable {
             "--remote-time=true",
             "--conditional-get=true",
             // Bounded retries with a pause between attempts instead of the
-            // default immediate-retry storm.
-            "--max-tries=5",
-            "--retry-wait=5",
+            // default immediate-retry storm. Both come from Options → 连接 so
+            // the user can trade patience against responsiveness.
+            "--max-tries=\(DownloadDefaults.maxTries)",
+            "--retry-wait=\(DownloadDefaults.retryWait)",
             "--async-dns=true",
             // Don't pre-allocate the full file for small files (less space churn),
             // keep preallocation only where it helps contiguous writes.

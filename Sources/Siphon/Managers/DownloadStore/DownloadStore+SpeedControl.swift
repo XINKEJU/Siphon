@@ -137,6 +137,30 @@ extension DownloadStore {
         Task { await schedule() }
     }
 
+    /// 任务级代理，写入 `Siphon.Proxy`（原生引擎与 aria2 都会读）。
+    ///
+    /// `nil` 或空串表示"跟随全局代理"并移除该选项；`direct` 明确绕过全局代理。
+    /// 凭据（user:password@host）只存在任务选项里，与全局代理一致地随任务落盘。
+    public func setTaskProxy(_ id: UUID, _ proxy: String?) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = proxy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // Drop any casing variant so a stale key cannot shadow the new value.
+        tasks[i].options = tasks[i].options.filter {
+            $0.key.lowercased() != "siphon.proxy"
+        }
+        if !trimmed.isEmpty { tasks[i].options["Siphon.Proxy"] = trimmed }
+        save()
+        broadcastTask(tasks[i])
+    }
+
+    /// 当前任务代理（未设置时为 nil，表示跟随全局）。
+    public func taskProxy(_ id: UUID) -> String? {
+        guard let task = tasks.first(where: { $0.id == id }) else { return nil }
+        let raw = task.options.first { $0.key.lowercased() == "siphon.proxy" }?.value
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// HLS 画质：按 BANDWIDTH 选择；`nil` 为最高画质。下次开始/续传生效。
     public func setHLSBandwidth(_ id: UUID, _ bandwidth: Int?) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }

@@ -25,12 +25,22 @@ private let updaterLog = Logger(subsystem: "com.xinkeju.siphon.macos", category:
 /// `scripts/update-sign.swift`.
 ///
 /// The feed is empty by default — the updater stays inert until the user points
-/// it at e.g. a GitHub Releases `latest.json`.
+/// it at e.g. a GitHub Releases `latest.json`. A build that ships a signed feed
+/// sets `SiphonDefaultUpdateFeed` in Info.plist (or `SIPHON_UPDATE_FEED` at
+/// build time); that value is used only until the user configures their own.
 @MainActor
 @Observable
 public final class UpdateChecker {
     public static let shared = UpdateChecker()
     static let feedKey = "Siphon.updateFeed"
+    /// Opt-in launch check. Defaults to on so a build with a default feed
+    /// actually notifies users; inert when no feed is configured.
+    static let autoCheckKey = "Siphon.updateAutoCheck"
+    /// Last successful launch check, used to rate-limit the startup probe so a
+    /// relaunch loop (crash, quick restart) does not hammer the feed.
+    static let lastAutoCheckKey = "Siphon.updateLastAutoCheck"
+    /// Minimum gap between launch checks. A relaunch within this window skips.
+    static let autoCheckInterval: TimeInterval = 6 * 3600
 
     public struct UpdateInfo: Codable, Equatable {
         public var version: String
@@ -48,12 +58,61 @@ public final class UpdateChecker {
     public var checking = false
     public var installing = false
 
+    /// The user's configured feed, falling back to the build's default.
+    ///
+    /// An explicitly saved empty string means "I turned this off" and is
+    /// honoured as such — only a never-configured install falls back, which is
+    /// what `object(forKey:)` (not `string(forKey:)`) distinguishes.
     public var feedURL: String {
-        get { UserDefaults.standard.string(forKey: Self.feedKey) ?? "" }
+        get {
+            if let stored = UserDefaults.standard.object(forKey: Self.feedKey) as? String {
+                return stored
+            }
+            return Self.defaultFeedURL
+        }
         set { UserDefaults.standard.set(newValue, forKey: Self.feedKey) }
     }
 
+    /// Feed baked in at build time. Empty when the build ships without one.
+    nonisolated public static var defaultFeedURL: String {
+        (Bundle.main.object(forInfoDictionaryKey: "SiphonDefaultUpdateFeed") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// Whether a launch check runs. On unless the user turned it off.
+    public var autoCheckEnabled: Bool {
+        get {
+            guard UserDefaults.standard.object(forKey: Self.autoCheckKey) != nil else { return true }
+            return UserDefaults.standard.bool(forKey: Self.autoCheckKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoCheckKey) }
+    }
+
     public init() {}
+
+    /// One launch-time check, rate-limited and silent on failure.
+    ///
+    /// Never surfaces an error: a missing feed, an offline machine or a rejected
+    /// signature must not interrupt startup with a message. A real update lands
+    /// in `available`, which the About tab and the update banner already show.
+    @discardableResult
+    public func checkOnLaunch() async -> Bool {
+        guard autoCheckEnabled else { return false }
+        let feed = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !feed.isEmpty else { return false }
+        let now = Date()
+        let last = UserDefaults.standard.object(forKey: Self.lastAutoCheckKey) as? Date
+        if let last, now.timeIntervalSince(last) < Self.autoCheckInterval { return false }
+        // Stamp before the request: a feed that hangs or errors must not be
+        // retried on every relaunch, only after the interval elapses.
+        UserDefaults.standard.set(now, forKey: Self.lastAutoCheckKey)
+        let previous = status
+        await check()
+        // Keep a manual check's message; replace a launch-check one with
+        // nothing when there is no update to announce.
+        if available == nil { status = previous }
+        return available != nil
+    }
 
     /// An update moves the running bundle to `<app>.old` before installing the
     /// new one. If the process died between the two moves — or the swap simply

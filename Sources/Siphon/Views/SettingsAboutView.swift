@@ -55,11 +55,19 @@ struct AboutSettingsView: View {
                 if !updater.status.isEmpty {
                     Text(updater.status).font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("启动时自动检查更新", isOn: Binding(
+                    get: { updater.autoCheckEnabled },
+                    set: { updater.autoCheckEnabled = $0 }
+                ))
                 AdvancedDetails("高级：自定义更新源与校验规则") {
                     HStack {
                         TextField("HTTPS 更新源 JSON（如 GitHub Releases latest.json）", text: $updateFeedText)
                             .textFieldStyle(.roundedBorder)
                         Button("保存") { updater.feedURL = updateFeedText }
+                    }
+                    if !UpdateChecker.defaultFeedURL.isEmpty {
+                        Text("当前使用内置默认更新源；清空并保存即可关闭。")
+                            .font(.caption2).foregroundStyle(.tertiary)
                     }
                     Text("默认无更新源，保持静默。更新源与更新包地址均要求 HTTPS，feed 必须提供完整 SHA-256；安装前还会校验 bundle ID 与代码签名身份，并经用户确认。校验失败即取消，替换失败自动还原。adhoc 构建下更新源哈希是唯一信任根；正式分发请启用 Developer ID 签名与公证。")
                         .font(.caption2).foregroundStyle(.tertiary)

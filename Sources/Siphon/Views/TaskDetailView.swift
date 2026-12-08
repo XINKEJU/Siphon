@@ -10,6 +10,31 @@ struct TaskDetailView: View {
     let task: DownloadTask
     @State private var previewTask: DownloadTask?
     @State private var plannedStart = Date().addingTimeInterval(3600)
+    @State private var proxyMode = ProxyMode.global
+    @State private var proxyText = ""
+
+    /// Mirrors the three states `Siphon.Proxy` can express. `nil` (absent) is
+    /// distinct from `direct`, so they cannot share a case.
+    private enum ProxyMode: Hashable {
+        case global, direct, custom
+    }
+
+    init(task: DownloadTask) {
+        self.task = task
+        // Seed from the task rather than an .onAppear: the inspector is rebuilt
+        // when the selection changes, and an onAppear would briefly show
+        // "跟随全局代理" for a task that actually has a custom proxy.
+        let stored = task.options.first { $0.key.lowercased() == "siphon.proxy" }?.value
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if stored.isEmpty {
+            _proxyMode = State(initialValue: .global)
+        } else if stored.lowercased() == "direct" {
+            _proxyMode = State(initialValue: .direct)
+        } else {
+            _proxyMode = State(initialValue: .custom)
+            _proxyText = State(initialValue: stored)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -95,6 +120,34 @@ struct TaskDetailView: View {
                         Button("取消定时") { store.setTaskStartAt(task.id, nil) }
                     }
                     Text("到点前任务保持待下载，不占用连接；应用需保持运行。")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+
+                Section("代理") {
+                    Picker("使用", selection: $proxyMode) {
+                        Text("跟随全局代理").tag(ProxyMode.global)
+                        Text("直连（绕过代理）").tag(ProxyMode.direct)
+                        Text("自定义").tag(ProxyMode.custom)
+                    }
+                    .onChange(of: proxyMode) { _, mode in
+                        switch mode {
+                        case .global: store.setTaskProxy(task.id, nil)
+                        case .direct: store.setTaskProxy(task.id, "direct")
+                        case .custom:
+                            // Keep whatever was typed; only commit a valid value.
+                            if !proxyText.isEmpty { store.setTaskProxy(task.id, proxyText) }
+                        }
+                    }
+                    if proxyMode == .custom {
+                        HStack {
+                            TextField("http://host:port 或 socks5://host:port",
+                                      text: $proxyText)
+                                .textFieldStyle(.roundedBorder)
+                            Button("应用") { store.setTaskProxy(task.id, proxyText) }
+                                .disabled(proxyText.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+                    Text("留空即跟随「设置 → 代理」里的全局配置。下次开始或续传时生效。")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
 

@@ -51,6 +51,11 @@ SHARED=(Sources/Siphon/Engines/Engine.swift
         Sources/Siphon/Engines/HLS/HLSParser.swift
         Sources/Siphon/Engines/DASH/DASHMPDParser.swift)
 # HTTPDownloadEngine pulls in PAC/proxy routing and the per-host override store.
+# Aria2Bootstrap reads the retry policy from DownloadDefaults, which in turn
+# needs PerHostSettings and BrowserUserAgent — keep the three together.
+ARIA2_DEFAULTS=(Sources/Siphon/Protocols/PerHostSettings.swift
+                Sources/Siphon/MDM/DownloadDefaults.swift
+                Sources/Siphon/Managers/BrowserUserAgent.swift)
 HTTP_EXTRA=(Sources/Siphon/Engines/Shared/NetFailure.swift
             Sources/Siphon/Protocols/PACResolver.swift
             Sources/Siphon/Protocols/ProxyRouter.swift
@@ -160,7 +165,8 @@ if command -v aria2c >/dev/null 2>&1; then
         Sources/Siphon/Engines/Aria2/Aria2RPC.swift \
         Sources/Siphon/Engines/Aria2/Aria2Engine.swift \
         Sources/Siphon/Engines/Torrent/TorrentBackend.swift \
-        Sources/Siphon/Engines/Torrent/Aria2TorrentBackend.swift
+        Sources/Siphon/Engines/Torrent/Aria2TorrentBackend.swift \
+        "${ARIA2_DEFAULTS[@]}"
     SIPHON_ARIA2_RPC_SECRET="verify-only-aria2-secret" "$TMP/aria2e2e"
     kill "$SERVER2_PID" 2>/dev/null || true
 else
@@ -208,6 +214,7 @@ PROTOCOL_SOURCES=(
     Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
     Sources/Siphon/Engines/Aria2/Aria2RPC.swift
     Sources/Siphon/Engines/Aria2/Aria2Engine.swift
+    "${ARIA2_DEFAULTS[@]}"
 )
 swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCore \
     -o "$TMP/protocols" Tests/ProtocolTests/main.swift "${PROTOCOL_SOURCES[@]}"

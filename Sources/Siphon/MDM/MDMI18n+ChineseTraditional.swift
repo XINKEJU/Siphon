@@ -135,5 +135,12 @@ let ChineseTraditional: [String: String] = [
     "torrent.noPieces": "尚無區塊資料。",
     "torrent.connected": "已連線 %@",
     "torrent.selectedCount": "已選 %1$@/%2$@",
+    "torrent.seeding": "做種",
+    "torrent.seedRatioTarget": "目標分享率",
+    "torrent.seedTimeTarget": "做種時長（分鐘）",
+    "torrent.uploadLimit": "上傳限速（位元組/秒）",
+    "torrent.applySeeding": "套用做種設定",
+    "torrent.seedingHint": "0 表示不限；達到目標後自動停止做種。任務完成後 aria2 不再接受修改，請先暫停任務再調整。",
+    "torrent.seedingFailed": "做種設定未生效：%@",
     "torrent.perTaskUploadNote": "單一任務上傳限速需要 librqbit 輔助程序。"
 ]

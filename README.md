@@ -50,7 +50,7 @@
 | 统一 Command / ListAnswer / RecentAnswer 契约 | `MDM/ProductContract.swift` + `MDM/StoreMDMBridge.swift` |
 | 远程/popup 答案不含本地路径 | `GET /recent`（Bearer）+ `MDMRecentAnswer` 结构化保证 |
 | 角色化色板 + 10 套主题（覆盖全部界面与对话框）+ 100–200% 界面缩放 + i18n 通道 | `MDM/ThemeSystem.swift`、`MDM/I18n.swift`、`tools/i18n/extract.py` |
-| 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.5.0）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
+| 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.5.1）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
 | 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；Options → Extensions 与「设置 → 浏览器扩展」两个入口均可查看 |
 | 浏览器扩展独立入口 | Options 与「设置」都提供独立标签页：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则摘要，不再埋在「站点登录 / 集成」里 |
@@ -60,7 +60,7 @@
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |
 | 页面早期拦截 | 已知文件扩展名的链接在点击时先问 Siphon：接受则不产生浏览器请求，一次性签名链接不会被烧掉；拒绝或失败则自动恢复浏览器导航，并先登记 browser-pass 避免二次交接 |
 | 扩展捕获判定 | 按 App 的 `rules` 判断类型、站点、地址、最小体积、种子与 `opened`；自动捕获先暂停浏览器副本，App 接受后才取消，失败则恢复 |
-| 扩展 51 个 locale | `Resources/BrowserExtension/_locales/`（v0.5.0）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
+| 扩展 51 个 locale | `Resources/BrowserExtension/_locales/`（v0.5.1）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
 
 **边界**：MDM 的 87 种语言目录结构与 RTL 已迁入；仍未移植的是 gallery-dl 图库对话框、Safari 扩展包装（需 Apple 开发者账号）、签名/公证凭据与官网/基准营销站。这些属于 MDM 生态层，不影响本机的下载核心。
 
@@ -148,6 +148,19 @@ HLS / DASH 共用 `SegmentAssembler`：有界并发、严格有序落盘、按�
 
 ## 3. 构建与运行
 
+### 下载已发布版本
+
+最新发布：**v0.5.1**（build 6）— <https://github.com/XINKEJU/Siphon/releases/tag/v0.5.1>
+
+| 资产 | 说明 |
+|---|---|
+| `Siphon-0.5.1.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
+| `checksums.txt` | 上述 DMG 的 SHA-256：`f6593273e1905ff82b458d8447bbed5702ecd5f58cee28cfde271a24abaae953` |
+
+> **签名状态**：本仓库当前发布的产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书，见 §11）。从网络下载会带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。校验 DMG 完整性用 `shasum -a 256 -c checksums.txt`。
+
+### 从源码构建
+
 ```bash
 cd Siphon
 
@@ -196,7 +209,7 @@ swift run Siphon
 - Homebrew 的 `aria2c` 动态链接 6 个 `/opt/homebrew/opt/*/lib/*.dylib`。`build-app.sh` 会把这些库连同传递依赖复制进 `Contents/Frameworks/`，用 `install_name_tool` 改写为 `@executable_path/../Frameworks/`，产物在无 Homebrew 的机器上也能运行。
 - 改写 Mach-O 会使原代码签名失效（内核会以 SIGKILL/137 结束进程），脚本对每个嵌套二进制**逐个重签**后再签整个 bundle，并做 `codesign --verify --deep --strict` 校验。
 - `Package.swift` 用 `-platform_version` 把 `LC_BUILD_VERSION.sdk` 固定在 26.0；`build-app.sh` 再用 `vtool` 提升到本机实际 SDK（27.2），否则 macOS 26+ 会把整个窗口 chrome 降级为旧式不透明标题栏与老红绿灯（详见 §7.1）。可用 `vtool -show-build build/Siphon.app/Contents/MacOS/Siphon` 自查。
-- 当前实测产物约 **14 MB**（主程序 2.1 MB + 图标 1.7 MB + aria2c 3.2 MB + 依赖库），arm64、adhoc 签名，含 `Contents/Resources/AppIcon.icns`。
+- 当前实测产物约 **26.5 MB**（主程序 12 MB + 图标 1.7 MB + aria2c 3.1 MB + 依赖库 7.6 MB），arm64、adhoc 签名，含 `Contents/Resources/AppIcon.icns`；打成 DMG 后约 11 MB。
 
 > 跨架构分发：当前为 arm64。若需通用二进制，用 `lipo -create` 合成 arm64 + x86_64 的 aria2c 及其 dylib（注意 OpenSSL 等库的架构也要匹配），或分别出两个架构的包。正式发布还需 Developer ID 签名 + 公证 + Hardened Runtime。
 
@@ -315,6 +328,13 @@ Tests/                           向量、解析、协议矩阵与端到端测�
 可见性约定：Swift 的 `private` 只在**同一文件**内可见，扩展分散到多文件后，被跨文件访问的属性与方法改为 `internal`（默认访问级别）。约定这些成员只在类型自身的扩展内使用，外部读写仍统一走公开方法。类型内部的局部状态（锁保护的私有字段、辅助方法）保持 `private` 不变。
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
+
+**当前状态**：`Sources/` 下共 228 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 486 行）。
+
+**拆分后的两项硬性约束**：
+
+1. **语句等价性校验**——每次拆分后，把备份文件与全部新文件各自去掉空行、注释与 `import`，规范化可见性降级（`private` → 默认）后按语句计数比对，必须零差异（仅允许新增 `extension X {` / `}` 包装行）。这一步能在编译通过之外，机械地证明「行为与界面没变」。
+2. **同步更新引用方**——`scripts/verify.sh` 用硬编码源文件列表编译测试，并含大量「某段代码必须在某个文件里」的文本断言；`tools/i18n/extract.py` 按文件名读取语言字典。拆分后必须同步改这两处，否则 verify 会在第 34 步失败。经验做法是先把脚本里所有针对源码的 `grep` 断言（含跨行续行）逐条 `eval` 预检，几秒内就能定位失效项，不必每次空耗两分半钟跑完整套件。
 
 ---
 
@@ -543,6 +563,8 @@ open -a Siphon --args /startup                           # 后台隐藏启动
 ## 11. 签名、沙盒与公证
 
 **当前交付状态：adhoc 签名，未公证，未启用 App Sandbox。** 本机没有 Developer ID 证书，因此 `build-app.sh` 默认产物只能在本机直接打开；一旦通过下载/网络传输带上 `com.apple.quarantine`，Gatekeeper 会拒绝。正式分发必须完成下表三步。
+
+已发布的 **v0.5.1** Release 同样是 adhoc 产物：下载后首次打开需右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app` 清除隔离属性。
 
 | 步骤 | 命令 | 前置条件 |
 |---|---|---|

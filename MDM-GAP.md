@@ -1,6 +1,6 @@
 # Siphon × Mister Download Manager 差距清单与重写里程碑
 
-> 基准：MDM `0.5.2`（Rust/egui，27.5 万行，16 crate，GPL-3.0）· Siphon 当前 `main`（Swift/SwiftUI，2.5 万行 + 4.6 千行测试，MIT）
+> 基准：MDM `0.5.2`（Rust/egui，27.5 万行，16 crate，GPL-3.0）· Siphon 当前 `main`（Swift/SwiftUI，4.1 万行 + 5.4 千行测试，MIT）
 > 口径：只列**可验证的事实**；「MDM」列均指 `../misterdownloadmanager-main/` 下的代码/文档；「Siphon」列均指本仓库。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标/半成品 · ❌ 缺失 · — 平台不适用或建议不做
 > 优先级：**P0** 不补齐就不算「遵照 MDM」的核心 · **P1** 高频体验 · **P2** 长尾/生态
@@ -24,7 +24,7 @@
 | 维度 | MDM | Siphon | 差距定性 |
 |---|---|---|---|
 | 技术栈 | Rust + egui 自绘 + winit/wgpu，跨平台 | Swift 6.4 + SwiftUI/AppKit，macOS 原生 | 不可移植，只能行为对齐 |
-| 规模 | 274,534 行 Rust | 25,056 行 Swift + 4,574 行测试 | — |
+| 规模 | 274,534 行 Rust | 41,385 行 Swift（228 文件）+ 5,383 行测试（34 文件） | — |
 | 许可 | GPL-3.0-or-later | MIT（aria2 独立进程调用） | 代码借用会传染 GPL |
 | 平台 | Windows 主力 / Linux 完整 / macOS experimental | macOS 14+，26+ Liquid Glass | Siphon 平台更深 |
 | 下载内核 | 自研 Rust 引擎（probe/planner/稀疏盘/resume/修复）+ librqbit | 自研 Swift NativeHTTP + aria2 RPC + 9 引擎 | 各有胜负 |
@@ -196,7 +196,7 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| K1 | Chromium MV3 | 有 | 有（v0.5.0） | ✅ | — | — |
+| K1 | Chromium MV3 | 有 | 有（v0.5.1） | ✅ | — | — |
 | K2 | Firefox MV3 | 有（min 140） | 有 | ✅ | — | — |
 | K3 | Safari | manifest 存在 | 无（`dist/safari/` 空） | ❌ | P2 | 需 Apple 账号 + Xcode 包装 |
 | K4 | popup 三页 | Downloads/This page/Settings | 三页完整：Downloads（搜索/状态筛选/暂停/继续/移除/清空已完成）、This page（HLS/DASH 媒体、图片收集筛选、站点放行）、Settings（接管开关/代理/发送通道/打开设置） | ✅ | — | — |
@@ -211,7 +211,7 @@
 | K13 | Recent 列表 | 有 | 有 `/recent` | ✅ | — | — |
 | K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，按浏览器展示连接状态、网关写入、扩展目录与打开扩展页。Chrome 44+ 禁止本地 CRX 静默安装，改为一次「加载已解压的扩展程序」引导；Firefox 生成带 `allowed_extensions` 的网关清单与独立包 + `.xpi` | ✅ | — | `repairIfNeeded` / `BrowserExtensionInstallPanel` |
 | K15 | 自动绑定 | MDM 无此概念（安装器绑定） | 已改手动 | ⚠️ | P2 | 对齐 MDM 模式 |
-| K16 | 版本一致性 | — | App 0.5.0 = 扩展 0.5.0 | ✅ | P0 | 已统一 |
+| K16 | 版本一致性 | — | App 0.5.1 = 扩展 0.5.1 | ✅ | P0 | 已统一 |
 | K17 | 交接字段 | referrer/cookies/UA/finalUrl/size/mime/post/proxy | 全量映射；finalUrl 一次性回退；按任务代理/PAC；私有窗口 Cookie 不落盘 | ✅ | — | `mdmBrowserAdd` |
 | K18 | 右键与批量 | 链接/图片/媒体/选区/全部链接 | 六类菜单 + `linksPart` 批量 + Option/Alt 放行 | ✅ | — | `background.js` |
 
@@ -274,7 +274,7 @@
 | O7 | 单实例 | token socket | flock | ✅ | — | — |
 | O8 | DMG/安装器 | 全平台矩阵 | DMG 脚本 | ✅（macOS） | — | — |
 | O9 | 签名/公证 | 未签名（README） | 脚本就位、无凭据 | ⚠️ | P1 | 需你的 Developer ID |
-| O10 | 版本一致性 | — | 0.5.0（App = 扩展） | ✅ | P0 | 已统一 |
+| O10 | 版本一致性 | — | 0.5.1（App = 扩展） | ✅ | P0 | 已统一 |
 
 ### P. 生态层（7 项）
 
@@ -306,7 +306,7 @@
 ### 阶段 0 — 口径统一与先修（约 3–5 天）
 - ✅ 修 `ProxyRouter.loadPAC` NSLock 不平衡（`ProxyRouter.swift:213-223`）。
 - ✅ AddURL 的 Save-to/Category/Description 接通到 `MDMCommand` → bridge（目录、分类落盘并持久化）。
-- ✅ 版本号统一（App 0.5.0 / 扩展 0.5.0 / Info.plist build 5）。
+- ✅ 版本号统一（App 0.5.1 / 扩展 0.5.1 / Info.plist build 6）。
 - ✅ README 与实现不一致处修正（14 列、ellipsis、筛选标签、`/ping` 令牌、路线图第 8 条）。
 - ✅ 删除死代码 `SidebarView` / `SpeedGraphView`。
 - 验收：34 步 verify 全过；文档口径一致。
@@ -353,7 +353,7 @@
 
 | 路线 | 做法 | 优点 | 代价 | 结论 |
 |---|---|---|---|---|
-| **A. Clean-room Swift 全对齐（推荐）** | 按本清单分阶段重写交互与缺项，保留 Siphon 引擎/系统集成 | 保留 MIT、零 Swift 依赖、原生体验、现有 2.5 万行资产 | 工期最长；torrent/browser-like 只能到 aria2/系统框架上限 | **推荐主线** |
+| **A. Clean-room Swift 全对齐（推荐）** | 按本清单分阶段重写交互与缺项，保留 Siphon 引擎/系统集成 | 保留 MIT、零 Swift 依赖、原生体验、现有 4.1 万行资产 | 工期最长；torrent/browser-like 只能到 aria2/系统框架上限 | **推荐主线** |
 | B. Rust 接管（fork MDM 换皮） | 用 MDM 全套代码，改品牌/构建 | 100% 遵照、立刻可用 | 放弃 Swift/MIT/现有资产；GPL 传染；macOS 仍是 experimental；egui 非原生 | 不推荐（除非你只想要 MDM） |
 | C. Swift 主体 + Rust helper | A 为主，torrent/browser-like 用捆绑 helper（librqbit / curl-impersonate） | 关键能力 100% 对齐 | 引入第三方二进制、许可与签名复杂、构建链变重 | 可选，仅在必须 H7/H8/H12 时 |
 

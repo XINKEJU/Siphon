@@ -135,5 +135,12 @@ let ChineseSimplified: [String: String] = [
     "torrent.noPieces": "暂无区块数据。",
     "torrent.connected": "已连接 %@",
     "torrent.selectedCount": "已选 %1$@/%2$@",
+    "torrent.seeding": "做种",
+    "torrent.seedRatioTarget": "目标分享率",
+    "torrent.seedTimeTarget": "做种时长（分钟）",
+    "torrent.uploadLimit": "上传限速（字节/秒）",
+    "torrent.applySeeding": "应用做种设置",
+    "torrent.seedingHint": "0 表示不限；达到目标后自动停止做种。任务完成后 aria2 不再接受修改，请先暂停任务再调整。",
+    "torrent.seedingFailed": "做种设置未生效：%@",
     "torrent.perTaskUploadNote": "单任务上传限速需要 librqbit 辅助进程。"
 ]

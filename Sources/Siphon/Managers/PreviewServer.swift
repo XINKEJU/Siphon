@@ -126,8 +126,41 @@ public final class PreviewServer {
         URL(string: "http://127.0.0.1:\(port)/preview/\(taskID.uuidString)?token=\(token)")
     }
 
+    /// Synchronous start, kept for tests and non-UI callers.
+    ///
+    /// **Do not call this from the main thread**: it parks the caller for up to
+    /// 1.5 s while the listener reports `.ready`. `DownloadStore` (a `@MainActor`
+    /// type) must use `start()`'s async overload instead, or the first
+    /// "边下边播" click freezes the UI for that whole window.
     @discardableResult
     public func start() -> Bool {
+        let ready = DispatchSemaphore(value: 0)
+        var result = false
+        // `beginStart` signals exactly once on every terminal path, so the
+        // blocking wait below can never hang past its timeout.
+        if beginStart(onSettled: { result = $0; ready.signal() }) {
+            _ = ready.wait(timeout: .now() + 1.5)
+            return result
+        }
+        return false
+    }
+
+    /// Non-blocking start. Awaits the listener's `.ready`/`.failed` transition
+    /// without occupying any thread, so it is safe on the main actor.
+    @discardableResult
+    public func start() async -> Bool {
+        await withCheckedContinuation { continuation in
+            // The continuation is resumed exactly once by `beginStart`'s settle
+            // handler; `beginStart` reports failure synchronously when the
+            // listener cannot even be created, in which case it resumes here.
+            _ = beginStart(onSettled: { continuation.resume(returning: $0) })
+        }
+    }
+
+    /// Shared start path. Creates and starts the listener, invoking `onSettled`
+    /// exactly once with the outcome — synchronously when creation fails, and
+    /// from the listener's state handler otherwise.
+    private func beginStart(onSettled: @escaping (Bool) -> Void) -> Bool {
         stop()
         lastError = nil
         let params = NWParameters.tcp
@@ -136,18 +169,29 @@ public final class PreviewServer {
             port: NWEndpoint.Port(rawValue: port) ?? .any)
         guard let listener = try? NWListener(using: params) else {
             lastError = "无法创建边下边播监听（端口 \(port) 不可用）"
+            onSettled(false)
             return false
         }
-        let ready = DispatchSemaphore(value: 0)
-        var readyOK = false
+        // Guard against a double resume: NWListener can report `.failed` and
+        // then be cancelled (which drives more state updates). Only the first
+        // terminal transition decides the outcome.
+        var settled = false
+        let settle: (Bool) -> Void = { [weak self] ok in
+            guard !settled else { return }
+            settled = true
+            if !ok, self?.lastError == nil {
+                self?.lastError = "边下边播服务启动超时（端口 \(self?.port ?? 0)）"
+            }
+            onSettled(ok)
+        }
         listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                readyOK = true
-                ready.signal()
+                settle(true)
             case .failed(let error):
                 self?.lastError = "边下边播服务启动失败：\(error.localizedDescription)"
-                ready.signal()
+                listener.cancel()
+                settle(false)
             default:
                 break
             }
@@ -156,13 +200,13 @@ public final class PreviewServer {
             self?.handle(conn)
         }
         listener.start(queue: queue)
-        _ = ready.wait(timeout: .now() + 1.5)
-        guard readyOK else {
-            listener.cancel()
-            lastError = lastError ?? "边下边播服务启动超时（端口 \(port)）"
-            return false
-        }
         self.listener = listener
+        // Async callers must never hang on a listener that stays `.setup`
+        // forever (port held by another process). Give it the same 1.5 s budget
+        // the synchronous path had, without blocking a thread.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            settle(false)
+        }
         return true
     }
 
@@ -193,7 +237,6 @@ public final class PreviewServer {
         }
         read()
     }
-
     static func hasHeaderBlock(_ data: Data) -> Bool {
         data.range(of: Data([0x0D, 0x0A, 0x0D, 0x0A])) != nil
     }
@@ -270,19 +313,28 @@ public final class PreviewServer {
         })
 
         if isHead { return }
-        guard waitUntilAvailable(taskID: id, fileURL: entry.fileURL,
-                                 offset: range.start, timeout: 30) else {
-            conn.cancel()
-            return
+        // The blocking wait/stream pair used to park a GCD worker for up to 30 s
+        // each; run it as a Task so a slow origin costs no thread.
+        Task { [weak self] in
+            guard let self else { conn.cancel(); return }
+            guard await self.waitUntilAvailable(taskID: id, fileURL: entry.fileURL,
+                                                offset: range.start, timeout: 30) else {
+                conn.cancel()
+                return
+            }
+            await self.stream(conn, taskID: id, fileURL: entry.fileURL,
+                              start: range.start, end: range.end, total: total)
         }
-        stream(conn, taskID: id, fileURL: entry.fileURL,
-               start: range.start, end: range.end, total: total)
     }
 
     /// Poll the download watermark until the requested offset is present. Allows
     /// the player to open the URL immediately, even before the first frame arrives.
+    ///
+    /// Sleeps with `Task.sleep` rather than `Thread.sleep`: the latter held a
+    /// concurrent-queue worker for the whole 30 s window, so a few stalled
+    /// players could exhaust the GCD thread pool.
     private func waitUntilAvailable(taskID: UUID, fileURL: URL, offset: Int64,
-                                    timeout: TimeInterval) -> Bool {
+                                    timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let size = PreviewServer.fileSize(fileURL)
@@ -290,25 +342,24 @@ public final class PreviewServer {
             let downloaded = entry?.downloadedBytes ?? 0
             let watermark = downloaded > 0 ? min(size, downloaded) : size
             if watermark > offset || (offset == 0 && size > 0) { return true }
-            Thread.sleep(forTimeInterval: 0.05)
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return false
     }
 
     /// Read and send 1 MiB chunks, pausing at holes until the engine catches up.
-    /// Backpressure comes from waiting on each `send` completion.
+    /// Backpressure comes from awaiting each `send` completion.
     private func stream(_ conn: NWConnection, taskID: UUID, fileURL: URL,
-                        start: Int64, end: Int64, total: Int64) {
+                        start: Int64, end: Int64, total: Int64) async {
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
             conn.cancel()
             return
         }
         defer { try? handle.close() }
         var sent = start
-        var connectionClosed = false
         let deadline = Date().addingTimeInterval(30)
 
-        while sent <= end, !connectionClosed {
+        while sent <= end, !Task.isCancelled {
             let size = PreviewServer.fileSize(fileURL)
             let entry = registry.entry(for: taskID)
             let downloaded = entry?.downloadedBytes ?? 0
@@ -318,7 +369,7 @@ public final class PreviewServer {
                 if Date() >= deadline {
                     break
                 }
-                Thread.sleep(forTimeInterval: 0.05)
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 continue
             }
             let upper = min(end, availableEnd)
@@ -327,15 +378,23 @@ public final class PreviewServer {
             let chunk = handle.readData(ofLength: count)
             guard !chunk.isEmpty else {
                 if Date() >= deadline { break }
-                Thread.sleep(forTimeInterval: 0.05)
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 continue
             }
-            let sem = DispatchSemaphore(value: 0)
-            conn.send(content: chunk, completion: .contentProcessed { error in
-                if error != nil { connectionClosed = true }
-                sem.signal()
-            })
-            sem.wait()
+            // `NWConnection.send` has no async overload, so bridge the callback
+            // form with a continuation. This still parks no thread: unlike the
+            // old `DispatchSemaphore`, an unsent chunk just suspends the Task.
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    conn.send(content: chunk, completion: .contentProcessed { error in
+                        if let error { continuation.resume(throwing: error) }
+                        else { continuation.resume() }
+                    })
+                }
+            } catch {
+                // Peer went away mid-stream: stop rather than retry forever.
+                break
+            }
             sent += Int64(chunk.count)
         }
         conn.cancel()

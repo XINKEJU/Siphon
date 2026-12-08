@@ -145,15 +145,87 @@ extension MDMProgressView {
                             Task { try? await store.recheckTorrent(taskID) }
                         }
                         Spacer()
-                        if !(store.torrentBackend?.supportsPerTaskUploadLimit ?? false) {
-                            Text(MDMI18n.t("torrent.perTaskUploadNote"))
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
                     }
                 }
             }
+
+            torrentSeedingGroupBox(task)
         }
         .padding(14)
+    }
+
+    /// Per-task seeding goals + upload cap. aria2 rejects `changeOption` once a
+    /// download has finished, so a failure is reported instead of silently
+    /// leaving the previous value in place.
+    @ViewBuilder
+    func torrentSeedingGroupBox(_ task: DownloadTask) -> some View {
+        GroupBox(MDMI18n.t("torrent.seeding")) {
+            VStack(alignment: .leading, spacing: 10) {
+                statRow(MDMI18n.t("torrent.shareRatio"),
+                        String(format: "%.2f", torrentSnapshot.shareRatio))
+                statRow(MDMI18n.t("torrent.uploaded"),
+                        Formatting.bytes(torrentSnapshot.uploaded))
+                statRow(MDMI18n.t("torrent.upSpeed"),
+                        Formatting.speed(torrentSnapshot.uploadSpeed))
+
+                Divider()
+
+                HStack {
+                    Text(MDMI18n.t("torrent.seedRatioTarget"))
+                    Spacer()
+                    TextField("0", value: $seedRatioText, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                }
+                HStack {
+                    Text(MDMI18n.t("torrent.seedTimeTarget"))
+                    Spacer()
+                    TextField("0", value: $seedTimeText, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                }
+                if store.torrentBackend?.supportsPerTaskUploadLimit ?? false {
+                    HStack {
+                        Text(MDMI18n.t("torrent.uploadLimit"))
+                        Spacer()
+                        TextField("0", value: $uploadLimitText, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 90)
+                    }
+                }
+                HStack {
+                    Button(MDMI18n.t("torrent.applySeeding")) {
+                        applySeeding(task)
+                    }
+                    Spacer()
+                }
+                if let seedingError {
+                    Text(seedingError)
+                        .font(.caption2).foregroundStyle(.red)
+                }
+                Text(MDMI18n.t("torrent.seedingHint"))
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func applySeeding(_ task: DownloadTask) {
+        let ratio = max(0, seedRatioText)
+        let minutes = max(0, seedTimeText)
+        let limit = max(0, uploadLimitText)
+        seedingError = nil
+        Task {
+            do {
+                try await store.setTorrentSeedRatio(taskID, ratio: ratio)
+                try await store.setTorrentSeedTime(taskID, minutes: minutes)
+                if store.torrentBackend?.supportsPerTaskUploadLimit ?? false {
+                    try await store.setTorrentUploadLimit(taskID, bytesPerSec: limit)
+                }
+            } catch {
+                seedingError = MDMI18n.t("torrent.seedingFailed",
+                                        error.localizedDescription)
+            }
+        }
     }
 
     func statRow(_ label: String, _ value: String) -> some View {

@@ -136,6 +136,8 @@ struct MDMConnectionPage: View {
     @State private var connections = DownloadDefaults.connections
     @State private var many = DownloadDefaults.manyConnections
     @State private var timeout = Int(DownloadDefaults.connectionTimeout)
+    @State private var maxTries = DownloadDefaults.maxTries
+    @State private var retryWait = DownloadDefaults.retryWait
     @State private var exceptions: [PerHostRule] = PerHostSettings.shared.rules
     @State private var learned: [LearnedCap] = []
     @State private var editingRule: PerHostRule?
@@ -241,6 +243,32 @@ struct MDMConnectionPage: View {
                     Text("秒（5–600，探测与分段共用）")
                     Spacer()
                 }
+                HStack {
+                    Text("最多重试")
+                    TextField("次", value: $maxTries, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 80)
+                        .onChange(of: maxTries) { _, new in
+                            DownloadDefaults.setMaxTries(new)
+                            maxTries = DownloadDefaults.maxTries
+                        }
+                    Text("次（1–100，无进展才计数）")
+                    Spacer()
+                }
+                HStack {
+                    Text("重试间隔")
+                    TextField("秒", value: $retryWait, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 80)
+                        .onChange(of: retryWait) { _, new in
+                            DownloadDefaults.setRetryWait(new)
+                            retryWait = DownloadDefaults.retryWait
+                        }
+                    Text("秒（0–600）")
+                    Spacer()
+                }
+                Text("重试间隔是最短等待：服务器要求更长时（429 / 503）按服务器为准。对进行中的任务下次启动生效。")
+                    .font(.caption).foregroundStyle(.tertiary)
                 HStack(spacing: 8) {
                     Button("站点规则…") { onOpenSiteRules() }
                     Text("按站点设置 User-Agent、请求头与文件名")

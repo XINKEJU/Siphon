@@ -83,6 +83,12 @@ struct MDMProgressView: View {
     @State var limitText = ""
     @State var torrentSnapshot = TorrentSnapshot()
     @State var torrentRefreshTask: Task<Void, Never>?
+    /// Per-task seeding goals, seeded from the snapshot so the fields reflect
+    /// what aria2 actually holds rather than a stale local default.
+    @State var seedRatioText: Double = 0
+    @State var seedTimeText: Int = 0
+    @State var uploadLimitText: Int64 = 0
+    @State var seedingError: String?
     /// MDM lets each progress window hide tabs and later bring them back.
     @State var hiddenTabs: Set<Tab> = []
 
@@ -219,9 +225,20 @@ struct MDMProgressView: View {
     func startTorrentRefresh() {
         torrentRefreshTask?.cancel()
         torrentRefreshTask = Task {
+            var seeded = false
             while !Task.isCancelled {
                 let snap = await store.torrentSnapshot(for: taskID)
-                if !Task.isCancelled { torrentSnapshot = snap }
+                if !Task.isCancelled {
+                    torrentSnapshot = snap
+                    // Load the seeding fields once, so the 2 s refresh never
+                    // overwrites what the user is typing.
+                    if !seeded, snap.infoHash != nil || snap.numPieces > 0 {
+                        seedRatioText = snap.seedRatioTarget
+                        seedTimeText = snap.seedTimeTarget
+                        uploadLimitText = snap.uploadLimit
+                        seeded = true
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }

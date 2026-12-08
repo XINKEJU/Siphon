@@ -97,6 +97,12 @@ public struct TorrentSnapshot: Sendable, Equatable {
     public var isSequential: Bool
     public var pieceLength: Int64
     public var numPieces: Int
+    /// Per-task seeding goals as currently set on the backend. `0` means
+    /// "unlimited" for both, matching aria2's `--seed-ratio`/`--seed-time`.
+    public var seedRatioTarget: Double
+    public var seedTimeTarget: Int
+    /// Per-task upload cap in bytes/sec; `0` means uncapped.
+    public var uploadLimit: Int64
 
     public init(files: [File] = [], peers: [Peer] = [], trackers: [Tracker] = [],
                 pieces: [Piece] = [], infoHash: String? = nil, name: String = "",
@@ -104,7 +110,9 @@ public struct TorrentSnapshot: Sendable, Equatable {
                 downloadSpeed: Int64 = 0, uploadSpeed: Int64 = 0,
                 seeders: Int = 0, leechers: Int = 0, shareRatio: Double = 0,
                 seedingTime: TimeInterval = 0, isSequential: Bool = false,
-                pieceLength: Int64 = 0, numPieces: Int = 0) {
+                pieceLength: Int64 = 0, numPieces: Int = 0,
+                seedRatioTarget: Double = 0, seedTimeTarget: Int = 0,
+                uploadLimit: Int64 = 0) {
         self.files = files; self.peers = peers; self.trackers = trackers; self.pieces = pieces
         self.infoHash = infoHash; self.name = name
         self.totalSize = totalSize; self.downloaded = downloaded; self.uploaded = uploaded
@@ -112,6 +120,8 @@ public struct TorrentSnapshot: Sendable, Equatable {
         self.seeders = seeders; self.leechers = leechers; self.shareRatio = shareRatio
         self.seedingTime = seedingTime; self.isSequential = isSequential
         self.pieceLength = pieceLength; self.numPieces = numPieces
+        self.seedRatioTarget = seedRatioTarget; self.seedTimeTarget = seedTimeTarget
+        self.uploadLimit = uploadLimit
     }
 }
 

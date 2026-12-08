@@ -64,7 +64,8 @@ public final class HTTPDownloadEngine: DownloadEngine {
     static let minSplit: Int64 = 1_048_576        // a split is only worth ≥ 1 MiB
     static let stealThreshold: Int64 = 2_097_152  // stolen tail must be ≥ 2 MiB
     static let flushThreshold = 1 << 16           // 64 KiB
-    static let maxRetriesPerPart = 5
+    // Per-part retry budget is not a constant: it comes from Options → 连接
+    // (`DownloadDefaults.maxTries`) and is injected into SegmentCoordinator.
     static let maxResumeAttempts = 3              // circuit breaker (aria2)
     static let maxPieceRepairRounds = 2           // ChunkChecksum re-fetch budget
     static let rampInterval: UInt64 = 2_000_000_000 // slow start doubles every 2 s

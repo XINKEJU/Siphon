@@ -31,6 +31,17 @@ extension DownloadStore {
         try await torrentBackend?.setUploadLimit(taskID: id, bytesPerSec: bytesPerSec)
     }
 
+    /// Per-task seeding goals. `ratio`/`minutes` of 0 mean "seed forever".
+    /// aria2 refuses `changeOption` once a download has finished, so the caller
+    /// must surface the thrown error instead of assuming success.
+    public func setTorrentSeedRatio(_ id: UUID, ratio: Double?) async throws {
+        try await torrentBackend?.setSeedRatio(taskID: id, ratio: ratio)
+    }
+
+    public func setTorrentSeedTime(_ id: UUID, minutes: Int?) async throws {
+        try await torrentBackend?.setSeedTime(taskID: id, minutes: minutes)
+    }
+
     /// Apply the checked file set via aria2's `select-file`. Returns false when
     /// the selection is empty or aria2 rejected it (metadata not loaded yet).
     public func applyBTFileSelection(_ id: UUID, indexes: [Int]) async -> Bool {

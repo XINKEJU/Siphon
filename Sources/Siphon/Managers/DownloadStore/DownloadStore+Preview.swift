@@ -17,12 +17,12 @@ extension DownloadStore {
 
     /// Local loopback URL for `AVPlayer`. Starts the preview server lazily and
     /// registers the task's current bytes with the registry.
-    public func previewURL(for task: DownloadTask) -> URL? {
+    public func previewURL(for task: DownloadTask) async -> URL? {
         guard isPreviewable(task) else {
             lastError = "该文件类型不支持边下边播"
             return nil
         }
-        guard let server = ensurePreviewServer() else { return nil }
+        guard let server = await ensurePreviewServer() else { return nil }
         let fileURL = previewFileURL(for: task)
         let diskSize = Self.fileSize(fileURL)
         PreviewRegistry.shared.register(
@@ -39,10 +39,12 @@ extension DownloadStore {
         NSWorkspace.shared.open(task.destination)
     }
 
-    func ensurePreviewServer() -> PreviewServer? {
+    func ensurePreviewServer() async -> PreviewServer? {
         if let previewServer { return previewServer }
         let server = PreviewServer()
-        guard server.start() else {
+        // Must be the async overload: `DownloadStore` is `@MainActor`, and the
+        // synchronous `start()` blocks its caller for up to 1.5 s.
+        guard await server.start() else {
             lastError = server.lastError ?? "边下边播服务启动失败"
             return nil
         }

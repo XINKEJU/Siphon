@@ -9,6 +9,8 @@ public enum DownloadDefaults {
     static let userAgentAutoKey = "Siphon.userAgentAutomatic"
     static let userAgentKey = "Siphon.defaultUserAgent"
     static let timeoutKey = "Siphon.connectionTimeout"
+    static let maxTriesKey = "Siphon.maxTries"
+    static let retryWaitKey = "Siphon.retryWait"
     static let addPausedKey = "Siphon.addToQueueOnly"
     static let confirmDeleteKey = "Siphon.confirmDelete"
     static let setServerDateKey = "Siphon.setServerCreationDate"
@@ -80,6 +82,36 @@ public enum DownloadDefaults {
 
     public static func setConnectionTimeout(_ seconds: Int) {
         defaults.set(min(max(5, seconds), 600), forKey: timeoutKey)
+    }
+
+    // MARK: - Retry policy
+
+    /// Attempts per segment/part before the transfer is declared failed.
+    ///
+    /// 5 was the engine's previous hard-coded value. aria2 gets this as
+    /// `--max-tries`, the native engine as its per-part no-progress budget.
+    public static var maxTries: Int {
+        let n = defaults.integer(forKey: maxTriesKey)
+        return min(max(1, n == 0 ? 5 : n), 100)
+    }
+
+    public static func setMaxTries(_ n: Int) {
+        defaults.set(min(max(1, n), 100), forKey: maxTriesKey)
+    }
+
+    /// Seconds to wait between attempts (aria2 `--retry-wait`).
+    ///
+    /// This is the *floor*: the native engine keeps its per-failure backoff
+    /// (0.5 s timeout, 1 s 503, 2 s 429) plus jitter and only uses this value
+    /// when the backoff is shorter, so a retry storm cannot be configured by
+    /// accident.
+    public static var retryWait: Int {
+        let n = defaults.integer(forKey: retryWaitKey)
+        return min(max(0, n == 0 ? 5 : n), 600)
+    }
+
+    public static func setRetryWait(_ seconds: Int) {
+        defaults.set(min(max(0, seconds), 600), forKey: retryWaitKey)
     }
 
     // MARK: - Behaviour toggles

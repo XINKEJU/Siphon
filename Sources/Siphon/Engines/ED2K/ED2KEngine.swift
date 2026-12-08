@@ -79,14 +79,25 @@ public final class ED2KEngine: DownloadEngine {
     private var pendingServers: [(host: String, port: Int)]?
     /// An injected backend (tests) must never be replaced by a native one.
     private let ownsBackend: Bool
+    /// Observer token for `ED2KServerList.didChange`. It must be retained:
+    /// `addObserver(forName:object:queue:using:)` returns an opaque token and
+    /// the registration lives until that token is passed to `removeObserver`.
+    /// Dropping it left a permanent observer behind for every engine instance.
+    private var serverListObserver: NSObjectProtocol?
 
     public init(backend: ED2KBackend? = nil) {
         self.ownsBackend = backend == nil
         self.backend = backend ?? NativeED2KBackend(servers: ED2KServerList.shared.servers)
-        NotificationCenter.default.addObserver(
+        serverListObserver = NotificationCenter.default.addObserver(
             forName: ED2KServerList.didChange, object: nil, queue: nil
         ) { [weak self] _ in
             self?.applyServerChange()
+        }
+    }
+
+    deinit {
+        if let serverListObserver {
+            NotificationCenter.default.removeObserver(serverListObserver)
         }
     }
 

@@ -28,7 +28,9 @@ final class SegmentCoordinator: @unchecked Sendable {
     private var fatal: Error?
     /// Per-part retry counters keyed by `start`; a retry without byte progress counts.
     private var retries: [Int64: Int] = [:]
-    private let maxRetriesPerPart = 5
+    /// No-progress retries tolerated per part before the download is failed.
+    /// Injected from `DownloadDefaults.maxTries` (Options → 连接).
+    private let maxRetriesPerPart: Int
     /// Per-segment throughput history (FluxDown speed_history model): EWMA of the
     /// observed write rate per active part, keyed by `Part.start`. Drives the
     /// steal policy: work migrates from slow to fast connections.
@@ -63,10 +65,12 @@ final class SegmentCoordinator: @unchecked Sendable {
                                    cursor: $0.cursor) }
     }
 
-    init(parts: [Part], maxConnections: Int, minSplit: Int64, stealThreshold: Int64) {
+    init(parts: [Part], maxConnections: Int, minSplit: Int64, stealThreshold: Int64,
+         maxRetriesPerPart: Int = DownloadDefaults.maxTries) {
         self.pending = parts.filter { $0.cursor <= $0.end }
         self.minSplit = minSplit
         self.stealThreshold = stealThreshold
+        self.maxRetriesPerPart = max(1, maxRetriesPerPart)
         self.rampTarget = min(2, max(1, maxConnections))
         self.effectiveCap = max(1, maxConnections)
     }

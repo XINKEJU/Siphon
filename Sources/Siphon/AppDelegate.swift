@@ -160,6 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalHotKeyManager.shared.install { [weak self] in
             self?.toggleMainWindowVisibility()
         }
+        // Silent, rate-limited update probe. Awaited off the launch path so a
+        // slow feed never delays the window; `checkOnLaunch` reports nothing on
+        // failure and only publishes `available` when an update is real.
+        Task { await UpdateChecker.shared.checkOnLaunch() }
         DiagnosticLog.shared.log("launch pid=\(getpid())")
     }
 
