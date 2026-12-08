@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     构建 Siphon for Windows 的 MSI 安装包。
 

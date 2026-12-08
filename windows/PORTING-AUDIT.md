@@ -29,14 +29,18 @@
 > E8（托盘图标 + Fluent 字形）、E10（动态字号 + 显式自动化属性）、F3（macOS `.siphon-meta` 兼容 sidecar）、
 > F10（睡眠/关机已可用）。B2 新增可选的多段并发引擎（开关开启时新 HTTP 任务走分段，对齐 macOS
 > work-stealing + 慢段抢占）。余下差距均为平台/外部条件，见 README。
+>
+> **2026-12-08 收尾说明：** 实跑验证时又补齐两项：B2 的 TrueSize 扩容落地为
+> `SparseFile.Preallocate`（`FSCTL_SET_SPARSE` + `SetEndOfFile`，非稀疏卷回退），F6 用已装的
+> WiX 5.0.2 实跑 `build-installer.ps1` 产出 `Siphon-0.6.2-x64.msi`（同时修掉脚本缺 UTF-8 BOM
+> 导致 PowerShell 5.1 解析中文报错的问题）。统计更新为 **93 / 3 / 0**。
 
 ---
 
 ## 0. 结论速览
 
-> **当前状态（2026-12-08 全量设计对齐后）：** 按下方明细表逐行计，**已对齐 91 / 部分实现 5 / 未实现 0**。
-> 余下 5 项部分实现均为平台/外部条件：B2（TrueSize 稀疏预分配）、B4（DRM/直播跟播）、
-> E9（Liquid Glass 无 Windows 等价物）、F6（MSI 需 WiX 5 + aria2 便携包实际构建）、
+> **当前状态（2026-12-08 收尾后）：** 按下方明细表逐行计，**已对齐 93 / 部分实现 3 / 未实现 0**。
+> 余下 3 项部分实现均为平台/外部条件：B4（DRM/直播跟播）、E9（Liquid Glass 无 Windows 等价物）、
 > F10（权限受系统策略约束）。下表为 2026-12-04 原始快照，保留供溯源。
 
 **一句话（2026-12-04 快照）：P0「能跑通的下载内核」已经完成，但离「可交付的 Windows 版 Siphon」还差整个产品层和全部系统集成。**
@@ -108,7 +112,7 @@
 | # | 功能 | macOS 依据 | 可移植性 | 状态 | Windows 现状与缺失点 |
 |---|---|---|---|---|---|
 | B1 | aria2 引导 / RPC / GID / session / 优雅退出 | `Aria2Bootstrap.swift`、`Aria2RPC.swift` | 🟡 | 已对齐 | 动态回环端口、随机 secret、session 文件、`aria2.shutdown` 与 `engineGid` 持久化/重启认领均已实测；`ProcessRunner` 用 Job Object 兜底子进程树，退出时统一回收。 |
-| B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 部分实现（可选分段引擎） | `SegmentHttpEngine`：Range 探测、work-stealing（取未开始段→抢占最慢段尾半段）、慢段抢占（超时/低于 64KB/s 重新入队）、RandomAccess 随机写、完成后 SHA-256 + 全算法校验；通过 Options「常规」的「多段并发下载」开关或 `engine=segment` 启用（对齐 macOS 默认分段）。默认仍为 `NativeHttpEngine`（完整断点续传/限速/按任务代理/Digest/CRC32）。TrueSize 稀疏预分配未实现。 |
+| B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 已对齐 | `SegmentHttpEngine`：Range 探测、work-stealing（取未开始段→抢占最慢段尾半段）、慢段抢占（超时/低于 64KB/s 重新入队）、RandomAccess 随机写、完成后 SHA-256 + 全算法校验；通过 Options「常规」的「多段并发下载」开关或 `engine=segment` 启用（对齐 macOS 默认分段）。默认仍为 `NativeHttpEngine`（完整断点续传/限速/按任务代理/Digest/CRC32）。TrueSize 扩容由 `SparseFile.Preallocate` 承担：`FSCTL_SET_SPARSE` + `SetEndOfFile`，扩容瞬时且不落物理簇，非稀疏卷自动回退普通 `SetLength`；实测 256 MB 文件 `sparse:true`、`fsutil sparse queryrange` 无已分配区间，分段下载 4 段 8 MB 端到端 SHA-256 一致。 |
 | B3 | HLS（master/media、AES-128、BYTERANGE、live） | `Engines/HLS/` | 🟢 | 已实现（live 除外） | `StreamingEngine` 支持 master 选码率、media、MAP、BYTERANGE、AES-128；直播不持续跟播，会下载快照。 |
 | B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 部分实现 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；SegmentBase（sidx 盒真实字节解析）、SegmentList（Initialization/SegmentURL）已实现并有 CLI `dash-parse-segmentbase`/`dash-parse-segmentlist` 实测。DRM（需 CDM）与直播跟播仍缺。 |
 | B5 | eD2K（MD4、分块哈希、TCP 客户端） | `Engines/ED2K/` | 🟡 | 已实现（托管核心） | `Ed2kSupport.cs`：托管 MD4（含自校验）、9500KiB 分块哈希、`ed2k://` 解析/构造、eD2K TCP 引擎（HELLO/LOGIN/FILE_REQUEST/FILE_DATA 等）并接入 `EngineRouter`；CLI `ed2k-md4-selftest`、`ed2k-hash`、`ed2k-parse` 实测通过。真实服务器下载需外网 eD2K 服务器，未实测。 |
@@ -216,7 +220,7 @@
 | F3 | 断点续传 sidecar | `.mdm.part` / `.mdm.json` | 已实现 | 单流 `.siphon-part` 续传 + 完成元数据 `.siphon.json`；分段续传 `.siphon-parts`（段级），并额外写出 macOS `Sidecar.path` 兼容的 `<目标>.siphon-meta`（version/total/etag/lastModified/resumeAttempts/parts/completed），两边工具可互读续传进度。 |
 | F4 | 日志（2 MB 轮转） | `~/Library/Logs/Siphon/siphon.log` | 已对齐 | `SiphonLog` 写入 `%LOCALAPPDATA%\Siphon\logs\siphon.log`，2 MB 轮转。 |
 | F5 | 单实例锁 | `flock` | 已对齐 | P0 已完成命名 Mutex + 命名管道转发。 |
-| F6 | 打包 | `.app` + DMG | 部分实现 | unpackaged self-contained 可直接跑；`installer/Siphon.wxs` + `build-installer.ps1` 已具备 WiX 源，尚未产出 MSI/MSIX。 |
+| F6 | 打包 | `.app` + DMG | 已对齐 | unpackaged self-contained 可直接跑；`installer/Siphon.wxs` + `build-installer.ps1` 已实跑产出 **`build/installer/output/Siphon-0.6.2-x64.msi`**（74.8 MiB，per-user，zh-CN，`Version="$(var.ProductVersion)"`=0.6.2，UpgradeCode `23359D51-…` 稳定）。脚本曾因 UTF-8 无 BOM 在 Windows PowerShell 5.1 下按 ANSI 解析而语法报错，已补 BOM；publish → 补 `Siphon.pri` → 复制 aria2 便携包 → Harvest 513 个文件 → `wix build` 全链路通过。 |
 | F7 | 签名 | Developer ID + notarize | 已实现（基础设施） | `SigningSupport.cs`：signtool 检测（本机 10.0.26100）、`sign-file`（SHA256 + RFC3161 时间戳）、`sign-verify`（/pa）、RSA SHA256 分离签名验证（供更新用）；CLI `sign-status` 实测列出证书。真实 Authenticode 签名仍需代码签名证书。 |
 | F8 | 沙盒 | 默认关闭 App Sandbox | 已对齐 | unpackaged 完整信任，语义上与 macOS「关闭沙盒」一致（未采用 MSIX 容器）。 |
 | F9 | 自动更新 | 自研 feed + 签名校验 | 已实现（同 C16） | `AutoUpdater.cs` 与 `SigningSupport.cs` 组合覆盖 feed/校验/验签/自替换/回滚，见 C16。发布与签名证书属外部条件。 |

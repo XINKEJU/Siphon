@@ -518,7 +518,7 @@ Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组�
 ### 2026-12-08 全量功能设计对齐（逐项对照 macOS 0.6.2 源码）
 
 以 `FEATURE-INVENTORY.md` 的 96 项为基准，对照 macOS 源码逐项核对，把原「部分实现」中
-代码已落地或本轮补齐的项目刷新为对齐状态，当前 **已对齐 91 / 部分实现 5 / 未实现 0**。
+代码已落地或本轮补齐的项目刷新为对齐状态，当前 **已对齐 93 / 部分实现 3 / 未实现 0**。
 
 - **校验口径统一（B15）**：新增 `ChecksumVerifier`，支持 `crc32/md5/sha1/sha256/sha384/sha512`，
   spec 接受 `algorithm:hex` 与裸 hex，并归一化 `crc-32`/`sha-256` 等别名，与 macOS
@@ -578,20 +578,43 @@ Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组�
 macOS 资产无 `.exe` 因此 `eligible:false` 且给出发布页）；`source=disabled` 时明确返回
 「更新检查已关闭」；残留 feedUrl 在 `source=github` 下不再劫持检查。
 
+### 2026-12-08 收尾实测（B2 稀疏预分配 / F6 产出 MSI / 版本统一）
+
+这轮不是「再读一遍代码」，而是把两项一直标着「部分实现」的项真正跑起来，并顺带修掉实测暴露的问题：
+
+- **B2 TrueSize 扩容**：新增 `Siphon.Core/SparseFile.cs`——`FSCTL_SET_SPARSE` 标记稀疏后
+  `SetEndOfFile` 扩逻辑长度，语义对齐 macOS `F_PREALLOCATE`（先有完整长度，随机写不再反复扩展）。
+  `SegmentAssembler` 与 eD2K 的块写入都改走 `SparseFile.Preallocate`；FAT32/exFAT/网络重定向等
+  不支持稀疏的卷自动回退普通 `SetLength`，失败绝不中断下载。
+  新增离线自测 `siphon feature sparse-preallocate '{"path":...,"length":...}' --local`。
+- **F6 安装包**：用已装的 WiX 5.0.2 实跑 `windows/installer/build-installer.ps1`，产出
+  `build/installer/output/Siphon-0.6.2-x64.msi`（74.8 MiB，per-user，zh-CN）。
+  首次运行暴露真实缺陷：脚本是 UTF-8 **无 BOM**，Windows PowerShell 5.1 按 ANSI 解析，
+  中文字符串被拆成非法 token 直接 `ParserError`——这正是此前「WiX 源已就绪但从未产出 MSI」的根因，
+  已补 BOM 修复。另两个 `scripts/*.ps1` 为纯 ASCII，无需处理。
+- **版本号收口**：`Siphon.Core` 与 `Siphon.BrowserHost` 的 csproj 之前没有 `<Version>`，
+  程序集实际是 `1.0.0.0`，与「三个项目统一 0.6.2」的说法不符。已补齐，现在四个项目的
+  文件版本均为 `0.6.2.0`。
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；
+`sparse-preallocate` 对 256 MiB 返回 `sparse:true`，`fsutil sparse queryflag` 报「该文件被设为稀疏」，
+`fsutil sparse queryrange` 无已分配区间（逻辑 268435456 字节、物理 0 簇）；
+分段下载端到端用本地 Range 服务跑 4 段 8 MiB，`shaMatch:true`；
+MSI 的 `wix-ir.json` 中 Package `Version`=0.6.2、`UpgradeCode` 仍为 `23359D51-…`（升级链不断）、
+culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在本机做安装/升级/卸载回归**。
+
 ## 尚未实现（后续阶段）
 
-全量对齐后 **96 项中未实现为 0**（已对齐 91 / 部分实现 5）。剩余差距集中在两类：
+全量对齐后 **96 项中未实现为 0**（已对齐 93 / 部分实现 3）。剩余差距集中在两类：
 
 - **需要外部真实条件的实测**（代码已就绪，无法在仓库内凭空验证）：
   eD2K 真实服务器下载（B5）、UPnP 网关（B19）、DoH/DoT 外网 DNS（B13）、
   Debrid 真实账号解锁（C20）、站点适配真实页面（B21）、Authenticode 代码签名证书与
-  自动更新发布 feed（C16/F7/F9）、MSI/MSIX 安装包（F6/F3）。
-- **平台深水区的部分实现（仅剩 5 项）**：
-  - B2：TrueSize 动态扩容/稀疏预分配（分段下载本身已可用）；
+  自动更新发布 feed（C16/F7/F9）、MSI 在本机的实际安装/升级/卸载回归。
+- **平台深水区的部分实现（仅剩 3 项）**：
   - B4：HLS/DASH 的 DRM（需 CDM）与直播持续跟播（SegmentBase/SegmentList 已实现）；
   - E9：macOS 26 Liquid Glass 在 Windows 无等价物（Mica→Acrylic→纯色回退）；
-  - F6：MSI/MSIX 需 WiX 5 + aria2 便携包实际构建（WiX 源与脚本已就绪）；
   - F10：睡眠/关机等动作受 Windows 系统策略约束，可能需要管理员权限。
 
-  原「部分实现」清单中的 B1/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3 等项
+  原「部分实现」清单中的 B1/B2/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3/F6 等项
   已在 2026-12-08 全量对齐中落地，详见 `PORTING-AUDIT.md` 对应行。

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Siphon.Core;
@@ -53,6 +54,12 @@ public static class FeatureResult
 
     public static bool Bool(JsonObject args, string key, bool fallback = false)
         => args.TryGetPropertyValue(key, out var node) && node is not null && bool.TryParse(node.ToString(), out var value)
+            ? value
+            : fallback;
+
+    public static long Long(JsonObject args, string key, long fallback = 0)
+        => args.TryGetPropertyValue(key, out var node) && node is not null
+            && long.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
             ? value
             : fallback;
 }

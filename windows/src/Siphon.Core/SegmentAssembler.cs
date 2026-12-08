@@ -164,7 +164,8 @@ public sealed class SegmentAssembler
         var pending = Enumerable.Range(0, ranges.Count).Where(i => !completed.Contains(i)).ToArray();
 
         using var file = new FileStream(destination, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-        file.SetLength(total); // 预分配到完整大小，随后按段随机写。
+        // 对齐 macOS F_PREALLOCATE：先标稀疏再扩逻辑长度，避免随机写反复扩展文件。
+        SparseFile.Preallocate(file, total);
         var handle = file.SafeFileHandle;
         long downloaded = completed.Sum(i => ranges[i].End - ranges[i].Start + 1);
         var sidecarGate = new object();

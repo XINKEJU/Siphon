@@ -1041,7 +1041,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
             Ed2kProtocol.BlockSize, FileOptions.RandomAccess);
         if (file.Length != total)
         {
-            file.SetLength(total); // 预分配，取消后已写入的块可续传
+            SparseFile.Preallocate(file, total); // 稀疏预分配，取消后已写入的块可续传
         }
 
         var map = BlockMap.Load(partPath, link.Hash, total, Ed2kProtocol.BlockSize, blockCount);
