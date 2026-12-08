@@ -193,6 +193,13 @@ public sealed class SiphonConfig
     /// <summary>C9：完成事件提示音。</summary>
     public bool CompletionSound { get; set; }
 
+    /// <summary>
+    /// E9：窗口材质。mica（默认）/ acrylic / glass（近似 Liquid Glass）/ solid。
+    /// macOS 的 Liquid Glass 依赖系统合成器，Windows 无对应 API，glass 用
+    /// 亚克力背景 + 高光叠层做最接近的近似。
+    /// </summary>
+    public string Material { get; set; } = "mica";
+
     /// <summary>C5：空闲限速开关。</summary>
     public bool IdleLimitEnabled { get; set; }
 

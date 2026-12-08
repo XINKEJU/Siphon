@@ -15,14 +15,18 @@ namespace Siphon.Core;
 ///
 /// 支持的范围（未覆盖的能力会明确抛错，而不是静默产出坏文件）：
 /// - HLS：master playlist 选最高码率、media playlist、EXT-X-BYTERANGE、
-///   EXT-X-MAP 初始化段、AES-128（显式 IV 或媒体序列号）。
+///   EXT-X-MAP 初始化段、AES-128（显式 IV 或媒体序列号）、
+///   直播跟播（无 ENDLIST 时每 4 秒轮询追加新分片，直到 ENDLIST 或取消）。
 /// - DASH：SegmentTemplate（含 $Number$ / $Time$ / $RepresentationID$ / $Bandwidth$、
 ///   格式化占位符、SegmentTimeline）、初始化段、单层/多层 BaseURL。
-/// - 不支持：DRM（ContentProtection）、直播持续跟播、DASH SegmentList/SegmentBase 的复杂索引。
+/// - 不支持：DRM（ContentProtection，需 CDM 解密，Windows 与 macOS 同样不具备）。
 /// </summary>
 public sealed class StreamingEngine : IDownloadEngine
 {
     private static readonly HttpClient Client = CreateClient();
+
+    /// <summary>直播跟播的播放列表轮询间隔，与 macOS HLSEngine 的 4 秒一致。</summary>
+    private static readonly TimeSpan LivePollInterval = TimeSpan.FromSeconds(4);
 
     public string Name => "streaming";
 
@@ -71,7 +75,7 @@ public sealed class StreamingEngine : IDownloadEngine
 
         if (!playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
         {
-            SiphonLog.Warn("HLS 播放列表没有 ENDLIST，将下载当前快照后结束（不持续跟播直播）");
+            SiphonLog.Info("HLS 播放列表没有 ENDLIST，判定为直播：先下当前窗口，再持续跟播新分片");
         }
 
         var destination = PrepareDestination(task);
@@ -82,6 +86,7 @@ public sealed class StreamingEngine : IDownloadEngine
         long estimate = 0;
         var clock = Stopwatch.StartNew();
         var segmentsDone = 0;
+        var isLive = !playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal);
 
         await using (var file = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.Read,
                          1 << 20, useAsync: true))
@@ -100,9 +105,15 @@ public sealed class StreamingEngine : IDownloadEngine
                 await file.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
                 downloaded += bytes.Length;
                 segmentsDone++;
-                estimate = EstimateTotal(downloaded, segmentsDone, segments.Count);
+                estimate = isLive ? downloaded : EstimateTotal(downloaded, segmentsDone, segments.Count);
                 progress.Report(new TransferProgress(downloaded, estimate, 0, 0));
                 await ThrottleAsync(task, downloaded, clock, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (isLive)
+            {
+                downloaded = await FollowLiveAsync(task, playlistUri, file, segments, downloaded, segmentsDone,
+                    progress, cancellationToken).ConfigureAwait(false);
             }
 
             await file.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -110,6 +121,79 @@ public sealed class StreamingEngine : IDownloadEngine
 
         Finish(task, partPath, destination, downloaded);
         progress.Report(new TransferProgress(downloaded, downloaded, 0, 0));
+    }
+
+    /// <summary>
+    /// HLS 直播跟播：对齐 macOS <c>HLSEngine.startLivePoll</c> 的「轮询录制」模型。
+    /// 首屏分片已写入后，每 4 秒重读 media playlist，把没见过的分片按顺序追加到文件尾，
+    /// 直到播放列表出现 <c>#EXT-X-ENDLIST</c>（直播结束）或任务被暂停/取消。
+    /// 单次 playlist 拉取失败只记日志并继续，避免弱网把跟播打断。
+    /// </summary>
+    private async Task<long> FollowLiveAsync(DownloadTask task, Uri playlistUri, FileStream file,
+        List<MediaSegment> initialSegments, long downloaded, int segmentsDone,
+        IProgress<TransferProgress> progress, CancellationToken cancellationToken)
+    {
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var segment in initialSegments)
+        {
+            known.Add(segment.Uri.AbsoluteUri);
+        }
+
+        SiphonLog.Info($"直播跟播开始：首屏 {known.Count} 个分片，每 {LivePollInterval.TotalSeconds:0} 秒轮询播放列表");
+        var appended = 0;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(LivePollInterval, cancellationToken).ConfigureAwait(false);
+
+            string text;
+            try
+            {
+                text = await GetStringAsync(playlistUri, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                SiphonLog.Warn($"直播播放列表拉取失败，继续跟播：{ex.Message}");
+                continue;
+            }
+
+            var (fresh, _) = ParseMediaPlaylist(text, playlistUri);
+            var added = 0;
+            foreach (var segment in fresh)
+            {
+                if (!known.Add(segment.Uri.AbsoluteUri))
+                {
+                    continue;
+                }
+
+                var bytes = await DownloadSegmentAsync(segment, task, cancellationToken).ConfigureAwait(false);
+                await file.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                downloaded += bytes.Length;
+                segmentsDone++;
+                added++;
+                appended++;
+                // 直播没有总长，用已下载量作为总量让进度条保持「进行中」。
+                progress.Report(new TransferProgress(downloaded, downloaded, 0, 0));
+            }
+
+            if (added > 0)
+            {
+                await file.FlushAsync(cancellationToken).ConfigureAwait(false);
+                SiphonLog.Info($"直播跟播追加 {added} 个分片，累计 {segmentsDone} 段 / {downloaded} 字节");
+            }
+
+            if (text.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
+            {
+                SiphonLog.Info($"直播结束（ENDLIST），本次共追加 {appended} 个分片");
+                break;
+            }
+        }
+
+        return downloaded;
     }
 
     private static Uri? ParseMaster(string playlist, Uri baseUri)
@@ -279,6 +363,15 @@ public sealed class StreamingEngine : IDownloadEngine
         var bytes = await GetBytesAsync(segment.Uri, segment.RangeLength > 0 ? segment.RangeOffset : null,
             segment.RangeLength > 0 ? segment.RangeLength : null, task.Headers, cancellationToken)
             .ConfigureAwait(false);
+
+        if (segment.KeyMethod.Length > 0 &&
+            !string.Equals(segment.KeyMethod, "AES-128", StringComparison.OrdinalIgnoreCase))
+        {
+            // SAMPLE-AES / SAMPLE-AES-CTR 是 FairPlay / Widevine 这类 DRM 的信令，
+            // 需要 CDM 才能解，直接返回密文会产出坏文件，所以明确拒绝。
+            throw new NotSupportedException(
+                $"HLS 分片使用 {segment.KeyMethod} 加密（DRM，需 CDM 解密），Windows 版不提供该能力");
+        }
 
         if (!string.Equals(segment.KeyMethod, "AES-128", StringComparison.OrdinalIgnoreCase))
         {
@@ -456,7 +549,10 @@ public sealed class StreamingEngine : IDownloadEngine
         if (representation.Elements().Any(e => e.Name.LocalName == "ContentProtection") ||
             adaptation.Elements().Any(e => e.Name.LocalName == "ContentProtection"))
         {
-            throw new NotSupportedException("DASH 内容受 DRM/ContentProtection 保护，Windows 版未实现 DRM 解密");
+            var schemes = DetectDrmSchemes(representation, adaptation, period);
+            var detail = schemes.Count > 0 ? string.Join(" / ", schemes) : "未知方案";
+            throw new NotSupportedException(
+                $"DASH 内容受 DRM 保护（{detail}），需要 CDM 解密；Windows 版与 macOS 版一样不提供 DRM 解密");
         }
 
         var representationBase = ResolveBase(mpdUri, baseUri, representation);
@@ -695,8 +791,45 @@ public sealed class StreamingEngine : IDownloadEngine
         task.Downloaded = downloaded;
     }
 
-    private static long EstimateTotal(long downloaded, int done, int totalSegments)
+    /// <summary>识别 DASH 的 ContentProtection 方案，用于给出可诊断的 DRM 报错。</summary>
+    private static List<string> DetectDrmSchemes(params XElement?[] scopes)
     {
+        var found = new List<string>();
+        foreach (var scope in scopes)
+        {
+            if (scope is null)
+            {
+                continue;
+            }
+
+            foreach (var node in scope.DescendantsAndSelf()
+                         .Where(e => e.Name.LocalName == "ContentProtection"))
+            {
+                var uri = node.Attribute("schemeIdUri")?.Value ?? "";
+                var value = node.Attribute("value")?.Value ?? "";
+                var name = uri.ToLowerInvariant() switch
+                {
+                    "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed" => "Widevine",
+                    "urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95" => "PlayReady",
+                    "urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e" => "ClearKey",
+                    "urn:uuid:94ce86fb-07ff-4f43-adb8-93d2fa968ca2" => "FairPlay",
+                    "urn:mpeg:dash:mp4protection:2011" => value.Length == 0
+                        ? "MP4Protection"
+                        : $"MP4Protection({value})",
+                    _ => uri.Length == 0 ? "未标注方案" : uri
+                };
+
+                if (!found.Contains(name))
+                {
+                    found.Add(name);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static long EstimateTotal(long downloaded, int done, int totalSegments)    {
         if (done <= 0 || totalSegments <= 0)
         {
             return 0;

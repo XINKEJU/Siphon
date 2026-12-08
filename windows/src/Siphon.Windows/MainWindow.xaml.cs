@@ -138,21 +138,8 @@ public sealed partial class MainWindow : Window
 
     private void TrySetBackdrop()
     {
-        try
-        {
-            SystemBackdrop = new MicaBackdrop();
-        }
-        catch
-        {
-            try
-            {
-                SystemBackdrop = new DesktopAcrylicBackdrop();
-            }
-            catch
-            {
-                // 不支持系统背景材质时保留普通窗口背景。
-            }
-        }
+        // E9：按配置应用材质（mica / acrylic / glass / solid），失败自动回退。
+        MaterialManager.Apply(this, RootLayout, _manager?.Config.Material);
     }
 
     private void ConfigureWindow()
@@ -190,8 +177,12 @@ public sealed partial class MainWindow : Window
             _manager = new DownloadManager();
             _manager.Changed += Manager_Changed;
             _manager.ThemeChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
                 ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode,
-                    _manager.Config.UiScale));
+                    _manager.Config.UiScale);
+                // E9：材质变更与主题共用同一条通知通道，切换后立即重挂背景。
+                TrySetBackdrop();
+            });
             _manager.Initialize();
 
             // E2/E5：重启后恢复上次选择的主题与界面缩放。
@@ -746,10 +737,13 @@ public sealed partial class MainWindow : Window
                     _quitWhenIdle = true;
                     break;
                 case "sleep":
-                    // C8：SetSuspendState 请求睡眠；失败时如实报告，不假装成功。
+                    // C8/F10：SetSuspendState 请求睡眠；失败时把具体原因（特权/策略）如实报告。
                     if (!SystemIntegration.SleepNow())
                     {
-                        CommandHint.Text = "睡眠请求未成功（可能被系统策略拒绝）";
+                        var reason = SystemIntegration.LastPowerError;
+                        CommandHint.Text = string.IsNullOrEmpty(reason)
+                            ? "睡眠请求未成功（可能被系统策略拒绝）"
+                            : $"睡眠请求未成功：{reason}";
                     }
                     else
                     {
@@ -758,7 +752,7 @@ public sealed partial class MainWindow : Window
 
                     break;
                 case "shutdown":
-                    // C8：30 秒宽限期关机，期间可用 shutdown /a 取消。
+                    // C8/F10：30 秒宽限期关机，期间可用 shutdown /a 取消。
                     if (SystemIntegration.BeginShutdown())
                     {
                         CommandHint.Text = "全部任务完成：30 秒后关机，可运行 shutdown /a 取消";
@@ -767,7 +761,11 @@ public sealed partial class MainWindow : Window
                     }
                     else
                     {
-                        CommandHint.Text = "关机计划启动失败（shutdown 命令不可用）";
+                        var reason = SystemIntegration.LastPowerError;
+                        CommandHint.Text = string.IsNullOrEmpty(reason)
+                            ? "关机计划启动失败（shutdown 命令不可用）"
+                            : $"关机计划启动失败：{reason}";
+                        _tray?.ShowNotification("Siphon 无法关机", reason);
                     }
 
                     break;

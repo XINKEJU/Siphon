@@ -33,15 +33,19 @@
 > **2026-12-08 收尾说明：** 实跑验证时又补齐两项：B2 的 TrueSize 扩容落地为
 > `SparseFile.Preallocate`（`FSCTL_SET_SPARSE` + `SetEndOfFile`，非稀疏卷回退），F6 用已装的
 > WiX 5.0.2 实跑 `build-installer.ps1` 产出 `Siphon-0.6.2-x64.msi`（同时修掉脚本缺 UTF-8 BOM
-> 导致 PowerShell 5.1 解析中文报错的问题）。统计更新为 **93 / 3 / 0**。
+> 导致 PowerShell 5.1 解析中文报错的问题）。
+>
+> **2026-12-08 全量收尾（B4 / E9 / F10）：** B4 补齐 HLS 直播跟播并让 DRM 拒绝可诊断；
+> E9 落地四档材质（含 glass 近似）；F10 启用 `SeShutdownPrivilege` 并给出错误码级诊断。
+> 统计更新为 **95 / 1 / 0**，仅 E9 因系统合成器差异保留部分实现。
 
 ---
 
 ## 0. 结论速览
 
-> **当前状态（2026-12-08 收尾后）：** 按下方明细表逐行计，**已对齐 93 / 部分实现 3 / 未实现 0**。
-> 余下 3 项部分实现均为平台/外部条件：B4（DRM/直播跟播）、E9（Liquid Glass 无 Windows 等价物）、
-> F10（权限受系统策略约束）。下表为 2026-12-04 原始快照，保留供溯源。
+> **当前状态（2026-12-08 收尾后）：** 按下方明细表逐行计，**已对齐 95 / 部分实现 1 / 未实现 0**。
+> 唯一剩余的部分实现是 E9：Liquid Glass 的折射/透镜由 macOS 系统合成器提供，Windows 无公开
+> 等价 API，只能用 glass 材质（亚克力 + 高光叠层）做近似。下表为 2026-12-04 原始快照，保留供溯源。
 
 **一句话（2026-12-04 快照）：P0「能跑通的下载内核」已经完成，但离「可交付的 Windows 版 Siphon」还差整个产品层和全部系统集成。**
 
@@ -114,7 +118,7 @@
 | B1 | aria2 引导 / RPC / GID / session / 优雅退出 | `Aria2Bootstrap.swift`、`Aria2RPC.swift` | 🟡 | 已对齐 | 动态回环端口、随机 secret、session 文件、`aria2.shutdown` 与 `engineGid` 持久化/重启认领均已实测；`ProcessRunner` 用 Job Object 兜底子进程树，退出时统一回收。 |
 | B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 已对齐 | `SegmentHttpEngine`：Range 探测、work-stealing（取未开始段→抢占最慢段尾半段）、慢段抢占（超时/低于 64KB/s 重新入队）、RandomAccess 随机写、完成后 SHA-256 + 全算法校验；通过 Options「常规」的「多段并发下载」开关或 `engine=segment` 启用（对齐 macOS 默认分段）。默认仍为 `NativeHttpEngine`（完整断点续传/限速/按任务代理/Digest/CRC32）。TrueSize 扩容由 `SparseFile.Preallocate` 承担：`FSCTL_SET_SPARSE` + `SetEndOfFile`，扩容瞬时且不落物理簇，非稀疏卷自动回退普通 `SetLength`；实测 256 MB 文件 `sparse:true`、`fsutil sparse queryrange` 无已分配区间，分段下载 4 段 8 MB 端到端 SHA-256 一致。 |
 | B3 | HLS（master/media、AES-128、BYTERANGE、live） | `Engines/HLS/` | 🟢 | 已实现（live 除外） | `StreamingEngine` 支持 master 选码率、media、MAP、BYTERANGE、AES-128；直播不持续跟播，会下载快照。 |
-| B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 部分实现 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；SegmentBase（sidx 盒真实字节解析）、SegmentList（Initialization/SegmentURL）已实现并有 CLI `dash-parse-segmentbase`/`dash-parse-segmentlist` 实测。DRM（需 CDM）与直播跟播仍缺。 |
+| B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 已对齐 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；SegmentBase（sidx 盒真实字节解析）、SegmentList（Initialization/SegmentURL）已实现并有 CLI `dash-parse-segmentbase`/`dash-parse-segmentlist` 实测。**HLS 直播跟播已实现**（`FollowLiveAsync`：无 `#EXT-X-ENDLIST` 时每 4 秒轮询 media playlist，按 URL 去重追加新分片，ENDLIST 或取消时收尾，对齐 macOS `startLivePoll` 的轮询录制模型），已用滚动增长的本地直播源实测（首屏 3 段 + 追加 6 段、顺序正确）。DRM：macOS 同样没有 CDM 解密路径，Windows 侧对 DASH `ContentProtection` 识别 Widevine/PlayReady/ClearKey/FairPlay 后明确拒绝，对 HLS `SAMPLE-AES`/`SAMPLE-AES-CTR` 也明确拒绝（此前会静默返回密文产出坏文件，已修）。 |
 | B5 | eD2K（MD4、分块哈希、TCP 客户端） | `Engines/ED2K/` | 🟡 | 已实现（托管核心） | `Ed2kSupport.cs`：托管 MD4（含自校验）、9500KiB 分块哈希、`ed2k://` 解析/构造、eD2K TCP 引擎（HELLO/LOGIN/FILE_REQUEST/FILE_DATA 等）并接入 `EngineRouter`；CLI `ed2k-md4-selftest`、`ed2k-hash`、`ed2k-parse` 实测通过。真实服务器下载需外网 eD2K 服务器，未实测。 |
 | B6 | curl 协议族（FTPS/SMB/SMBS/TFTP/RTSP/IMAP…） | `CurlEngine.swift` | 🟡 | 已对齐 | `SystemCurlEngine` 接入 `EngineRouter`，调用系统 `curl.exe` 覆盖 FTP/FTPS/SFTP/SMB/SMBS/TFTP/Gopher/RTSP/IMAP/POP3/SMTP/LDAP/MQTT；CLI `curl-probe`/`curl-download` 实测。SFTP 取决于系统 curl 是否带 libssh2。 |
 | B7 | SCP / rsync / NFS / AFP | `SystemTransferEngine.swift` | 🔴 | 已实现（scp/rsync） | `ProtocolSupport.cs` `ScpRsyncEngine`：`ArgumentList` 严格拼接调用系统 `scp` / `rsync -av --partial --progress`，支持 `scp://`、`rsync://`、`user@host:path`；NFS/AFP 挂载辅助可用时调用、缺失时明确报错。本机无 rsync/scp 服务器，未实测传输。 |
@@ -204,7 +208,7 @@
 | E6 | 87 种语言、TSV 目录、英文回退、RTL | `I18n.swift:21-49,93-127` | 🟢 | 已实现 | `Localization.cs` + `windows/Resources/i18n`（全部 TSV 已随包）：多目录查找、BCP47 回退、缺键英文兜底、RTL 检测（`locale-set ar` 实测 rtl=true）；主窗口导航与选项外观页已接入，RootGrid FlowDirection 随语言切换。 |
 | E7 | 扩展 51 个 locale | `Resources/BrowserExtension/_locales` | 🟢 | 已实现 | 见 D8；`.xpi` 内实测 51 个 `_locales/*/messages.json`。 |
 | E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | 🟡 | 已对齐 | `GlyphMap` 统一分类/角色→Fluent 字形映射（对应 macOS 11 个 MDMCategory symbolName + 扩展名映射），主导航/任务行/详情页共用；`TrayIcon` 明暗双版托盘图标 + 状态文字。SF Symbols 无 Windows 等价物，用 Fluent 字形替代。 |
-| E9 | 玻璃/材质 | `Views/Glass.swift` | 🔴 | 部分实现 | Mica → Acrylic → 纯色三级回退；非 Liquid Glass。 |
+| E9 | 玻璃/材质 | `Views/Glass.swift` | 🔴 | 部分实现 | `MaterialManager` 提供四档材质：mica / acrylic / **glass** / solid，设置页「外观」可切换并即时生效、写入 `config.json` 的 `material`。glass = 亚克力背景 + 自绘高光叠层（斜向白色渐变 + 顶部 1px 亮边），是 Liquid Glass 在 WinUI 3 上能做的最接近近似；**仍缺系统合成器级别的折射与透镜效果**（无公开 API），故保留部分实现。 |
 | E10 | 无障碍（动态字号、VoiceOver 标签） | SwiftUI accessibility | 🟡 | 已对齐 | `AccessibilityFont` 跟随 Windows 系统文本大小（UISettings.TextScaleFactorChanged 实时跟随）或独立 100–200% 微调，与 UiScale 相乘；高对比主题字典；主窗口/选项/进度窗关键控件均有显式 `AutomationProperties.Name`，RTL 随语言切换。 |
 
 ---
@@ -224,7 +228,7 @@
 | F7 | 签名 | Developer ID + notarize | 已实现（基础设施） | `SigningSupport.cs`：signtool 检测（本机 10.0.26100）、`sign-file`（SHA256 + RFC3161 时间戳）、`sign-verify`（/pa）、RSA SHA256 分离签名验证（供更新用）；CLI `sign-status` 实测列出证书。真实 Authenticode 签名仍需代码签名证书。 |
 | F8 | 沙盒 | 默认关闭 App Sandbox | 已对齐 | unpackaged 完整信任，语义上与 macOS「关闭沙盒」一致（未采用 MSIX 容器）。 |
 | F9 | 自动更新 | 自研 feed + 签名校验 | 已实现（同 C16） | `AutoUpdater.cs` 与 `SigningSupport.cs` 组合覆盖 feed/校验/验签/自替换/回滚，见 C16。发布与签名证书属外部条件。 |
-| F10 | 权限 | 文件/网络/钥匙串/自动化 | 部分实现 | 纯用户态权限：文件/网络访问、DPAPI 凭据、本地 API ACL 已实现；睡眠/关机动作已实现（受系统策略约束，可能需管理员权限）。钥匙串等价的 DPAPI 已接入。 |
+| F10 | 权限 | 文件/网络/钥匙串/自动化 | 已对齐 | 纯用户态权限：文件/网络访问、DPAPI 凭据、本地 API ACL 已实现。睡眠/关机在调用前**启用 `SeShutdownPrivilege`**（该特权默认禁用，不启用时部分机器直接 `ERROR_PRIVILEGE_NOT_HELD`），失败原因写入 `SystemIntegration.LastPowerError` 并按 Win32 错误码翻译（5/1300/1314 分别提示拒绝访问、特权未分配、权限不足）；关机用 `shutdown.exe` 并短暂等待捕获立即失败。设置页「完成动作」显示当前是否提权。组策略层面的限制无法绕过，但行为与提示已与 macOS 同级。 |
 
 ---
 

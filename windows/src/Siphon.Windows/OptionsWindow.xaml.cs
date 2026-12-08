@@ -33,6 +33,8 @@ public sealed partial class OptionsWindow : Window
         AppWindow.Resize(new SizeInt32(860, 640));
 
         ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);
+        // E9：设置窗口也跟随材质，切换时能当场看到效果。
+        MaterialManager.Apply(this, RootGrid, manager.Config.Material);
 
         var initial = string.IsNullOrWhiteSpace(initialPage)
             ? null
@@ -575,6 +577,35 @@ public sealed partial class OptionsWindow : Window
             .FindIndex(theme => string.Equals(theme.Id, _manager.Config.ThemeId,
                 StringComparison.OrdinalIgnoreCase)));
 
+        // E9：窗口材质。macOS 的 Liquid Glass 无 Windows 等价 API，这里给最接近的四种。
+        var material = new ComboBox { Width = 260, Header = "窗口材质" };
+        foreach (var (tag, label) in new[]
+                 {
+                     ("mica", "云母（Mica，默认）"),
+                     ("acrylic", "亚克力（Acrylic）"),
+                     ("glass", "玻璃（近似 Liquid Glass）"),
+                     ("solid", "纯色（Solid，省电）")
+                 })
+        {
+            material.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
+        }
+
+        material.SelectedIndex = MaterialManager.Normalize(_manager.Config.Material) switch
+        {
+            "acrylic" => 1,
+            "glass" => 2,
+            "solid" => 3,
+            _ => 0
+        };
+        material.SelectionChanged += (_, _) =>
+        {
+            if (material.SelectedItem is ComboBoxItem { Tag: string picked })
+            {
+                _manager.SetMaterial(picked);
+                MaterialManager.Apply(this, RootGrid, picked);
+            }
+        };
+
         var zoom = new Slider
         {
             Header = "界面缩放",
@@ -694,7 +725,7 @@ public sealed partial class OptionsWindow : Window
             StatusText.Text = $"界面语言：{locale.Current}{(locale.IsRtl ? "（RTL）" : "")}";
         };
 
-        PagePanel.Children.Add(Card(mode, palette, zoom, zoomText, apply, customActions, language));
+        PagePanel.Children.Add(Card(mode, palette, material, zoom, zoomText, apply, customActions, language));
 
         BuildDynamicFontCard(mode, palette, zoom);
     }
@@ -1020,7 +1051,10 @@ public sealed partial class OptionsWindow : Window
             Field("完成后的动作", action, "睡眠使用 PowrProf SetSuspendState；关机执行 shutdown /s /t 30，运行 shutdown /a 可取消。"),
             sound,
             apply,
-            InfoLine("提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。")));
+            InfoLine("提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。"),
+            InfoLine(SystemIntegration.IsElevated
+                ? "F10 权限：当前已提权（管理员），睡眠/关机通常不受限制。"
+                : "F10 权限：当前为标准用户；睡眠/关机会先尝试启用 SeShutdownPrivilege，若被组策略禁用则会在提示中给出具体错误码。")));
     }
 
     // ------------------------------------------------------------------
@@ -1921,10 +1955,8 @@ public sealed partial class OptionsWindow : Window
             InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 14 页")));
 
         AddNotImplemented(
-            "TrueSize 稀疏预分配（B2，分段引擎为可选开关）",
-            "DRM 与直播跟播（B4）",
-            "Liquid Glass 材质（E9，Windows 无等价物，用 Mica/Acrylic 回退）",
-            "MSI 安装包（F6，WiX 源与脚本齐全，需实际构建）",
-            "睡眠/关机受系统策略约束（F10）");
+            "DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）",
+            "Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）",
+            "MSI 在本机的安装 / 升级 / 卸载回归（安装包已产出并校验元数据）");
     }
 }

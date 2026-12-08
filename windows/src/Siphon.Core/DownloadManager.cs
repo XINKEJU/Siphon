@@ -877,6 +877,25 @@ public sealed class DownloadManager : IAsyncDisposable
         ThemeChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>E9：切换窗口材质（mica / acrylic / glass / solid），复用主题变更通知刷新窗口。</summary>
+    public void SetMaterial(string material)
+    {
+        var normalized = string.IsNullOrWhiteSpace(material) ? "mica" : material.Trim().ToLowerInvariant();
+        if (normalized is not ("mica" or "acrylic" or "glass" or "solid"))
+        {
+            normalized = "mica";
+        }
+
+        lock (_gate)
+        {
+            Config.Material = normalized;
+            Config.Save();
+        }
+
+        RaiseChanged();
+        ThemeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public void SetClickNLoad(bool enabled, string password)
     {
         lock (_gate)

@@ -518,7 +518,7 @@ Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组�
 ### 2026-12-08 全量功能设计对齐（逐项对照 macOS 0.6.2 源码）
 
 以 `FEATURE-INVENTORY.md` 的 96 项为基准，对照 macOS 源码逐项核对，把原「部分实现」中
-代码已落地或本轮补齐的项目刷新为对齐状态，当前 **已对齐 93 / 部分实现 3 / 未实现 0**。
+代码已落地或本轮补齐的项目刷新为对齐状态，当前 **已对齐 95 / 部分实现 1 / 未实现 0**。
 
 - **校验口径统一（B15）**：新增 `ChecksumVerifier`，支持 `crc32/md5/sha1/sha256/sha384/sha512`，
   spec 接受 `algorithm:hex` 与裸 hex，并归一化 `crc-32`/`sha-256` 等别名，与 macOS
@@ -603,18 +603,40 @@ macOS 资产无 `.exe` 因此 `eligible:false` 且给出发布页）；`source=d
 MSI 的 `wix-ir.json` 中 Package `Version`=0.6.2、`UpgradeCode` 仍为 `23359D51-…`（升级链不断）、
 culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在本机做安装/升级/卸载回归**。
 
+### 2026-12-08 全量收尾（B4 直播跟播 / E9 材质 / F10 权限）
+
+- **B4 直播跟播**：`StreamingEngine.FollowLiveAsync` 对齐 macOS `startLivePoll` 的轮询录制模型——
+  media playlist 没有 `#EXT-X-ENDLIST` 时判定为直播，先下当前窗口，再每 4 秒重读播放列表，
+  按分片 URL 去重把新分片追加到文件尾，出现 ENDLIST 或任务取消时收尾；单次拉取失败只记日志不中断。
+  实测：本地滚动直播源（初始 3 段、每 2 秒加 1 段、10 秒后补 ENDLIST）下共落 9 段、顺序正确。
+- **B4 DRM 语义**：DASH 的 `ContentProtection` 现在会识别 Widevine / PlayReady / ClearKey / FairPlay
+  再报错；HLS 的 `SAMPLE-AES` / `SAMPLE-AES-CTR` 也明确拒绝——此前这类分片会把密文直接写进产物，
+  得到一个能播但花屏的坏文件，现在改为显式失败。macOS 同样没有 CDM 解密路径，两边行为一致。
+- **E9 材质**：新增 `MaterialManager` 与 `config.json` 的 `material` 字段，设置页「外观」可切
+  mica / acrylic / **glass** / solid，切换即时生效并同步到主窗口。glass = 亚克力背景 +
+  自绘高光叠层（斜向白色渐变 + 顶部 1px 亮边），是 WinUI 3 上能做的最接近近似；
+  Liquid Glass 的折射/透镜来自 macOS 系统合成器，Windows 无公开 API，这一点如实保留为差距。
+- **F10 权限**：睡眠/关机前启用 `SeShutdownPrivilege`（默认禁用，不启用时部分机器直接
+  `ERROR_PRIVILEGE_NOT_HELD`），失败原因按 Win32 错误码翻译进 `LastPowerError` 并显示在状态栏
+  与托盘气泡；关机额外短暂等待以捕获「拒绝访问」这类立即失败。设置页显示当前是否提权。
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；直播跟播 9 段顺序正确；
+真实 DoH（`https://1.1.1.1/dns-query` 解析 example.com）返回 A 记录；真实 Authenticode 签名
+（本机 signtool + 自签证书）`signed:true`，随后 `sign-verify` 正确报 `verified:false`
+（自签根不受信，符合预期）；UPnP 无网关时明确返回「未发现可用的 NAT 网关」而非静默成功。
+
 ## 尚未实现（后续阶段）
 
-全量对齐后 **96 项中未实现为 0**（已对齐 93 / 部分实现 3）。剩余差距集中在两类：
+全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：
 
-- **需要外部真实条件的实测**（代码已就绪，无法在仓库内凭空验证）：
-  eD2K 真实服务器下载（B5）、UPnP 网关（B19）、DoH/DoT 外网 DNS（B13）、
-  Debrid 真实账号解锁（C20）、站点适配真实页面（B21）、Authenticode 代码签名证书与
-  自动更新发布 feed（C16/F7/F9）、MSI 在本机的实际安装/升级/卸载回归。
-- **平台深水区的部分实现（仅剩 3 项）**：
-  - B4：HLS/DASH 的 DRM（需 CDM）与直播持续跟播（SegmentBase/SegmentList 已实现）；
-  - E9：macOS 26 Liquid Glass 在 Windows 无等价物（Mica→Acrylic→纯色回退）；
-  - F10：睡眠/关机等动作受 Windows 系统策略约束，可能需要管理员权限。
+- **需要外部真实条件的实测**（代码已就绪，本机环境无法验证）：
+  eD2K 真实服务器下载（B5）、UPnP 真实网关（B19，本机无网关，已确认会明确失败而非静默成功）、
+  DoT 853 端口（B13，DoH 已实测通过）、Debrid 真实账号解锁（C20）、
+  站点适配真实页面（B21）、自动更新发布 feed 端到端（C16/F7/F9，签名链路已用自签证书实测）、
+  MSI 在本机的安装 / 升级 / 卸载回归（沙箱内 msiexec 无法执行）。
+- **平台深水区的部分实现（仅剩 1 项）**：
+  - E9：Liquid Glass 的折射与透镜效果来自 macOS 系统合成器，Windows 无公开等价 API；
+    已提供 glass 材质（亚克力 + 高光叠层）做近似，视觉接近但没有折射。
 
-  原「部分实现」清单中的 B1/B2/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3/F6 等项
+  原「部分实现」清单中的 B1/B2/B4/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3/F6/F10 等项
   已在 2026-12-08 全量对齐中落地，详见 `PORTING-AUDIT.md` 对应行。
