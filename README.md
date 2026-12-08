@@ -50,7 +50,7 @@
 | 统一 Command / ListAnswer / RecentAnswer 契约 | `MDM/ProductContract.swift` + `MDM/StoreMDMBridge.swift` |
 | 远程/popup 答案不含本地路径 | `GET /recent`（Bearer）+ `MDMRecentAnswer` 结构化保证 |
 | 角色化色板 + 10 套主题（覆盖全部界面与对话框）+ 100–200% 界面缩放 + i18n 通道 | `MDM/ThemeSystem.swift`、`MDM/I18n.swift`、`tools/i18n/extract.py` |
-| 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.5.1）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
+| 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.6.0）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
 | 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；Options → Extensions 与「设置 → 浏览器扩展」两个入口均可查看 |
 | 浏览器扩展独立入口 | Options 与「设置」都提供独立标签页：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则摘要，不再埋在「站点登录 / 集成」里 |
@@ -60,7 +60,7 @@
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |
 | 页面早期拦截 | 已知文件扩展名的链接在点击时先问 Siphon：接受则不产生浏览器请求，一次性签名链接不会被烧掉；拒绝或失败则自动恢复浏览器导航，并先登记 browser-pass 避免二次交接 |
 | 扩展捕获判定 | 按 App 的 `rules` 判断类型、站点、地址、最小体积、种子与 `opened`；自动捕获先暂停浏览器副本，App 接受后才取消，失败则恢复 |
-| 扩展 51 个 locale | `Resources/BrowserExtension/_locales/`（v0.5.1）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
+| 扩展 51 个 locale | `Resources/BrowserExtension/_locales/`（v0.6.0）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
 
 **边界**：MDM 的 87 种语言目录结构与 RTL 已迁入；仍未移植的是 gallery-dl 图库对话框、Safari 扩展包装（需 Apple 开发者账号）、签名/公证凭据与官网/基准营销站。这些属于 MDM 生态层，不影响本机的下载核心。
 
@@ -150,12 +150,12 @@ HLS / DASH 共用 `SegmentAssembler`：有界并发、严格有序落盘、按�
 
 ### 下载已发布版本
 
-最新发布：**v0.5.1**（build 6）— <https://github.com/XINKEJU/Siphon/releases/tag/v0.5.1>
+最新发布：**v0.6.0**（build 7）— <https://github.com/XINKEJU/Siphon/releases/tag/v0.6.0>
 
 | 资产 | 说明 |
 |---|---|
-| `Siphon-0.5.1.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
-| `checksums.txt` | 上述 DMG 的 SHA-256：`f6593273e1905ff82b458d8447bbed5702ecd5f58cee28cfde271a24abaae953` |
+| `Siphon-0.6.0.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
+| `checksums.txt` | 上述 DMG 的 SHA-256：`5712ac26480fc1355ed7852d8c1d94ffaf9cdac702ce43d6b98cd73c4227d541` |
 
 > **签名状态**：本仓库当前发布的产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书，见 §11）。从网络下载会带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。校验 DMG 完整性用 `shasum -a 256 -c checksums.txt`。
 
@@ -564,7 +564,7 @@ open -a Siphon --args /startup                           # 后台隐藏启动
 
 **当前交付状态：adhoc 签名，未公证，未启用 App Sandbox。** 本机没有 Developer ID 证书，因此 `build-app.sh` 默认产物只能在本机直接打开；一旦通过下载/网络传输带上 `com.apple.quarantine`，Gatekeeper 会拒绝。正式分发必须完成下表三步。
 
-已发布的 **v0.5.1** Release 同样是 adhoc 产物：下载后首次打开需右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app` 清除隔离属性。
+已发布的 **v0.6.0** Release 同样是 adhoc 产物：下载后首次打开需右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app` 清除隔离属性。
 
 | 步骤 | 命令 | 前置条件 |
 |---|---|---|

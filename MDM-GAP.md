@@ -196,7 +196,7 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| K1 | Chromium MV3 | 有 | 有（v0.5.1） | ✅ | — | — |
+| K1 | Chromium MV3 | 有 | 有（v0.6.0） | ✅ | — | — |
 | K2 | Firefox MV3 | 有（min 140） | 有 | ✅ | — | — |
 | K3 | Safari | manifest 存在 | 无（`dist/safari/` 空） | ❌ | P2 | 需 Apple 账号 + Xcode 包装 |
 | K4 | popup 三页 | Downloads/This page/Settings | 三页完整：Downloads（搜索/状态筛选/暂停/继续/移除/清空已完成）、This page（HLS/DASH 媒体、图片收集筛选、站点放行）、Settings（接管开关/代理/发送通道/打开设置） | ✅ | — | — |
@@ -211,7 +211,7 @@
 | K13 | Recent 列表 | 有 | 有 `/recent` | ✅ | — | — |
 | K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，按浏览器展示连接状态、网关写入、扩展目录与打开扩展页。Chrome 44+ 禁止本地 CRX 静默安装，改为一次「加载已解压的扩展程序」引导；Firefox 生成带 `allowed_extensions` 的网关清单与独立包 + `.xpi` | ✅ | — | `repairIfNeeded` / `BrowserExtensionInstallPanel` |
 | K15 | 自动绑定 | MDM 无此概念（安装器绑定） | 已改手动 | ⚠️ | P2 | 对齐 MDM 模式 |
-| K16 | 版本一致性 | — | App 0.5.1 = 扩展 0.5.1 | ✅ | P0 | 已统一 |
+| K16 | 版本一致性 | — | App 0.6.0 = 扩展 0.6.0 | ✅ | P0 | 已统一 |
 | K17 | 交接字段 | referrer/cookies/UA/finalUrl/size/mime/post/proxy | 全量映射；finalUrl 一次性回退；按任务代理/PAC；私有窗口 Cookie 不落盘 | ✅ | — | `mdmBrowserAdd` |
 | K18 | 右键与批量 | 链接/图片/媒体/选区/全部链接 | 六类菜单 + `linksPart` 批量 + Option/Alt 放行 | ✅ | — | `background.js` |
 
@@ -274,7 +274,7 @@
 | O7 | 单实例 | token socket | flock | ✅ | — | — |
 | O8 | DMG/安装器 | 全平台矩阵 | DMG 脚本 | ✅（macOS） | — | — |
 | O9 | 签名/公证 | 未签名（README） | 脚本就位、无凭据 | ⚠️ | P1 | 需你的 Developer ID |
-| O10 | 版本一致性 | — | 0.5.1（App = 扩展） | ✅ | P0 | 已统一 |
+| O10 | 版本一致性 | — | 0.6.0（App = 扩展） | ✅ | P0 | 已统一 |
 
 ### P. 生态层（7 项）
 
@@ -306,7 +306,7 @@
 ### 阶段 0 — 口径统一与先修（约 3–5 天）
 - ✅ 修 `ProxyRouter.loadPAC` NSLock 不平衡（`ProxyRouter.swift:213-223`）。
 - ✅ AddURL 的 Save-to/Category/Description 接通到 `MDMCommand` → bridge（目录、分类落盘并持久化）。
-- ✅ 版本号统一（App 0.5.1 / 扩展 0.5.1 / Info.plist build 6）。
+- ✅ 版本号统一（App 0.6.0 / 扩展 0.6.0 / Info.plist build 7）。
 - ✅ README 与实现不一致处修正（14 列、ellipsis、筛选标签、`/ping` 令牌、路线图第 8 条）。
 - ✅ 删除死代码 `SidebarView` / `SpeedGraphView`。
 - 验收：34 步 verify 全过；文档口径一致。

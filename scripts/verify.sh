@@ -730,8 +730,8 @@ grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIn
 # A stale `captureAll: false` in extension storage silently disables capture;
 # keep the one-time upgrade repair and the version bump that triggers it.
 grep -q "CAPTURE_MIGRATION_KEY" Resources/BrowserExtension/background.js
-grep -q '"version": "0.5.1"' Resources/BrowserExtension/manifest.json
-grep -q '"version": "0.5.1"' Resources/BrowserExtension/manifest-firefox.json
+grep -q '"version": "0.6.0"' Resources/BrowserExtension/manifest.json
+grep -q '"version": "0.6.0"' Resources/BrowserExtension/manifest-firefox.json
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest.json"))'
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest-firefox.json"))'
 if command -v node >/dev/null 2>&1; then

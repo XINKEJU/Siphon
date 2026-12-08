@@ -69,11 +69,11 @@ unpackaged）、浏览器网关和 `windows/tools/aria2/` 便携包打成 per-us
 dotnet tool install --global wix --version 5.0.2
 wix extension add -g WixToolset.UI.wixext/5.0.2
 
-# 构建（默认 x64 / 0.5.1）
+# 构建（默认 x64 / 0.6.0）
 pwsh -File windows\installer\build-installer.ps1
 
 # 指定架构与版本
-pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.1
+pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.0
 ```
 
 产物：`build\installer\output\Siphon-<版本>-x64.msi`（脚本末尾会打印 SHA256）。
@@ -87,13 +87,13 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.1
 
 | 操作 | 命令 |
 |---|---|
-| 图形安装 | `msiexec /i Siphon-0.5.1-x64.msi` |
-| 静默安装（默认选项） | `msiexec /i Siphon-0.5.1-x64.msi /qn` |
-| 指定目录 | `msiexec /i Siphon-0.5.1-x64.msi INSTALLDIR="D:\Apps\Siphon"` |
-| 加桌面快捷方式 | `msiexec /i Siphon-0.5.1-x64.msi DESKTOP_SHORTCUT=1` |
-| 加浏览器宿主注册 | `msiexec /i Siphon-0.5.1-x64.msi NATIVE_MESSAGING=1` |
-| 全部选项 | `msiexec /i Siphon-0.5.1-x64.msi DESKTOP_SHORTCUT=1 NATIVE_MESSAGING=1` |
-| 静默卸载 | `msiexec /x Siphon-0.5.1-x64.msi /qn` |
+| 图形安装 | `msiexec /i Siphon-0.6.0-x64.msi` |
+| 静默安装（默认选项） | `msiexec /i Siphon-0.6.0-x64.msi /qn` |
+| 指定目录 | `msiexec /i Siphon-0.6.0-x64.msi INSTALLDIR="D:\Apps\Siphon"` |
+| 加桌面快捷方式 | `msiexec /i Siphon-0.6.0-x64.msi DESKTOP_SHORTCUT=1` |
+| 加浏览器宿主注册 | `msiexec /i Siphon-0.6.0-x64.msi NATIVE_MESSAGING=1` |
+| 全部选项 | `msiexec /i Siphon-0.6.0-x64.msi DESKTOP_SHORTCUT=1 NATIVE_MESSAGING=1` |
+| 静默卸载 | `msiexec /x Siphon-0.6.0-x64.msi /qn` |
 
 `DESKTOP_SHORTCUT` 与 `NATIVE_MESSAGING` 都是公开属性，默认为 0（不勾选），
 图形安装时对应“安装选项”页上的两个复选框。

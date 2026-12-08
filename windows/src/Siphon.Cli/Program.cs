@@ -65,7 +65,7 @@ internal static class Program
                 case "api-status": await PrintJson("/ping"); break;
                 case "schema": await Schema(); break;
                 case "--version":
-                case "-v": Console.WriteLine("Siphon CLI 0.5.1-windows"); break;
+                case "-v": Console.WriteLine("Siphon CLI 0.6.0-windows"); break;
                 case "--help":
                 case "-h": PrintUsage(); break;
                 default:
