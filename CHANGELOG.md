@@ -6,6 +6,39 @@
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-08
+
+### Added
+
+- **单任务限速覆盖全部能限速的引擎**：`curl`、`scp`/`rsync`/NFS 挂载、`gallery-dl` 此前只是「体积在、限速不在」——全局值与单任务值存了但没人读。现在四类引擎都按 `min(全局, 单任务)` 折叠取值；NFS 拷贝改为 1 MiB 分块 + 令牌桶，改限速即时生效且不重传已拷部分；rsync 改限速会带 `--partial` 续传重启，scp 不支持续传所以在下次开始/续传时生效（文案已说明）。
+- **反爬站点自动换浏览器指纹**：不内置 curl-impersonate。检测到 `yt-dlp` 自带 `curl_cffi` 桥接时（`--list-impersonate-targets`，按二进制路径 + 修改时间缓存），解析与下载各给一次 `--impersonate` 重试；只在真的被 403/429/挑战页挡住时触发，不影响原本能下的站点。
+- **上架 Chrome Web Store 的一整套材料**：`scripts/pack-store.sh` 产出根目录带 `manifest.json` 的商店包（剔除 Firefox 清单与私钥、自动自检 MV3 与版本），`docs/EXTENSION-STORE.md` 记录注册流程（5 美元一次性、2SV、邮箱验证、交易者/非交易者、新账号 2 个扩展上限）、条目文案与逐条权限理由，`docs/PRIVACY.md` 是可直接填进后台的隐私政策。
+
+### Fixed
+
+- **改限速会白白重传**：`reapplyTaskCaps` 在每次任务状态变化时都会调 `setTaskSpeedLimit`，curl 引擎原本无条件重启子进程，于是暂停/完成/换队列都会打断正在跑的传输。现在只在折叠后的值真的变化时才重启。
+- **全局限速对运行中的任务无效**：curl、scp/rsync、gallery-dl 的 `setGlobalSpeedLimit` 过去只存值不推送，改完之后老进程仍按旧速度跑。现在逐任务重算并立即应用。
+- **「全局限速对所有下载方式都生效」是假话**：eD2K 的 `setGlobalSpeedLimit` 是空实现。新增 `EngineCapabilities.globalLimit` 能力位，速度页文案由能力矩阵生成，明确写出 eD2K 不受限。
+
+## [0.6.3] - 2026-12-08
+
+### Added
+
+- **更新检查不再受 GitHub 限流影响**：`GET /releases/latest` 的匿名配额是 **60 次/小时/IP**，一台机器把配额用光（实测 `remaining: 0`）之后，检查更新就只剩「有版本号、装不了」——一键安装形同虚设。现在先读两个**不计配额**的公开页面：`releases.atom` 取最新 tag 与发布说明，`releases/expanded_assets/{tag}` 取安装包名、下载地址与 GitHub 打印的 `sha256:`；REST 退为补充源，并带 `If-None-Match` 条件请求（304 不扣配额）。
+- **支持 `.dmg` 安装包**：此前只认 `.zip`，而仓库的 Release 资产一直是 `.dmg`，等于自更新对自家产物无效。现在 `hdiutil attach -readonly` 挂载后把 `.app` 复制出来再卸载，`.zip` 仍走 `ditto -x -k`。
+- **「检查更新」能装上非 zip 版本**：无摘要时不再直接放弃，资产页给出 `sha256` 即走完整校验链路（哈希 → 代码签名身份 → 用户确认）。
+- **Release 发版流水线**：`.github/workflows/release.yml` 在 `v*` tag 上构建、打包 `.zip` + `.dmg`、生成 `checksums.txt` 并创建 Release；配了 Developer ID 机密就签名并公证，没配则明确标注 adhoc。
+- **rar 解压**：macOS 不自带 rar 解码器，改由 p7zip 的 `7z` 承担（与 7z 共用同一套列表/解压路径）。缺工具时提示 `brew install p7zip`，不再静默返回 nil。
+
+### Changed
+
+- **自更新不再搬运行中的 bundle**：原实现把 `/Applications/Siphon.app` 直接 `moveItem` 到 `.old` 再把新包放进去——进程仍在从被搬走的路径执行，`open` 只会把旧实例重新激活，且沙盒或权限不足时替换失败会留下 `.old`。现在把新版暂存到 `~/Library/Application Support/Siphon/Updates`，交给一个 detached 助手：等本进程退出 → `ditto` 到同级 `.new` → 换入 → 换入失败则回滚 → 清理暂存 → 重新 `open`。
+- **语言列表标注机器翻译**：87 种语言里只有 11 种是人工校对（各 TSV 头部的 `# status=`），其余是机器翻译。选择器给未校对的语言加「（机器翻译）」后缀，底部说明改为按实际数量动态生成，不再笼统写「常用的 12 种已人工校对」。
+
+### Fixed
+
+- **语言文件状态无人读**：`# status=reviewed|machine` 一直写在 TSV 头部，但代码从未解析，界面上无法区分校对与机翻。新增 `MDMI18n.parseStatus` 与 `isReviewed(_:)`。
+
 ## [0.6.2] - 2026-12-08
 
 ### Added

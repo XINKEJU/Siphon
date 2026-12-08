@@ -117,23 +117,104 @@ public enum YtDlpResolver {
 
     public static func available() -> Bool { binaryPath() != nil }
 
+    // MARK: - impersonation (借 yt-dlp 的 curl_cffi，不内置 curl-impersonate）
+
+    /// yt-dlp 可以通过自带的 `curl_cffi` 桥接改用真实浏览器的 TLS 指纹
+    /// （`--impersonate`）。这就是「反爬站点拒绝我们」最省事的答案：有桥接就借，
+    /// 不必自己分发 curl-impersonate 二进制（多 10–20MB、多一份签名与许可，而且
+    /// 拿不到只有 yt-dlp 才认识的站点信息）。
+    ///
+    /// 探测结果按二进制路径 + 修改时间缓存：`--list-impersonate-targets` 要起一个
+    /// Python 进程，不能在每次下载时都跑。
+    private static let impersonationLock = NSLock()
+    private static var impersonationProbe: (key: String, target: String?)?
+
+    /// 可用的 `--impersonate` 目标（如 `Chrome-136`）；本机 yt-dlp 没有桥接时为 nil。
+    public static func impersonationTarget() -> String? {
+        guard let bin = binaryPath() else { return nil }
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: bin))?[.modificationDate]
+            as? Date
+        let key = "\(bin)|\(mtime?.timeIntervalSince1970 ?? 0)"
+        impersonationLock.lock(); defer { impersonationLock.unlock() }
+        if let probe = impersonationProbe, probe.key == key { return probe.target }
+        let target = probeImpersonationTarget(bin)
+        impersonationProbe = (key, target)
+        return target
+    }
+
+    static func probeImpersonationTarget(_ bin: String) -> String? {
+        guard let out = try? Process.runAndCollect(bin, ["--list-impersonate-targets"]),
+              !out.isEmpty else { return nil }
+        // 行形如 `Chrome-136      Macos-15     curl_cffi`；表头/警告行一律跳过。
+        let rows = out.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter {
+                !$0.isEmpty && !$0.hasPrefix("Client") && !$0.hasPrefix("-")
+                    && !$0.hasPrefix("[")
+            }
+        let clients = rows.compactMap { $0.split(separator: " ").first.map(String.init) }
+            .filter(looksLikeTarget)
+        // 同一浏览器有多个版本时取最新的那个：yt-dlp 按自己的顺序列出，
+        // 老指纹更容易被新的反爬规则识别。
+        let chromes = clients.filter { $0.lowercased().hasPrefix("chrome-") }
+        if let newest = chromes.max(by: { versionNumber($0) < versionNumber($1) }) {
+            return newest
+        }
+        return clients.first
+    }
+
+    /// `Client-1.2` 形状才认（`Chrome-136`、`Safari-18.4`）。没有这个约束，
+    /// 一个只回 JSON 的桩程序会被当成目标名传进 `--impersonate`。
+    static func looksLikeTarget(_ token: String) -> Bool {
+        let parts = token.split(separator: "-")
+        guard parts.count == 2, parts[0].count >= 3,
+              parts[0].first?.isUppercase == true,
+              parts[1].first?.isNumber == true else { return false }
+        return true
+    }
+
+    /// `Chrome-136` → 136（用于挑最新指纹）。
+    static func versionNumber(_ target: String) -> Int {
+        let digits = String(target.reversed().prefix { $0.isNumber }.reversed())
+        return Int(digits) ?? 0
+    }
+
+    /// 跑一次 `-J`；`data` 为 nil 表示失败并带上 stderr 的最后一段。
+    private static func runJSON(_ bin: String, _ args: [String]) async
+        -> (data: Data?, error: String) {
+        let runner = ExternalRunner(executable: URL(fileURLWithPath: bin),
+                                    arguments: args, destination: nil)
+        do { try runner.start() } catch { return (nil, error.localizedDescription) }
+        let outcome = await runner.wait()
+        guard outcome.exitCode == 0, !outcome.stdout.isEmpty else {
+            return (nil, outcome.stderr.isEmpty
+                ? "yt-dlp 退出码 \(outcome.exitCode)" : outcome.stderr)
+        }
+        return (Data(outcome.stdout.utf8), "")
+    }
+
+    /// 先按普通客户端取一次；失败且 yt-dlp 能伪装时，用浏览器指纹再取一次。
+    /// 反爬站点对普通请求回 403/429 或挑战页，而对伪装请求放行——这是唯一不需要
+    /// 我们内置任何二进制就能过的一步。
+    private static func jsonDump(_ bin: String, _ args: [String],
+                                 _ urlString: String) async throws -> Data {
+        let first = await runJSON(bin, args + [urlString])
+        if let data = first.data { return data }
+        if let target = impersonationTarget() {
+            let second = await runJSON(bin, args + ["--impersonate", target, urlString])
+            if let data = second.data { return data }
+            throw ResolverError.resolveFailed(second.error)
+        }
+        throw ResolverError.resolveFailed(first.error)
+    }
+
     /// Resolve a video-site URL into direct media URLs. Playlist submissions
     /// expand to one Media per entry (capped so a 500-entry playlist doesn't
     /// flood the queue; matches persepolis's practical limit).
     public static func resolve(_ urlString: String) async throws -> [Media] {
         guard let bin = binaryPath() else { throw ResolverError.unavailable }
-        let runner = ExternalRunner(
-            executable: URL(fileURLWithPath: bin),
-            arguments: ["-J", "--no-warnings", "--playlist-items", "1:50", urlString],
-            destination: nil)
-        try runner.start()
-        let outcome = await runner.wait()
-        guard outcome.exitCode == 0, !outcome.stdout.isEmpty else {
-            throw ResolverError.resolveFailed(outcome.stderr.isEmpty
-                ? "yt-dlp 退出码 \(outcome.exitCode)" : outcome.stderr)
-        }
-
-        let data = Data(outcome.stdout.utf8)
+        let data = try await jsonDump(bin, ["-J", "--no-warnings", "--playlist-items", "1:50"],
+                                      urlString)
         // -J with --flat-playlist may yield either a single video info dict or a
         // playlist wrapper with an "entries" array.
         if let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -158,17 +239,8 @@ public enum YtDlpResolver {
     public static func resolveForDownload(_ urlString: String,
                                           quality: Quality) async throws -> [Media] {
         guard let bin = binaryPath() else { throw ResolverError.unavailable }
-        let runner = ExternalRunner(
-            executable: URL(fileURLWithPath: bin),
-            arguments: ["-J", "--no-warnings", "--playlist-items", "1:50", urlString],
-            destination: nil)
-        try runner.start()
-        let outcome = await runner.wait()
-        guard outcome.exitCode == 0, !outcome.stdout.isEmpty else {
-            throw ResolverError.resolveFailed(outcome.stderr.isEmpty
-                ? "yt-dlp 退出码 \(outcome.exitCode)" : outcome.stderr)
-        }
-        let data = Data(outcome.stdout.utf8)
+        let data = try await jsonDump(bin, ["-J", "--no-warnings", "--playlist-items", "1:50"],
+                                      urlString)
         if let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let type = top["_type"] as? String, type == "playlist" {
             let entries = (top["entries"] as? [[String: Any]]) ?? []

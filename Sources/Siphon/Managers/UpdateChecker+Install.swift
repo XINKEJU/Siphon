@@ -36,7 +36,10 @@ extension UpdateChecker {
             .appendingPathComponent("SiphonUpdate-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let zip = tmp.appendingPathComponent("update.zip")
+        // Keep the real extension: a `.dmg` release is mounted, a `.zip` one is
+        // expanded with ditto.
+        let ext = Self.packageExtension(for: url)
+        let package = tmp.appendingPathComponent("update.\(ext)")
         do {
             // URLSession.download streams to a temp file on disk — update
             // packages are tens of MB and must not be buffered in memory.
@@ -45,12 +48,12 @@ extension UpdateChecker {
                 status = "下载更新失败：HTTP \(http.statusCode)"
                 return
             }
-            try FileManager.default.moveItem(at: tmpFile, to: zip)
+            try FileManager.default.moveItem(at: tmpFile, to: package)
         } catch {
             status = "下载更新失败：\(error.localizedDescription)"
             return
         }
-        guard Self.sha256Hex(of: zip) == expectedSHA else {
+        guard Self.sha256Hex(of: package) == expectedSHA else {
             status = "更新包校验失败（SHA-256 不匹配），已取消"
             return
         }
@@ -80,23 +83,20 @@ extension UpdateChecker {
             break
         }
         status = "正在解压更新…"
-        let staging = tmp.appendingPathComponent("staged")
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-x", "-k", zip.path, staging.path]
-        do { try ditto.run(); ditto.waitUntilExit() } catch {
-            status = "解压更新失败：\(error.localizedDescription)"
+        let extraction = tmp.appendingPathComponent("extracted")
+        try? FileManager.default.createDirectory(at: extraction, withIntermediateDirectories: true)
+        guard let unpacked = Self.unpack(package, into: extraction) else {
+            status = "更新包内未找到 .app（或解压失败），已取消"
             return
         }
-        guard ditto.terminationStatus == 0 else { status = "解压更新失败（ditto exit=\(ditto.terminationStatus)）"; return }
-        // The zip may contain the .app at its root or nested one level down.
-        let stagedApp: URL
-        let stagedContents = (try? FileManager.default.contentsOfDirectory(
-            at: staging, includingPropertiesForKeys: nil)) ?? []
-        if let app = stagedContents.first(where: { $0.pathExtension == "app" }) {
-            stagedApp = app
-        } else {
-            status = "更新包内未找到 .app"
+        // Stage outside `/tmp`: the installer waits for this process to exit, and
+        // the temporary directory is wiped on the way out.
+        let staging = Self.stagingDirectory()
+        try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let stagedApp = staging.appendingPathComponent("Siphon-\(info.version).app")
+        try? FileManager.default.removeItem(at: stagedApp)
+        do { try FileManager.default.copyItem(at: unpacked, to: stagedApp) } catch {
+            status = "无法暂存更新：\(error.localizedDescription)"
             return
         }
         // Never swap in an arbitrary bundle: it must still be Siphon, signed by
@@ -105,6 +105,7 @@ extension UpdateChecker {
         let current = URL(fileURLWithPath: Bundle.main.bundlePath)
         let verdict = Self.verifyStagedBundle(stagedApp, against: current)
         guard verdict.ok else {
+            try? FileManager.default.removeItem(at: stagedApp)
             status = "更新包校验失败：\(verdict.reason)，已取消"
             return
         }
@@ -112,23 +113,137 @@ extension UpdateChecker {
                                    host: url.host ?? "未知来源",
                                    digest: expectedSHA,
                                    signed: signatureVerdict == .valid) else {
+            try? FileManager.default.removeItem(at: stagedApp)
             status = "已取消更新"
             return
         }
-        status = "正在替换应用…"
-        let backup = current.appendingPathExtension("old")
-        do {
-            try? FileManager.default.removeItem(at: backup)
-            try FileManager.default.moveItem(at: current, to: backup)
-            try FileManager.default.moveItem(at: stagedApp, to: current)
-        } catch {
-            // Restore the running bundle before giving up.
-            try? FileManager.default.moveItem(at: backup, to: current)
-            status = "替换应用失败：\(error.localizedDescription)"
+        // The swap must not happen while this process is still executing from
+        // the bundle: moving a live bundle leaves the running image pointing at
+        // an unlinked path, and re-`open`ing it just re-activates the old
+        // process. Hand the replacement to a detached helper that waits for
+        // this PID to exit, then ditto/mv/open.
+        status = "正在重启并替换应用…"
+        guard Self.launchInstaller(staged: stagedApp, target: current) else {
+            try? FileManager.default.removeItem(at: stagedApp)
+            status = "无法启动安装助手，已取消（当前应用未被修改）"
             return
         }
-        status = "正在重启…"
-        Process.runOpenAndTerminate(current)
+        NSApp.terminate(nil)
+    }
+
+    /// Where a staged `.app` waits for the installer helper.
+    nonisolated static func stagingDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                            in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Siphon/Updates")
+    }
+
+    /// `.zip` for a bundle archive, `.dmg` for a disk image; the URL's own
+    /// extension wins, `zip` is the fallback.
+    nonisolated static func packageExtension(for url: URL) -> String {
+        let ext = url.pathExtension.lowercased()
+        return (ext == "dmg" || ext == "zip") ? ext : "zip"
+    }
+
+    /// Expand a downloaded package and return the `.app` inside it.
+    ///
+    /// A `.dmg` is mounted read-only and copied out before detaching (the mount
+    /// point disappears with the image); a `.zip` is expanded in place.
+    nonisolated static func unpack(_ package: URL, into dir: URL) -> URL? {
+        let fm = FileManager.default
+        if package.pathExtension.lowercased() == "dmg" {
+            let mount = dir.appendingPathComponent("mnt")
+            try? fm.createDirectory(at: mount, withIntermediateDirectories: true)
+            guard run("/usr/bin/hdiutil",
+                      ["attach", "-nobrowse", "-readonly", "-noverify",
+                       "-mountpoint", mount.path, package.path]),
+                  let inner = appInside(mount) else {
+                _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-quiet", "-force"])
+                return nil
+            }
+            let copy = dir.appendingPathComponent("Siphon.app")
+            try? fm.removeItem(at: copy)
+            let ok = run("/usr/bin/ditto", [inner.path, copy.path])
+            _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-quiet", "-force"])
+            return ok ? copy : nil
+        }
+        guard run("/usr/bin/ditto", ["-x", "-k", package.path, dir.path]) else { return nil }
+        return appInside(dir)
+    }
+
+    /// First `.app` directly inside `dir` (the zip may nest it one level down,
+    /// which ditto flattens; a dmg usually holds it at the root).
+    nonisolated static func appInside(_ dir: URL) -> URL? {
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? []
+        return items.first { $0.pathExtension == "app" }
+    }
+
+    @discardableResult
+    nonisolated static func run(_ tool: String, _ arguments: [String]) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: tool)
+        proc.arguments = arguments
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return false }
+        proc.waitUntilExit()
+        return proc.terminationStatus == 0
+    }
+
+    /// Write and detach the installer helper.
+    ///
+    /// The helper runs outside this process (so it survives `terminate`), waits
+    /// for the app to exit, stages the new bundle next to the old one, swaps,
+    /// rolls back if the swap fails halfway, drops the staged copy and relaunches.
+    /// `ditto` + `mv` keep the bundle's metadata intact where `cp -R` would not.
+    nonisolated static func launchInstaller(staged: URL, target: URL) -> Bool {
+        let script = """
+        #!/bin/bash
+        set -u
+        APP="$1"; STAGED="$2"; PID="$3"
+        for _ in $(seq 1 1200); do
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 0.1
+        done
+        NEW="$APP.new.$$"
+        rm -rf "$NEW"
+        if /usr/bin/ditto "$STAGED" "$NEW"; then
+            rm -rf "$APP.old"
+            if mv "$APP" "$APP.old" 2>/dev/null && mv "$NEW" "$APP" 2>/dev/null; then
+                rm -rf "$APP.old"
+            else
+                [ -e "$APP" ] || mv "$APP.old" "$APP" 2>/dev/null
+                rm -rf "$NEW"
+            fi
+        else
+            rm -rf "$NEW"
+        fi
+        rm -rf "$STAGED"
+        /usr/bin/open "$APP"
+        """
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("siphon-install-\(UUID().uuidString).sh")
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                                  ofItemAtPath: url.path)
+        } catch {
+            updaterLog.error("installer script write failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [url.path, target.path, staged.path,
+                          String(ProcessInfo.processInfo.processIdentifier)]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch {
+            updaterLog.error("installer launch failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        return true
     }
 
     /// Explicit consent before the one destructive step.
@@ -158,12 +273,23 @@ extension UpdateChecker {
     nonisolated static func cleanupStaleBackup() {
         let backup = URL(fileURLWithPath: Bundle.main.bundlePath)
             .appendingPathExtension("old")
-        guard FileManager.default.fileExists(atPath: backup.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: backup)
-            updaterLog.info("removed stale update backup at \(backup.path, privacy: .public)")
-        } catch {
-            updaterLog.error("stale update backup cleanup failed: \(error.localizedDescription, privacy: .public)")
+        if FileManager.default.fileExists(atPath: backup.path) {
+            do {
+                try FileManager.default.removeItem(at: backup)
+                updaterLog.info("removed stale update backup at \(backup.path, privacy: .public)")
+            } catch {
+                updaterLog.error("stale update backup cleanup failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        // A failed or interrupted install can also leave the staged copy behind.
+        // The helper removes it after a successful swap; anything still here at
+        // launch was orphaned.
+        let staging = stagingDirectory()
+        let leftovers = (try? FileManager.default.contentsOfDirectory(
+            at: staging, includingPropertiesForKeys: nil)) ?? []
+        for item in leftovers {
+            try? FileManager.default.removeItem(at: item)
+            updaterLog.info("removed orphaned staged update \(item.lastPathComponent, privacy: .public)")
         }
     }
 }
@@ -173,17 +299,4 @@ public func cleanupUpdateBackups() {
     let current = URL(fileURLWithPath: Bundle.main.bundlePath)
     let backup = current.appendingPathExtension("old")
     try? FileManager.default.removeItem(at: backup)
-}
-
-extension Process {
-    /// `open` the (replaced) app bundle, then terminate the current process.
-    static func runOpenAndTerminate(_ appURL: URL) {
-        let open = Process()
-        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = [appURL.path]
-        try? open.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            NSApp.terminate(nil)
-        }
-    }
 }

@@ -12,7 +12,7 @@ extension IntegrationSettingsView {
                     autoExtract = $0
                     UserDefaults.standard.set($0, forKey: ArchiveManager.autoExtractKey)
                 }))
-            Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z（需安装 p7zip）。解压到同名文件夹，原文件保留。rar 暂不支持。")
+            Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。")
                 .font(.caption).foregroundStyle(.tertiary)
             Divider()
             Toggle("完成后执行后处理命令", isOn: Binding(

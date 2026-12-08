@@ -42,7 +42,7 @@
 | `Siphon-0.6.0.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
 | `checksums.txt` | 该 DMG 的 SHA-256，用 `shasum -a 256 -c checksums.txt` 校验 |
 
-> **签名状态**：当前产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书）。从网络下载的文件带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。正式分发需要 Developer ID + 公证，流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 的「签名、沙盒与公证」一节；更新默认从 GitHub Releases 取版本与资产摘要，安装前会校验资产 SHA-256、bundle ID 与代码签名身份（`UpdateChecker.verifyStagedBundle`）；自定义 JSON 更新源还要求 Ed25519 签名。
+> **签名状态**：当前产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书）。从网络下载的文件带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。正式分发需要 Developer ID + 公证，流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 的「签名、沙盒与公证」一节；更新默认从 GitHub Releases 取版本与资产摘要，安装前会校验资产 SHA-256、bundle ID 与代码签名身份（`UpdateChecker.verifyStagedBundle`）；自定义 JSON 更新源还要求 Ed25519 签名。发现链路优先读不计配额的 `releases.atom` 与 `releases/expanded_assets/{tag}`（REST 的匿名配额只有 60 次/小时/IP），安装交给一个 detached 助手在本进程退出后替换 bundle，失败会回滚。发版走 `.github/workflows/release.yml`：`git tag vX.Y.Z && git push origin vX.Y.Z` 即产出 `.zip` / `.dmg` / `checksums.txt` 并创建 Release。
 
 ## 从源码构建
 
@@ -78,6 +78,8 @@ open build/Siphon.app
 | [docs/UI.md](docs/UI.md) | 链接 SDK 与窗口 chrome 代际、系统 chrome 的边界、11 项工具栏契约、详情列与侧栏、macOS 深度集成、图标规范 |
 | [docs/DESIGN.md](docs/DESIGN.md) | 与七个竞品的对照取舍、MDM 产品契约对齐表、后续路线与明确不做的部分 |
 | [docs/TESTING.md](docs/TESTING.md) | `verify.sh` 34 步各自在防什么、修过的 bug 对应的回归断言、如何为新改动补断言 |
+| [docs/EXTENSION-STORE.md](docs/EXTENSION-STORE.md) | 浏览器扩展上架 Chrome Web Store：开发者账号注册、打包、条目文案、逐条权限理由、审核与更新 |
+| [docs/PRIVACY.md](docs/PRIVACY.md) | 扩展的隐私政策（中英），也是商店后台要填的隐私政策 URL |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 环境、构建打包、验证循环、单一职责与可见性规范、签名公证、提交与发布约定 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [MDM-GAP.md](MDM-GAP.md) | 与 Mister Download Manager 的功能差距清单 |

@@ -1,0 +1,96 @@
+name: release
+
+# Publishing is driven by a tag, not by a push to main: `git tag v0.6.4 && git
+# push origin v0.6.4` builds the bundle, attaches the .zip / .dmg / checksums
+# that the in-app updater reads, and creates the GitHub Release.
+#
+# The updater prefers the `.zip` asset (it expands with ditto) and takes the
+# SHA-256 from GitHub's own asset digest, so both artefacts are uploaded and a
+# `checksums.txt` is attached for manual verification.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          swift --version
+          xcrun --show-sdk-version
+
+      # Same guard as verify.yml: `ToolbarSpacer` / `.glassEffect` need the
+      # macOS 26 SDK, and an older runner fails with a wall of unrelated errors.
+      - name: Require macOS 26+ SDK
+        run: |
+          sdk="$(xcrun --show-sdk-version)"
+          major="${sdk%%.*}"
+          if [ "$major" -lt 26 ]; then
+            echo "::error::Siphon needs the macOS 26+ SDK (got $sdk); pin a newer runner image."
+            exit 1
+          fi
+
+      - name: Build .app
+        env:
+          # Empty secret → '-' → adhoc signature (the build-app.sh default).
+          SIPHON_SIGN_IDENTITY: ${{ secrets.SIPHON_SIGN_IDENTITY }}
+        run: |
+          identity="${SIPHON_SIGN_IDENTITY:--}"
+          if [ -z "$identity" ]; then identity="-"; fi
+          SIPHON_SIGN_IDENTITY="$identity" SIPHON_SANDBOX="${SIPHON_SANDBOX:-0}" \
+            ./scripts/build-app.sh
+
+      # A Developer ID lets Gatekeeper accept the download on other machines.
+      # Without it the release still works but only for people who bypass
+      # Gatekeeper — say so instead of shipping a silently blocked bundle.
+      - name: Sign & notarize (optional)
+        env:
+          APPLE_ID: ${{ secrets.SIPHON_NOTARY_APPLE_ID }}
+          TEAM_ID: ${{ secrets.SIPHON_NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.SIPHON_NOTARY_PASSWORD }}
+        run: |
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${TEAM_ID:-}" ] || [ -z "${NOTARY_PASSWORD:-}" ]; then
+            echo "::warning::No Developer ID secrets configured — shipping an adhoc build that Gatekeeper will block on other Macs."
+            exit 0
+          fi
+          ditto -c -k --keepParent build/Siphon.app /tmp/Siphon-notarize.zip
+          xcrun notarytool submit /tmp/Siphon-notarize.zip \
+            --apple-id "$APPLE_ID" --team-id "$TEAM_ID" \
+            --password "$NOTARY_PASSWORD" --wait
+          xcrun stapler staple build/Siphon.app
+
+      - name: Package .dmg and .zip
+        id: package
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          ./scripts/make-dmg.sh
+          # The zip is what the in-app updater installs.
+          ditto -c -k --sequesterRsrc --keepParent "build/Siphon.app" \
+            "build/Siphon-$version.zip"
+          cd build
+          shasum -a 256 "Siphon-$version.dmg" "Siphon-$version.zip" > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" \
+            "build/Siphon-$VERSION.zip" \
+            "build/Siphon-$VERSION.dmg" \
+            "build/checksums.txt" \
+            --title "Siphon $VERSION" \
+            --generate-notes

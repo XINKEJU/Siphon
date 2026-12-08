@@ -20,13 +20,62 @@ public final class SystemTransferEngine: DownloadEngine {
     private var runners: [UUID: ExternalRunner] = [:]
     private var tasks: [UUID: DownloadTask] = [:]
     private var limit: Int64?
+    /// Per-task caps (bytes/s). `nil`/0 = unlimited; the effective value folds
+    /// under the global cap as `min(global, perTask)`.
+    private var perTaskLimit: [UUID: Int64] = [:]
+    /// Cap the running process was started with (0 = unlimited). scp/rsync take
+    /// their limit on the command line only, so this is what decides whether a
+    /// relaunch is actually needed.
+    private var appliedLimit: [UUID: Int64] = [:]
 
     private static let logger = Logger(subsystem: "com.xinkeju.siphon.macos",
                                        category: "system-transfer")
 
     public init() {}
     public func canHandle(_ p: DownloadProtocol) -> Bool { supportedProtocols.contains(p) }
-    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async { limit = bytesPerSec }
+
+    /// Global cap changes used to be stored and then ignored by everything
+    /// already running. Push the new fold to every live task instead.
+    public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {
+        guard limit != bytesPerSec else { return }
+        limit = bytesPerSec
+        for id in Array(tasks.keys) { await applyLimitChange(id) }
+    }
+
+    public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
+        perTaskLimit[id] = bytesPerSec
+        await applyLimitChange(id)
+    }
+
+    private func effectiveLimit(for id: UUID) -> Int64? {
+        switch (limit, perTaskLimit[id]) {
+        case (.some(let g), .some(let t)): return min(g, t)
+        case (.some(let g), .none): return g
+        case (.none, .some(let t)): return t
+        case (.none, .none): return nil
+        }
+    }
+
+    private func applyLimitChange(_ id: UUID) async {
+        let cap = effectiveLimit(for: id) ?? 0
+        guard let task = tasks[id] else { return }
+        switch task.protocol {
+        case .nfs, .afp:
+            // The chunked copy reads this bucket before every write, so the new
+            // cap applies immediately and nothing already copied is thrown away.
+            PerTaskSpeedLimitController.shared.setLimit(id, cap > 0 ? cap : nil)
+        default:
+            guard appliedLimit[id] != cap else { return }
+            appliedLimit[id] = cap
+            // rsync resumes from the partial file it already wrote, so a restart
+            // is cheap; scp cannot resume — restarting it would restart the
+            // whole transfer, so its new cap waits for the next start/resume.
+            guard task.protocol == .rsync, let old = runners[id] else { return }
+            old.cancel()
+            _ = await old.wait()
+            do { try launchSSH(task) } catch { await fail(id, error) }
+        }
+    }
 
     public func submit(_ task: DownloadTask) async throws {
         tasks[task.id] = task
@@ -55,6 +104,9 @@ public final class SystemTransferEngine: DownloadEngine {
     public func remove(_ id: UUID) async {
         runners.removeValue(forKey: id)?.cancel()
         tasks.removeValue(forKey: id)
+        perTaskLimit.removeValue(forKey: id)
+        appliedLimit.removeValue(forKey: id)
+        PerTaskSpeedLimitController.shared.remove(id)
     }
 
     // MARK: - scp / rsync
@@ -67,17 +119,21 @@ public final class SystemTransferEngine: DownloadEngine {
         let isRsync = task.protocol == .rsync
         let remote = remoteSpecifier(url)
         let executable = URL(fileURLWithPath: isRsync ? "/usr/bin/rsync" : "/usr/bin/scp")
+        let cap = effectiveLimit(for: task.id)
+        appliedLimit[task.id] = cap ?? 0
         var args: [String]
         if isRsync {
             args = ["-q", "--partial", "--protect-args"]
-            if let limit, limit > 0 { args += ["--bwlimit", String(max(1, limit / 1024))] }
+            // rsync's --bwlimit is KiB/s.
+            if let cap, cap > 0 { args += ["--bwlimit", String(max(1, cap / 1024))] }
             args += [remote, task.destination.path]
         } else {
             args = ["-q", "-o", "BatchMode=yes",
                     "-o", "StrictHostKeyChecking=accept-new",
                     "-o", "ConnectTimeout=15"]
             if let port = url.port { args += ["-P", String(port)] }
-            if let limit, limit > 0 { args += ["-l", String(max(1, limit / 1024 * 8))] }
+            // scp's -l is Kbit/s (bytes × 8 ÷ 1024).
+            if let cap, cap > 0 { args += ["-l", String(max(1, cap / 128))] }
             args += [remote, task.destination.path]
         }
 
@@ -153,11 +209,14 @@ public final class SystemTransferEngine: DownloadEngine {
             }
             try? fm.createDirectory(at: task.destination.deletingLastPathComponent(),
                                     withIntermediateDirectories: true)
-            try? fm.removeItem(at: task.destination)
-            try fm.copyItem(at: source, to: task.destination)
-            try? await unmount(mountPoint)
             let expected = ((try? fm.attributesOfItem(atPath: source.path))?[.size]
                 as? NSNumber)?.int64Value
+            let cap = effectiveLimit(for: task.id)
+            PerTaskSpeedLimitController.shared.setLimit(task.id, (cap ?? 0) > 0 ? cap : nil)
+            defer { PerTaskSpeedLimitController.shared.remove(task.id) }
+            try await copyThrottled(from: source, to: task.destination,
+                                    taskID: task.id, expected: expected)
+            try? await unmount(mountPoint)
             let evidence = CompletionSizePolicy.evidence(
                 at: task.destination, expected: expected, allowsEmpty: expected == 0)
             if let reason = CompletionSizePolicy.failure(evidence) {
@@ -172,6 +231,51 @@ public final class SystemTransferEngine: DownloadEngine {
         } catch {
             try? await unmount(mountPoint)
             await fail(task.id, error)
+        }
+    }
+
+    /// `FileManager.copyItem` is one uninterrupted kernel-side copy with nowhere
+    /// to slow down, so mounted-NFS tasks ignored every speed limit. Copy in
+    /// 1 MiB chunks and spend tokens from the task's own bucket between them: the
+    /// cap then applies live, and changing it never restarts the copy.
+    private func copyThrottled(from source: URL, to destination: URL,
+                               taskID: UUID, expected: Int64?) async throws {
+        let fm = FileManager.default
+        try? fm.removeItem(at: destination)
+        guard fm.createFile(atPath: destination.path, contents: nil) else {
+            throw ExternalRunnerError.transferFailed("无法在目标位置创建文件")
+        }
+        guard let input = try? FileHandle(forReadingFrom: source),
+              let output = try? FileHandle(forWritingTo: destination) else {
+            throw ExternalRunnerError.transferFailed("无法打开源文件或目标文件")
+        }
+        defer {
+            try? input.close()
+            try? output.close()
+        }
+        let chunk = 1 << 20
+        var written: Int64 = 0
+        var lastEmit = Date.distantPast
+        while true {
+            let data: Data
+            do { data = try input.read(upToCount: chunk) ?? Data() } catch {
+                throw ExternalRunnerError.transferFailed(
+                    "读取源文件失败：\(error.localizedDescription)")
+            }
+            if data.isEmpty { break }
+            do { try output.write(contentsOf: data) } catch {
+                throw ExternalRunnerError.transferFailed(
+                    "写入目标文件失败：\(error.localizedDescription)")
+            }
+            written += Int64(data.count)
+            await PerTaskSpeedLimitController.shared.consume(taskID, data.count)
+            if Date().timeIntervalSince(lastEmit) > 0.4 {
+                lastEmit = Date()
+                var p = DownloadProgress()
+                p.downloadedBytes = written
+                p.totalBytes = expected ?? 0
+                await delegate?.engineDidUpdate(taskID: taskID, progress: p)
+            }
         }
     }
 

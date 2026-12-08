@@ -49,6 +49,31 @@ func check(_ cond: Bool, _ msg: String, _ detail: String = "") {
         check(g >= 0.3 && g < 2.0, "global 1 MB/s cap delays 512 KB ~0.5s", "elapsed=\(g)")
         SpeedLimitController.shared.setLimit(nil)
 
+        // 5. Per-task buckets: the mounted-NFS copy spends tokens per 1 MiB chunk,
+        //    so a cap must actually delay and a hot update must take effect
+        //    without restarting the copy; one task's cap must not slow another.
+        let a = UUID(), b = UUID()
+        PerTaskSpeedLimitController.shared.setLimit(a, 1_000_000)
+        await PerTaskSpeedLimitController.shared.consume(a, 1_000_000) // drain the prefill
+        let t5 = Date()
+        await PerTaskSpeedLimitController.shared.consume(a, 512_000)
+        let pa = Date().timeIntervalSince(t5)
+        check(pa >= 0.3 && pa < 2.0, "per-task 1 MB/s cap delays 512 KB ~0.5s", "elapsed=\(pa)")
+
+        let t6 = Date()
+        await PerTaskSpeedLimitController.shared.consume(b, 512_000)
+        check(Date().timeIntervalSince(t6) < 0.05, "one task's cap does not throttle another")
+
+        PerTaskSpeedLimitController.shared.setLimit(a, nil)
+        let t7 = Date()
+        await PerTaskSpeedLimitController.shared.consume(a, 512_000)
+        check(Date().timeIntervalSince(t7) < 0.05, "clearing a task cap releases immediately")
+        PerTaskSpeedLimitController.shared.remove(a)
+        PerTaskSpeedLimitController.shared.remove(b)
+        let t8 = Date()
+        await PerTaskSpeedLimitController.shared.consume(a, 512_000)
+        check(Date().timeIntervalSince(t8) < 0.05, "removed task bucket is a no-op")
+
         if failures == 0 { print("THROTTLER TESTS PASSED") }
         else { print("THROTTLER TESTS FAILED: \(failures)"); exit(1) }
     }
