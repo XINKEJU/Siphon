@@ -54,6 +54,8 @@ let package = Package(
                              .when(configuration: .release))
             ],
             linkerSettings: [
+                // Derived task index (SQLite WAL); system library, no package dependency.
+                .linkedLibrary("sqlite3"),
                 .unsafeFlags(modernSDKLinkerFlags),
                 // Drop unreachable code/data from the final Mach-O. Must be wrapped
                 // in -Xlinker because linkerSettings flow through the swiftc driver.

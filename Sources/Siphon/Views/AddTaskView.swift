@@ -33,8 +33,8 @@ struct AddTaskView: View {
                     .font(theme.font(size: 34))
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("新建下载").font(.title3.weight(.semibold))
-                    Text("链接、专用链、网关地址，或多行批量列表")
+                    Text(MDMI18n.t("新建下载")).font(.title3.weight(.semibold))
+                    Text(MDMI18n.t("链接、专用链、网关地址，或多行批量列表"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
@@ -75,7 +75,7 @@ struct AddTaskView: View {
                                 Text(q.label).tag(q)
                             }
                         }
-                        Text("由 yt-dlp 下载，音视频分离时通过 ffmpeg 自动合并（需要本机安装 ffmpeg）。")
+                        Text(MDMI18n.t("由 yt-dlp 下载，音视频分离时通过 ffmpeg 自动合并（需要本机安装 ffmpeg）。"))
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
 
@@ -85,20 +85,20 @@ struct AddTaskView: View {
                         }
                     }
                     Picker("优先级", selection: $priority) {
-                        Text("低（-1）").tag(-1)
-                        Text("普通（0）").tag(0)
-                        Text("高（1）").tag(1)
+                        Text(MDMI18n.t("低（-1）")).tag(-1)
+                        Text(MDMI18n.t("普通（0）")).tag(0)
+                        Text(MDMI18n.t("高（1）")).tag(1)
                     }
 
                     HStack {
-                        Text("保存到")
+                        Text(MDMI18n.t("保存到"))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(store.downloadDirectory.path)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
-                        Button("更改…") { chooseDirectory() }
+                        Button(MDMI18n.t("更改…")) { chooseDirectory() }
                             .controlSize(.small)
                     }
                 }
@@ -108,20 +108,20 @@ struct AddTaskView: View {
                         .textFieldStyle(.roundedBorder)
                     TextField("Referer", text: $referer)
                         .textFieldStyle(.roundedBorder)
-                    Text("自定义请求头会传给 aria2、libcurl 与原生 HLS/DASH 引擎。")
+                    Text(MDMI18n.t("自定义请求头会传给 aria2、libcurl 与原生 HLS/DASH 引擎。"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
 
                     TextField("代理（可选，如 http://host:port 或 socks5://host:port）", text: $proxy)
                         .textFieldStyle(.roundedBorder)
-                    Text("留空跟随全局代理；填 direct 则本任务直连。")
+                    Text(MDMI18n.t("留空跟随全局代理；填 direct 则本任务直连。"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
 
                     TextField("校验和（可选）", text: $checksumText)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
-                    Text("下载完成后自动校验，不符则自动重下一次。支持 sha512:/sha384:/sha256:/sha1:/md5: 前缀；纯十六进制串按 SHA-256 处理。")
+                    Text(MDMI18n.t("下载完成后自动校验，不符则自动重下一次。支持 sha512:/sha384:/sha256:/sha1:/md5: 前缀；纯十六进制串按 SHA-256 处理。"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -136,7 +136,7 @@ struct AddTaskView: View {
             // buttons merge rather than stacking separate blurs.
             GlassGroup(spacing: 10) {
                 if let clip = clipboardLink {
-                    Button("粘贴剪贴板链接") {
+                    Button(MDMI18n.t("粘贴剪贴板链接")) {
                         urlString = clip
                         updateDetection(urlString)
                     }
@@ -144,10 +144,10 @@ struct AddTaskView: View {
                     .glassButton()
                 }
                 Spacer()
-                Button("取消", role: .cancel) { dismiss() }
+                Button(MDMI18n.t("取消"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .glassButton()
-                Button("开始下载") { commit() }
+                Button(MDMI18n.t("开始下载")) { commit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid)
                     .glassButton(prominent: true)
@@ -262,13 +262,13 @@ private struct BatchSequencePanel: View {
             HStack {
                 Text(countText).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("生成到链接框") { apply() }
+                Button(MDMI18n.t("生成到链接框")) { apply() }
                     .disabled(tokens.isEmpty)
             }
             if !message.isEmpty {
                 Text(message).font(.caption).foregroundStyle(.secondary)
             }
-            Text("生成的片段会追加到上方链接框；花括号由统一入口展开，最多 1000 条。")
+            Text(MDMI18n.t("生成的片段会追加到上方链接框；花括号由统一入口展开，最多 1000 条。"))
                 .font(.caption2).foregroundStyle(.tertiary)
         }
         .font(theme.font(size: 12))
@@ -289,7 +289,7 @@ private struct BatchSequencePanel: View {
             HStack(spacing: 8) {
                 TextField("a", text: $letterStart)
                     .textFieldStyle(.roundedBorder).frame(width: 56)
-                Text("到").foregroundStyle(.secondary)
+                Text(MDMI18n.t("到")).foregroundStyle(.secondary)
                 TextField("z", text: $letterEnd)
                     .textFieldStyle(.roundedBorder).frame(width: 56)
             }

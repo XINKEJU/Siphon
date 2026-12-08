@@ -5,8 +5,8 @@ extension IntegrationSettingsView {
 
     @ViewBuilder
     var mcpSection: some View {
-        Section("AI 客户端（MCP）") {
-            Toggle("启用 MCP 服务", isOn: Binding(
+        Section(MDMI18n.t("AI 客户端（MCP）")) {
+            Toggle(MDMI18n.t("启用 MCP 服务"), isOn: Binding(
                 get: { store.mcpEnabled },
                 set: { store.setMCPEnabled($0) }))
             HStack {
@@ -15,15 +15,15 @@ extension IntegrationSettingsView {
                     .textSelection(.enabled)
                 Spacer()
             }
-            Text("让 Claude / Cursor 等 AI 客户端管理下载：add_download、list_tasks、pause_task、resume_task、remove_task。客户端需在请求头配置上面的本地接口令牌。")
+            Text(MDMI18n.t("让 Claude / Cursor 等 AI 客户端管理下载：add_download、list_tasks、pause_task、resume_task、remove_task。客户端需在请求头配置上面的本地接口令牌。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var mdxpBridgeSection: some View {
-        Section("MDXP 桥（远程设备）") {
-            Toggle("启用 MDXP 桥", isOn: Binding(
+        Section(MDMI18n.t("MDXP 桥（远程设备）")) {
+            Toggle(MDMI18n.t("启用 MDXP 桥"), isOn: Binding(
                 get: { store.mdxpEnabled },
                 set: { store.setMDXPEnabled($0) }))
             HStack {
@@ -32,21 +32,21 @@ extension IntegrationSettingsView {
                     .textSelection(.enabled)
                 Spacer()
             }
-            Text("JSON-RPC 2.0：mdxp.ping、tasks.list / get / add / pause / resume / remove / priority、config.get，事件流为 GET /mdxp/events。需在下方「远程设备配对」中完成配对，并在请求头携带 Authorization: Bearer <设备令牌>；与浏览器扩展共用同一回环端口。")
+            Text(MDMI18n.t("JSON-RPC 2.0：mdxp.ping、tasks.list / get / add / pause / resume / remove / priority、config.get，事件流为 GET /mdxp/events。需在下方「远程设备配对」中完成配对，并在请求头携带 Authorization: Bearer <设备令牌>；与浏览器扩展共用同一回环端口。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var webhookSection: some View {
-        Section("任务事件 Webhook") {
+        Section(MDMI18n.t("任务事件 Webhook")) {
             ForEach(webhooks) { ep in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ep.url).font(.caption.monospaced())
                             .lineLimit(1).truncationMode(.middle)
                         if !ep.secret.isEmpty {
-                            Text("已启用签名验证").font(.caption2)
+                            Text(MDMI18n.t("已启用签名验证")).font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -61,7 +61,7 @@ extension IntegrationSettingsView {
             HStack {
                 TextField("Webhook URL（任务完成/失败时 POST）", text: $webhookURLText)
                     .textFieldStyle(.roundedBorder)
-                Button("添加") {
+                Button(MDMI18n.t("添加")) {
                     let url = webhookURLText.trimmingCharacters(in: .whitespaces)
                     if WebhookPolicy.isAllowed(url,
                             allowPrivate: webhookAllowPrivate) != nil {
@@ -75,13 +75,13 @@ extension IntegrationSettingsView {
                 }
                 .disabled(!webhookURLText.contains("://"))
             }
-            Toggle("允许本机 / 内网 Webhook 地址", isOn: Binding(
+            Toggle(MDMI18n.t("允许本机 / 内网 Webhook 地址"), isOn: Binding(
                 get: { webhookAllowPrivate },
                 set: {
                     webhookAllowPrivate = $0
                     UserDefaults.standard.set($0, forKey: WebhookPolicy.allowPrivateKey)
                 }))
-            Text("任务进入完成 / 出错 / 移除终态时向每个地址 POST JSON；可选签名验证。仅允许 http/https，重定向逐跳复查，任务 URL 中的凭据与预签名参数会被脱敏后发送。失败不阻塞下载，最近一次错误显示在下方。")
+            Text(MDMI18n.t("任务进入完成 / 出错 / 移除终态时向每个地址 POST JSON；可选签名验证。仅允许 http/https，重定向逐跳复查，任务 URL 中的凭据与预签名参数会被脱敏后发送。失败不阻塞下载，最近一次错误显示在下方。"))
                 .font(.caption).foregroundStyle(.tertiary)
             if !webhookStatus.isEmpty {
                 Text(webhookStatus).font(.caption).foregroundStyle(.orange)
@@ -96,7 +96,7 @@ extension IntegrationSettingsView {
 
     @ViewBuilder
     var rssSection: some View {
-        Section("RSS 订阅下载") {
+        Section(MDMI18n.t("RSS 订阅下载")) {
             ForEach(store.feedManager.feeds) { feed in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
@@ -134,7 +134,7 @@ extension IntegrationSettingsView {
                                 $0.excludePattern = v.isEmpty ? nil : v } }))
                             .textFieldStyle(.roundedBorder)
                         HStack {
-                            Text("每次最多")
+                            Text(MDMI18n.t("每次最多"))
                             TextField("0 = 不限", value: Binding(
                                 get: { feed.maxItemsPerRefresh ?? 0 },
                                 set: { v in store.feedManager.update(id: feed.id) {
@@ -142,7 +142,7 @@ extension IntegrationSettingsView {
                                 format: .number)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 72)
-                            Text("条").foregroundStyle(.secondary)
+                            Text(MDMI18n.t("条")).foregroundStyle(.secondary)
                         }
                         TextField("下载队列（默认 Default）", text: Binding(
                             get: { feed.queueName ?? "" },
@@ -154,7 +154,7 @@ extension IntegrationSettingsView {
                             set: { v in store.feedManager.update(id: feed.id) {
                                 $0.subdirectory = v.isEmpty ? nil : v } }))
                             .textFieldStyle(.roundedBorder)
-                        Text("规则只作用于新条目；被过滤的条目会标记为已读，不会在下次刷新时重试。")
+                        Text(MDMI18n.t("规则只作用于新条目；被过滤的条目会标记为已读，不会在下次刷新时重试。"))
                             .font(.caption).foregroundStyle(.tertiary)
                     }
                 }
@@ -163,7 +163,7 @@ extension IntegrationSettingsView {
             HStack {
                 TextField("RSS / Atom 订阅地址", text: $feedURLText)
                     .textFieldStyle(.roundedBorder)
-                Button("添加") {
+                Button(MDMI18n.t("添加")) {
                     if let u = URL(string: feedURLText.trimmingCharacters(
                         in: .whitespacesAndNewlines)), u.scheme != nil {
                         store.feedManager.add(url: u)
@@ -172,21 +172,21 @@ extension IntegrationSettingsView {
                     }
                 }
                 .disabled(!feedURLText.contains("://"))
-                Button("立即刷新") { Task { await store.feedManager.refreshAll() } }
+                Button(MDMI18n.t("立即刷新")) { Task { await store.feedManager.refreshAll() } }
             }
-            Text("每次刷新按 guid 去重，只下载新条目；首次添加不下载历史内容。应用运行期间每 30 分钟自动检查一次（有活动下载时顺延）。")
+            Text(MDMI18n.t("每次刷新按 guid 去重，只下载新条目；首次添加不下载历史内容。应用运行期间每 30 分钟自动检查一次（有活动下载时顺延）。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var bittorrentSection: some View {
-        Section("BitTorrent 增强（Tracker / 做种）") {
-            Toggle("自动订阅公共 Tracker 列表", isOn: Binding(
+        Section(MDMI18n.t("BitTorrent 增强（Tracker / 做种）")) {
+            Toggle(MDMI18n.t("自动订阅公共 Tracker 列表"), isOn: Binding(
                 get: { TrackerManager.shared.autoUpdateEnabled },
                 set: { TrackerManager.shared.setAutoUpdate($0) }))
             HStack {
-                Text("当前可用 Tracker")
+                Text(MDMI18n.t("当前可用 Tracker"))
                 Spacer()
                 Text("\(TrackerManager.shared.lastTrackers.count) 个").foregroundStyle(.secondary)
             }
@@ -197,45 +197,45 @@ extension IntegrationSettingsView {
                 TextField("Tracker 黑名单（每行一个，自动过滤）", text: $trackerBlacklistText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(2...4)
-                Button("应用") { TrackerManager.shared.setBlacklist(trackerBlacklistText) }
+                Button(MDMI18n.t("应用")) { TrackerManager.shared.setBlacklist(trackerBlacklistText) }
             }
-            Button("立即刷新 Tracker") { Task { await TrackerManager.shared.refresh() } }
+            Button(MDMI18n.t("立即刷新 Tracker")) { Task { await TrackerManager.shared.refresh() } }
             Divider()
             HStack(spacing: 8) {
-                Text("做种比"); TextField("0 = 不限", value: $seedRatio, format: .number)
+                Text(MDMI18n.t("做种比")); TextField("0 = 不限", value: $seedRatio, format: .number)
                     .textFieldStyle(.roundedBorder)
-                Text("做种时长（分）"); TextField("0 = 不限", value: $seedTime, format: .number)
+                Text(MDMI18n.t("做种时长（分）")); TextField("0 = 不限", value: $seedTime, format: .number)
                     .textFieldStyle(.roundedBorder)
             }
-            Button("应用做种设置") { store.applySeedSettings(ratio: seedRatio, time: seedTime) }
-            Text("Tracker 列表定时从公开源拉取、去重后注入 aria2；做种比/时长作用于全部 BT 任务，达到后自动停止做种。")
+            Button(MDMI18n.t("应用做种设置")) { store.applySeedSettings(ratio: seedRatio, time: seedTime) }
+            Text(MDMI18n.t("Tracker 列表定时从公开源拉取、去重后注入 aria2；做种比/时长作用于全部 BT 任务，达到后自动停止做种。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var perHostSection: some View {
-        Section("每主机连接 / 限速 / User-Agent") {
+        Section(MDMI18n.t("每主机连接 / 限速 / User-Agent")) {
             ForEach($perHostRules) { $rule in
                 DisclosureGroup(rule.host.isEmpty ? "未命名主机" : rule.host) {
                     HStack {
-                        Text("主机"); TextField("example.com 或 *.example.com", text: $rule.host)
+                        Text(MDMI18n.t("主机")); TextField("example.com 或 *.example.com", text: $rule.host)
                             .textFieldStyle(.roundedBorder)
                     }
                     Stepper("最大连接数：\(rule.maxConnections)", value: $rule.maxConnections, in: 1...32)
                     HStack {
-                        Text("限速 B/s"); TextField("0 = 不限", value: $rule.speedLimitBytesPerSec, format: .number)
+                        Text(MDMI18n.t("限速 B/s")); TextField("0 = 不限", value: $rule.speedLimitBytesPerSec, format: .number)
                             .textFieldStyle(.roundedBorder)
                     }
                     HStack {
                         Text("User-Agent"); TextField("可选", text: $rule.userAgent)
                             .textFieldStyle(.roundedBorder)
                     }
-                    Button("保存并应用") {
+                    Button(MDMI18n.t("保存并应用")) {
                         PerHostSettings.shared.upsert(rule)
                         perHostRules = PerHostSettings.shared.rules
                     }
-                    Button("删除", role: .destructive) {
+                    Button(MDMI18n.t("删除"), role: .destructive) {
                         PerHostSettings.shared.remove(rule.id)
                         perHostRules = PerHostSettings.shared.rules
                     }
@@ -244,7 +244,7 @@ extension IntegrationSettingsView {
             HStack {
                 TextField("新主机（如 cdn.example.com）", text: $newHostText)
                     .textFieldStyle(.roundedBorder)
-                Button("添加") {
+                Button(MDMI18n.t("添加")) {
                     let r = PerHostRule(host: newHostText.trimmingCharacters(in: .whitespaces))
                     PerHostSettings.shared.upsert(r)
                     perHostRules = PerHostSettings.shared.rules
@@ -252,7 +252,7 @@ extension IntegrationSettingsView {
                 }
                 .disabled(newHostText.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Text("按域名覆盖连接数、限速与 User-Agent，不影响全局设置。匹配顺序：精确主机名 → *.域名 通配。")
+            Text(MDMI18n.t("按域名覆盖连接数、限速与 User-Agent，不影响全局设置。匹配顺序：精确主机名 → *.域名 通配。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }

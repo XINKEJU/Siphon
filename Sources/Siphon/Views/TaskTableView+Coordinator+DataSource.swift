@@ -6,7 +6,13 @@ extension TaskTableRepresentable.Coordinator {
 
         func refreshRows() {
             guard let tableView = (self.tableView as TaskNativeTableView?) else { return }
-            let previousIDs = rows.map(\.id)
+            let previousIDs = rowIDs
+            // Empty in, empty out: a download list with nothing in it must not
+            // pay for a sort and a reload on every store mutation.
+            if tasks.isEmpty && rows.isEmpty {
+                restoreSelection()
+                return
+            }
             rows = tasks.filter { matchesFilters($0) }
             rows.sort { lhs, rhs in
                 let result = compare(lhs, rhs, column: sortColumn)
@@ -15,14 +21,28 @@ extension TaskTableRepresentable.Coordinator {
                 }
                 return sortAscending ? result == .orderedAscending : result == .orderedDescending
             }
-            if previousIDs != rows.map(\.id) {
+            let newIDs = rows.map(\.id)
+            rowIDs = newIDs
+            if previousIDs != newIDs {
                 tableView.reloadData()
             } else if !rows.isEmpty {
-                tableView.reloadData(forRowIndexes: IndexSet(integersIn: 0..<rows.count),
-                                     columnIndexes: IndexSet(integersIn: 0..<tableView.numberOfColumns))
+                // Repaint only what is on screen. Off-screen rows are rebuilt
+                // from `rows` by `viewFor` when they scroll in, so reloading the
+                // whole table here was pure waste — at 4 Hz per active download
+                // it was the main source of scroll jank with large lists.
+                let visible = tableView.rows(in: tableView.visibleRect)
+                if visible.location != NSNotFound, visible.length > 0 {
+                    let start = max(0, visible.location)
+                    let end = min(NSMaxRange(visible), rows.count)
+                    if start < end {
+                        tableView.reloadData(
+                            forRowIndexes: IndexSet(integersIn: start..<end),
+                            columnIndexes: IndexSet(integersIn: 0..<tableView.numberOfColumns))
+                    }
+                }
             }
             restoreSelection()
-            syncFilterBadges()
+            syncFilterBadgesIfNeeded()
         }
 
         func matchesFilters(_ task: DownloadTask) -> Bool {
@@ -32,6 +52,17 @@ extension TaskTableRepresentable.Coordinator {
                     .localizedCaseInsensitiveContains(needle) { return false }
             }
             return true
+        }
+
+        /// Rebuild the header only when the filter set or the UI language moved:
+        /// column titles and the "▾" marker do not depend on task state.
+        func syncFilterBadgesIfNeeded() {
+            let signature = MDMI18n.shared.language + "|" + filters.keys.sorted()
+                .map { "\($0)=\(filters[$0] ?? "")" }
+                .joined(separator: "\u{1}")
+            guard lastFilterSignature != signature else { return }
+            lastFilterSignature = signature
+            syncFilterBadges()
         }
 
         func syncFilterBadges() {
@@ -116,6 +147,12 @@ extension TaskTableRepresentable.Coordinator {
             cell.textField?.lineBreakMode = [.fileName, .source, .saveTo].contains(column)
                 ? .byTruncatingMiddle : .byTruncatingTail
             cell.toolTip = value == "—" ? nil : value
+            // A native cell exposes its raw string to VoiceOver ("1.2 MB"), which
+            // is meaningless without the column it belongs to. Say both.
+            cell.setAccessibilityElement(true)
+            cell.setAccessibilityRole(.staticText)
+            cell.setAccessibilityLabel(column.title)
+            cell.setAccessibilityValue(value)
             return cell
         }
 

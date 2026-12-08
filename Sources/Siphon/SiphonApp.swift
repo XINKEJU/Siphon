@@ -87,6 +87,7 @@ extension Notification.Name {
     static let mdmOpenVerify = Notification.Name("mdm.openVerify")
     static let mdmShowColumns = Notification.Name("mdm.showColumns")
     static let mdmFindNext = Notification.Name("mdm.findNext")
+    static let mdmOpenCommandPalette = Notification.Name("mdm.openCommandPalette")
     static let mdmShowRecent = Notification.Name("mdm.showRecent")
     static let mdmShowShortcuts = Notification.Name("mdm.showShortcuts")
     static let mdmTaskColumnsChanged = Notification.Name("mdm.taskColumnsChanged")

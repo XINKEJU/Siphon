@@ -13,17 +13,17 @@ struct MDMCaptureKeysSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("哪些链接交给 Siphon").font(.headline)
-            Text("按住 Option（Alt）再点击的链接始终由浏览器自己下载；其余链接按下面的规则交给 Siphon。")
+            Text(MDMI18n.t("哪些链接交给 Siphon")).font(.headline)
+            Text(MDMI18n.t("按住 Option（Alt）再点击的链接始终由浏览器自己下载；其余链接按下面的规则交给 Siphon。"))
                 .font(.caption).foregroundStyle(.secondary)
 
-            Text("自动接管的文件类型").font(.subheadline.weight(.semibold))
+            Text(MDMI18n.t("自动接管的文件类型")).font(.subheadline.weight(.semibold))
             TextEditor(text: $types)
                 .font(.caption.monospaced())
                 .frame(height: 84)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary).allowsHitTesting(false) }
                 .onChange(of: types) { _, new in BrowserCaptureRules.types = new }
-            Button("恢复默认类型") {
+            Button(MDMI18n.t("恢复默认类型")) {
                 types = BrowserCaptureRules.defaultTypes
                 BrowserCaptureRules.types = types
             }
@@ -32,14 +32,14 @@ struct MDMCaptureKeysSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: excludedSites) { _, new in BrowserCaptureRules.excludedSites = new }
 
-            Toggle("也接管浏览器会直接打开的文件（PDF、音视频等）", isOn: $takesOpened)
+            Toggle(MDMI18n.t("也接管浏览器会直接打开的文件（PDF、音视频等）"), isOn: $takesOpened)
                 .onChange(of: takesOpened) { _, new in BrowserCaptureRules.takesOpenedFiles = new }
-            Toggle("接管种子文件（关闭后由浏览器自己的工具处理）", isOn: $takesTorrents)
+            Toggle(MDMI18n.t("接管种子文件（关闭后由浏览器自己的工具处理）"), isOn: $takesTorrents)
                 .onChange(of: takesTorrents) { _, new in BrowserCaptureRules.takesTorrents = new }
 
             HStack {
                 Spacer()
-                Button("完成") { dismiss() }
+                Button(MDMI18n.t("完成")) { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -62,11 +62,11 @@ struct MDMSitesLoginsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             MDMPageIntro("管理剪贴板链接、视频解析与站点规则。")
 
-            MDMSection("剪贴板监听") {
-                Toggle("自动捕获复制的下载链接", isOn: Binding(
+            MDMSection(MDMI18n.t("剪贴板监听")) {
+                Toggle(MDMI18n.t("自动捕获复制的下载链接"), isOn: Binding(
                     get: { store.clipboardEnabled },
                     set: { store.setClipboardEnabled($0) }))
-                Toggle("智能识别（仅下载类链接）", isOn: Binding(
+                Toggle(MDMI18n.t("智能识别（仅下载类链接）"), isOn: Binding(
                     get: { let k = "Siphon.clipboardSmartDetection"
                            return UserDefaults.standard.object(forKey: k) == nil
                                || UserDefaults.standard.bool(forKey: k) },
@@ -75,13 +75,13 @@ struct MDMSitesLoginsPage: View {
                     get: { UserDefaults.standard.string(forKey: "Siphon.clipboardMode") ?? "notify" },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.clipboardMode") }
                 )) {
-                    Text("弹出通知，点击后下载").tag("notify")
-                    Text("自动添加为暂停任务").tag("auto")
+                    Text(MDMI18n.t("弹出通知，点击后下载")).tag("notify")
+                    Text(MDMI18n.t("自动添加为暂停任务")).tag("auto")
                 }
                 .pickerStyle(.menu)
             }
-            MDMSection("视频站解析（yt-dlp）") {
-                Toggle("解析视频站链接为直链", isOn: Binding(
+            MDMSection(MDMI18n.t("视频站解析（yt-dlp）")) {
+                Toggle(MDMI18n.t("解析视频站链接为直链"), isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.ytdlp") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.ytdlp") }))
                 HStack(spacing: 8) {
@@ -92,7 +92,7 @@ struct MDMSitesLoginsPage: View {
                 }
             }
             MDMSection("本地控制接口") {
-                Toggle("启用本地控制接口", isOn: Binding(
+                Toggle(MDMI18n.t("启用本地控制接口"), isOn: Binding(
                     get: { store.browserCaptureEnabled },
                     set: { store.setBrowserCaptureEnabled($0) }))
                 HStack {
@@ -108,18 +108,18 @@ struct MDMSitesLoginsPage: View {
                     Button { apiToken = LocalAuthToken.rotate(); LocalAuthToken.publishBootstrapFile() }
                         label: { Image(systemName: "arrow.clockwise") }.help("重新生成令牌")
                 }
-                Text("除 /ping 外所有请求需带 Authorization: Bearer <令牌>。")
+                Text(MDMI18n.t("除 /ping 外所有请求需带 Authorization: Bearer <令牌>。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             MDMSection("浏览器扩展") {
                 HStack {
-                    Text("安装、连接状态与接管规则已移到独立的「浏览器扩展」页。")
+                    Text(MDMI18n.t("安装、连接状态与接管规则已移到独立的「浏览器扩展」页。"))
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("打开浏览器扩展设置") { onOpenExtension() }
+                    Button(MDMI18n.t("打开浏览器扩展设置")) { onOpenExtension() }
                 }
             }
-            MDMSection("站点规则（Referer / 文件名 / 请求头）") {
+            MDMSection(MDMI18n.t("站点规则（Referer / 文件名 / 请求头）")) {
                 ForEach($siteRules) { $rule in
                     DisclosureGroup($rule.wrappedValue.host.isEmpty ? "未命名站点" : $rule.wrappedValue.host) {
                         TextField("主机（example.com 或 *.example.com）", text: $rule.host)
@@ -134,8 +134,8 @@ struct MDMSitesLoginsPage: View {
                                   axis: .vertical)
                             .textFieldStyle(.roundedBorder).lineLimit(2...4)
                         HStack {
-                            Button("保存并应用") { SiteRuleStore.shared.replaceAll(siteRules) }
-                            Button("删除", role: .destructive) {
+                            Button(MDMI18n.t("保存并应用")) { SiteRuleStore.shared.replaceAll(siteRules) }
+                            Button(MDMI18n.t("删除"), role: .destructive) {
                                 let id = $rule.wrappedValue.id
                                 siteRules.removeAll { $0.id == id }
                                 SiteRuleStore.shared.replaceAll(siteRules)
@@ -146,7 +146,7 @@ struct MDMSitesLoginsPage: View {
                 HStack {
                     TextField("新增站点规则（主机）", text: $newSiteHost)
                         .textFieldStyle(.roundedBorder)
-                    Button("添加") {
+                    Button(MDMI18n.t("添加")) {
                         let host = newSiteHost.trimmingCharacters(in: .whitespaces)
                         guard !host.isEmpty else { return }
                         siteRules.append(SiteRule(host: host))
@@ -158,11 +158,11 @@ struct MDMSitesLoginsPage: View {
                 HStack {
                     Text("已缓存 Cookie 主机：\(cookieHostCount)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("清空 Cookie 缓存", role: .destructive) {
+                    Button(MDMI18n.t("清空 Cookie 缓存"), role: .destructive) {
                         CookieJar.shared.clear(); cookieHostCount = 0
                     }.controlSize(.small)
                 }
-                Text("规则只填补调用方未显式提供的请求头；Cookie 由扩展随链接透传并按主机缓存复用。")
+                Text(MDMI18n.t("规则只填补调用方未显式提供的请求头；Cookie 由扩展随链接透传并按主机缓存复用。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }

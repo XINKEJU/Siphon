@@ -52,6 +52,10 @@ extension NativeMessagingServer {
         if method == "POST" && path == "/browser/add" { return true }
         if method == "POST" && path == "/browser/video" { return true }
         if method == "POST" && path == "/video/info" { return true }
+        // aria2 JSON-RPC and the OpenAPI description are outside the sync router
+        // (addUri awaits normalisation, and the document is generated lazily).
+        if method == "POST" && path == "/jsonrpc" { return true }
+        if method == "GET" && path == "/openapi.json" { return true }
         if method == "GET" && path == "/torrents" { return true }
         if method == "GET" && path.hasPrefix("/torrents/") { return true }
         if method == "POST"

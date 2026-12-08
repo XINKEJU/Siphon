@@ -12,27 +12,27 @@ struct GeneralSettingsPage: View {
 
     var body: some View {
         Form {
-            Section("下载位置") {
+            Section(MDMI18n.t("下载位置")) {
                 HStack {
                     Text(store.downloadDirectory.path)
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("更改…") {
+                    Button(MDMI18n.t("更改…")) {
                         let p = NSOpenPanel()
                         p.canChooseDirectories = true; p.canChooseFiles = false
                         if p.runModal() == .OK, let u = p.url { store.downloadDirectory = u }
                     }
                 }
             }
-            Section("后台运行") {
-                Toggle("关闭窗口后继续运行", isOn: Binding(
+            Section(MDMI18n.t("后台运行")) {
+                Toggle(MDMI18n.t("关闭窗口后继续运行"), isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.backgroundRun") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.backgroundRun") }))
-                Text("开启后关闭主窗口不会退出下载，可从菜单栏图标重新打开。")
+                Text(MDMI18n.t("开启后关闭主窗口不会退出下载，可从菜单栏图标重新打开。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("仅显示菜单栏（隐藏 Dock 图标）", isOn: Binding(
+                Toggle(MDMI18n.t("仅显示菜单栏（隐藏 Dock 图标）"), isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.menuBarOnly") },
                     set: { on in
                         UserDefaults.standard.set(on, forKey: "Siphon.menuBarOnly")
@@ -41,19 +41,19 @@ struct GeneralSettingsPage: View {
                         }
                         NSApp.setActivationPolicy(on ? .accessory : .regular)
                     }))
-                Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。")
+                Text(MDMI18n.t("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("点击菜单栏图标显示下载面板", isOn: Binding(
+                Toggle(MDMI18n.t("点击菜单栏图标显示下载面板"), isOn: Binding(
                     get: { DownloadDefaults.trayShowsDownloadsPanel },
                     set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
-                Text("关闭后，点击图标改为显示 / 隐藏主窗口。")
+                Text(MDMI18n.t("关闭后，点击图标改为显示 / 隐藏主窗口。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
                     get: { GlobalHotKeyManager.isEnabled },
                     set: { GlobalHotKeyManager.shared.setEnabled($0) }))
-                Text("在其他应用前台时也能用；再次按下收起主窗口。")
+                Text(MDMI18n.t("在其他应用前台时也能用；再次按下收起主窗口。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 AdvancedDetails("高级：诊断日志") {
@@ -62,13 +62,13 @@ struct GeneralSettingsPage: View {
                             .lineLimit(1).truncationMode(.middle)
                             .foregroundStyle(.tertiary)
                         Spacer()
-                        Button("打开") { DiagnosticLog.shared.revealInFinder() }
+                        Button(MDMI18n.t("打开")) { DiagnosticLog.shared.revealInFinder() }
                             .controlSize(.small)
                     }
                     .font(.caption)
                 }
 
-                Toggle("开机自动启动", isOn: Binding(
+                Toggle(MDMI18n.t("开机自动启动"), isOn: Binding(
                     get: { launchAtLogin },
                     set: { on in
                         do {
@@ -86,13 +86,13 @@ struct GeneralSettingsPage: View {
                     Text(launchError).font(.caption).foregroundStyle(.red)
                 }
             }
-            Section("文件处理") {
+            Section(MDMI18n.t("文件处理")) {
                 Picker("同名文件", selection: Binding(
                     get: { ConflictPolicy.current },
                     set: { UserDefaults.standard.set($0.rawValue, forKey: ConflictPolicy.defaultsKey) })) {
                     ForEach(ConflictPolicy.allCases) { Text($0.label).tag($0) }
                 }
-                Text("自动重命名：保留两份文件；跳过：不新建任务；覆盖：先删除同名文件再下载。")
+                Text(MDMI18n.t("自动重命名：保留两份文件；跳过：不新建任务；覆盖：先删除同名文件再下载。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Picker("同一链接", selection: Binding(
@@ -100,16 +100,16 @@ struct GeneralSettingsPage: View {
                     set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
                 }
-                Text("该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。")
+                Text(MDMI18n.t("该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("删除下载前确认", isOn: Binding(
+                Toggle(MDMI18n.t("删除下载前确认"), isOn: Binding(
                     get: { DownloadDefaults.confirmBeforeDeleting },
                     set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.confirmDeleteKey) }))
-                Text("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。")
+                Text(MDMI18n.t("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("同时下载数量") {
+            Section(MDMI18n.t("同时下载数量")) {
                 Stepper(value: Binding(
                     get: { store.queues.globalConcurrent },
                     set: {
@@ -118,38 +118,38 @@ struct GeneralSettingsPage: View {
                     }), in: 1...20) {
                     Text("最多同时下载：\(store.queues.globalConcurrent) 个")
                 }
-                Text("每个队列还能单独设置数量和时段（见「队列」页）。")
+                Text(MDMI18n.t("每个队列还能单独设置数量和时段（见「队列」页）。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("下载弹窗") {
-                Toggle("新任务出现时弹出", isOn: Binding(
+            Section(MDMI18n.t("下载弹窗")) {
+                Toggle(MDMI18n.t("新任务出现时弹出"), isOn: Binding(
                     get: { DownloadPopupController.showsOnNewDownload },
                     set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
-                Text("有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。")
+                Text(MDMI18n.t("有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("弹出时切到 Siphon 前台", isOn: Binding(
+                Toggle(MDMI18n.t("弹出时切到 Siphon 前台"), isOn: Binding(
                     get: { DownloadPopupController.activatesOnShow },
                     set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.activate) }))
-                Text("关闭时弹窗只浮在当前应用之上，不抢键盘焦点，也不会把主窗口一起带到前面。")
+                Text(MDMI18n.t("关闭时弹窗只浮在当前应用之上，不抢键盘焦点，也不会把主窗口一起带到前面。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("全部完成后自动收起", isOn: Binding(
+                Toggle(MDMI18n.t("全部完成后自动收起"), isOn: Binding(
                     get: { DownloadPopupController.autoHidesWhenIdle },
                     set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.autoHide) }))
-                Text("所有任务进入完成 / 失败状态后停留约 4 秒再收起，留出查看结果的时间。")
+                Text(MDMI18n.t("所有任务进入完成 / 失败状态后停留约 4 秒再收起，留出查看结果的时间。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Button("预览弹窗") { DownloadPopupController.shared.show(store: store) }
+                Button(MDMI18n.t("预览弹窗")) { DownloadPopupController.shared.show(store: store) }
             }
-            Section("系统集成") {
-                Toggle("Dock 图标显示下载进度", isOn: Binding(
+            Section(MDMI18n.t("系统集成")) {
+                Toggle(MDMI18n.t("Dock 图标显示下载进度"), isOn: Binding(
                     get: { PresenceDefaults.bool(PresenceDefaults.dockProgressKey, default: true) },
                     set: { on in
                         UserDefaults.standard.set(on, forKey: PresenceDefaults.dockProgressKey)
                         SystemPresence.shared.refresh(tasks: store.tasks)
                     }))
-                Text("在 Dock 图标底部画真实进度条；关闭后改为在图标角上显示百分比。")
+                Text(MDMI18n.t("在 Dock 图标底部画真实进度条；关闭后改为在图标角上显示百分比。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Picker("菜单栏显示", selection: Binding(
@@ -164,60 +164,60 @@ struct GeneralSettingsPage: View {
                     })) {
                     ForEach(MenuBarStyle.allCases) { Text($0.label).tag($0) }
                 }
-                Text("有任务时图标变为实心；点按可查看实时速度、全部暂停/恢复与新建下载。")
+                Text(MDMI18n.t("有任务时图标变为实心；点按可查看实时速度、全部暂停/恢复与新建下载。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("在文件「简介」中记录下载来源", isOn: Binding(
+                Toggle(MDMI18n.t("在文件「简介」中记录下载来源"), isOn: Binding(
                     get: { PresenceDefaults.bool(PresenceDefaults.recordWhereFromsKey, default: true) },
                     set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.recordWhereFromsKey) }))
-                Text("在访达「简介 › 更多信息 › 来自何处」里可以看到原始下载地址。")
+                Text(MDMI18n.t("在访达「简介 › 更多信息 › 来自何处」里可以看到原始下载地址。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("断网时自动暂停", isOn: Binding(
+                Toggle(MDMI18n.t("断网时自动暂停"), isOn: Binding(
                     get: { PresenceDefaults.bool(PresenceDefaults.pauseWhenOfflineKey, default: true) },
                     set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.pauseWhenOfflineKey) }))
-                Toggle("计费网络时暂停（手机热点等）", isOn: Binding(
+                Toggle(MDMI18n.t("计费网络时暂停（手机热点等）"), isOn: Binding(
                     get: { PresenceDefaults.bool(PresenceDefaults.pauseWhenMeteredKey, default: false) },
                     set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.pauseWhenMeteredKey) }))
-                Text("网络恢复后只继续「被网络暂停」的任务；你手动暂停的任务不会被自动开始。")
+                Text(MDMI18n.t("网络恢复后只继续「被网络暂停」的任务；你手动暂停的任务不会被自动开始。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Text("空格快速查看选中的文件；任意 App 选中链接后，可从「服务」菜单选「用 Siphon 下载」。")
+                Text(MDMI18n.t("空格快速查看选中的文件；任意 App 选中链接后，可从「服务」菜单选「用 Siphon 下载」。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("传输统计") {
+            Section(MDMI18n.t("传输统计")) {
                 LabeledContent("今日", value: "\(Formatting.bytes(stats.todayBytes)) · \(stats.todayCompleted) 个完成")
                 LabeledContent("近 7 天", value: Formatting.bytes(stats.last7DaysBytes))
                 LabeledContent("累计", value: "\(Formatting.bytes(stats.totalBytes)) · \(stats.totalCompleted) 个完成")
-                Text("按天累计并持久化在本地，保留最近 90 天。")
+                Text(MDMI18n.t("按天累计并持久化在本地，保留最近 90 天。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("自动化") {
-                Toggle("启动时自动恢复未完成任务", isOn: Binding(
+            Section(MDMI18n.t("自动化")) {
+                Toggle(MDMI18n.t("启动时自动恢复未完成任务"), isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.autoResumeInterrupted") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.autoResumeInterrupted") }))
-                Text("默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。")
+                Text(MDMI18n.t("默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("按类型自动归类子文件夹", isOn: Binding(
+                Toggle(MDMI18n.t("按类型自动归类子文件夹"), isOn: Binding(
                     get: { UserDefaults.standard.bool(forKey: "Siphon.autoCategorize") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.autoCategorize") }))
-                Text("开启后新任务按视频 / 音频 / 文档 / 压缩包 / 镜像等自动放入子目录。")
+                Text(MDMI18n.t("开启后新任务按视频 / 音频 / 文档 / 压缩包 / 镜像等自动放入子目录。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("第一次打开下载的文件时提示安全警告", isOn: Binding(
+                Toggle(MDMI18n.t("第一次打开下载的文件时提示安全警告"), isOn: Binding(
                     get: { UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.quarantineDownloads") }))
-                Text("开启后，第一次打开下载的文件时系统会提示安全警告（和 Safari / Chrome 下载的文件一样）。")
+                Text(MDMI18n.t("开启后，第一次打开下载的文件时系统会提示安全警告（和 Safari / Chrome 下载的文件一样）。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("多网卡聚合下载", isOn: Binding(
+                Toggle(MDMI18n.t("多网卡聚合下载"), isOn: Binding(
                     get: { UserDefaults.standard.object(forKey: "Siphon.multiNic") as? Bool ?? true },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.multiNic") }))
-                Text("电脑同时连了有线和 Wi-Fi 时，大文件会尝试用两个网络一起下载；不成功会自动退回普通方式。")
+                Text(MDMI18n.t("电脑同时连了有线和 Wi-Fi 时，大文件会尝试用两个网络一起下载；不成功会自动退回普通方式。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("定时下载时段", isOn: Binding(
+                Toggle(MDMI18n.t("定时下载时段"), isOn: Binding(
                     get: { store.scheduleWindow.enabled },
                     set: { store.scheduleWindow.enabled = $0 }))
                 if store.scheduleWindow.enabled {
@@ -226,7 +226,7 @@ struct GeneralSettingsPage: View {
                             get: { store.scheduleWindow.start },
                             set: { store.scheduleWindow.start = $0 }))
                             .textFieldStyle(.roundedBorder)
-                        Text("至").foregroundStyle(.secondary)
+                        Text(MDMI18n.t("至")).foregroundStyle(.secondary)
                         TextField("结束 HH:mm", text: Binding(
                             get: { store.scheduleWindow.end },
                             set: { store.scheduleWindow.end = $0 }))
@@ -248,7 +248,7 @@ struct GeneralSettingsPage: View {
                             .controlSize(.mini)
                         }
                     }
-                    Text("只在这些星期生效（不勾选 = 每天）。时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。")
+                    Text(MDMI18n.t("只在这些星期生效（不勾选 = 每天）。时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。"))
                         .font(.caption).foregroundStyle(.tertiary)
                 }
 
@@ -259,11 +259,11 @@ struct GeneralSettingsPage: View {
                         Text(action.rawValue).tag(action)
                     }
                 }
-                Text("所有下载结束后执行一次；选「无」则不执行任何操作。")
+                Text(MDMI18n.t("所有下载结束后执行一次；选「无」则不执行任何操作。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section {
-                Button("从列表清除已完成任务") { store.removeCompleted() }
+                Button(MDMI18n.t("从列表清除已完成任务")) { store.removeCompleted() }
             }
         }
         .formStyle(.grouped)

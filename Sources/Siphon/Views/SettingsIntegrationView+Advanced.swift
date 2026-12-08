@@ -4,18 +4,29 @@ import AppKit
 extension IntegrationSettingsView {
 
     @ViewBuilder
+    var githubMirrorsSection: some View {
+        Section(MDMI18n.t("palette.githubSection")) {
+            Toggle(MDMI18n.t("palette.githubToggle"), isOn: Binding(
+                get: { store.githubMirrorsEnabled },
+                set: { store.githubMirrorsEnabled = $0 }))
+            Text(MDMI18n.t("palette.githubHint"))
+                .font(.caption).foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
     var archiveSection: some View {
-        Section("归档自动解压与后处理（HyperDM 模型）") {
-            Toggle("下载完成后自动解压归档文件", isOn: Binding(
+        Section(MDMI18n.t("归档自动解压与后处理（HyperDM 模型）")) {
+            Toggle(MDMI18n.t("下载完成后自动解压归档文件"), isOn: Binding(
                 get: { autoExtract },
                 set: {
                     autoExtract = $0
                     UserDefaults.standard.set($0, forKey: ArchiveManager.autoExtractKey)
                 }))
-            Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。")
+            Text(MDMI18n.t("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。"))
                 .font(.caption).foregroundStyle(.tertiary)
             Divider()
-            Toggle("完成后执行后处理命令", isOn: Binding(
+            Toggle(MDMI18n.t("完成后执行后处理命令"), isOn: Binding(
                 get: { postProcessEnabled },
                 set: {
                     postProcessEnabled = $0
@@ -31,7 +42,7 @@ extension IntegrationSettingsView {
                     postProcessStatus = "命令已修改，需重新确认后才会执行"
                 }
             HStack(spacing: 10) {
-                Button("确认并启用命令") {
+                Button(MDMI18n.t("确认并启用命令")) {
                     UserDefaults.standard.set(postProcessCommand,
                         forKey: ArchiveManager.postProcessCommandKey)
                     ArchiveManager.shared.confirmPostProcessCommand(postProcessCommand)
@@ -42,29 +53,29 @@ extension IntegrationSettingsView {
                 Text(postProcessStatus)
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("可用环境变量：$SIPHON_FILE（文件路径）、$SIPHON_NAME（文件名）、$SIPHON_DIR（解压目录，未解压时为文件所在目录）。命令以当前用户权限执行，须在此处显式确认；超时 60 秒自动终止，退出码与错误会显示在下方。")
+            Text(MDMI18n.t("可用环境变量：$SIPHON_FILE（文件路径）、$SIPHON_NAME（文件名）、$SIPHON_DIR（解压目录，未解压时为文件所在目录）。命令以当前用户权限执行，须在此处显式确认；超时 60 秒自动终止，退出码与错误会显示在下方。"))
                 .font(.caption).foregroundStyle(.tertiary)
             if !archiveStatus.isEmpty {
                 Text(archiveStatus)
                     .font(.caption).foregroundStyle(.orange)
                     .textSelection(.enabled)
             }
-            Text("归档解压前会校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。")
+            Text(MDMI18n.t("归档解压前会校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var upnpSection: some View {
-        Section("UPnP / NAT-PMP 端口映射（BT 入站）") {
+        Section(MDMI18n.t("UPnP / NAT-PMP 端口映射（BT 入站）")) {
             HStack {
-                Text("BT 监听端口"); TextField("6881", text: $btPortText)
+                Text(MDMI18n.t("BT 监听端口")); TextField("6881", text: $btPortText)
                     .textFieldStyle(.roundedBorder)
-                Button("检测 NAT 类型") {
+                Button(MDMI18n.t("检测 NAT 类型")) {
                     let t = PortMapper.shared.detect()
                     natResult = "NAT：\(t.rawValue)  外网 IP：\(PortMapper.shared.externalIP ?? "—")"
                 }
-                Button("映射端口") {
+                Button(MDMI18n.t("映射端口")) {
                     // Map exactly the port aria2 is configured to listen on,
                     // not the raw text field (which may hold an uncommitted
                     // or invalid value while `btListenPort` stays valid).
@@ -80,7 +91,7 @@ extension IntegrationSettingsView {
             if !natResult.isEmpty {
                 Text(natResult).font(.caption).foregroundStyle(.secondary)
             }
-            Text("为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射（TCP 与 UDP/DHT），提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。")
+            Text(MDMI18n.t("为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射（TCP 与 UDP/DHT），提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。"))
                 .font(.caption).foregroundStyle(.tertiary)
             Text(EngineCapabilities.summary(.btInboundPort))
                 .font(.caption).foregroundStyle(.tertiary)
@@ -89,18 +100,18 @@ extension IntegrationSettingsView {
 
     @ViewBuilder
     var ed2kSection: some View {
-        Section("eD2K 服务器（原生 P2P 后端）") {
+        Section(MDMI18n.t("eD2K 服务器（原生 P2P 后端）")) {
             HStack {
                 TextField("eD2K 服务器（每行 host:port，默认端口 4661）",
                           text: $ed2kServersText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(2...4)
-                Button("应用") {
+                Button(MDMI18n.t("应用")) {
                     ED2KServerList.shared.setServers(
                         ed2kServersText.components(separatedBy: .newlines))
                 }
             }
-            Text("链接未内嵌 |sources,host:port| 时，原生 eD2K 后端会用这些服务器做 OP_GETSOURCES 寻源；服务器变更会在当前传输结束后生效，不会打断正在下载的任务。")
+            Text(MDMI18n.t("链接未内嵌 |sources,host:port| 时，原生 eD2K 后端会用这些服务器做 OP_GETSOURCES 寻源；服务器变更会在当前传输结束后生效，不会打断正在下载的任务。"))
                 .font(.caption).foregroundStyle(.tertiary)
             // Kad is a stored-only preference: the DHT is not implemented,
             // so an editable "Apply" UI was a dead switch. Keep the saved
@@ -111,22 +122,22 @@ extension IntegrationSettingsView {
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(2...4)
                     .disabled(true)
-                Button("清除") {
+                Button(MDMI18n.t("清除")) {
                     ED2KServerList.shared.setKadBootstrap([])
                     ed2kKadText = ""
                 }
                 .disabled(ed2kKadText.isEmpty)
             }
-            Text("Kad / UDP DHT 引导尚未实现：这里只展示历史保存的配置，不会用于寻源，也不会影响后端。无内嵌源且未配置服务器的链接仍会报 noSources。")
+            Text(MDMI18n.t("Kad / UDP DHT 引导尚未实现：这里只展示历史保存的配置，不会用于寻源，也不会影响后端。无内嵌源且未配置服务器的链接仍会报 noSources。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder
     var pluginSection: some View {
-        Section("插件沙箱（JavaScript 解析器 · API v2）") {
+        Section(MDMI18n.t("插件沙箱（JavaScript 解析器 · API v2）")) {
             if pluginItems.isEmpty {
-                Text("未加载任何插件。插件目录：~/Library/Application Support/Siphon/plugins/")
+                Text(MDMI18n.t("未加载任何插件。插件目录：~/Library/Application Support/Siphon/plugins/"))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 ForEach(pluginItems) { info in
@@ -160,7 +171,7 @@ extension IntegrationSettingsView {
                                     .lineLimit(1)
                             }
                             if !info.networkHosts.isEmpty {
-                                Text("网络权限：" + info.networkHosts.joined(separator: " · "))
+                                Text(MDMI18n.t("网络权限：") + info.networkHosts.joined(separator: " · "))
                                     .font(.caption2).foregroundStyle(.tertiary)
                                     .lineLimit(1)
                             }
@@ -170,14 +181,14 @@ extension IntegrationSettingsView {
                 }
             }
             HStack(spacing: 10) {
-                Button("重新加载") {
+                Button(MDMI18n.t("重新加载")) {
                     PluginHost.shared.reload()
                     pluginItems = PluginHost.shared.pluginInfos
                 }
-                Button("打开插件目录") {
+                Button(MDMI18n.t("打开插件目录")) {
                     NSWorkspace.shared.open(PluginHost.shared.ensurePluginsDirectory())
                 }
-                Button("创建示例插件") {
+                Button(MDMI18n.t("创建示例插件")) {
                     _ = PluginHost.shared.createExamplePlugin()
                     pluginItems = PluginHost.shared.pluginInfos
                 }
@@ -189,19 +200,19 @@ extension IntegrationSettingsView {
 
     @ViewBuilder
     var pairingSection: some View {
-        Section("远程设备配对（MDXP 设备码）") {
+        Section(MDMI18n.t("远程设备配对（MDXP 设备码）")) {
             if !pairingActive {
-                Button("生成配对码") {
+                Button(MDMI18n.t("生成配对码")) {
                     pairingCode = RemotePairing.shared.beginPairing()
                     pairingActive = true
                 }
             } else {
                 HStack {
-                    Text("配对码").foregroundStyle(.secondary)
+                    Text(MDMI18n.t("配对码")).foregroundStyle(.secondary)
                     Text(pairingCode).font(.title3.monospaced())
                         .textSelection(.enabled)
                     Spacer()
-                    Button("取消", role: .destructive) {
+                    Button(MDMI18n.t("取消"), role: .destructive) {
                         RemotePairing.shared.cancelPairing()
                         pairingActive = false
                     }
@@ -209,7 +220,7 @@ extension IntegrationSettingsView {
                 HStack {
                     TextField("远程设备名（可选）", text: $pairingDeviceName)
                         .textFieldStyle(.roundedBorder)
-                    Button("确认配对") {
+                    Button(MDMI18n.t("确认配对")) {
                         if RemotePairing.shared.confirmPairing(deviceName: pairingDeviceName) != nil {
                             pairedDevices = RemotePairing.shared.devices
                             pairingDeviceName = ""
@@ -217,7 +228,7 @@ extension IntegrationSettingsView {
                         }
                     }
                 }
-                Text("将配对码在远程设备 / MDXP 中继上验证即可完成握手；配对后设备令牌可直接作为 MDXP 桥的 Bearer 令牌。配对码 5 分钟内有效。")
+                Text(MDMI18n.t("将配对码在远程设备 / MDXP 中继上验证即可完成握手；配对后设备令牌可直接作为 MDXP 桥的 Bearer 令牌。配对码 5 分钟内有效。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
             if !pairedDevices.isEmpty {
@@ -244,13 +255,13 @@ extension IntegrationSettingsView {
 
     @ViewBuilder
     var aria2Section: some View {
-        Section("P2P 引擎（aria2，随应用打包）") {
+        Section(MDMI18n.t("P2P 引擎（aria2，随应用打包）")) {
             HStack(spacing: 10) {
                 Circle()
                     .fill(store.aria2Ready ? Color.green : Color.red)
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("引擎状态")
+                    Text(MDMI18n.t("引擎状态"))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Text(store.aria2Status).font(.body)
@@ -258,12 +269,12 @@ extension IntegrationSettingsView {
                 Spacer(minLength: 0)
             }
 
-            Text("aria2c 随应用打包（GPLv2，独立进程），仅用于 BitTorrent / Magnet / Metalink / SFTP。HTTP/HTTPS/FTP、eD2K 等由原生 Swift 引擎处理，无需任何外部依赖。")
+            Text(MDMI18n.t("aria2c 随应用打包（GPLv2，独立进程），仅用于 BitTorrent / Magnet / Metalink / SFTP。HTTP/HTTPS/FTP、eD2K 等由原生 Swift 引擎处理，无需任何外部依赖。"))
                 .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                Button("重新启动引擎") { Task { await store.restartAria2() } }
+                Button(MDMI18n.t("重新启动引擎")) { Task { await store.restartAria2() } }
                     .controlSize(.small)
-                Button("停止引擎", role: .destructive) { store.stop() }
+                Button(MDMI18n.t("停止引擎"), role: .destructive) { store.stop() }
                     .controlSize(.small)
             }
         }

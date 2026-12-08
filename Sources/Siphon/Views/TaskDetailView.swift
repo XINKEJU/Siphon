@@ -44,9 +44,11 @@ struct TaskDetailView: View {
                 .padding(.bottom, 6)
 
             Form {
-                Section("进度") {
+                Section(MDMI18n.t("进度")) {
                     LabeledContent("状态", value: task.state.displayName)
                     ProgressView(value: task.progress.percent)
+                        .accessibilityLabel("进度")
+                        .accessibilityValue(Formatting.percent(task.progress.percent))
                     LabeledContent("已完成", value: Formatting.percent(task.progress.percent))
                     LabeledContent("大小", value: "\(Formatting.bytes(task.progress.downloadedBytes)) / \(Formatting.bytes(task.progress.totalBytes))")
                     LabeledContent("速度", value: Formatting.speed(task.progress.speedBytesPerSec))
@@ -60,13 +62,13 @@ struct TaskDetailView: View {
                         Button {
                             store.openWithDefaultApp(task)
                         } label: {
-                            Label("用默认应用打开", systemImage: "arrow.up.forward.app")
+                            Label(MDMI18n.t("用默认应用打开"), systemImage: "arrow.up.forward.app")
                         }
                     } else if store.isPreviewable(task) {
                         Button {
                             previewTask = task
                         } label: {
-                            Label("边下边播", systemImage: "play.rectangle.fill")
+                            Label(MDMI18n.t("边下边播"), systemImage: "play.rectangle.fill")
                         }
                     }
                 }
@@ -78,18 +80,18 @@ struct TaskDetailView: View {
                 if task.state == .active,
                    task.protocol.transport == .native,
                    task.protocol != .hls, task.protocol != .dash, task.protocol != .ed2k {
-                    Section("分段") {
+                    Section(MDMI18n.t("分段")) {
                         SegmentBars(taskID: task.id)
-                        Text("每段颜色越满表示越接近完成；慢速段的尾部会被其他连接“偷取”并重新划分。")
+                        Text(MDMI18n.t("每段颜色越满表示越接近完成；慢速段的尾部会被其他连接“偷取”并重新划分。"))
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
 
-                Section("引擎选项") {
-                    Toggle("独占带宽（Boost）", isOn: Binding(
+                Section(MDMI18n.t("引擎选项")) {
+                    Toggle(MDMI18n.t("独占带宽（Boost）"), isOn: Binding(
                         get: { task.boost },
                         set: { store.setBoost(task.id, $0) }))
-                    Text("开启后其他活动任务会暂时让位暂停，本任务结束后自动恢复。")
+                    Text(MDMI18n.t("开启后其他活动任务会暂时让位暂停，本任务结束后自动恢复。"))
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper(value: Binding(
                         get: { task.connections },
@@ -97,37 +99,37 @@ struct TaskDetailView: View {
                         Text("并发连接：\(task.connections)")
                     }
                     if task.connections > 16 {
-                        Text("并发超过 16 可能被服务器限流或拒绝（403 / 429），建议保持在 8 左右。")
+                        Text(MDMI18n.t("并发超过 16 可能被服务器限流或拒绝（403 / 429），建议保持在 8 左右。"))
                             .font(.caption).foregroundStyle(.orange)
                     }
-                    Text("连接数与画质修改会在下一次开始或续传时生效。")
+                    Text(MDMI18n.t("连接数与画质修改会在下一次开始或续传时生效。"))
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
 
-                Section("定时开始") {
+                Section(MDMI18n.t("定时开始")) {
                     HStack {
                         DatePicker("", selection: $plannedStart,
                                    in: Date()...Date().addingTimeInterval(365 * 24 * 3600),
                                    displayedComponents: [.date, .hourAndMinute])
                             .labelsHidden()
-                        Button("设为开始时间") {
+                        Button(MDMI18n.t("设为开始时间")) {
                             store.setTaskStartAt(task.id, plannedStart)
                         }
                     }
                     if let startAt = task.startAt {
                         LabeledContent("当前定时",
                                        value: startAt.formatted(date: .abbreviated, time: .shortened))
-                        Button("取消定时") { store.setTaskStartAt(task.id, nil) }
+                        Button(MDMI18n.t("取消定时")) { store.setTaskStartAt(task.id, nil) }
                     }
-                    Text("到点前任务保持待下载，不占用连接；应用需保持运行。")
+                    Text(MDMI18n.t("到点前任务保持待下载，不占用连接；应用需保持运行。"))
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
 
-                Section("代理") {
+                Section(MDMI18n.t("代理")) {
                     Picker("使用", selection: $proxyMode) {
-                        Text("跟随全局代理").tag(ProxyMode.global)
-                        Text("直连（绕过代理）").tag(ProxyMode.direct)
-                        Text("自定义").tag(ProxyMode.custom)
+                        Text(MDMI18n.t("跟随全局代理")).tag(ProxyMode.global)
+                        Text(MDMI18n.t("直连（绕过代理）")).tag(ProxyMode.direct)
+                        Text(MDMI18n.t("自定义")).tag(ProxyMode.custom)
                     }
                     .onChange(of: proxyMode) { _, mode in
                         switch mode {
@@ -143,11 +145,11 @@ struct TaskDetailView: View {
                             TextField("http://host:port 或 socks5://host:port",
                                       text: $proxyText)
                                 .textFieldStyle(.roundedBorder)
-                            Button("应用") { store.setTaskProxy(task.id, proxyText) }
+                            Button(MDMI18n.t("应用")) { store.setTaskProxy(task.id, proxyText) }
                                 .disabled(proxyText.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
-                    Text("留空即跟随「设置 → 代理」里的全局配置。下次开始或续传时生效。")
+                    Text(MDMI18n.t("留空即跟随「设置 → 代理」里的全局配置。下次开始或续传时生效。"))
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
 
@@ -155,14 +157,14 @@ struct TaskDetailView: View {
                     HLSQualitySection(task: task)
                 }
 
-                Section("任务信息") {
+                Section(MDMI18n.t("任务信息")) {
                     LabeledContent("队列", value: task.queueName)
                     Picker("优先级", selection: Binding(
                         get: { task.priority },
                         set: { store.setTaskPriority(task.id, $0) })) {
-                        Text("低").tag(-1)
-                        Text("普通").tag(0)
-                        Text("高").tag(1)
+                        Text(MDMI18n.t("低")).tag(-1)
+                        Text(MDMI18n.t("普通")).tag(0)
+                        Text(MDMI18n.t("高")).tag(1)
                     }
                     LabeledContent("引擎", value: task.ytdlp ? "yt-dlp" : task.protocol.transport.displayName)
                     if task.ytdlp {
@@ -170,7 +172,7 @@ struct TaskDetailView: View {
                     }
                     LabeledContent("创建时间", value: task.createdAt.formatted(date: .abbreviated, time: .shortened))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("来源（规范化后）").font(.caption).foregroundStyle(.secondary)
+                        Text(MDMI18n.t("来源（规范化后）")).font(.caption).foregroundStyle(.secondary)
                         Text(task.source.absoluteString)
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
@@ -179,7 +181,7 @@ struct TaskDetailView: View {
                     }
                     if let origin = task.origin, origin != task.source.absoluteString {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("原始链接").font(.caption).foregroundStyle(.secondary)
+                            Text(MDMI18n.t("原始链接")).font(.caption).foregroundStyle(.secondary)
                             Text(origin)
                                 .font(.caption.monospaced())
                                 .textSelection(.enabled)
@@ -188,7 +190,7 @@ struct TaskDetailView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("目标").font(.caption).foregroundStyle(.secondary)
+                        Text(MDMI18n.t("目标")).font(.caption).foregroundStyle(.secondary)
                         Text(task.destination.path)
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
@@ -196,7 +198,7 @@ struct TaskDetailView: View {
                             .truncationMode(.middle)
                     }
                     if store.checksumUnverified.contains(task.id) {
-                        Text("校验和未验证：目标为目录、多文件产物或文件缺失，没有单一文件可校验。")
+                        Text(MDMI18n.t("校验和未验证：目标为目录、多文件产物或文件缺失，没有单一文件可校验。"))
                             .font(.caption).foregroundStyle(.orange)
                     } else if let e = task.errorDescription {
                         Text(e).font(.caption).foregroundStyle(.red).textSelection(.enabled)
@@ -256,14 +258,14 @@ private struct BTFilesSection: View {
     @State private var loading = false
 
     var body: some View {
-        Section("BT 文件选择") {
+        Section(MDMI18n.t("BT 文件选择")) {
             if loading {
                 ProgressView().controlSize(.small)
             } else if files.isEmpty {
                 Text(loaded ? "暂无文件列表（磁力任务需先启动一次以获取元数据）"
                             : "尚未加载，任务启动后可获取文件列表")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("加载文件列表") { Task { await load() } }
+                Button(MDMI18n.t("加载文件列表")) { Task { await load() } }
             } else {
                 ForEach(files) { f in
                     Toggle(isOn: binding(for: f.index)) {
@@ -277,13 +279,13 @@ private struct BTFilesSection: View {
                     }
                 }
                 HStack {
-                    Button("全选") { checked = Set(files.map(\.index)) }
+                    Button(MDMI18n.t("全选")) { checked = Set(files.map(\.index)) }
                         .disabled(checked.count == files.count)
-                    Button("应用选择") { Task { await apply() } }
+                    Button(MDMI18n.t("应用选择")) { Task { await apply() } }
                         .disabled(checked.isEmpty)
                     if let s = status, !s.isEmpty { Text(s).font(.caption).foregroundStyle(.secondary) }
                 }
-                Text("取消勾选的文件不会下载；对已完成的文件无效。")
+                Text(MDMI18n.t("取消勾选的文件不会下载；对已完成的文件无效。"))
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -319,7 +321,7 @@ private struct HLSQualitySection: View {
     @State private var loading = false
 
     var body: some View {
-        Section("HLS 画质") {
+        Section(MDMI18n.t("HLS 画质")) {
             if loading {
                 ProgressView().controlSize(.small)
             } else if variants.isEmpty {
@@ -327,17 +329,17 @@ private struct HLSQualitySection: View {
                      ? "最高画质（未发现多档变体）"
                      : "已选 \(Self.label(task.hlsBandwidth ?? 0))，但播放列表当前未提供多档变体")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("读取画质列表") { Task { await load() } }
+                Button(MDMI18n.t("读取画质列表")) { Task { await load() } }
             } else {
                 Picker("画质", selection: Binding(
                     get: { task.hlsBandwidth },
                     set: { store.setHLSBandwidth(task.id, $0) })) {
-                    Text("最高（自动）").tag(Int?.none)
+                    Text(MDMI18n.t("最高（自动）")).tag(Int?.none)
                     ForEach(Array(variants.enumerated()), id: \.offset) { _, v in
                         Text(Self.label(v.bandwidth)).tag(Int?.some(v.bandwidth))
                     }
                 }
-                Text("切换后在下一次开始或续传时生效。")
+                Text(MDMI18n.t("切换后在下一次开始或续传时生效。"))
                     .font(.caption2).foregroundStyle(.tertiary)
             }
         }
@@ -365,7 +367,7 @@ private struct SegmentBars: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             let segments = store.segmentSnapshot(for: taskID).filter(\.knownEnd)
             if segments.isEmpty {
-                Text("等待分段数据…").font(.caption).foregroundStyle(.secondary)
+                Text(MDMI18n.t("等待分段数据…")).font(.caption).foregroundStyle(.secondary)
             } else {
                 let total = max(1, segments.reduce(0) { $0 + Double($1.span) })
                 GeometryReader { geo in

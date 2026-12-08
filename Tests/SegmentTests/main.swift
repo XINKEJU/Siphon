@@ -83,6 +83,32 @@ struct SegmentTests {
         check("remove after completion keeps output file",
               FileManager.default.fileExists(atPath: keepOut.path))
 
+        // Connection cap: size tiers used to be the only rule ("<10 MiB → 2").
+        // The advisor also refuses to hand out a segment smaller than 1 MiB and
+        // will not schedule more streams than the machine can run.
+        let mib: Int64 = 1 << 20
+        check("no range support → single stream",
+              SegmentAdvisor.recommend(totalBytes: 900 * mib, serverSupportsRange: false,
+                                       requested: 8, cores: 8).connections == 1)
+        check("unknown size → single stream",
+              SegmentAdvisor.recommend(totalBytes: 0, serverSupportsRange: true,
+                                       requested: 8, cores: 8).connections == 1)
+        check("2 MiB stays single-stream",
+              SegmentAdvisor.recommend(totalBytes: 2 * mib, serverSupportsRange: true,
+                                       requested: 8, cores: 8).connections == 1)
+        check("100 MiB honours the user setting",
+              SegmentAdvisor.recommend(totalBytes: 100 * mib, serverSupportsRange: true,
+                                       requested: 8, cores: 8).connections == 8)
+        check("size cap: 10 MiB cannot exceed 10 segments",
+              SegmentAdvisor.recommend(totalBytes: 10 * mib, serverSupportsRange: true,
+                                       requested: 32, cores: 64).connections == 10)
+        check("core cap: 4 cores will not run 32 streams",
+              SegmentAdvisor.recommend(totalBytes: 900 * mib, serverSupportsRange: true,
+                                       requested: 32, cores: 4).connections == 6)
+        check("cap reason is reported",
+              SegmentAdvisor.recommend(totalBytes: 10 * mib, serverSupportsRange: true,
+                                       requested: 32, cores: 64).reason.contains("1 MiB"))
+
         try? FileManager.default.removeItem(at: out)
         try? FileManager.default.removeItem(at: keepOut)
         print(failures == 0 ? "SegmentTests: ALL PASS" : "SegmentTests: \(failures) FAILURE(S)")

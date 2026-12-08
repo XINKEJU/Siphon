@@ -1,9 +1,6 @@
 import SwiftUI
 import AppKit
 
-import SwiftUI
-import AppKit
-
 /// Native task grid: SwiftUI owns the surrounding chrome, while AppKit provides
 /// fourteen real columns, native multi-selection and persistent column geometry.
 @MainActor

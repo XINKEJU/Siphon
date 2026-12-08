@@ -39,6 +39,28 @@ POST /browser/video
 
 嗅探结果由弹窗列出，媒体类型按响应分类：清单（HLS / DASH）优先于分片，分片与 byte-range 片段从不入列表。清单的地址可以完全没有扩展名（`/playlist?token=…`），所以判定以 `Content-Type` 为准、扩展名只作兜底。
 
+### aria2 兼容端点与 API 自描述
+
+同一端口对外提供一个 aria2 协议的 JSON-RPC 端点，供 AriaNg、Motrix 的 Web 扩展与既有 aria2 脚本直接使用——不必先装 aria2：
+
+```bash
+curl -X POST http://127.0.0.1:17801/jsonrpc \
+     -H "Authorization: Bearer $TOKEN" \
+     -d '{"jsonrpc":"2.0","id":"1","method":"aria2.addUri",
+          "params":[["https://example.com/a.iso"],{"out":"a.iso"}]}'
+→ {"jsonrpc":"2.0","id":"1","result":"A1B2C3D4E5F60718"}
+```
+
+实现范围：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `pause` / `forcePause` / `unpause` / `forceUnpause` / `remove` / `forceRemove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `removeDownloadResult` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `getVersion` / `getSessionInfo` / `saveSession`，外加 `system.multicall` 与 `system.listMethods`。`system.multicall` 的返回形状与 aria2 一致（每个结果包一层数组）。
+
+三条约定：
+
+- **gid 由任务 UUID 前 16 位十六进制派生**（大写），无会话表即可反查，重启后仍稳定。
+- **`out` 只保留最后一段文件名**：远程调用者不能用 `../../etc/x` 跳出下载目录。`header`（`"Name: value"` 数组）、`referer`、`user-agent` 翻译成引擎认识的请求头。
+- **没实现的就报没实现**：BT 专用方法（`addTorrent` 等）返回 `-32601`，而不是返回一个看似成功的空结果。`split` / `max-connection-per-server` 被接受但忽略——连接数由引擎自己的 `SegmentAdvisor` 决定，谎报一个数字只会误导客户端。
+
+API 自描述有两个入口：`GET /schema` 是项目自己的版本化命令契约（CLI / MCP / 远程客户端共用），`GET /openapi.json` 是标准 OpenAPI 3.1 描述（26 条已实现路径、bearer 认证、请求体 schema），用来生成 SDK 或让 AI 客户端自发现能力。`verify.sh` 断言 OpenAPI 里声明的每条路径在 `RESTRouter` 中确有对应分支，避免文档漂移。
+
 ### 命令行与启动开关
 
 `SiphonCLI` 覆盖 30 个子命令（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：

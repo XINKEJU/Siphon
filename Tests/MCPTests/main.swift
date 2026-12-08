@@ -157,5 +157,37 @@ let redactedPayload = WebhookManager.TaskSnapshot(
 check(!(String(data: redactedPayload, encoding: .utf8) ?? "").contains("secret"),
       "webhook payload never carries the raw presigned URL")
 
+
+// MARK: - aria2 compatibility mapping
+//
+// The adapter's whole job is translating names and shapes; a wrong gid or a
+// `..` slipping through `out` would either orphan the task or write outside the
+// download folder.
+
+let sampleID = UUID(uuidString: "123E4567-E89B-12D3-A456-426614174000")!
+let gid = Aria2CompatMapping.gid(for: sampleID)
+check(gid == "123E4567E89B12D3", "gid is 16 upper-case hex digits", gid)
+check(Aria2CompatMapping.gid(for: sampleID) == gid, "gid is stable")
+check(Aria2CompatMapping.gid(for: UUID()) != Aria2CompatMapping.gid(for: UUID()),
+      "distinct tasks get distinct gids")
+
+let headers = Aria2CompatMapping.headerOptions(from: [
+    "header": ["X-Test: 1", "Cookie: a=b", "  bare-colon :  v  ", "nonsense"],
+    "referer": "https://example.com/page",
+    "user-agent": "AriaNg/1.3",
+])
+check(headers["X-Test"] == "1", "header array is parsed")
+check(headers["Cookie"] == "a=b", "colon in value survives")
+check(headers["bare-colon"] == "v", "surrounding spaces are trimmed")
+check(headers["Referer"] == "https://example.com/page", "referer maps to Referer")
+check(headers["User-Agent"] == "AriaNg/1.3", "user-agent maps to User-Agent")
+check(Aria2CompatMapping.headerOptions(from: [:]).isEmpty, "no options → no headers")
+check(Aria2CompatMapping.safeFileName(fromOut: "../../etc/passwd") == "passwd",
+      "out cannot escape the download directory")
+check(Aria2CompatMapping.safeFileName(fromOut: "video.mp4") == "video.mp4",
+      "plain file name is kept")
+check(Aria2CompatMapping.safeFileName(fromOut: nil) == nil, "absent out stays absent")
+check(Aria2CompatMapping.safeFileName(fromOut: "sub/") == nil, "directory-only out is rejected")
+
 if failures == 0 { print("MCP + WEBHOOK TESTS PASSED") }
 else { print("MCP + WEBHOOK TESTS FAILED: \(failures)"); exit(1) }

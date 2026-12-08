@@ -35,9 +35,15 @@ def english_catalog() -> dict[str, str]:
         start = match.end()
         end = text.find("\n]", start)
         block = text[start:end if end > 0 else len(text)]
-        found = re.findall(r'"([^"\\]+)"\s*:\s*"([^"\\]*)"', block)
-        if found:
-            pairs.update(found)
+        # Swift string literals may contain escaped quotes (`\"`) and
+        # backslashes. Match any non-newline content up to an unescaped quote,
+        # then decode just those two escapes (not unicode_escape, which would
+        # mangle non-ASCII CJK text) so the TSV value is plain text.
+        found = re.findall(r'"((?:[^"\\\n]|\\.)*)"\s*:\s*"((?:[^"\\\n]|\\.)*)"', block)
+        def unescape(s: str) -> str:
+            return s.replace('\\\\', '\\').replace('\\"', '"')
+        for key, value in found:
+            pairs[unescape(key)] = unescape(value)
     return pairs
 
 

@@ -243,6 +243,20 @@ extension DASHEngine: EngineDelegate {
         guard let session = AVAssetExportSession(asset: asset,
                                                  presetName: AVAssetExportPresetPassthrough),
               session.supportedFileTypes.contains(.mp4) else { return }
+        // Exporting writes the flat file while the fragmented source still
+        // exists: peak ≈ 2x. If the volume cannot take it, skip the flatten and
+        // keep the (still playable) fragmented file instead of failing late.
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: fragmented.path),
+           let sourceBytes = (attrs[.size] as? NSNumber)?.int64Value, sourceBytes > 0 {
+            do {
+                try DiskSpaceGuard.ensureCapacity(
+                    total: sourceBytes, alreadyWritten: 0,
+                    directory: flat.deletingLastPathComponent(),
+                    peakMultiplier: DiskSpaceGuard.intermediatePeak)
+            } catch {
+                return
+            }
+        }
         do {
             try await session.export(to: flat, as: .mp4)
         } catch {

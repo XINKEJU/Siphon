@@ -27,6 +27,12 @@ extension ContentView {
             .sheet(isPresented: $showingShortcuts) {
                 MDMShortcutsDialog(isPresented: $showingShortcuts).environmentObject(theme)
             }
+            .sheet(isPresented: $showingCommandPalette) {
+                CommandPaletteView(isPresented: $showingCommandPalette) { action in
+                    runCommand(action)
+                }
+                .environmentObject(theme)
+            }
     }
 
     var primaryDialogs: some View {
@@ -75,6 +81,9 @@ extension ContentView {
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenLinkGrabber)) { _ in showingLinkGrabber = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenFind)) { _ in showingFind = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenScheduler)) { _ in showingScheduler = true }
+            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenCommandPalette)) { _ in
+                showingCommandPalette = true
+            }
     }
 
     var viewNotificationChain: some View {

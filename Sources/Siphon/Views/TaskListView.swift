@@ -61,7 +61,7 @@ struct TaskListView: View {
                                       style: StrokeStyle(lineWidth: 2, dash: [8, 4]))
                         .padding(8)
                         .overlay {
-                            Label("松开以添加下载", systemImage: "arrow.down.circle")
+                            Label(MDMI18n.t("list.dropHint"), systemImage: "arrow.down.circle")
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .background(.regularMaterial, in: Capsule())
@@ -76,13 +76,13 @@ struct TaskListView: View {
                 get: { !store.pendingDeleteIDs.isEmpty },
                 set: { if !$0 { store.pendingDeleteIDs = [] } }
             )) {
-                Button("移到废纸篓并移除") {
+                Button(MDMI18n.t("list.delete.moveToTrash")) {
                     store.deleteTasks(store.pendingDeleteIDs)
                 }
-                Button("仅移出列表") {
+                Button(MDMI18n.t("list.delete.removeOnly")) {
                     store.removeTasks(store.pendingDeleteIDs)
                 }
-                Button("取消", role: .cancel) { store.pendingDeleteIDs = [] }
+                Button(MDMI18n.t("action.cancel"), role: .cancel) { store.pendingDeleteIDs = [] }
             } message: {
                 Text(deleteMessage)
             }
@@ -93,34 +93,43 @@ struct TaskListView: View {
     }
 
     private var deleteTitle: String {
-        deleteTargets.count > 1 ? "删除 \(deleteTargets.count) 个任务及文件？"
-                                : "删除任务及文件？"
+        deleteTargets.count > 1
+            ? MDMI18n.t("list.delete.titleMany", deleteTargets.count)
+            : MDMI18n.t("list.delete.titleOne")
     }
 
     private var deleteMessage: String {
         if deleteTargets.count == 1, let task = deleteTargets.first {
-            return "将从列表移除「\(task.name)」，并把磁盘上的文件（含未完成的分片）移到废纸篓，可在废纸篓中恢复。"
+            return MDMI18n.t("list.delete.messageOne", task.name)
         }
-        return "将从列表移除这 \(deleteTargets.count) 个任务，并把磁盘上的文件（含未完成的分片）移到废纸篓，可在废纸篓中恢复。"
+        return MDMI18n.t("list.delete.messageMany", deleteTargets.count)
     }
 
     @ViewBuilder
     private var listContent: some View {
+        // `visible` runs a filter over every task; evaluating the property twice
+        // in one body (once for `isEmpty`, once for the grid) doubled that work
+        // on every progress tick. Compute it once and pass it down.
+        listBody(visible)
+    }
+
+    @ViewBuilder
+    private func listBody(_ rows: [DownloadTask]) -> some View {
         Group {
-            if visible.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView {
-                    Label(searchText.isEmpty ? "没有任务" : "没有匹配的任务",
+                    Label(searchText.isEmpty ? MDMI18n.t("list.empty.title")
+                                             : MDMI18n.t("list.empty.match"),
                           systemImage: searchText.isEmpty ? "tray" : "magnifyingglass")
                 } description: {
-                    Text(searchText.isEmpty
-                         ? "添加 URL 或使用链接抓取器开始下载。"
-                         : "换个关键词，或清除搜索框中的文字。")
+                    Text(searchText.isEmpty ? MDMI18n.t("list.empty.hint")
+                                            : MDMI18n.t("list.empty.matchHint"))
                 }
             } else {
                 VStack(spacing: 0) {
                     if store.selectedTaskIDs.count > 1 { batchBar; Divider() }
                     TaskTableRepresentable(
-                        tasks: visible,
+                        tasks: rows,
                         store: store,
                         selectedTaskIDs: selectionBinding,
                         previewTask: $previewTask,

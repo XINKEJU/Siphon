@@ -31,7 +31,7 @@
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
 | 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(30) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 中英 2 语言（97 key） | 最大单项差距 |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 TSV × 157 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-09 刷新） | 键已齐；存量硬编码中文见 `i18n/literal-baseline.txt` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -92,7 +92,7 @@
 | D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | ⚠️ | P1 | Swift 原生 |
 | D8 | Accounts | 5 家 debrid 登录 | 文案占位（`MDMOptionsView.swift:191-199`） | ❌ | P1 | 见 J 组 |
 | D9 | Sounds | 事件音效开关 + 文件 | 开关存在但无消费者（grep `soundsEnabled` 仅 1 处） | ⚠️ | P2 | Swift 原生 |
-| D10 | Regional | 语言、数字/日期、界面大小 | 仅中英语言 Picker | ⚠️ | P1 | 见 O 组 |
+| D10 | Regional | 语言、数字/日期、界面大小 | 87 语言 Picker（标注人工/机器翻译）+ 界面缩放；数字/日期走系统 Locale | ⚠️ | P1 | 见 N 组 |
 | D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z），无密码列表/测试/修复 | ⚠️ | P1 | Swift + 7z 外挂 |
 | D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对已有，无 HTTPS 服务/页面/指纹 | ⚠️ | P1 | 见 M 组 |
 
@@ -255,10 +255,10 @@
 | N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
 | N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
-| N6 | 87 语言 | 88 个 TSV（87 语言） | 中英 2 语言（97 key） | ❌ | P1 | 分批 + 机器翻译 |
-| N7 | RTL | ar/he/fa/ur/ug | 无 | ❌ | P1 | SwiftUI 天然支持 + 布局检查 |
-| N8 | CLDR 数字/日期 | 有 | 系统默认 | ⚠️ | P2 | Foundation Locale |
-| N9 | i18n 工具链 | extract/translate/glossary/style | tools/i18n/extract.py（仅 en） | ⚠️ | P1 | 扩展工具链 |
+| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个 TSV（87 语言 + en/manifest），每个 157 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；剩余是存量硬编码字符串的逐页迁移 |
+| N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
+| N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
+| N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
 | N10 | 图标集 4 尺寸 | 有 | 系统符号 | ⚠️ | P2 | 可选 |
 
 ### O. 崩溃 / 更新 / 便携 / 发布（10 项）

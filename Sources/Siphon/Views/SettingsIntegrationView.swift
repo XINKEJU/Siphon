@@ -75,6 +75,7 @@ struct IntegrationSettingsView: View {
             ytdlpSection
             browserSection
             proxySection
+            githubMirrorsSection
             notificationSection
             siteRulesSection
             mcpSection

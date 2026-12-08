@@ -32,6 +32,7 @@ struct ContentView: View {
     @State var showingColumns = false
     @State var showingRecent = false
     @State var showingShortcuts = false
+    @State var showingCommandPalette = false
     @State var network = NetworkMonitor.shared
     @ObservedObject var theme = MDMThemeStore.shared
 

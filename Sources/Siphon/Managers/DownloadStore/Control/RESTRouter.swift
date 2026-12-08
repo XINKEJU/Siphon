@@ -182,6 +182,15 @@ final class RESTRouter {
         }
 
         switch (method, path) {
+        case ("POST", "/jsonrpc"):
+            // aria2-compatible JSON-RPC. AriaNg, Motrix's web extension and a
+            // long tail of scripts speak this instead of our REST shape; the
+            // adapter maps method names onto the same store. The bearer token is
+            // already enforced by the transport before we get here.
+            return await Aria2CompatRouter.handle(body: body, store: store)
+        case ("GET", "/openapi.json"):
+            return (try? JSONSerialization.data(withJSONObject: OpenAPIDocument.document))
+                ?? Data(#"{"ok":false}"#.utf8)
         case ("POST", "/browser/add"):
             // Wait for the real enqueue result: the browser only cancels its
             // own copy after seeing ok, so a failure here must be reported as

@@ -77,6 +77,7 @@ HTTP_EXTRA=(Sources/Siphon/Engines/Shared/NetFailure.swift
             Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift
             Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift
             Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift
+            Sources/Siphon/Engines/NativeHTTP/SegmentAdvisor.swift
             Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift
             Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift
             Sources/Siphon/Engines/NativeHTTP/SizePlan.swift
@@ -133,6 +134,23 @@ else
     echo "PASS  all production targets type-check"
 fi
 
+echo "== [1c/34] command palette registry =="
+swiftc -o "$TMP/commands" Tests/CommandRegistryTests/main.swift \
+    Sources/Siphon/Managers/CommandRegistry.swift
+"$TMP/commands"
+
+echo "== [1a/34] GitHub mirror resolution =="
+swiftc -o "$TMP/githubmirror" Tests/GitHubMirrorTests/main.swift \
+    Sources/Siphon/Engines/NativeHTTP/GitHubMirrorResolver.swift
+"$TMP/githubmirror"
+
+echo "== [1b/34] SQLite task index (incremental + state queries) =="
+swiftc -o "$TMP/taskindex" Tests/TaskIndexTests/main.swift \
+    Sources/Siphon/Managers/DownloadStore/Services/TaskIndexDatabase.swift \
+    Sources/Siphon/Managers/DownloadStore/Services/TaskRecord.swift \
+    "${MODELS[@]}" -lsqlite3
+"$TMP/taskindex"
+
 echo "== [2/34] MD4 / eD2K / link vectors =="
 swiftc -o "$TMP/vectors" Tests/VectorTests/main.swift "${MODELS[@]}" "${ED2K[@]}"
 "$TMP/vectors"
@@ -152,7 +170,9 @@ for _ in $(seq 1 50); do
 done
 # -parse-as-library: this test uses an @main async entry point (a file named
 # main.swift is otherwise treated as a top-level script).
-swiftc -parse-as-library -o "$TMP/segments" Tests/SegmentTests/main.swift "${MODELS[@]}" "${SHARED[@]}"
+swiftc -parse-as-library -o "$TMP/segments" Tests/SegmentTests/main.swift \
+    Sources/Siphon/Engines/NativeHTTP/SegmentAdvisor.swift \
+    "${MODELS[@]}" "${SHARED[@]}"
 "$TMP/segments"
 
 echo "== [5/34] segmented resume sidecar (fingerprint + skip) =="
@@ -487,6 +507,7 @@ echo "== [22/34] MCP JSON-RPC + webhook payload =="
 swiftc -framework Network -o "$TMP/mcp" \
     Tests/MCPTests/main.swift \
     Sources/Siphon/BrowserExtension/MCPServer.swift \
+    Sources/Siphon/Managers/DownloadStore/Control/Aria2CompatMapping.swift \
     Sources/Siphon/Managers/WebhookManager.swift \
     Sources/Siphon/Managers/WebhookPolicy.swift \
     "${KEYCHAIN[@]}"
@@ -654,6 +675,7 @@ with zipfile.ZipFile(os.path.join(root, "clean.zip"), "w") as z:
 PY
 swiftc -o "$TMP/archivesafety" Tests/ArchiveSafetyTests/main.swift \
     Sources/Siphon/Managers/ArchiveManager.swift \
+    Sources/Siphon/Managers/ArchiveManager+PostProcessing.swift \
     Sources/Siphon/Protocols/ContentDisposition.swift
 "$TMP/archivesafety" "$TMP/traversal.zip" "$TMP/symlink.zip" "$TMP/clean.zip"
 
@@ -695,6 +717,57 @@ grep -q 'checksums.txt' .github/workflows/release.yml
 grep -q 'gh release create' .github/workflows/release.yml
 grep -q 'notarytool submit' .github/workflows/release.yml
 grep -q 'Gatekeeper will block' .github/workflows/release.yml
+# The bundle ships aria2c (GPLv2+) plus relinked Homebrew dylibs, so the licence
+# texts and a source pointer must travel with it. "We only call it as a
+# subprocess" is not a substitute for shipping the text.
+[[ -f Resources/ThirdPartyNotices/aria2-COPYING.txt ]] || {
+    echo "aria2 GPL text missing from Resources/ThirdPartyNotices" >&2; exit 1; }
+[[ -f Resources/ThirdPartyNotices/OpenSSL-LICENSE.txt ]] || {
+    echo "OpenSSL licence text missing from Resources/ThirdPartyNotices" >&2; exit 1; }
+grep -q "GPL-2.0" Resources/ThirdPartyNotices/README.md
+grep -q "github.com/aria2/aria2" Resources/ThirdPartyNotices/README.md
+grep -q "ThirdPartyNotices" scripts/build-app.sh
+grep -q "Licenses/aria2-COPYING.txt" scripts/make-dmg.sh
+# The CLI used to print a hard-coded version that drifted three releases behind
+# the app; it must derive it from the bundle instead.
+! grep -q 'Siphon CLI 0\.' Sources/SiphonCLI/SiphonCLI.swift
+grep -q 'CFBundleShortVersionString' Sources/SiphonCLI/SiphonCLI.swift
+# Archival files must stay under the ceiling; the post-processing half of
+# ArchiveManager lives in its own file now.
+awk 'END { if (NR > 500) { print FILENAME " is " NR " lines" > "/dev/stderr"; exit 1 } }' \
+    Sources/Siphon/Managers/ArchiveManager.swift
+[[ -f Sources/Siphon/Managers/ArchiveManager+PostProcessing.swift ]] || {
+    echo "ArchiveManager post-processing file missing" >&2; exit 1; }
+# Hard-coded UI strings never reach the 90+ shipping catalogs. The ratchet lets
+# the number fall but not grow: new user-visible text must go through MDMI18n.t.
+python3 tools/i18n/audit.py --check
+# Accessibility is a product requirement for a native macOS app, not a nicety:
+# icon-only toolbar buttons and the task grid's cells must carry a name.
+[[ $(grep -rho "accessibilityLabel" Sources/Siphon/Views --include="*.swift" | wc -l) -ge 10 ]] || {
+    echo "accessibility labels regressed (expected >= 10 in Views)" >&2; exit 1; }
+grep -q "setAccessibilityLabel(column.title)" Sources/Siphon/Views/TaskTableView+Coordinator+DataSource.swift
+# aria2 compatibility + API discovery. AriaNg and friends need `/jsonrpc`; any
+# client that reads OpenAPI must be told the truth about what exists.
+grep -q 'path == "/jsonrpc"' Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift
+grep -q "Aria2CompatRouter.handle" Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift
+grep -q "system.multicall" Sources/Siphon/Managers/DownloadStore/Control/Aria2CompatRouter.swift
+grep -q "aria2.addUri" Sources/Siphon/Managers/DownloadStore/Control/Aria2CompatRouter.swift
+python3 - <<'PY'
+import re, sys
+doc = open("Sources/Siphon/Managers/DownloadStore/Control/OpenAPIDocument.swift", encoding="utf-8").read()
+router = open("Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift", encoding="utf-8").read()
+paths = re.findall(r'path: "([^"]+)"', doc)
+missing = [p for p in paths if p not in router and p.split("{")[0].rstrip("/") not in router]
+if missing:
+    sys.exit("FAIL  OpenAPI advertises paths the router does not answer: " + ", ".join(missing))
+if '"openapi": "3.1.0"' not in doc:
+    sys.exit("FAIL  OpenAPI document is not 3.1")
+if '"bearerAuth"' not in doc:
+    sys.exit("FAIL  OpenAPI document must declare the bearer scheme")
+if '"/openapi.json"' not in router:
+    sys.exit("FAIL  /openapi.json is not routed")
+print(f"PASS  OpenAPI {len(paths)} paths all routed")
+PY
 # Browser capture: onCreated downloads must not be vetoed by an extension
 # allow-list, failed hand-offs must be visible, and the popup must expose its
 # own ID so the native-host whitelist can be configured correctly.
@@ -1003,6 +1076,31 @@ grep -q "languageCode" Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+
 grep -q "struct MDMMetrics" Sources/Siphon/MDM/ThemeSystem.swift
 [[ -f Resources/i18n/zh-Hans.tsv ]] || { echo "i18n catalog missing" >&2; exit 1; }
 [[ $(ls Resources/i18n/*.tsv | wc -l) -ge 87 ]] || { echo "fewer than 87 language files" >&2; exit 1; }
+# Every shipped TSV must carry the same key set as en.tsv. New keys used by
+# MDM-aligned views are added with an English fallback value for machine-
+# translated catalogs; a language silently drifting to a smaller key set makes
+# the completeness report lie and sends non-Chinese UIs back to raw keys.
+python3 - <<'PY'
+import sys
+from pathlib import Path
+def keys(p):
+    return {l.split('\t')[0] for l in Path(p).read_text(encoding='utf-8').splitlines()
+            if l and not l.startswith('#')}
+root = Path('Resources/i18n')
+en = keys(root / 'en.tsv')
+drift = []
+for f in sorted(root.glob('*.tsv')):
+    if f.name == 'manifest.tsv':
+        continue
+    missing = en - keys(f)
+    if missing:
+        drift.append((f.name, sorted(missing)[:5]))
+if drift:
+    for name, sample in drift:
+        print(f'{name} missing {len(sample)}+ keys: {sample}', file=sys.stderr)
+    sys.exit(1)
+print(f'i18n key parity: {len(list(root.glob("*.tsv")))-1} catalogs x {len(en)} keys')
+PY
 # Simplified Chinese must be fully translated: no value may fall back to the
 # English source. Technical tokens that are identical by design are allowlisted.
 python3 - <<'PY'

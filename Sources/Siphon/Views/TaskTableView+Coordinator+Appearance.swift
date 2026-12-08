@@ -4,8 +4,26 @@ import AppKit
 @MainActor
 extension TaskTableRepresentable.Coordinator {
 
+        /// Cheap identity for "the palette and metrics the cells were built with".
+        /// `updateNSView` runs on every store mutation — four times a second per
+        /// active download — so the full `applyTheme()` (which walks every
+        /// available row view and forces `tile()`) must not run unless one of
+        /// these actually changed.
+        var themeSignature: String {
+            let custom = theme.customTheme.map { "\($0.name)/\($0.roles.count)" } ?? "-"
+            return "\(theme.theme.rawValue)|\(theme.appearance.rawValue)|\(theme.isDark)|\(theme.scale)|\(custom)"
+        }
+
+        func applyThemeIfNeeded() {
+            let signature = themeSignature
+            guard lastThemeSignature != signature else { return }
+            lastThemeSignature = signature
+            applyTheme()
+        }
+
         func applyTheme() {
             guard let tableView = (self.tableView as TaskNativeTableView?), let headerView else { return }
+            lastThemeSignature = themeSignature
             tableView.backgroundColor = color(.listBackground)
             tableView.gridColor = color(.groupLine)
             tableView.rowHeight = theme.scaled(22)

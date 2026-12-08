@@ -65,7 +65,7 @@ extension ContentView {
     var toolbarTitleAndAdd: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 17) {
-                Text("下载")
+                Text(MDMI18n.t("下载"))
                     .font(.system(size: 13, weight: .semibold))
                 greenAddButton
             }
@@ -124,6 +124,8 @@ extension ContentView {
             }
             .buttonStyle(.plain)
             .help(help)
+            // Icon-only: `.help` becomes a tooltip, not a VoiceOver name.
+            .accessibilityLabel(help)
             .onHover { hovering = $0 }
         }
     }
@@ -139,6 +141,7 @@ extension ContentView {
                     .foregroundStyle(.blue)
             }
             .help("显示或收起下载小窗 (⇧⌘D)")
+            .accessibilityLabel("下载小窗")
         }
     }
 
@@ -154,6 +157,7 @@ extension ContentView {
                                      : (canResumeSelection ? Color.green : Color.green.opacity(0.35)))
             }
             .help(canPauseSelection ? "暂停所选任务" : "继续所选任务")
+            .accessibilityLabel(canPauseSelection ? "暂停所选任务" : "继续所选任务")
             .disabled(!canPauseSelection && !canResumeSelection)
         }
     }
@@ -169,6 +173,7 @@ extension ContentView {
                     .foregroundStyle(Color.red.opacity(store.selectedTaskIDs.isEmpty ? 0.35 : 1))
             }
             .help("删除所选任务 (⌘⌫)")
+            .accessibilityLabel("删除所选任务")
             .disabled(store.selectedTaskIDs.isEmpty)
         }
     }
@@ -185,6 +190,7 @@ extension ContentView {
             }
             .menuIndicator(.hidden)
             .help("更多操作")
+            .accessibilityLabel("更多操作")
         }
     }
 
@@ -206,6 +212,7 @@ extension ContentView {
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .onSubmit { findNext() }
+                    .accessibilityLabel(MDMI18n.t("dialog.find"))
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
@@ -215,6 +222,7 @@ extension ContentView {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(MDMI18n.t("action.cancel"))
                 }
             }
             .padding(.horizontal, 10)
@@ -223,15 +231,15 @@ extension ContentView {
 
     @ViewBuilder
     var moreActions: some View {
-        Button("删除已完成") { store.removeCompleted() }
+        Button(MDMI18n.t("删除已完成")) { store.removeCompleted() }
             .disabled(!store.tasks.contains { $0.state == .completed })
-        Button("停止全部") { store.pauseAll() }
+        Button(MDMI18n.t("停止全部")) { store.pauseAll() }
             .disabled(!store.tasks.contains { $0.state == .active || $0.state == .pending })
         Divider()
-        Button("启动全部队列") { store.startQueue(nil) }
-        Button("停止全部队列") { store.stopQueue(nil) }
+        Button(MDMI18n.t("启动全部队列")) { store.startQueue(nil) }
+        Button(MDMI18n.t("停止全部队列")) { store.stopQueue(nil) }
         Divider()
-        Button("计划任务…") { showingScheduler = true }
+        Button(MDMI18n.t("计划任务…")) { showingScheduler = true }
     }
 
     var canPauseSelection: Bool {

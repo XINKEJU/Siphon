@@ -255,6 +255,8 @@ struct MDMProgressView: View {
 
             ProgressView(value: task.progress.percent)
                 .progressViewStyle(.linear)
+                .accessibilityLabel(task.name)
+                .accessibilityValue(Formatting.percent(task.progress.percent))
 
             HStack(spacing: 18) {
                 stat(MDMI18n.t("column.rate"), Formatting.speed(task.progress.speedBytesPerSec))

@@ -69,7 +69,7 @@ open build/Siphon.app
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
-**当前状态**：`Sources/` 下共 238 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 490 行）。
+**当前状态**：`Sources/` 下共 251 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 496 行）。
 
 **拆分后的两项硬性约束**：
 

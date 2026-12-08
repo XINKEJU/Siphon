@@ -263,18 +263,16 @@ extension HTTPDownloadEngine {
         }
 
         // 每任务并发连接数（默认 8，Options → Connection 可设 1...32，
-        // 解锁后最高 128）。
-        var requestedConnections = max(1, min(DownloadDefaults.maxAllowedConnections,
-                                             job.task.connections))
-        // 小文件自动降低连接数：分段开销在小文件上不划算。
-        if info.total > 0 {
-            let tenMiB: Int64 = 10 * 1024 * 1024
-            let fiftyMiB: Int64 = 50 * 1024 * 1024
-            if info.total < tenMiB {
-                requestedConnections = min(requestedConnections, 2)
-            } else if info.total < fiftyMiB {
-                requestedConnections = min(requestedConnections, 4)
-            }
+        // 解锁后最高 128）。上限由「每段至少 1 MiB」+「CPU 核数」共同决定，
+        // 不是简单的体积分档：见 `SegmentAdvisor`。
+        let requested = max(1, min(DownloadDefaults.maxAllowedConnections,
+                                   job.task.connections))
+        let advice = SegmentAdvisor.recommend(totalBytes: info.total,
+                                              serverSupportsRange: canRange,
+                                              requested: requested)
+        let requestedConnections = advice.connections
+        if requestedConnections != requested {
+            dbg("connections \(requested) → \(requestedConnections)：\(advice.reason)")
         }
         let coordinator = SegmentCoordinator(parts: parts,
                                              maxConnections: requestedConnections,

@@ -137,7 +137,8 @@ struct MDMShortcutsDialog: View {
             Item(keys: "⌘O", action: "添加种子 / Metalink"),
             Item(keys: "⌘B", action: "从剪贴板批量导入"),
             Item(keys: "⌘F", action: "查找"),
-            Item(keys: "⌘G", action: "查找下一个")
+            Item(keys: "⌘G", action: "查找下一个"),
+            Item(keys: "⌘K", action: MDMI18n.t("palette.shortcut"))
         ]),
         Group(title: "所选任务", items: [
             Item(keys: "⌥↩", action: "属性"),

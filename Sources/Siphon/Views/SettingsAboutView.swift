@@ -20,23 +20,23 @@ struct AboutSettingsView: View {
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Siphon").font(.title3.weight(.semibold))
-                        Text("原生 macOS 多协议下载管理器")
+                        Text(MDMI18n.t("原生 macOS 多协议下载管理器"))
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("为 macOS 打造，支持网页下载、在线视频、种子和常见网盘。")
+                        Text(MDMI18n.t("为 macOS 打造，支持网页下载、在线视频、种子和常见网盘。"))
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
                 AdvancedDetails("高级：下载内核与协议清单") {
-                    Text("下载内核：Swift 原生 HTTP/HTTPS/FTP（URLSession 分段）")
-                    Text("P2P：aria2 独立进程，随应用打包（BT / Magnet / Metalink / SFTP）")
-                    Text("原生协议：HTTP/HTTPS/FTP · HLS · DASH · eD2K 传输 · 专用链 · 网关 · libcurl")
-                    Text("界面：SwiftUI · Liquid Glass（macOS 26+）")
+                    Text(MDMI18n.t("下载内核：Swift 原生 HTTP/HTTPS/FTP（URLSession 分段）"))
+                    Text(MDMI18n.t("P2P：aria2 独立进程，随应用打包（BT / Magnet / Metalink / SFTP）"))
+                    Text(MDMI18n.t("原生协议：HTTP/HTTPS/FTP · HLS · DASH · eD2K 传输 · 专用链 · 网关 · libcurl"))
+                    Text(MDMI18n.t("界面：SwiftUI · Liquid Glass（macOS 26+）"))
                 }
             }
 
-            Section("作者") {
+            Section(MDMI18n.t("作者")) {
                 HStack(spacing: 8) {
                     Image(systemName: "person.crop.circle")
                         .foregroundStyle(.secondary)
@@ -46,13 +46,13 @@ struct AboutSettingsView: View {
                          destination: URL(string: "https://github.com/XINKEJU/Siphon")!)
                         .help("在浏览器中打开项目主页")
                 }
-                Text("问题反馈与新版本发布都在 GitHub 上。")
+                Text(MDMI18n.t("问题反馈与新版本发布都在 GitHub 上。"))
                     .font(.caption).foregroundStyle(.secondary)
-                Text("许可证：MIT。aria2 以独立进程调用，不随本应用分发。")
+                Text(MDMI18n.t("许可证：MIT。aria2 以独立进程调用，不随本应用分发。"))
                     .font(.caption2).foregroundStyle(.tertiary)
             }
 
-            Section("软件更新") {
+            Section(MDMI18n.t("软件更新")) {
                 HStack(spacing: 8) {
                     Button(updater.checking ? "检查中…" : "检查更新") {
                         Task { await updater.check() }
@@ -89,7 +89,7 @@ struct AboutSettingsView: View {
                             .font(.caption)
                     }
                 }
-                Toggle("启动时自动检查更新", isOn: Binding(
+                Toggle(MDMI18n.t("启动时自动检查更新"), isOn: Binding(
                     get: { updater.autoCheckEnabled },
                     set: { updater.autoCheckEnabled = $0 }
                 ))
@@ -107,18 +107,18 @@ struct AboutSettingsView: View {
                         HStack {
                             TextField("HTTPS 更新源 JSON", text: $updateFeedText)
                                 .textFieldStyle(.roundedBorder)
-                            Button("保存") { updater.feedURL = updateFeedText }
+                            Button(MDMI18n.t("保存")) { updater.feedURL = updateFeedText }
                         }
-                        Text("自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。")
+                        Text(MDMI18n.t("自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。"))
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
-                    Text("安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。")
+                    Text(MDMI18n.t("安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。"))
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
             }
 
             Section {
-                Text("无需额外配置即可使用；需要排障信息时，切换到窗口底部的「高级」。")
+                Text(MDMI18n.t("无需额外配置即可使用；需要排障信息时，切换到窗口底部的「高级」。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

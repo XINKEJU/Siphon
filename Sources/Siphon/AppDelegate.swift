@@ -160,6 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalHotKeyManager.shared.install { [weak self] in
             self?.toggleMainWindowVisibility()
         }
+        // ⌘K reaches the palette even when the window is not frontmost; the
+        // notification wakes whichever ContentView instance owns the dialogs.
+        GlobalHotKeyManager.shared.installPalette {
+            NotificationCenter.default.post(name: .mdmOpenCommandPalette, object: nil)
+        }
         // Silent, rate-limited update probe. Awaited off the launch path so a
         // slow feed never delays the window; `checkOnLaunch` reports nothing on
         // failure and only publishes `available` when an update is real.
@@ -426,6 +431,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         GlobalHotKeyManager.shared.uninstall()
         store?.stop()
+        // 写盘已移到后台串行队列，退出前必须等它排空，否则最后一条状态变更
+        // （例如「已暂停」）可能落在进程消失之后。
+        store?.flushPersistence()
         TransferStats.shared.flush()
         if instanceLockFD >= 0 {
             // 显式解锁不是必需的（进程退出内核就会释放），但能让紧接着的

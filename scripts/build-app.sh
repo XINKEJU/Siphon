@@ -80,6 +80,7 @@ JSON
       -framework SystemConfiguration -framework JavaScriptCore \
       -framework Security -framework AVFoundation \
       -framework UniformTypeIdentifiers -framework CryptoKit \
+      -lsqlite3 \
       -o "$BIN" "${APP_SOURCES[@]}"
 
     swiftc -O ${EXTRA[@]+"${EXTRA[@]}"} -target "$TARGET" -I "$MODULE_DIR" \
@@ -131,6 +132,14 @@ fi
 # 87-language catalog: TSV files are loaded at runtime by MDMI18n.
 if [[ -d "$ROOT/Resources/i18n" ]]; then
     cp -R "$ROOT/Resources/i18n" "$CONTENTS/Resources/i18n"
+fi
+
+# Third-party licences must travel with the bundle: aria2c is GPLv2+ and is
+# shipped as a real executable here, so "we only call it as a subprocess" is not
+# enough — the recipient needs the licence text and a source pointer too.
+if [[ -d "$ROOT/Resources/ThirdPartyNotices" ]]; then
+    rm -rf "$CONTENTS/Resources/ThirdPartyNotices"
+    cp -R "$ROOT/Resources/ThirdPartyNotices" "$CONTENTS/Resources/ThirdPartyNotices"
 fi
 
 # Lift LC_BUILD_VERSION.sdk to the SDK actually used for this build. Package.swift

@@ -15,10 +15,15 @@ extension DownloadStore {
     }
 
     /// 把内存列表写回磁盘。这里只决定「写什么」：过滤私有任务、带上单任务限速；
+    /// 编码与写盘交给 `TaskPersistenceWriter` 在后台串行执行并合并连续变更，
     /// 备份轮转与「坏文件不被覆盖」由 `TaskRepository` 保证。
+    ///
+    /// 这个函数必须保持“廉价”：它会在每次任务状态变化时被调用（包括批量操作
+    /// 循环里），而任务上千时整表编码在主线程上要几十毫秒。
     func save(rotateHistory: Bool = true) {
         if saveSuppressionDepth > 0 { return }
-        if !taskRepository.hasLoaded && tasks.isEmpty { return }
+        // 还没成功读过盘、列表又是空的：此时写盘只会把磁盘上的真实数据抹成 []。
+        if !hasLoadedSnapshot && tasks.isEmpty { return }
         // MDM keeps private-window downloads in the list by default and forgets
         // them at quit when the user turns that off; the file itself still stays.
         let defaults = UserDefaults.standard
@@ -27,17 +32,19 @@ extension DownloadStore {
         let records = tasks
             .filter { keepPrivate || !$0.isPrivate }
             .map { TaskRecord($0, limit: taskSpeedLimits[$0.id]) }
-        let data: Data
-        do {
-            data = try JSONEncoder().encode(records)
-        } catch {
-            storeLog.error("task list encoding failed: \(error.localizedDescription, privacy: .public)")
-            return
-        }
-        if let issue = taskRepository.save(data, recordCount: records.count,
-                                           rotateHistory: rotateHistory) {
-            startupError = issue
-        }
+        hasLoadedSnapshot = true
+        persistence.enqueue(.init(
+            records: records,
+            rotateHistory: rotateHistory,
+            onResult: { [weak self] issue in
+                guard let issue else { return }
+                self?.startupError = issue
+            }))
+    }
+
+    /// 同步等待已排队的写盘落地。仅用于进程退出前的最后一步与测试。
+    func flushPersistence() {
+        persistence.flush()
     }
 
     /// 启动时装载任务列表，并把磁盘语义翻译成 Store 状态：
@@ -46,6 +53,7 @@ extension DownloadStore {
         let result = taskRepository.load()
         if let notice = result.notices.last { startupError = notice }
         guard let records = result.records else { return }
+        hasLoadedSnapshot = true
 
         tasks = records.map { $0.task }
         // A batch that was already complete before this launch must not fire a

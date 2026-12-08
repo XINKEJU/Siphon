@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- **aria2 兼容的 JSON-RPC 端点**（`POST /jsonrpc`）：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `pause` / `unpause` / `remove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `getVersion` / `saveSession`，含 `system.multicall` 与 `system.listMethods`。gid 由任务 UUID 前 16 位十六进制派生，无需会话表即可反查。据此 AriaNg、Motrix 的 Web 扩展与既有 aria2 脚本可直接驱动 Siphon，不必再装 aria2。`out` 只保留最后一段路径，远程调用者无法用 `../` 跳出下载目录；`header` / `referer` / `user-agent` 翻译成引擎认识的请求头。未实现的 BT 专用方法返回 `-32601`，而不是假装成功。
+- **OpenAPI 3.1 描述**（`GET /openapi.json`）：26 条已实现路径、bearer 认证与请求体 schema 全部声明。第三方可直接生成 SDK，AI 客户端也能靠它自发现能力；`verify.sh` 断言文档里每条路径在 `RESTRouter` 里确实有对应分支，防止文档漂移。
+- **连接数顾问**（`SegmentAdvisor`）：每任务并发不再只按体积分两档，改为「每段至少 1 MiB」+「CPU 核数 + 2」+ 用户设置三者取最小，并回报被压缩的原因（写进诊断日志）。服务端不支持 Range 或总大小未知时固定单流。7 个边界用例进了 `SegmentTests`。
+- **转封装前的 2 倍磁盘预检**：HLS 音视频合流与 DASH 扁平化都会在源文件仍在的情况下写新容器，峰值约为 2 倍源体积。现在预检按 `peakMultiplier: 2` + 64 MiB 固定余量计算，空间不足时优雅降级（保留可直接播放的分片文件），而不是在最后一步撞 ENOSPC 白费整次下载。
+- **第三方许可随包分发**：`Resources/ThirdPartyNotices/`（aria2 的 GPLv2 全文、OpenSSL 许可、组件清单与源码地址）随 `.app` 进入 `Contents/Resources/ThirdPartyNotices`，DMG 里另在 `.app` 同级放一份 `Licenses/`。捆绑 GPL 二进制必须带许可文本，此前只发二进制。
+- **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 1509 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
+- **任务列表页接入语言目录**：空状态、删除确认、拖放提示改走 `MDMI18n.t`，简繁英三语补齐键。
+- **⌘K 命令面板**：全局注册第二个 Carbon 热键（与 ⌥⌘D 互不干扰），搜索式面板列出 10 个常用动作；`CommandRegistry` 只存可测试的元数据，动作执行交回 `ContentView.runCommand`，不复制业务逻辑。中英三语标题与快捷键说明已入目录。
+- **GitHub 镜像解析**（gopeed `githubmirror` 模型）：release / raw 链接追加 gh-proxy 与 jsDelivr 候选，官方 URL 永远排第一；API、带凭据与非 GitHub 主机不改写。候选进入既有 `MirrorSelector` / `HostHealthStore` 按测速与健康度排序，设置页可关闭。15 个纯函数测试覆盖去重、凭据拒绝与路径规则。
+- **SQLite 派生任务索引**：`tasks-index.sqlite3` 以 WAL 模式按行保存任务，只 upsert 变化的记录；可按状态直接计数，不必解码整表。JSON 仍是权威快照并保留三代备份与坏文件保护，索引可随时从快照重建。规范化键序避免 `JSONEncoder` 键顺序抖动导致的误写。19 个独立测试覆盖增量、状态迁移、删除与重开。
+
+### Changed
+
+- **任务列表刷新改为差量**：`updateNSView` 此前在每次 store 变更时无条件重设主题（遍历所有行视图 + 强制 `tile()` 重布局）并重绘全部行列；进度是每个活跃任务 4 次/秒，滚动因此掉帧。现在主题按「主题/外观/深色/缩放/自定义主题」签名短路，绘制只覆盖可见行，筛选表头只在筛选集合或语言变化时重建；`TaskListView.visible` 由每帧算两次改为一次。
+- **任务列表写盘移到后台**：`tasks.json` 的整表编码与原子写在主 actor 上执行，千级任务时一次状态变化会卡住主线程几十毫秒。现在由 `TaskPersistenceWriter` 在专用串行队列上编码并写盘，连续变更合并成一次写（N 次保存在突发里最多两次落盘），`applicationWillTerminate` 用 `flushPersistence()` 等它排空。坏文件保护与三代备份轮转逻辑不变。
+- **`ArchiveManager` 拆到 500 行以内**：后处理命令执行移入 `ArchiveManager+PostProcessing.swift`，跨文件访问的 `queue` / `setLastError` / `clearLastError` 按项目约定降级为 internal。
+- **CLI 不再硬编码版本号**：`--version` 从 `.app` 的 `CFBundleShortVersionString` 读取（此前印 `0.5.1`，而应用已是 `0.6.4`）。
+- **本地化键覆盖补齐到全部 92 个 TSV**：此前 89 个语言文件停在 127 键，缺命令面板、删除确认、空状态等 30 个新键，切语言后会露回 raw key。现在每个目录都是 503 键，`verify.sh` 加断言锁住键集一致性。
+- **设置页与高频视图接入语言目录**：把 398 处 `Text("中文")` 改为 `MDMI18n.t("中文")`（中文原文作 key，中文用户零影响），英文与其余语言提供译文/英文回退，修掉「切到德语后设置页仍是中文」。审计基线从 1509 降到 1111。`extract.py` 同时修好含转义引号值的解析。
+
+### Fixed
+
+- **`TaskTableView.swift` 重复 `import`**：文件头有两组 `import SwiftUI / import AppKit`。
+- **无障碍名称缺失**：工具栏图标按钮只有 `.help`（工具提示，不是 VoiceOver 名称）、任务表格的单元格只暴露裸字符串（"1.2 MB" 不带列名）、进度条无值描述。现在按钮有 `accessibilityLabel`，单元格暴露「列名 + 值」，详情页与进度面板的进度条有可朗读的百分比。
+
 ## [0.6.4] - 2026-12-08
 
 ### Added

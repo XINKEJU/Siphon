@@ -115,6 +115,8 @@ struct MDMMenuBarPanelView: View {
                         .progressViewStyle(.linear)
                         .tint(theme.color(.progressBar))
                         .controlSize(.small)
+                        .accessibilityLabel(task.name)
+                        .accessibilityValue(Formatting.percent(task.progress.percent))
                 }
             }
 

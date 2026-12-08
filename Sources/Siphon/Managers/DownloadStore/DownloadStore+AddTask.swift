@@ -50,6 +50,15 @@ extension DownloadStore {
                               directory: URL? = nil,
                               ytdlpQuality: YtDlpResolver.Quality = .auto) async {
         let mirrorURLs = mirrors.compactMap { URL(string: $0) }
+        // gopeed-style GitHub acceleration: mirror candidates are appended to
+        // the task's own list, never substituted for the official source. The
+        // existing MirrorSelector / HostHealthStore rank and demote them.
+        func effectiveMirrors(for source: URL, explicit: [URL]) -> [URL] {
+            guard explicit.isEmpty else { return explicit }
+            let github = GitHubMirrorResolver.candidates(for: source,
+                                                         enabled: githubMirrorsEnabled)
+            return Array(github.dropFirst())
+        }
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         // Cache the browser-supplied cookie for the submitted host so playlist
@@ -93,7 +102,9 @@ extension DownloadStore {
                              queueName: targetQueue,
                              options: opts, origin: "plugin",
                              checksum: resolved.checksum ?? checksum,
-                             mirrors: resolved.mirrors.isEmpty ? mirrorURLs : resolved.mirrors,
+                             mirrors: effectiveMirrors(
+                                for: resolved.url,
+                                explicit: resolved.mirrors.isEmpty ? mirrorURLs : resolved.mirrors),
                              priority: priority,
                              category: category,
                              note: note))
@@ -174,9 +185,11 @@ extension DownloadStore {
                                         queueName: queueName, options: reqOptions,
                                         origin: req.origin,
                                         checksum: checksum ?? req.checksum,
-                                        mirrors: req.mirrors.isEmpty
-                                            ? (reqs.count == 1 ? mirrorURLs : [])
-                                            : req.mirrors,
+                                        mirrors: effectiveMirrors(
+                                            for: req.url,
+                                            explicit: req.mirrors.isEmpty
+                                                ? (reqs.count == 1 ? mirrorURLs : [])
+                                                : req.mirrors),
                                         pieceHashes: req.pieceHashes,
                                         pieceLength: req.pieceLength,
                                         priority: priority,

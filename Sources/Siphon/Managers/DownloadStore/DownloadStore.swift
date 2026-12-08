@@ -41,6 +41,17 @@ public final class DownloadStore: EngineDelegate {
     /// 任务列表落盘：文件定位、备份轮转与“读不出来的现场不覆盖”都由它负责。
     /// Store 只决定“什么时候要保存”。
     let taskRepository = TaskRepository()
+    /// SQLite 派生索引：按状态计数和增量写。JSON 仍是权威快照，索引可在任何时候重建。
+    @ObservationIgnored
+    let taskIndex = TaskIndexDatabase()
+    /// 编码与写盘的后台串行器；`save()` 只把快照交给它，不在主线程碰 JSON。
+    @ObservationIgnored
+    lazy var persistence = TaskPersistenceWriter(repository: taskRepository,
+                                                 index: taskIndex)
+    /// `taskRepository.hasLoaded` 的主线程影子：写盘移到后台后，主线程不能再直接
+    /// 读它的可变状态。语义相同——「本次会话是否已经拿到过磁盘上的事实」。
+    @ObservationIgnored
+    var hasLoadedSnapshot = false
     /// 冲突 / 重下询问的实现。默认 AppKit 弹窗；自动化或测试环境可换成静默实现，
     /// Store 自身不 import AppKit。
     @ObservationIgnored var _conflictPrompter: (any ConflictPrompting)? = AppKitConflictPrompter()
@@ -96,6 +107,14 @@ public final class DownloadStore: EngineDelegate {
     public var mcpEnabled = false
     /// MDXP bridge (paired remote devices) shares the loopback control port.
     public var mdxpEnabled = false
+    /// Append GitHub mirror candidates to release/raw downloads (default on).
+    public var githubMirrorsEnabled: Bool {
+        get {
+            UserDefaults.standard.object(forKey: PreferenceKey.githubMirrorsEnabled) == nil
+                ? true : UserDefaults.standard.bool(forKey: PreferenceKey.githubMirrorsEnabled)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: PreferenceKey.githubMirrorsEnabled) }
+    }
     /// Per-task speed caps (bytes/s). `nil` / absent = unlimited. Folds under the
     /// global (and turtle) cap: effective = min(global, perTask).
     public var taskSpeedLimits: [UUID: Int64] = [:]

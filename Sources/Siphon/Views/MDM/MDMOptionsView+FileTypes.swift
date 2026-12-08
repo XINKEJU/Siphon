@@ -47,14 +47,14 @@ struct MDMFileTypesPage: View {
         VStack(alignment: .leading, spacing: 12) {
             MDMPageIntro("这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。")
 
-            MDMSection("自动接管的文件类型") {
+            MDMSection(MDMI18n.t("自动接管的文件类型")) {
                 HStack {
                     Label("\(enabled.count) 种类型已接管", systemImage: "checkmark.seal")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("全部接管") { write(Set(Self.canonical)) }
+                    Button(MDMI18n.t("全部接管")) { write(Set(Self.canonical)) }
                         .font(.caption)
-                    Button("恢复默认") {
+                    Button(MDMI18n.t("恢复默认")) {
                         types = BrowserCaptureRules.defaultTypes
                         BrowserCaptureRules.types = types
                     }
@@ -77,7 +77,7 @@ struct MDMFileTypesPage: View {
 
                 if !extras.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("自定义").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(MDMI18n.t("自定义")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         ChipFlow(spacing: 6) {
                             ForEach(extras, id: \.self) { type in typeChip(type) }
                         }
@@ -90,10 +90,10 @@ struct MDMFileTypesPage: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 200)
                         .onSubmit { addType() }
-                    Button("添加") { addType() }
+                    Button(MDMI18n.t("添加")) { addType() }
                         .disabled(normalizedNewType.isEmpty)
                     Spacer()
-                    Text("点标签切换是否接管").font(.caption).foregroundStyle(.tertiary)
+                    Text(MDMI18n.t("点标签切换是否接管")).font(.caption).foregroundStyle(.tertiary)
                 }
             }
 
@@ -104,12 +104,12 @@ struct MDMFileTypesPage: View {
                         BrowserCaptureRules.excludedSites = new
                     }
                 HStack {
-                    Button("清空") {
+                    Button(MDMI18n.t("清空")) {
                         excludedSites = ""
                         BrowserCaptureRules.excludedSites = ""
                     }
                     Spacer()
-                    Text("用空格分开，子网站同样生效").font(.caption).foregroundStyle(.tertiary)
+                    Text(MDMI18n.t("用空格分开，子网站同样生效")).font(.caption).foregroundStyle(.tertiary)
                 }
             }
 
@@ -118,20 +118,20 @@ struct MDMFileTypesPage: View {
                     Text(addresses.isEmpty ? "尚未添加地址" : "已添加 \(addresses.count) 条地址")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("编辑列表…") { editingAddresses = true }
+                    Button(MDMI18n.t("编辑列表…")) { editingAddresses = true }
                 }
             }
 
             MDMSection("最小文件大小") {
                 HStack {
-                    Text("小于")
+                    Text(MDMI18n.t("小于"))
                     TextField("0", value: $minKb, format: .number)
                         .textFieldStyle(.roundedBorder).frame(width: 86)
                         .onChange(of: minKb) { _, new in BrowserCaptureRules.minKb = max(0, new) }
-                    Text("KB 的文件留给浏览器（0 = 全部接管）")
+                    Text(MDMI18n.t("KB 的文件留给浏览器（0 = 全部接管）"))
                     Spacer()
                 }
-                Text("收据、图标这类小文件不弹下载面板。")
+                Text(MDMI18n.t("收据、图标这类小文件不弹下载面板。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
@@ -213,21 +213,21 @@ struct MDMAddressListSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("不自动接管的链接").font(.headline)
-            Text("每行填一个完整链接，大小写不影响。").font(.caption).foregroundStyle(.secondary)
+            Text(MDMI18n.t("不自动接管的链接")).font(.headline)
+            Text(MDMI18n.t("每行填一个完整链接，大小写不影响。")).font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $text)
                 .font(.caption.monospaced())
                 .frame(height: 180)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary).allowsHitTesting(false) }
             HStack {
-                Button("清空") {
+                Button(MDMI18n.t("清空")) {
                     text = ""
                     addresses = []
                     BrowserCaptureRules.excludedAddresses = []
                 }
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("保存") {
+                Button(MDMI18n.t("取消")) { dismiss() }
+                Button(MDMI18n.t("保存")) {
                     addresses = text.split(whereSeparator: \.isNewline)
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                         .filter { !$0.isEmpty }

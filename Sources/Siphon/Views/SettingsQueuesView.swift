@@ -9,7 +9,7 @@ struct SettingsQueuesView: View {
 
     var body: some View {
         Form {
-            Section("全局") {
+            Section(MDMI18n.t("全局")) {
                 Stepper(value: Binding(
                     get: { store.queues.globalConcurrent },
                     set: {
@@ -18,11 +18,11 @@ struct SettingsQueuesView: View {
                     }), in: 1...20) {
                     Text("最多同时下载：\(store.queues.globalConcurrent) 个")
                 }
-                Text("所有队列共享这个上限；每个队列还能单独设置数量和时间段。")
+                Text(MDMI18n.t("所有队列共享这个上限；每个队列还能单独设置数量和时间段。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            Section("队列") {
+            Section(MDMI18n.t("队列")) {
                 ForEach(draft) { queue in
                     QueueEditorRow(queue: Binding(
                         get: { draft.first(where: { $0.id == queue.id }) ?? queue },
@@ -39,17 +39,17 @@ struct SettingsQueuesView: View {
                         }, canDelete: queue.name != "Default")
                 }
                 if draft.isEmpty {
-                    Text("尚无队列，点击下方按钮创建。")
+                    Text(MDMI18n.t("尚无队列，点击下方按钮创建。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Button("新增队列") {
+                Button(MDMI18n.t("新增队列")) {
                     draft.append(DownloadQueue(name: "新队列", maxConcurrent: 3,
                                                priority: 0, speedLimit: 0))
                 }
             }
 
             Section {
-                Text("任务按优先级排队；给队列设置的速度上限会平均分给队列里的下载。时间段可以跨午夜，例如 23 点到次日 7 点。")
+                Text(MDMI18n.t("任务按优先级排队；给队列设置的速度上限会平均分给队列里的下载。时间段可以跨午夜，例如 23 点到次日 7 点。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
@@ -80,11 +80,11 @@ private struct QueueEditorRow: View {
             Stepper(value: $queue.maxConcurrent, in: 1...20) {
                 Text("同时下载：\(queue.maxConcurrent) 个")
             }
-            Toggle("顺序下载（同一时间只跑一个）", isOn: $queue.isSequential)
+            Toggle(MDMI18n.t("顺序下载（同一时间只跑一个）"), isOn: $queue.isSequential)
             Picker("队列优先级", selection: $queue.priority) {
-                Text("低").tag(-1)
-                Text("普通").tag(0)
-                Text("高").tag(1)
+                Text(MDMI18n.t("低")).tag(-1)
+                Text(MDMI18n.t("普通")).tag(0)
+                Text(MDMI18n.t("高")).tag(1)
             }
             Stepper(value: $queue.speedLimit,
                     in: 0...(100 * 1024 * 1024),
@@ -115,7 +115,7 @@ private struct QueueEditorRow: View {
             }
             Text("当前时段：\(queue.startHour.map(String.init) ?? "不限") – \(queue.endHour.map(String.init) ?? "不限")；填 0–23 之间的小时，开始与结束相同视为全天。")
                 .font(.caption2).foregroundStyle(.tertiary)
-            Text("星期不勾选 = 每天；跨零点按开始那天计算。时段/星期外队列内的待下载任务不会启动。")
+            Text(MDMI18n.t("星期不勾选 = 每天；跨零点按开始那天计算。时段/星期外队列内的待下载任务不会启动。"))
                 .font(.caption2).foregroundStyle(.tertiary)
         } label: {
             HStack {

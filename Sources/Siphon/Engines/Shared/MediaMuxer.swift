@@ -46,6 +46,22 @@ public enum MediaMuxer {
         guard let session = AVAssetExportSession(asset: composition,
                                                  presetName: AVAssetExportPresetPassthrough),
               session.supportedFileTypes.contains(fileType) else { return false }
+        // The merged file is written while the video and audio sources still
+        // exist, so the peak footprint is ~2x the media size. Checking only the
+        // output size would let ENOSPC fail the last step of an otherwise
+        // complete download.
+        if let sourceBytes = Self.fileSize(video).map({ bytes -> Int64 in
+            bytes + (Self.fileSize(audio) ?? 0)
+        }), sourceBytes > 0 {
+            do {
+                try DiskSpaceGuard.ensureCapacity(
+                    total: sourceBytes, alreadyWritten: 0,
+                    directory: output.deletingLastPathComponent(),
+                    peakMultiplier: DiskSpaceGuard.intermediatePeak)
+            } catch {
+                return false
+            }
+        }
         do {
             try await session.export(to: output, as: fileType)
         } catch {
@@ -60,5 +76,12 @@ public enum MediaMuxer {
             return false
         }
         return true
+    }
+
+    /// 文件字节数；取不到（不存在 / 目录）返回 nil。
+    private static func fileSize(_ url: URL) -> Int64? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let number = attrs[.size] as? NSNumber else { return nil }
+        return number.int64Value
     }
 }

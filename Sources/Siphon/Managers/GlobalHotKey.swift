@@ -18,10 +18,16 @@ public final class GlobalHotKeyManager {
 
     /// ⌥⌘D, matching the DownloadPopup shortcut so both surfaces are one habit.
     public static let displayText = "⌥⌘D"
+    /// ⌘K opens the command palette (FluxDown/MDM model).
+    public static let paletteText = "⌘K"
 
     private var hotKeyRef: EventHotKeyRef?
+    /// ⌘K command palette. Registered separately so the existing ⌥⌘D show/hide
+    /// shortcut stays reservable even when one registration fails.
+    private var paletteHotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var action: (() -> Void)?
+    private var paletteAction: (() -> Void)?
 
     private init() {}
 
@@ -55,10 +61,26 @@ public final class GlobalHotKeyManager {
         }
     }
 
+    /// Register ⌘K for the command palette. Safe to call before or after
+    /// `install(action:)`; the Carbon handler is shared.
+    public func installPalette(action: @escaping () -> Void) {
+        self.paletteAction = action
+        guard Self.isEnabled else { return }
+        installHandlerIfNeeded()
+        guard paletteHotKeyRef == nil else { return }
+        var ref: EventHotKeyRef?
+        let id = EventHotKeyID(signature: Self.signature, id: 2)
+        let status = RegisterEventHotKey(UInt32(kVK_ANSI_K), UInt32(cmdKey),
+                                         id, GetApplicationEventTarget(), 0, &ref)
+        if status == noErr { paletteHotKeyRef = ref }
+        else { DiagnosticLog.shared.log("palette hotkey registration failed (OSStatus \(status))") }
+    }
+
     public func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: PrefKey.enabled)
         if enabled {
             if let action { install(action: action) }
+            if let paletteAction { installPalette(action: paletteAction) }
         } else {
             unregister()
         }
@@ -66,12 +88,12 @@ public final class GlobalHotKeyManager {
 
     public func uninstall() {
         action = nil
+        paletteAction = nil
         unregister()
     }
 
-    fileprivate func fire() {
-        action?()
-    }
+    fileprivate func fire() { action?() }
+    fileprivate func firePalette() { paletteAction?() }
 
     // MARK: - Carbon plumbing
 
@@ -88,6 +110,8 @@ public final class GlobalHotKeyManager {
     private func unregister() {
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         hotKeyRef = nil
+        if let paletteHotKeyRef { UnregisterEventHotKey(paletteHotKeyRef) }
+        paletteHotKeyRef = nil
         if let handlerRef { RemoveEventHandler(handlerRef) }
         handlerRef = nil
     }
@@ -111,7 +135,10 @@ private func siphonHotKeyHandler(_ nextHandler: EventHandlerCallRef?,
         return OSStatus(eventNotHandledErr)
     }
     DispatchQueue.main.async {
-        MainActor.assumeIsolated { GlobalHotKeyManager.shared.fire() }
+        MainActor.assumeIsolated {
+            if hotKeyID.id == 2 { GlobalHotKeyManager.shared.firePalette() }
+            else { GlobalHotKeyManager.shared.fire() }
+        }
     }
     return noErr
 }

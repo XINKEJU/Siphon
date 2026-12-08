@@ -13,21 +13,21 @@ struct GatewaySettingsView: View {
 
     var body: some View {
         Form {
-            Section("系统代理（PAC）") {
-                Toggle("自动使用系统代理 / PAC 脚本", isOn: Binding(
+            Section(MDMI18n.t("系统代理（PAC）")) {
+                Toggle(MDMI18n.t("自动使用系统代理 / PAC 脚本"), isOn: Binding(
                     get: { ProxyRouter.shared.enabled },
                     set: { ProxyRouter.shared.enabled = $0 }))
-                Text("开启后，下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。默认关闭以避免阻塞。")
+                Text(MDMI18n.t("开启后，下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。默认关闭以避免阻塞。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("IPFS / IPNS 网关") {
+            Section(MDMI18n.t("IPFS / IPNS 网关")) {
                 TextField("网关地址", text: $ipfsGateway,
-                          prompt: Text("https://ipfs.io 或 http://127.0.0.1:8080"))
+                          prompt: Text(MDMI18n.t("https://ipfs.io 或 http://127.0.0.1:8080")))
                     .textFieldStyle(.roundedBorder)
-                Text("ipfs:// 与 ipns:// 会重写为 <网关>/ipfs/<CID> 后交给原生 HTTP 引擎拉取。")
+                Text(MDMI18n.t("ipfs:// 与 ipns:// 会重写为 <网关>/ipfs/<CID> 后交给原生 HTTP 引擎拉取。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("S3 兼容对象存储") {
+            Section(MDMI18n.t("S3 兼容对象存储")) {
                 TextField("Endpoint（仅主机名）", text: $s3Endpoint,
                           prompt: Text("s3.amazonaws.com / localhost:9000"))
                     .textFieldStyle(.roundedBorder)
@@ -39,14 +39,14 @@ struct GatewaySettingsView: View {
                 }
                 SecureField("Secret Key（存入钥匙串）", text: $s3SecretKey)
                     .textFieldStyle(.roundedBorder)
-                Toggle("使用 HTTPS", isOn: $s3UseHTTPS)
-                Text("s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Cloudflare R2、Wasabi、Backblaze B2。")
+                Toggle(MDMI18n.t("使用 HTTPS"), isOn: $s3UseHTTPS)
+                Text(MDMI18n.t("s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Cloudflare R2、Wasabi、Backblaze B2。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("libcurl") {
                 TextField("curl 可执行文件", text: $curlPath)
                     .textFieldStyle(.roundedBorder)
-                Text("用于 FTPS / SMB / TFTP / Gopher / RTSP 等协议。留空则使用 /usr/bin/curl。")
+                Text(MDMI18n.t("用于 FTPS / SMB / TFTP / Gopher / RTSP 等协议。留空则使用 /usr/bin/curl。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -54,7 +54,7 @@ struct GatewaySettingsView: View {
                     Button(settingsSaved ? "已保存" : "保存设置") { saveGatewaySettings() }
                         .controlSize(.small)
                     if settingsSaved {
-                        Text("已生效").font(.caption).foregroundStyle(.secondary)
+                        Text(MDMI18n.t("已生效")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

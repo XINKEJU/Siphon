@@ -7,6 +7,16 @@ struct SiphonCLI {
     static let endpoint = URL(string: "http://127.0.0.1:17801")!
     static let token = ProcessInfo.processInfo.environment["SIPHON_TOKEN"] ?? ""
 
+    /// The CLI ships as `Siphon.app/Contents/MacOS/SiphonCLI`, so `Bundle.main`
+    /// resolves to the app bundle and reports the same version the app shows.
+    /// A literal here used to drift (it still said 0.5.1 while the app was 0.6.4);
+    /// when run straight out of `.build` there is no bundle, and "dev" is the
+    /// honest answer.
+    static var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "dev"
+    }
+
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
@@ -72,7 +82,7 @@ struct SiphonCLI {
             case "schema":
                 try await schema()
             case "--version", "-v":
-                print("Siphon CLI 0.5.1")
+                print("Siphon CLI \(Self.version)")
             default:
                 print("Unknown command: \(command)")
                 printUsage()

@@ -28,6 +28,8 @@ enum PreferenceKey {
     static let browserCapture = "Siphon.browserCaptureEnabled"
     static let mcpEnabled = "Siphon.mcpEnabled"
     static let mdxpEnabled = "Siphon.mdxpEnabled"
+    /// GitHub release/raw 链接追加国内镜像候选（官方源始终排第一）。
+    static let githubMirrorsEnabled = "Siphon.githubMirrorsEnabled"
 
     // MARK: 调度与限速
     static let scheduleWindow = "Siphon.scheduleWindow"

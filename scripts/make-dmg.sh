@@ -19,6 +19,12 @@ trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/Siphon.app"
 ln -s /Applications "$STAGE/Applications"
 
+# The bundle already carries ThirdPartyNotices, but a user who never mounts the
+# .app can still read the GPL text for the bundled aria2c: keep a copy beside it.
+if [[ -d "$ROOT/Resources/ThirdPartyNotices" ]]; then
+    ditto "$ROOT/Resources/ThirdPartyNotices" "$STAGE/Licenses"
+fi
+
 echo "==> Creating $DMG"
 hdiutil create -volname "Siphon" -srcfolder "$STAGE" -ov -format UDZO -o "$DMG"
 
@@ -28,5 +34,6 @@ trap 'hdiutil detach "$MP" >/dev/null 2>&1 || true; rm -rf "$STAGE" "$MP"' EXIT
 hdiutil attach -nobrowse -readonly -mountpoint "$MP" "$DMG" >/dev/null 2>&1
 codesign --verify --deep --strict "$MP/Siphon.app"
 test -L "$MP/Applications"
+test -f "$MP/Licenses/aria2-COPYING.txt"
 hdiutil detach "$MP" >/dev/null 2>&1
 echo "==> Done: $DMG ($(du -h "$DMG" | awk '{print $1}'))"
