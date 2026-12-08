@@ -107,7 +107,7 @@ Sources/Siphon/
     PreviewServer.swift          边下边播回环 HTTP（Range 206/416、令牌、Host 校验）
     PreviewServer+*.swift        Request 请求解析路由 / Streaming 水位感知字节泵
     PreviewRegistry.swift        预览字节水位（引擎上报 → 服务端门控）
-    UpdateChecker.swift          自更新（检查、限流启动检查、版本比较）
+    UpdateChecker.swift          自更新（GitHub Releases / 自定义 feed、限流启动检查、版本比较）
     UpdateChecker+*.swift        VersionRules 纯策略 / BundleTrust 签名与身份 / Install 下载替换
   BrowserExtension/
     NativeMessagingServer.swift  本地 HTTP 控制接口（NWListener, 127.0.0.1:17801；生命周期 / 配置）

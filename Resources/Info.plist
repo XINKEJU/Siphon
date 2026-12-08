@@ -21,7 +21,9 @@
     <key>CFBundleShortVersionString</key>
     <string>0.6.2</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
+    <key>SiphonUpdateRepo</key>
+    <string>XINKEJU/Siphon</string>
     <key>SiphonUpdatePublicKey</key>
     <string>/B2x8EQ9D9zkivwCdZuqeEeZ88e3noL8XWH3suSztJQ=</string>
     <key>LSMinimumSystemVersion</key>
@@ -58,7 +60,7 @@
     <key>LSUIElement</key>
     <false/>
     <key>NSHumanReadableCopyright</key>
-    <string>Native Swift engines (HTTP, HLS, DASH, eD2K). Optional aria2 (GPLv2, external process) for BT/Magnet/Metalink/SFTP.</string>
+    <string>© 2026 XINKEJU · https://github.com/XINKEJU/Siphon · MIT License. Optional aria2 (GPLv2, external process) for BT/Magnet/Metalink/SFTP.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

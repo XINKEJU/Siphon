@@ -26,11 +26,19 @@
 - **设置界面合并为一套**：此前同时存在两个互不相干的偏好界面——macOS `Settings` 场景（7 个 tab，`SettingsView.swift`）与 MDM 风格「选项」sheet（13 页，`MDMOptionsView.swift`）。二者读写同一批 `UserDefaults`，可见页面却完全不重叠：速度 / 队列 / 集成 / 协议网关 / 关于只在设置里，文件类型 / 保存到 / 下载 / 连接 / 代理 / 远程 / 账户 / 声音 / 区域 / 压缩包只在选项里，任何一个窗口都配不全。同一个 ⌘, 还被应用菜单「设置…」、工具栏「选项…」按钮、菜单栏「设置…」三处重复绑定。现合并为唯一设置窗口：侧栏 5 组 18 页（`SettingsSection.swift` 描述页面清单与简洁/高级可见性，`SettingsView.swift` 承载侧栏与详情），卡片式页面沿用原「选项」的 `MDMPageIntro` + `MDMSection` 骨架，`Form` 页面保持系统原生风格。
 - 「通用」与「浏览器扩展」两个页此前在两处各手写过一遍，现各自合并为单一实现：旧选项页独有的托盘点击行为、删除前确认并入通用页，浮钮大小并入浏览器扩展页。
 
+- **「检查更新」改成真能用的按钮**：此前默认没有更新源，按钮只会回「未配置更新源」，等于摆设。现在默认拉取 `XINKEJU/Siphon` 的 GitHub Releases（`GET /releases/latest`），版本取自 `tag_name`、更新说明取自 `body`、安装包取 `.zip` 资产并用 GitHub 给出的 `digest` 作为 SHA-256；发现新版本可一键下载安装，缺摘要的版本改为打开发布页面。GitHub 的 REST 接口按 IP 限流（60 次/小时），被限流时自动改用无配额的 `releases.atom` 取得版本，仍然能提示更新（装包改走发布页面）。「关于」页的高级区可切换为自定义 JSON 更新源或关闭检查。
+- **主题名不再显示原始 key**：`theme.classic` 之类是 `t("theme.\(rawValue)")` 动态拼出来的键，`tools/i18n/extract.py` 看不到它们，于是 `en.tsv` / `zh-Hans.tsv` 里没有 —— 而 TSV 是**替换**内置字典而非合并，查表双双落空，界面上直接显示 `theme.classic`。现在 TSV 合并到内置字典（缺键回退），补齐 `theme.highContrast`，并把主题名改成「中文名（原名）」：经典（Classic）、高对比（High Contrast）、磁贴（Metro）、GNOME（Adwaita）、KDE（Breeze）、Windows XP（Luna）、Windows 7（Aero）、水蓝（Aqua）……
+- **浏览器扩展页不再是一堵字墙**：接管规则（文件类型、排除站点、排除地址、最小体积）原本在这一页和「文件类型」页各有一套编辑器，说明文字层层堆叠。现在规则只在「文件类型」页维护，扩展页保留状态、连接、四个开关与浮钮大小，并留一个「去设置」跳到规则页。
+- **文件类型改用分组标签**：60 多个扩展名原本是一整段空格分隔文本塞在 `TextEditor` 里，读不出也改不动。现在是按压缩包 / 文档与电子书 / 安装包与镜像 / 音视频 / 其他分组的标签网格，点一下切换是否接管，可添加自定义类型，底部仍写回原来的空格分隔串。
+- **「关于」页标注作者**：新增作者区（XINKEJU · github.com/XINKEJU，可点击），`NSHumanReadableCopyright` 补上年份、作者与仓库地址。
+
 ### Removed
 
 - 独立的「选项」窗口：`MDMOptionsView.swift`（外壳 + `MDMOptionsPage` 枚举）、主窗口 sheet、工具栏「选项…」按钮（原 11 项工具栏回到 10 项）、任务菜单「选项…」项、`mdmOpenOptions` 通知。⌘, 只由标准「设置…」菜单项持有，四种入口不再指向两个不同界面。
 
 ### Fixed
+
+- **主题选择器显示 `theme.classic`**：见上条「主题名」——根因是 TSV 目录覆盖了内置字典，而不是缺翻译。verify 新增守卫：`MDMTheme` 每个 case 必须同时存在于三份内置字典，且 `I18n.swift` 必须保留 `.merging(dict)`。
 
 - **`siphon://settings` 与菜单栏面板打不开设置**：`NSApp.sendAction("showSettingsWindow:")` 在本应用（同时拥有主 `Window` 场景）上会返回 `true` 却不抬起 Settings 场景，原有的提前返回把后面的兜底路径整个吞掉。改为直接激活 SwiftUI 注册的「设置…」菜单项（唯一真正绑定到场景的入口），仅在该项缺失时才回退到两个 selector；菜单项被禁用时视为窗口已在最前。
 - **浮钮报「发送失败」却没有线索**：`pageMedia` 处理体抛错时整条消息不予应答，而「没有应答」只能被渲染成通用失败。改为把处理体抽成返回值的 `pageMediaHandoff`，外层统一兜底应答 `why: "failed"` 并带上异常原文；批量交接 `sendBatch` 也把第一个失败的原因（`error` / `why` / `status`）向上传递。

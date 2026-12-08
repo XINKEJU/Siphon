@@ -523,6 +523,21 @@ echo "== [26/34] self-update feed parsing + version compare + SHA-256 (offline) 
 swiftc -framework AppKit -o "$TMP/updater" Tests/UpdateCheckerTests/main.swift \
     Sources/Siphon/Managers/UpdateChecker.swift Sources/Siphon/Managers/UpdateChecker+*.swift
 "$TMP/updater"
+# "Check for updates" is a working button out of the box: the default source is
+# the project's GitHub Releases, not an empty feed the user has to fill in.
+grep -Fq 'https://api.github.com/repos/\(githubRepo)/releases/latest' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq '            return .github' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'let info = Self.parseGitHubRelease(data)' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'nonisolated public static func parseGitHubRelease' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+# A GitHub release is authorised by the asset digest plus the staged-bundle
+# checks; only a custom feed additionally needs the Ed25519 signature.
+grep -Fq 'if info.origin == .github { break }' Sources/Siphon/Managers/UpdateChecker+Install.swift
+grep -Fq '此版本未提供校验值，已打开 GitHub 下载页面' Sources/Siphon/Managers/UpdateChecker+Install.swift
+grep -Fq 'if updater.sourceChoice == .feed {' Sources/Siphon/Views/SettingsAboutView.swift
+# A rate-limited API must still report a version: the Atom feed has no quota.
+grep -Fq 'https://github.com/\(githubRepo)/releases.atom' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'nonisolated public static func parseGitHubAtom' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'await checkGitHubAtom()' Sources/Siphon/Managers/UpdateChecker.swift
 
 echo "== [27/34] netrc parsing + host lookup (offline) =="
 swiftc -o "$TMP/netrc" Tests/NetRCTests/main.swift Sources/Siphon/Protocols/NetRC.swift
@@ -1097,6 +1112,34 @@ if show >= 0 and show < menu:
 if "guard item.isEnabled else { return true }" not in src:
     sys.exit("FAIL  SettingsWindow no longer treats a disabled Settings item as success")
 print("PASS  Settings opens through the menu item, not the responder chain")
+PY
+# Theme names are looked up as `theme.<rawValue>`, a key the TSV extractor
+# cannot see (it is built by interpolation). Every enum case must therefore
+# exist in all three embedded catalogs, otherwise the picker renders the raw
+# key again — the exact bug this guard exists for.
+python3 - <<'PY'
+import re, sys
+theme = open("Sources/Siphon/MDM/ThemeSystem.swift", encoding="utf-8").read()
+body = re.search(r"enum MDMTheme[^{]*\{(.*?)\n\}", theme, re.S)
+if not body:
+    sys.exit("FAIL  cannot parse MDMTheme cases")
+cases = [c.strip() for c in re.findall(r"case ([A-Za-z, ]+)", body.group(1))
+         for c in c.split(",") if c.strip()]
+files = {
+    "zh-Hans": "Sources/Siphon/MDM/MDMI18n+ChineseSimplified.swift",
+    "zh-Hant": "Sources/Siphon/MDM/MDMI18n+ChineseTraditional.swift",
+    "en": "Sources/Siphon/MDM/MDMI18n+English.swift",
+}
+for code, path in files.items():
+    src = open(path, encoding="utf-8").read()
+    missing = [c for c in cases if f'"theme.{c}"' not in src]
+    if missing:
+        sys.exit(f"FAIL  {code} catalog lacks theme keys: " + ", ".join(missing))
+# A catalog that is replaced by its TSV loses interpolated keys; it must merge.
+i18n = open("Sources/Siphon/MDM/I18n.swift", encoding="utf-8").read()
+if ".merging(dict)" not in i18n:
+    sys.exit("FAIL  TSV catalogs must merge over the embedded catalog, not replace it")
+print(f"PASS  all {len(cases)} theme names exist in {len(files)} catalogs (merged, not replaced)")
 PY
 echo "PASS  settings behaviour guards"
 

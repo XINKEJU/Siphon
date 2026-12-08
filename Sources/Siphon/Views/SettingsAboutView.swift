@@ -36,40 +36,83 @@ struct AboutSettingsView: View {
                 }
             }
 
+            Section("作者") {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle")
+                        .foregroundStyle(.secondary)
+                    Text("XINKEJU")
+                    Spacer(minLength: 0)
+                    Link("github.com/XINKEJU",
+                         destination: URL(string: "https://github.com/XINKEJU/Siphon")!)
+                        .help("在浏览器中打开项目主页")
+                }
+                Text("问题反馈与新版本发布都在 GitHub 上。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("许可证：MIT。aria2 以独立进程调用，不随本应用分发。")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+
             Section("软件更新") {
-                HStack {
+                HStack(spacing: 8) {
                     Button(updater.checking ? "检查中…" : "检查更新") {
                         Task { await updater.check() }
                     }
                     .disabled(updater.checking)
+                    Text("当前版本 \(UpdateChecker.currentVersion)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
                     if let info = updater.available {
-                        Text("新版本 \(info.version)").foregroundStyle(.green)
+                        Text("新版本 \(info.version)")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.green)
                         Button(updater.installing ? "安装中…" : "下载并安装") {
                             Task { await updater.downloadAndInstall() }
                         }
                         .disabled(updater.installing)
                         .controlSize(.small)
                     }
-                    Spacer(minLength: 0)
                 }
                 if !updater.status.isEmpty {
                     Text(updater.status).font(.caption).foregroundStyle(.secondary)
+                }
+                if let info = updater.available {
+                    let notes = (info.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !notes.isEmpty {
+                        Text(notes)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(8)
+                            .textSelection(.enabled)
+                    }
+                    if let page = info.pageURL, let url = URL(string: page) {
+                        Link("在 GitHub 查看这次发布", destination: url)
+                            .font(.caption)
+                    }
                 }
                 Toggle("启动时自动检查更新", isOn: Binding(
                     get: { updater.autoCheckEnabled },
                     set: { updater.autoCheckEnabled = $0 }
                 ))
-                AdvancedDetails("高级：自定义更新源与校验规则") {
-                    HStack {
-                        TextField("HTTPS 更新源 JSON（如 GitHub Releases latest.json）", text: $updateFeedText)
-                            .textFieldStyle(.roundedBorder)
-                        Button("保存") { updater.feedURL = updateFeedText }
+                AdvancedDetails("高级：更新来源与校验规则") {
+                    Picker("更新来源", selection: Binding(
+                        get: { updater.sourceChoice },
+                        set: { updater.sourceChoice = $0 })) {
+                        ForEach(UpdateChecker.SourceChoice.allCases, id: \.self) { choice in
+                            Text(choice.title).tag(choice)
+                        }
                     }
-                    if !UpdateChecker.defaultFeedURL.isEmpty {
-                        Text("当前使用内置默认更新源；清空并保存即可关闭。")
+                    Text("默认从 \(UpdateChecker.githubRepo) 的 Releases 取最新版本。")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                    if updater.sourceChoice == .feed {
+                        HStack {
+                            TextField("HTTPS 更新源 JSON", text: $updateFeedText)
+                                .textFieldStyle(.roundedBorder)
+                            Button("保存") { updater.feedURL = updateFeedText }
+                        }
+                        Text("自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。")
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
-                    Text("默认无更新源，保持静默。更新源与更新包地址均要求 HTTPS，feed 必须提供完整 SHA-256；安装前还会校验 bundle ID 与代码签名身份，并经用户确认。校验失败即取消，替换失败自动还原。adhoc 构建下更新源哈希是唯一信任根；正式分发请启用 Developer ID 签名与公证。")
+                    Text("安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
             }

@@ -58,7 +58,8 @@ struct SettingsView: View {
     private var content: some View {
         switch active {
         case .general: GeneralSettingsPage()
-        case .browserExtension: BrowserExtensionSettingsView()
+        case .browserExtension:
+            BrowserExtensionSettingsView(onOpenFileTypes: { selection = .fileTypes })
         case .speed: SpeedSettingsView()
         case .queues: SettingsQueuesView()
         case .integration: IntegrationSettingsView()
