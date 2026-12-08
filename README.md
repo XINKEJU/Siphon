@@ -42,7 +42,7 @@
 | `Siphon-0.6.0.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
 | `checksums.txt` | 该 DMG 的 SHA-256，用 `shasum -a 256 -c checksums.txt` 校验 |
 
-> **签名状态**：当前产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书）。从网络下载的文件带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。正式分发需要 Developer ID + 公证，流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 的「签名、沙盒与公证」一节；更新默认从 GitHub Releases 取版本与资产摘要，安装前会校验资产 SHA-256、bundle ID 与代码签名身份（`UpdateChecker.verifyStagedBundle`）；自定义 JSON 更新源还要求 Ed25519 签名。
+> **签名状态**：当前产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书）。从网络下载的文件带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。正式分发需要 Developer ID + 公证，流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 的「签名、沙盒与公证」一节；更新默认从 GitHub Releases 取版本与资产摘要，安装前会校验资产 SHA-256、bundle ID 与代码签名身份（`UpdateChecker.verifyStagedBundle`）；自定义 JSON 更新源还要求 Ed25519 签名。发现链路优先读不计配额的 `releases.atom` 与 `releases/expanded_assets/{tag}`（REST 的匿名配额只有 60 次/小时/IP），安装交给一个 detached 助手在本进程退出后替换 bundle，失败会回滚。发版走 `.github/workflows/release.yml`：`git tag vX.Y.Z && git push origin vX.Y.Z` 即产出 `.zip` / `.dmg` / `checksums.txt` 并创建 Release。
 
 ## 从源码构建
 

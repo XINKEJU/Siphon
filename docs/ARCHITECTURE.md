@@ -54,7 +54,7 @@
 - **任务库**：`tasks.json` 原子写（临时文件 → `rename`）+ 同目录 `.bak` 回滚 + 启动时崩溃恢复。
 - **分段续传**：每个任务在下载目录旁写 sidecar JSON，由 `SidecarSaver` 节流落盘；解析失败即从头下载，不会读到半截状态。
 - **aria2 会话**：启动带 `--save-session`（30 秒落盘），退出 SIGTERM 优雅停止；重启后按源 URL / BTIH 把既有 GID 认领回任务，并一律置为暂停。
-- **自更新残留**：`<App>.old` 在下次启动时由 `UpdateChecker.cleanupStaleBackup` 清除。
+- **自更新残留**：新版先暂存到 `~/Library/Application Support/Siphon/Updates`，由 detached 助手在本进程退出后 `ditto` 到 `<App>.new.<pid>`、换入、失败回滚、清理暂存并重新 `open`。中途崩溃留下的 `<App>.old` / 暂存副本在下次启动时由 `UpdateChecker.cleanupStaleBackup` 清除。
 
 ## 目录结构
 
@@ -107,8 +107,8 @@ Sources/Siphon/
     PreviewServer.swift          边下边播回环 HTTP（Range 206/416、令牌、Host 校验）
     PreviewServer+*.swift        Request 请求解析路由 / Streaming 水位感知字节泵
     PreviewRegistry.swift        预览字节水位（引擎上报 → 服务端门控）
-    UpdateChecker.swift          自更新（GitHub Releases / 自定义 feed、限流启动检查、版本比较）
-    UpdateChecker+*.swift        VersionRules 纯策略 / BundleTrust 签名与身份 / Install 下载替换
+    UpdateChecker.swift          自更新（Atom/资产页零配额发现、REST 补充、6 小时启动检查）
+    UpdateChecker+*.swift        VersionRules 纯策略（含资产页解析）/ BundleTrust 签名与身份 / Install 下载→解包→交接助手
   BrowserExtension/
     NativeMessagingServer.swift  本地 HTTP 控制接口（NWListener, 127.0.0.1:17801；生命周期 / 配置）
     NativeMessagingServer+*.swift  HTTPProtocol 请求路由 / Helpers 鉴权与响应
