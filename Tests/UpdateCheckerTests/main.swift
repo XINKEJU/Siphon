@@ -142,5 +142,54 @@ check("atom fallback is github origin", feedInfo?.origin == .github)
 check("atom without tags rejected",
       UpdateChecker.parseGitHubAtom(Data("<feed/>".utf8), repo: "XINKEJU/Siphon") == nil)
 
+// The Atom entry carries the release body as escaped HTML; the About page shows
+// it, so it must come out as text rather than as `&lt;h2&gt;`.
+let atomWithBody = """
+<feed><entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/v0.7.0"/>
+<content type="html">&lt;h2&gt;新功能&lt;/h2&gt;
+&lt;ul&gt;&lt;li&gt;&lt;strong&gt;检查更新&lt;/strong&gt;默认走 GitHub&lt;/li&gt;
+&lt;li&gt;主题名显示中文&lt;/li&gt;&lt;/ul&gt;</content></entry></feed>
+"""
+let bodyInfo = UpdateChecker.parseGitHubAtom(Data(atomWithBody.utf8), repo: "XINKEJU/Siphon")
+check("atom keeps the raw tag", bodyInfo?.tag == "v0.7.0")
+check("atom notes drop the markup", bodyInfo?.notes?.contains("<h2>") == false)
+check("atom notes unescape entities", bodyInfo?.notes?.contains("新功能") == true)
+check("atom notes keep both list items",
+      bodyInfo?.notes?.contains("检查更新") == true && bodyInfo?.notes?.contains("主题名") == true)
+
+// Release asset list (zero-quota discovery). GitHub prints each asset's
+// sha256 in its row; the parser must bind it to the right asset.
+let hexA = String(repeating: "a", count: 64)
+let hexB = String(repeating: "b", count: 64)
+let assetsHTML = """
+<li class="Box-row">
+  <a href="/XINKEJU/Siphon/releases/download/v0.7.0/checksums.txt">checksums.txt</a>
+  <span>sha256:\(hexA)</span>
+</li>
+<li class="Box-row">
+  <a href="/XINKEJU/Siphon/releases/download/v0.7.0/Siphon-0.7.0.zip">Siphon-0.7.0.zip</a>
+  <span>sha256:\(hexB.uppercased())</span>
+</li>
+"""
+let assets = UpdateChecker.parseExpandedAssets(assetsHTML, tag: "v0.7.0", repo: "XINKEJU/Siphon")
+check("expanded assets finds both rows", assets.count == 2)
+check("expanded assets keeps the name", assets.first?.name == "checksums.txt")
+check("expanded assets builds an absolute URL",
+      assets.first?.url.hasPrefix("https://github.com/XINKEJU/Siphon/releases/download/v0.7.0/") == true)
+check("expanded assets binds the digest to its own row", assets.first?.sha256 == hexA)
+check("expanded assets lowercases the digest", assets.last?.sha256 == hexB)
+check("preferred asset skips checksums.txt",
+      UpdateChecker.preferredAsset(assets)?.name == "Siphon-0.7.0.zip")
+check("preferred asset falls back to dmg", UpdateChecker.preferredAsset([
+    UpdateChecker.ReleaseAsset(name: "Siphon-0.7.0.dmg",
+                               url: "https://github.com/x/y/Siphon-0.7.0.dmg"),
+])?.name == "Siphon-0.7.0.dmg")
+check("preferred asset ignores unrelated files", UpdateChecker.preferredAsset([
+    UpdateChecker.ReleaseAsset(name: "notes.md", url: "https://github.com/x/y/notes.md"),
+]) == nil)
+check("expanded assets url is https only",
+      UpdateChecker.expandedAssetsURL(tag: "v0.7.0", repo: "XINKEJU/Siphon")?.absoluteString
+        == "https://github.com/XINKEJU/Siphon/releases/expanded_assets/v0.7.0")
+
 print("PASS: \(pass)  FAIL: \(fail)")
 exit(fail == 0 ? 0 : 1)

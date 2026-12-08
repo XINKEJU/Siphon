@@ -538,6 +538,40 @@ grep -Fq 'if updater.sourceChoice == .feed {' Sources/Siphon/Views/SettingsAbout
 grep -Fq 'https://github.com/\(githubRepo)/releases.atom' Sources/Siphon/Managers/UpdateChecker.swift
 grep -Fq 'nonisolated public static func parseGitHubAtom' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
 grep -Fq 'await checkGitHubAtom()' Sources/Siphon/Managers/UpdateChecker.swift
+# Zero-quota discovery: the REST API allows 60 requests/hour/IP and this machine
+# can burn that budget without Siphon asking anything, so the update check must
+# read the public pages (Atom for the tag + notes, expanded_assets for the
+# package URL and its sha256) before touching the API.
+grep -Fq 'nonisolated static func expandedAssetsURL' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'nonisolated static func parseExpandedAssets' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'nonisolated static func preferredAsset' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'releases/expanded_assets/' Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'private func loadGitHubAtom() async -> Bool' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'if await loadGitHubAtom() { return }' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'private func loadGitHubAsset(tag: String) async -> ReleaseAsset?' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'If-None-Match' Sources/Siphon/Managers/UpdateChecker.swift
+grep -Fq 'case 304:' Sources/Siphon/Managers/UpdateChecker.swift
+# The install must not move the running bundle out from under the process:
+# a detached helper waits for the PID, then ditto/mv/open (and rolls back if the
+# swap fails halfway). Replacing `.dmg`-only releases needs hdiutil too.
+grep -Fq 'nonisolated static func launchInstaller' Sources/Siphon/Managers/UpdateChecker+Install.swift
+grep -Fq 'nonisolated static func stagingDirectory' Sources/Siphon/Managers/UpdateChecker+Install.swift
+grep -Fq 'nonisolated static func unpack(_ package: URL, into dir: URL)' Sources/Siphon/Managers/UpdateChecker+Install.swift
+grep -Fq 'hdiutil' Sources/Siphon/Managers/UpdateChecker+Install.swift
+! grep -Fq 'try FileManager.default.moveItem(at: current, to: backup)' Sources/Siphon/Managers/UpdateChecker+Install.swift
+# rar used to be listed as unsupported. macOS ships no decoder, but p7zip's
+# `7z` reads both 7z and rar, so the two share one listing/extraction path and a
+# missing decoder is reported as an install hint instead of a silent nil.
+grep -Fq 'case .sevenZip, .rar:' Sources/Siphon/Managers/ArchiveManager.swift
+grep -Fq 'private func missingTool(for kind: ArchiveKind)' Sources/Siphon/Managers/ArchiveManager.swift
+grep -Fq 'brew install p7zip' Sources/Siphon/Managers/ArchiveManager.swift
+! grep -Fq 'rar 暂不支持' Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
+# Translation coverage is per-language state, not a global claim: each TSV
+# carries `# status=`, and the picker tags the unchecked ones.
+grep -Fq 'static func parseStatus(at url: URL)' Sources/Siphon/MDM/I18n.swift
+grep -Fq '# status=' Resources/i18n/*.tsv
+grep -Fq 'machineTranslatedSuffix' Sources/Siphon/MDM/I18n.swift Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'MDMI18n.reviewedCount' Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 
 echo "== [27/34] netrc parsing + host lookup (offline) =="
 swiftc -o "$TMP/netrc" Tests/NetRCTests/main.swift Sources/Siphon/Protocols/NetRC.swift
@@ -615,6 +649,16 @@ grep -q "SecRandomCopyBytes" Sources/Siphon/Managers/PreviewServer.swift
 grep -q "constantTimeEqual" Sources/Siphon/Managers/PreviewServer.swift
 [[ -f .github/workflows/verify.yml ]] || { echo "CI workflow missing" >&2; exit 1; }
 grep -q "SIPHON_REQUIRE_ARIA2" .github/workflows/verify.yml
+# A tag has to produce something the updater can install: the release workflow
+# must upload the .zip (preferred by the updater), the .dmg and checksums, and
+# it must not silently ship an adhoc build without saying so.
+[[ -f .github/workflows/release.yml ]] || { echo "release workflow missing" >&2; exit 1; }
+grep -q 'tags: \["v\*"\]' .github/workflows/release.yml
+grep -q 'Siphon-$version.zip' .github/workflows/release.yml
+grep -q 'checksums.txt' .github/workflows/release.yml
+grep -q 'gh release create' .github/workflows/release.yml
+grep -q 'notarytool submit' .github/workflows/release.yml
+grep -q 'Gatekeeper will block' .github/workflows/release.yml
 # Browser capture: onCreated downloads must not be vetoed by an extension
 # allow-list, failed hand-offs must be visible, and the popup must expose its
 # own ID so the native-host whitelist can be configured correctly.

@@ -46,6 +46,10 @@ public final class UpdateChecker {
     static let lastAutoCheckKey = "Siphon.updateLastAutoCheck"
     /// Minimum gap between launch checks. A relaunch within this window skips.
     static let autoCheckInterval: TimeInterval = 6 * 3600
+    /// `ETag` of the last `releases/latest` response. Revalidating with
+    /// `If-None-Match` returns 304, which GitHub does not count against the
+    /// 60/hour quota — so polling costs nothing while nothing changed.
+    static let releaseETagKey = "Siphon.updateReleaseETag"
 
     public struct UpdateInfo: Codable, Equatable {
         public var version: String
@@ -58,6 +62,9 @@ public final class UpdateChecker {
         public var signature: String?
         /// Release page (GitHub only), used when a build cannot auto-install.
         public var pageURL: String?
+        /// Release tag as published (`v0.6.3`), needed to locate the release's
+        /// asset list. The marketing version drops the `v`.
+        public var tag: String?
         /// Where this came from. A GitHub release is authorised by its asset
         /// digest plus the staged-bundle checks; a custom feed additionally
         /// needs the Ed25519 signature.
@@ -65,13 +72,15 @@ public final class UpdateChecker {
 
         public init(version: String, url: String, sha256: String? = nil,
                     notes: String? = nil, signature: String? = nil,
-                    pageURL: String? = nil, origin: Origin = .feed) {
+                    pageURL: String? = nil, tag: String? = nil,
+                    origin: Origin = .feed) {
             self.version = version
             self.url = url
             self.sha256 = sha256
             self.notes = notes
             self.signature = signature
             self.pageURL = pageURL
+            self.tag = tag
             self.origin = origin
         }
     }
@@ -202,7 +211,7 @@ public final class UpdateChecker {
     }
 
     /// Current marketing version from the bundle ("1.2.3"); "0" when unbundled.
-    public static var currentVersion: String {
+    nonisolated public static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
@@ -222,12 +231,60 @@ public final class UpdateChecker {
         }
     }
 
-    /// GitHub Releases: `GET /repos/{owner}/{repo}/releases/latest`.
+    /// GitHub Releases, quota-free path first.
     ///
-    /// This is the shipped default. `releases/latest` already excludes drafts
-    /// and prereleases, so the tag is the newest published one; the asset list
-    /// carries the download URL and (when GitHub provides it) a sha256 digest.
+    /// The REST API allows 60 unauthenticated requests per hour **per IP**, and
+    /// a machine can burn that budget without Siphon sending anything (this one
+    /// did: `remaining: 0`). A rate-limited API used to mean "version only,
+    /// install by opening the browser", which silently disabled the one-click
+    /// install that is the whole point of the updater. The public pages carry
+    /// the same information and are not quota-limited:
+    ///   * `releases.atom` → newest tag + release notes,
+    ///   * `releases/expanded_assets/{tag}` → asset names, URLs and sha256.
     private func checkGitHub() async {
+        if await loadGitHubAtom() { return }
+        await checkGitHubREST()
+    }
+
+    /// Atom-first discovery. Returns false when the feed itself is unusable, so
+    /// the caller can still try the API.
+    @discardableResult
+    private func loadGitHubAtom() async -> Bool {
+        guard let url = Self.githubAtomFeed else { return false }
+        let (data, response) = await Self.fetch(url)
+        guard let data,
+              response.map({ (200...299).contains($0.statusCode) }) ?? true,
+              let info = Self.parseGitHubAtom(data, repo: Self.githubRepo) else { return false }
+        guard Self.isNewer(info.version, than: Self.currentVersion) else {
+            status = "已是最新版本（\(Self.currentVersion)）"
+            return true
+        }
+        var update = info
+        if let tag = info.tag, let asset = await loadGitHubAsset(tag: tag) {
+            update.url = asset.url
+            update.sha256 = asset.sha256
+        }
+        available = update
+        status = update.sha256 == nil
+            ? "发现新版本 \(update.version)（该版本未提供校验值，点安装会打开发布页）"
+            : "发现新版本 \(update.version)"
+        return true
+    }
+
+    /// Read `expanded_assets/{tag}` and pick the install package. No quota, and
+    /// GitHub prints each asset's `sha256:` next to its name.
+    private func loadGitHubAsset(tag: String) async -> ReleaseAsset? {
+        guard let url = Self.expandedAssetsURL(tag: tag, repo: Self.githubRepo) else { return nil }
+        let (data, response) = await Self.fetch(url)
+        guard let data,
+              response.map({ (200...299).contains($0.statusCode) }) ?? true else { return nil }
+        let html = String(decoding: data, as: UTF8.self)
+        return Self.preferredAsset(Self.parseExpandedAssets(html, tag: tag, repo: Self.githubRepo))
+    }
+
+    /// REST path: only reached when the Atom feed is unreachable. It brings
+    /// richer notes and a guaranteed digest while the quota lasts.
+    private func checkGitHubREST() async {
         guard let url = Self.githubReleaseAPI else {
             status = "更新源地址无效"
             return
@@ -236,11 +293,22 @@ public final class UpdateChecker {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Siphon/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
+        // Conditional request: a 304 does not count against the hourly quota,
+        // so a flapping feed costs nothing while nothing has changed.
+        if let etag = UserDefaults.standard.string(forKey: Self.releaseETagKey) {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse {
                 switch http.statusCode {
-                case 200...299: break
+                case 200...299:
+                    if let etag = http.value(forHTTPHeaderField: "Etag") {
+                        UserDefaults.standard.set(etag, forKey: Self.releaseETagKey)
+                    }
+                case 304:
+                    await checkGitHubAtom()
+                    return
                 case 404: status = "GitHub 上还没有发布版本"; return
                 case 403, 429:
                     await checkGitHubAtom()
@@ -265,31 +333,24 @@ public final class UpdateChecker {
         }
     }
 
-    /// `releases.atom` fallback. It carries no assets, so the update is
-    /// announced and installed by opening the release page.
+    /// Last-resort announcement path when both the API and the first Atom
+    /// attempt failed. The message carries the underlying failure.
     private func checkGitHubAtom(message: String? = nil) async {
-        guard let url = Self.githubAtomFeed else {
-            status = message.map { "检查更新失败：\($0)" } ?? "更新源地址无效"
-            return
-        }
+        if await loadGitHubAtom() { return }
+        status = message.map { "检查更新失败：\($0)" }
+            ?? "检查更新失败：GitHub 无响应"
+    }
+
+    /// Small GET helper with the identity header GitHub asks for.
+    nonisolated static func fetch(_ url: URL) async -> (Data?, HTTPURLResponse?) {
+        var request = URLRequest(url: url)
+        request.setValue("Siphon/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                status = "检查更新失败：GitHub 返回 HTTP \(http.statusCode)"
-                return
-            }
-            guard let info = Self.parseGitHubAtom(data, repo: Self.githubRepo) else {
-                status = message.map { "检查更新失败：\($0)" } ?? "GitHub 返回了无法识别的内容"
-                return
-            }
-            if Self.isNewer(info.version, than: Self.currentVersion) {
-                available = info
-                status = "发现新版本 \(info.version)（GitHub 接口限流，自动安装改为打开发布页面）"
-            } else {
-                status = "已是最新版本（\(Self.currentVersion)）"
-            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, response as? HTTPURLResponse)
         } catch {
-            status = "检查更新失败：\(message ?? error.localizedDescription)"
+            return (nil, nil)
         }
     }
 

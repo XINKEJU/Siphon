@@ -61,33 +61,162 @@ extension UpdateChecker {
         guard let asset, let url = asset["browser_download_url"] as? String, !url.isEmpty else {
             guard !page.isEmpty else { return nil }
             return UpdateInfo(version: version, url: page, notes: notes,
-                              pageURL: page, origin: .github)
+                              pageURL: page, tag: tag, origin: .github)
         }
         return UpdateInfo(version: version, url: url,
                           sha256: sha256Digest(asset["digest"] as? String),
-                          notes: notes, pageURL: page, origin: .github)
+                          notes: notes, pageURL: page, tag: tag, origin: .github)
     }
 
     /// Parse the `releases.atom` feed, used when the REST API is rate-limited.
     ///
     /// Unauthenticated API calls are capped per IP (60/hour), and a download
     /// manager often shares an IP with a lot of other traffic — a 403 must not
-    /// mean "updates are broken". The Atom feed has the same tag, no quota, and
-    /// no asset list, so the result only carries the version and the page (the
-    /// install step then opens that page instead of replacing the app).
+    /// mean "updates are broken". The Atom feed has the same tag and release
+    /// notes, no quota; only the asset list is missing, and that comes from
+    /// `parseExpandedAssets` below.
     nonisolated public static func parseGitHubAtom(_ data: Data, repo: String) -> UpdateInfo? {
         let text = String(decoding: data, as: UTF8.self)
         let marker = "/releases/tag/"
         guard let tagStart = text.range(of: marker) else { return nil }
         let rest = text[tagStart.upperBound...]
-        let tag = String(rest.prefix { !"\"'<>".contains($0) })
+        let tag = String(rest.prefix { !"\"'<>/".contains($0) })
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tag.isEmpty else { return nil }
         let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
         guard !version.isEmpty else { return nil }
         let page = "https://github.com/\(repo)/releases/tag/\(tag)"
-        return UpdateInfo(version: version, url: page, notes: nil,
-                          pageURL: page, origin: .github)
+        return UpdateInfo(version: version, url: page, notes: atomNotes(in: text),
+                          pageURL: page, tag: tag, origin: .github)
+    }
+
+    /// Release body from the first Atom entry's escaped `<content>` block.
+    nonisolated static func atomNotes(in text: String) -> String? {
+        guard let open = text.range(of: "<content"),
+              let gt = text.range(of: ">", range: open.upperBound..<text.endIndex),
+              let close = text.range(of: "</content>", range: gt.upperBound..<text.endIndex)
+        else { return nil }
+        let raw = String(text[gt.upperBound..<close.lowerBound])
+        let body = stripHTML(decodeHTMLEntities(raw))
+        return body.isEmpty ? nil : String(body.prefix(4000))
+    }
+
+    nonisolated static func decodeHTMLEntities(_ value: String) -> String {
+        var out = value
+        // `&amp;` last: `&amp;lt;` must stay `&lt;` rather than become `<`.
+        for (entity, replacement) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
+                                      ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "),
+                                      ("&amp;", "&")] {
+            out = out.replacingOccurrences(of: entity, with: replacement)
+        }
+        return out
+    }
+
+    /// Tags → newlines, then drop the markup and collapse the blank lines an
+    /// `<li>`/`<p>` structure leaves behind.
+    nonisolated static func stripHTML(_ html: String) -> String {
+        var text = html
+        for tag in ["</li>", "</p>", "</h1>", "</h2>", "</h3>", "</ul>", "</ol>",
+                    "<br>", "<br/>", "<br />"] {
+            text = text.replacingOccurrences(of: tag, with: "\n")
+        }
+        var out = ""
+        var inTag = false
+        for ch in text {
+            if ch == "<" { inTag = true; continue }
+            if ch == ">" { inTag = false; continue }
+            if !inTag { out.append(ch) }
+        }
+        let lines = out.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - release asset discovery (zero quota)
+
+    /// One entry of the release page's asset list.
+    public struct ReleaseAsset: Equatable, Sendable {
+        public var name: String
+        public var url: String
+        public var sha256: String?
+
+        public init(name: String, url: String, sha256: String? = nil) {
+            self.name = name
+            self.url = url
+            self.sha256 = sha256
+        }
+    }
+
+    /// `https://github.com/{repo}/releases/expanded_assets/{tag}` — the fragment
+    /// GitHub's own release page loads. No quota, and each row prints the
+    /// asset's `sha256:`.
+    nonisolated static func expandedAssetsURL(tag: String, repo: String) -> URL? {
+        let allowed = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let escaped = tag.addingPercentEncoding(withAllowedCharacters: allowed) ?? tag
+        return trustedURL("https://github.com/\(repo)/releases/expanded_assets/\(escaped)")
+    }
+
+    /// Pull `{name, url, sha256}` out of the asset-list HTML.
+    ///
+    /// The fragment is a flat list: every asset contributes one
+    /// `/releases/download/{tag}/{name}` link, and its digest — when GitHub has
+    /// one — sits in the same row, i.e. between that link and the next. Parsing
+    /// by row boundaries rather than by a DOM keeps this dependency-free and
+    /// tolerant of GitHub's markup churn.
+    nonisolated static func parseExpandedAssets(_ html: String, tag: String,
+                                                repo: String) -> [ReleaseAsset] {
+        let marker = "/releases/download/\(tag)/"
+        var assets: [ReleaseAsset] = []
+        var search = html.startIndex
+        while let hit = html.range(of: marker, range: search..<html.endIndex) {
+            let nameStart = hit.upperBound
+            guard let nameEnd = html[nameStart...].firstIndex(where: {
+                $0 == "\"" || $0 == "<" || $0 == "?" || $0 == "#"
+            }) else { break }
+            let rawName = String(html[nameStart..<nameEnd])
+            let nextStart = html.range(of: marker, range: nameEnd..<html.endIndex)?.lowerBound
+                ?? html.endIndex
+            let row = html[nameEnd..<nextStart]
+            if !rawName.isEmpty {
+                let name = decodeHTMLEntities(rawName)
+                assets.append(ReleaseAsset(
+                    name: name,
+                    url: "https://github.com/\(repo)\(marker)\(rawName)",
+                    sha256: firstSHA256(in: row)))
+            }
+            search = nextStart
+        }
+        return assets
+    }
+
+    /// First `sha256:<64 hex>` inside a row.
+    nonisolated static func firstSHA256(in text: Substring) -> String? {
+        var cursor = text.startIndex
+        while let hit = text.range(of: "sha256:", options: .caseInsensitive,
+                                   range: cursor..<text.endIndex) {
+            let hex = text[hit.upperBound...].prefix { $0.isHexDigit }
+            if hex.count == 64 { return String(hex).lowercased() }
+            cursor = hit.upperBound
+        }
+        return nil
+    }
+
+    /// Install package preference: `.zip` (a bundle zip extracts with `ditto`),
+    /// then `.dmg` (mounted and copied), each preferring an asset that names the
+    /// app so a stray `checksums.txt` sibling is never picked.
+    nonisolated static func preferredAsset(_ assets: [ReleaseAsset]) -> ReleaseAsset? {
+        func rank(_ asset: ReleaseAsset) -> Int? {
+            let name = asset.name.lowercased()
+            let named = name.contains("siphon")
+            if name.hasSuffix(".zip") { return named ? 0 : 1 }
+            if name.hasSuffix(".dmg") { return named ? 2 : 3 }
+            return nil
+        }
+        return assets
+            .compactMap { asset in rank(asset).map { (asset, $0) } }
+            .min { $0.1 < $1.1 }?.0
     }
 
     /// `"sha256:abc…"` → `"abc…"`; anything else (sha512, garbage, nil) → nil,
