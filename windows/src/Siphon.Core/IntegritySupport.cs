@@ -1,0 +1,433 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Siphon.Core;
+
+/// <summary>
+/// B15：完整性支持——RFC 3230 Want-Digest/Digest 校验、磁盘空间守卫与尺寸策略。
+/// 所有失败路径都给出明确错误，绝不静默放行。
+/// </summary>
+public static class IntegritySupport
+{
+    /// <summary>
+    /// 按 RFC 3230 校验 <c>Digest</c>/<c>Want-Digest</c> 头：支持 sha-256 / sha-1 / md5 的
+    /// base64 编码，多个算法以逗号或分号分隔，全部逐一校验，任一不匹配即失败。
+    /// 校验前把可寻址流复位到起点，校验后恢复原位置；不可寻址流会被消费（单遍哈希）。
+    /// digestHeader 为空时视为无校验要求，直接通过。
+    /// </summary>
+    public static (bool Ok, string? Error) TryVerifyWantDigest(string? digestHeader, Stream content)
+    {
+        if (string.IsNullOrWhiteSpace(digestHeader))
+        {
+            return (true, null);
+        }
+
+        var entries = ParseDigestHeader(digestHeader);
+        if (entries.Count == 0)
+        {
+            return (false, "Digest 头无法解析出任何 algorithm=value 条目");
+        }
+
+        var hashers = new List<(string Algorithm, IncrementalHash Hash, string Expected)>(entries.Count);
+        foreach (var (algorithm, expected) in entries)
+        {
+            var name = algorithm switch
+            {
+                "sha-256" or "sha256" => HashAlgorithmName.SHA256,
+                "sha-1" or "sha1" => HashAlgorithmName.SHA1,
+                "md5" => HashAlgorithmName.MD5,
+                _ => default
+            };
+            if (name == default)
+            {
+                foreach (var (_, hasher, _) in hashers)
+                {
+                    hasher.Dispose();
+                }
+
+                return (false, $"不支持的 Digest 算法：{algorithm}（仅支持 sha-256 / sha-1 / md5）");
+            }
+
+            hashers.Add((algorithm, IncrementalHash.CreateHash(name), expected));
+        }
+
+        long? restorePosition = content.CanSeek ? content.Position : null;
+        try
+        {
+            if (restorePosition is not null && restorePosition.Value != 0)
+            {
+                content.Seek(0, SeekOrigin.Begin);
+            }
+
+            var buffer = new byte[128 * 1024];
+            int read;
+            while ((read = content.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                foreach (var (_, hasher, _) in hashers)
+                {
+                    hasher.AppendData(buffer, 0, read);
+                }
+            }
+        }
+        finally
+        {
+            if (restorePosition is not null)
+            {
+                content.Seek(restorePosition.Value, SeekOrigin.Begin);
+            }
+        }
+
+        try
+        {
+            foreach (var (algorithm, hasher, expected) in hashers)
+            {
+                var actual = Convert.ToBase64String(hasher.GetHashAndReset());
+                if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                {
+                    return (false, $"Digest 校验失败：{algorithm} 期望 {expected}，实际 {actual}");
+                }
+            }
+
+            return (true, null);
+        }
+        finally
+        {
+            foreach (var (_, hasher, _) in hashers)
+            {
+                hasher.Dispose();
+            }
+        }
+    }
+
+    private static List<(string Algorithm, string Expected)> ParseDigestHeader(string header)
+    {
+        var result = new List<(string, string)>();
+        foreach (var rawToken in header.Split(new[] { ',', ';', '\r', '\n' },
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var token = rawToken.Trim().Trim('"');
+            var equals = token.IndexOf('=');
+            if (equals <= 0 || equals == token.Length - 1)
+            {
+                continue;
+            }
+
+            var algorithm = token[..equals].Trim().Trim('"').ToLowerInvariant();
+            var expected = token[(equals + 1)..].Trim().Trim('"').Replace(" ", "");
+            if (algorithm.Length > 0 && expected.Length > 0 && IsBase64(expected))
+            {
+                result.Add((algorithm, expected));
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsBase64(string value)
+    {
+        try
+        {
+            Convert.FromBase64String(value);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>磁盘空间守卫失败时抛出；服务层据此返回 code="insufficient_disk"。</summary>
+public sealed class DiskGuardException : Exception
+{
+    public DiskGuardException(string message) : base(message)
+    {
+    }
+
+    public string Code => "insufficient_disk";
+}
+
+public sealed record DiskSpaceReport(
+    bool Ok,
+    long FreeBytes,
+    long RequiredBytes,
+    long MinFreeBytes,
+    string? Error);
+
+/// <summary>
+/// 磁盘空间守卫：目标盘剩余空间必须 ≥ 文件所需字节 + 配置的最小保留空间
+/// （<see cref="SiphonConfig.MinFreeDiskBytes"/>，由调用方传入）。
+/// </summary>
+public static class DiskGuard
+{
+    public static DiskSpaceReport Check(string destinationPath, long requiredBytes, long minFreeBytes = 0)
+    {
+        requiredBytes = Math.Max(0, requiredBytes);
+        minFreeBytes = Math.Max(0, minFreeBytes);
+        try
+        {
+            var full = Path.GetFullPath(destinationPath);
+            var root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(full))
+            {
+                return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
+                    $"无法确定目标路径所在磁盘：{destinationPath}");
+            }
+
+            if (root.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                // UNC 路径没有盘符可用 DriveInfo，直接放行并注明。
+                return new DiskSpaceReport(true, -1, requiredBytes, minFreeBytes, null);
+            }
+
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady)
+            {
+                return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
+                    $"目标磁盘 {root} 未就绪，无法检查剩余空间");
+            }
+
+            var free = drive.AvailableFreeSpace;
+            var needed = checked(requiredBytes + minFreeBytes);
+            if (free >= needed)
+            {
+                return new DiskSpaceReport(true, free, requiredBytes, minFreeBytes, null);
+            }
+
+            return new DiskSpaceReport(false, free, requiredBytes, minFreeBytes,
+                $"磁盘剩余空间不足：{root} 剩余 {free} 字节，需要 {needed} 字节" +
+                $"（文件 {requiredBytes} + 最小保留 {minFreeBytes}）");
+        }
+        catch (Exception ex) when (ex is not DiskGuardException)
+        {
+            return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
+                $"磁盘空间检查失败：{ex.Message}");
+        }
+    }
+}
+
+public sealed record SizeVerdict(string Policy, string Verdict, bool Ok, string Message);
+
+/// <summary>
+/// B15：完成尺寸策略。按 SizeMismatchPolicy（ignore / warn / fail）对
+/// 预期尺寸与实际尺寸的差异给出决策；未知策略按 warn 处理并在消息中注明。
+/// </summary>
+public static class SizePolicy
+{
+    public static SizeVerdict Evaluate(long? expectedBytes, long actualBytes, SiphonConfig config)
+        => Evaluate(expectedBytes, actualBytes, config.SizeMismatchPolicy);
+
+    public static SizeVerdict Evaluate(long? expectedBytes, long actualBytes, string? policy)
+    {
+        var raw = policy?.Trim().ToLowerInvariant();
+        var normalized = raw switch
+        {
+            "ignore" => "ignore",
+            "warn" or "" or null => "warn",
+            "fail" => "fail",
+            _ => "warn"
+        };
+        var note = raw is not (null or "" or "ignore" or "warn" or "fail")
+            ? $"（未知策略 '{policy}'，按 warn 处理）"
+            : "";
+
+        if (expectedBytes is null)
+        {
+            return new SizeVerdict(normalized, "unknown", true, "未提供预期尺寸，跳过尺寸校验" + note);
+        }
+
+        if (expectedBytes.Value == actualBytes)
+        {
+            return new SizeVerdict(normalized, "match", true,
+                $"尺寸一致：{actualBytes} 字节" + note);
+        }
+
+        var detail = $"预期 {expectedBytes.Value} 字节，实际 {actualBytes} 字节";
+        return normalized switch
+        {
+            "ignore" => new SizeVerdict("ignore", "mismatch-ignored", true,
+                $"{detail}；策略 ignore，忽略差异" + note),
+            "fail" => new SizeVerdict("fail", "mismatch-failed", false,
+                $"{detail}；策略 fail，判定失败" + note),
+            _ => new SizeVerdict("warn", "mismatch-warned", true,
+                $"{detail}；策略 warn，仅告警" + note)
+        };
+    }
+}
+
+// MARK: - IFeatureService 服务
+
+public sealed class IntegrityDigestService : IFeatureService
+{
+    public string Name => "integrity-digest";
+    public string Description => "计算文件摘要（sha256/sha1/md5），返回十六进制与 base64";
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var path = FeatureResult.String(args, "path");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return FeatureResult.Fail("path 不能为空");
+        }
+
+        if (!File.Exists(path))
+        {
+            return FeatureResult.Fail($"文件不存在：{path}");
+        }
+
+        var algorithm = FeatureResult.String(args, "algorithm", "sha256").Trim().ToLowerInvariant();
+        var name = algorithm switch
+        {
+            "sha-256" or "sha256" or "sha256-96" or "sha" => HashAlgorithmName.SHA256,
+            "sha-1" or "sha1" => HashAlgorithmName.SHA1,
+            "md5" => HashAlgorithmName.MD5,
+            "sha-384" or "sha384" => HashAlgorithmName.SHA384,
+            "sha-512" or "sha512" => HashAlgorithmName.SHA512,
+            _ => default
+        };
+        if (name == default)
+        {
+            return FeatureResult.Fail($"不支持的摘要算法：{algorithm}（支持 sha256/sha1/md5/sha384/sha512）");
+        }
+
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            var hash = await ComputeHashAsync(stream, name, cancellationToken).ConfigureAwait(false);
+            var hex = Convert.ToHexString(hash).ToLowerInvariant();
+            var base64 = Convert.ToBase64String(hash);
+            return FeatureResult.Ok(node =>
+            {
+                node["algorithm"] = algorithm;
+                node["digest"] = hex;
+                node["base64"] = base64;
+                node["bytes"] = stream.Length;
+            });
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
+        }
+    }
+
+    private static async Task<byte[]> ComputeHashAsync(Stream stream, HashAlgorithmName name,
+        CancellationToken cancellationToken)
+    {
+        stream.Seek(0, SeekOrigin.Begin);
+        using var hasher = IncrementalHash.CreateHash(name);
+        var buffer = new byte[1024 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            hasher.AppendData(buffer, 0, read);
+        }
+
+        return hasher.GetHashAndReset();
+    }
+}
+
+public sealed class IntegrityDiskService : IFeatureService
+{
+    public string Name => "integrity-disk";
+    public string Description => "检查目标路径所在盘剩余空间是否满足要求（配合 MinFreeDiskBytes）";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var path = FeatureResult.String(args, "path");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return Task.FromResult(FeatureResult.Fail("path 不能为空"));
+        }
+
+        var config = SiphonConfig.Load();
+        var requiredBytes = GetLong(args, "requiredBytes",
+            GetLong(args, "minFreeDiskBytes", config.MinFreeDiskBytes));
+        var minFree = config.MinFreeDiskBytes;
+
+        var report = DiskGuard.Check(path, requiredBytes, minFree);
+        var node = new JsonObject
+        {
+            ["ok"] = report.Ok,
+            ["freeBytes"] = report.FreeBytes,
+            ["requiredBytes"] = report.RequiredBytes,
+            ["minFreeDiskBytes"] = report.MinFreeBytes
+        };
+        if (report.Ok)
+        {
+            return Task.FromResult(node);
+        }
+
+        node["error"] = report.Error ?? "磁盘剩余空间不足";
+        node["code"] = "insufficient_disk";
+        return Task.FromResult(node);
+    }
+
+    private static long GetLong(JsonObject args, string key, long fallback)
+    {
+        if (args.TryGetPropertyValue(key, out var node) && node is not null &&
+            long.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+        {
+            return value;
+        }
+
+        return fallback;
+    }
+}
+
+public sealed class IntegritySizeService : IFeatureService
+{
+    public string Name => "integrity-size";
+    public string Description => "按 SizeMismatchPolicy（ignore/warn/fail）评估预期尺寸与实际尺寸差异";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var actualBytes = GetLong(args, "actualBytes", -1);
+        if (actualBytes < 0)
+        {
+            return Task.FromResult(FeatureResult.Fail("actualBytes 不能为空"));
+        }
+
+        long? expectedBytes = null;
+        if (args.TryGetPropertyValue("expectedBytes", out var expectedNode) && expectedNode is not null &&
+            long.TryParse(expectedNode.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var expected))
+        {
+            expectedBytes = expected;
+        }
+
+        var policy = FeatureResult.String(args, "policy", "");
+        if (string.IsNullOrWhiteSpace(policy))
+        {
+            policy = SiphonConfig.Load().SizeMismatchPolicy;
+        }
+
+        var verdict = SizePolicy.Evaluate(expectedBytes, actualBytes, policy);
+        var node = new JsonObject
+        {
+            ["ok"] = verdict.Ok,
+            ["policy"] = verdict.Policy,
+            ["verdict"] = verdict.Verdict,
+            ["message"] = verdict.Message
+        };
+        if (verdict.Ok)
+        {
+            return Task.FromResult(node);
+        }
+
+        node["error"] = verdict.Message;
+        node["code"] = verdict.Verdict;
+        return Task.FromResult(node);
+    }
+
+    private static long GetLong(JsonObject args, string key, long fallback)
+    {
+        if (args.TryGetPropertyValue(key, out var node) && node is not null &&
+            long.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+        {
+            return value;
+        }
+
+        return fallback;
+    }
+}

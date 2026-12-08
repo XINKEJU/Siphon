@@ -6,9 +6,11 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid x:Name="RootLayout" Background="{ThemeResource SiphonWindowBackgroundBrush}">
+    <Grid x:Name="RootLayout" Background="{ThemeResource SiphonWindowBackgroundBrush}"
+          AllowDrop="True" DragOver="RootLayout_DragOver" Drop="RootLayout_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -37,7 +39,7 @@
 
             <Grid x:Name="TitleBarDragRegion" Grid.Column="2" Background="Transparent" />
 
-            <AutoSuggestBox x:Name="SearchBox" Grid.Column="3" Width="228" Height="30"
+            <AutoSuggestBox x:Name="SearchBox" AutomationProperties.Name="搜索任务名或 URL" Grid.Column="3" Width="228" Height="30"
                             VerticalAlignment="Center" PlaceholderText="搜索任务名或 URL"
                             TextChanged="SearchBox_TextChanged">
                 <AutoSuggestBox.QueryIcon>
@@ -65,9 +67,156 @@
             </StackPanel>
         </Grid>
 
+        <!-- 五组菜单：所有动作都接到真实实现，快捷键共 20 个。 -->
+        <Border Grid.Row="1"
+                Background="{ThemeResource SiphonSurfaceBrush}"
+                BorderBrush="{ThemeResource SiphonDividerBrush}"
+                BorderThickness="0,0,0,1">
+            <MenuBar x:Name="MainMenu" Background="Transparent" Height="34" Padding="8,0">
+                <MenuBarItem Title="文件">
+                    <MenuFlyoutItem Text="添加 URL…" Click="AddUrl_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="N" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="添加种子 / 元链接…" Click="AddTorrent_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="O" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="从剪贴板添加" Click="PasteFromClipboard_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="V" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="最近任务…" Click="Recent_Click" />
+                    <MenuFlyoutItem Text="选项…" Click="OptionsButton_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="O" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="退出 Siphon" Click="MenuExit_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="Q" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
+
+                <MenuBarItem Title="编辑">
+                    <MenuFlyoutItem Text="查找…" Click="Find_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="F" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Link Grabber（从剪贴板提取链接）…" Click="LinkGrabber_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="L" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="任务属性…" Click="Properties_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Menu" Key="Enter" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="校验文件哈希…" Click="Verify_Click" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="从列表移除" Click="Remove_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="Delete" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="删除任务并送入回收站" Click="DeleteToRecycle_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Shift" Key="Delete" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="清理已完成任务" Click="RemoveCompleted_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="Delete" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
+
+                <MenuBarItem Title="查看">
+                    <MenuFlyoutItem Text="列设置…" Click="Columns_Click" />
+                    <MenuFlyoutItem Text="Quick Look 预览" Click="QuickLook_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="Y" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="任务进度窗口" Click="ProgressWindow_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="D" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutSubItem Text="主题">
+                        <MenuFlyoutItem Text="跟随系统" Tag="Default" Click="ThemeItem_Click" />
+                        <MenuFlyoutItem Text="浅色" Tag="Light" Click="ThemeItem_Click" />
+                        <MenuFlyoutItem Text="深色" Tag="Dark" Click="ThemeItem_Click" />
+                    </MenuFlyoutSubItem>
+                </MenuBarItem>
+
+                <MenuBarItem Title="任务">
+                    <MenuFlyoutItem Text="继续" Click="Resume_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="R" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="停止" Click="Stop_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="P" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="继续全部" Click="MenuResumeAll_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="R" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="停止全部" Click="StopAll_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="P" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="启动队列" Click="StartQueue_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="E" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="停止队列" Click="StopQueue_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control,Shift" Key="E" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutSubItem Text="优先级">
+                        <MenuFlyoutItem Text="高" Tag="1" Click="Priority_Click" />
+                        <MenuFlyoutItem Text="普通" Tag="0" Click="Priority_Click" />
+                        <MenuFlyoutItem Text="低" Tag="-1" Click="Priority_Click" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="打开文件" Click="OpenFile_Click" />
+                    <MenuFlyoutItem Text="打开所在文件夹" Click="OpenFolder_Click" />
+                </MenuBarItem>
+
+                <MenuBarItem Title="帮助">
+                    <MenuFlyoutItem Text="快捷键与菜单…" Click="Shortcuts_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F1" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="关于 Siphon…" Click="About_Click" />
+                </MenuBarItem>
+            </MenuBar>
+        </Border>
+
         <NavigationView
             x:Name="NavView"
-            Grid.Row="1"
+            Grid.Row="2"
             PaneDisplayMode="Left"
             IsPaneOpen="True"
             IsPaneToggleButtonVisible="False"
@@ -87,40 +236,40 @@
             </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavAll" Content="全部下载" Tag="all" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavAll" Content="全部下载" AutomationProperties.Name="全部下载" Tag="all" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavUnfinished" Content="未完成" Tag="unfinished" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavUnfinished" Content="未完成" AutomationProperties.Name="未完成" Tag="unfinished" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE898;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavFinished" Content="已完成" Tag="finished" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavFinished" Content="已完成" AutomationProperties.Name="已完成" Tag="finished" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE930;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavQueues" Content="队列" Tag="queues" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavQueues" Content="队列" AutomationProperties.Name="队列" Tag="queues" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8FD;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
 
                 <NavigationViewItemSeparator />
 
-                <NavigationViewItem x:Name="NavGeneral" Content="常规" Tag="general" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavGeneral" Content="常规" AutomationProperties.Name="常规" Tag="general" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavCompressed" Content="压缩包" Tag="compressed" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavCompressed" Content="压缩包" AutomationProperties.Name="压缩包" Tag="compressed" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavDocuments" Content="文档" Tag="documents" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavDocuments" Content="文档" AutomationProperties.Name="文档" Tag="documents" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavMusic" Content="音乐" Tag="music" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavMusic" Content="音乐" AutomationProperties.Name="音乐" Tag="music" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavPrograms" Content="软件" Tag="programs" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavPrograms" Content="软件" AutomationProperties.Name="软件" Tag="programs" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavVideo" Content="视频" Tag="video" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavVideo" Content="视频" AutomationProperties.Name="视频" Tag="video" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavTorrents" Content="种子" Tag="torrents" Style="{StaticResource SiphonNavItemStyle}">
+                <NavigationViewItem x:Name="NavTorrents" Content="种子" AutomationProperties.Name="种子" Tag="torrents" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -147,40 +296,40 @@
                                     Background="Transparent" Height="46" VerticalAlignment="Center"
                                     HorizontalAlignment="Left">
                             <CommandBar.PrimaryCommands>
-                                <AppBarButton x:Name="AddUrlButton" Label="添加 URL" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
+                                <AppBarButton x:Name="AddUrlButton" Label="添加 URL" AutomationProperties.Name="添加 URL" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="AddTorrentButton" Label="添加种子" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddTorrent_Click">
+                                <AppBarButton x:Name="AddTorrentButton" Label="添加种子" AutomationProperties.Name="添加种子" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddTorrent_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="ResumeButton" Label="继续" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Resume_Click">
+                                <AppBarButton x:Name="ResumeButton" Label="继续" AutomationProperties.Name="继续" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Resume_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopButton" Label="停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Stop_Click">
+                                <AppBarButton x:Name="StopButton" Label="停止" AutomationProperties.Name="停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Stop_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopAllButton" Label="全部停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopAll_Click">
+                                <AppBarButton x:Name="StopAllButton" Label="全部停止" AutomationProperties.Name="全部停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopAll_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="RemoveButton" Label="删除" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Remove_Click">
+                                <AppBarButton x:Name="RemoveButton" Label="删除" AutomationProperties.Name="删除" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Remove_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
+                                <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" AutomationProperties.Name="删除已完成" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE73E;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton Label="选项" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
+                                <AppBarButton Label="选项" AutomationProperties.Name="选项" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE713;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="SchedulerButton" Label="调度器" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">
+                                <AppBarButton x:Name="SchedulerButton" Label="调度器" AutomationProperties.Name="调度器" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE787;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="StartQueueButton" Label="启动队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StartQueue_Click">
+                                <AppBarButton x:Name="StartQueueButton" Label="启动队列" AutomationProperties.Name="启动队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StartQueue_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopQueueButton" Label="停止队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopQueue_Click">
+                                <AppBarButton x:Name="StopQueueButton" Label="停止队列" AutomationProperties.Name="停止队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopQueue_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
                                 </AppBarButton>
                             </CommandBar.PrimaryCommands>
@@ -188,8 +337,8 @@
                     </Grid>
                 </Border>
 
-                <!-- 14 列任务表：骨架阶段用固定列宽 + 横向滚动。
-                     外层 Grid 把 ListView 的宽度约束在可视区域内，避免 1912px 的行宽撑开三栏布局。 -->
+                <!-- 14 列任务表：列宽/显隐由共享 ColumnLayout 驱动，点击表头排序、拖右侧分隔条调宽、
+                     右键表头可切换列的显示。 -->
                 <Grid x:Name="TaskListHost" Grid.Row="1" Grid.Column="0" SizeChanged="TaskListHost_SizeChanged">
                 <ListView x:Name="TaskList"
                           SelectionMode="Single"
@@ -205,90 +354,353 @@
                           ScrollViewer.VerticalScrollBarVisibility="Auto">
 
                     <ListView.Header>
-                        <Grid Width="1912" Height="32" Padding="14,0" ColumnSpacing="8"
+                        <StackPanel Width="{Binding TotalWidth, Source={StaticResource Columns}}">
+                        <Grid x:Name="HeaderGrid" Height="32" Padding="14,0" ColumnSpacing="8"
+                              Width="{Binding TotalWidth, Source={StaticResource Columns}}"
                               Background="{ThemeResource SiphonSurfaceAltBrush}">
+                            <Grid.ContextFlyout>
+                                <MenuFlyout>
+                                    <ToggleMenuFlyoutItem Text="文件名" Tag="0" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="队列" Tag="1" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="大小" Tag="2" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="状态" Tag="3" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="剩余时间" Tag="4" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="传输速率" Tag="5" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="上次尝试" Tag="6" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="描述" Tag="7" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="添加时间" Tag="8" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="来源" Tag="9" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="连接" Tag="10" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="分享率" Tag="11" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="上传速率" Tag="12" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="保存到" Tag="13" IsChecked="True" Click="ColumnVisibility_Click" />
+                                </MenuFlyout>
+                            </Grid.ContextFlyout>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="90" />
-                                <ColumnDefinition Width="90" />
-                                <ColumnDefinition Width="110" />
-                                <ColumnDefinition Width="90" />
-                                <ColumnDefinition Width="100" />
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="200" />
-                                <ColumnDefinition Width="70" />
-                                <ColumnDefinition Width="90" />
-                                <ColumnDefinition Width="100" />
-                                <ColumnDefinition Width="200" />
+                                <ColumnDefinition Width="{Binding SlotWidth0, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth1, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth2, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth3, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth4, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth5, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth6, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth7, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth8, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth9, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth10, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="文件名" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="1" Text="队列" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="2" Text="大小" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="3" Text="状态" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="4" Text="剩余时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="5" Text="传输速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="6" Text="上次尝试" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="7" Text="描述" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="8" Text="添加时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="9" Text="来源" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="10" Text="连接" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="11" Text="分享率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="12" Text="上传速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                            <TextBlock Grid.Column="13" Text="保存到" Style="{StaticResource SiphonColumnHeaderStyle}" />
+
+                            <Grid Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Tag="0" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="文件名" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph0" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="0" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column1, Source={StaticResource Columns}}" Tag="1" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="队列" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph1" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="1" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column2, Source={StaticResource Columns}}" Tag="2" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="大小" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph2" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="2" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column3, Source={StaticResource Columns}}" Tag="3" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="状态" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph3" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="3" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column4, Source={StaticResource Columns}}" Tag="4" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="剩余时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph4" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="4" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column5, Source={StaticResource Columns}}" Tag="5" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="传输速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph5" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="5" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column6, Source={StaticResource Columns}}" Tag="6" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="上次尝试" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph6" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="6" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column7, Source={StaticResource Columns}}" Tag="7" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="描述" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph7" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="7" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column8, Source={StaticResource Columns}}" Tag="8" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="添加时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph8" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="8" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column9, Source={StaticResource Columns}}" Tag="9" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="来源" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph9" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="9" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column10, Source={StaticResource Columns}}" Tag="10" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="连接" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph10" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="10" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column11, Source={StaticResource Columns}}" Tag="11" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="分享率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph11" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="11" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column12, Source={StaticResource Columns}}" Tag="12" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="上传速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph12" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="12" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column13, Source={StaticResource Columns}}" Tag="13" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="保存到" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph13" FontSize="9" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="13" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
                         </Grid>
+
+                        <!-- 每列筛选：与表头共用槽位宽度，输入即过滤当前列表。 -->
+                        <Grid Height="30" Padding="14,0" ColumnSpacing="8"
+                              Background="{ThemeResource SiphonSurfaceBrush}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="{Binding SlotWidth0, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth1, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth2, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth3, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth4, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth5, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth6, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth7, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth8, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth9, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth10, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Tag="0" Height="26" AutomationProperties.Name="文件名列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column0, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible0, Source={StaticResource Columns}}" />
+                            <TextBox Tag="1" Height="26" AutomationProperties.Name="队列列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column1, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible1, Source={StaticResource Columns}}" />
+                            <TextBox Tag="2" Height="26" AutomationProperties.Name="大小列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column2, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible2, Source={StaticResource Columns}}" />
+                            <TextBox Tag="3" Height="26" AutomationProperties.Name="状态列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column3, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible3, Source={StaticResource Columns}}" />
+                            <TextBox Tag="4" Height="26" AutomationProperties.Name="剩余时间列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column4, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible4, Source={StaticResource Columns}}" />
+                            <TextBox Tag="5" Height="26" AutomationProperties.Name="传输速率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column5, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible5, Source={StaticResource Columns}}" />
+                            <TextBox Tag="6" Height="26" AutomationProperties.Name="上次尝试列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column6, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible6, Source={StaticResource Columns}}" />
+                            <TextBox Tag="7" Height="26" AutomationProperties.Name="描述列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column7, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible7, Source={StaticResource Columns}}" />
+                            <TextBox Tag="8" Height="26" AutomationProperties.Name="添加时间列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column8, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible8, Source={StaticResource Columns}}" />
+                            <TextBox Tag="9" Height="26" AutomationProperties.Name="来源列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column9, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible9, Source={StaticResource Columns}}" />
+                            <TextBox Tag="10" Height="26" AutomationProperties.Name="连接列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column10, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible10, Source={StaticResource Columns}}" />
+                            <TextBox Tag="11" Height="26" AutomationProperties.Name="分享率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column11, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible11, Source={StaticResource Columns}}" />
+                            <TextBox Tag="12" Height="26" AutomationProperties.Name="上传速率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column12, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible12, Source={StaticResource Columns}}" />
+                            <TextBox Tag="13" Height="26" AutomationProperties.Name="保存到列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
+                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
+                                     Grid.Column="{Binding Column13, Source={StaticResource Columns}}"
+                                     Visibility="{Binding Visible13, Source={StaticResource Columns}}" />
+                        </Grid>
+                        </StackPanel>
                     </ListView.Header>
 
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Grid Width="1912" Height="38" Padding="14,0" ColumnSpacing="8">
+                            <Grid Width="{Binding TotalWidth, Source={StaticResource Columns}}"
+                                  MinHeight="38" Padding="14,0" ColumnSpacing="8"
+                                  AutomationProperties.Name="{Binding FileName}"
+                                  AutomationProperties.HelpText="{Binding Source}">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="250" />
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="130" />
-                                    <ColumnDefinition Width="130" />
-                                    <ColumnDefinition Width="130" />
-                                    <ColumnDefinition Width="200" />
-                                    <ColumnDefinition Width="70" />
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="{Binding SlotWidth0, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth1, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth2, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth3, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth4, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth5, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth6, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth7, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth8, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth9, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth10, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource SiphonIconTileBrush}">
-                                        <FontIcon Glyph="{Binding FileGlyph}" FontSize="12"
-                                                  Foreground="{ThemeResource SiphonAccentBrush}" />
+                                <StackPanel Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                                            Visibility="{Binding Visible0, Source={StaticResource Columns}}">
+                                    <Border Width="26" Height="26" CornerRadius="6" Background="{ThemeResource SiphonIconTileBrush}">
+                                        <Grid>
+                                            <FontIcon Glyph="{Binding FileGlyph}" FontSize="12"
+                                                      Foreground="{ThemeResource SiphonAccentBrush}"
+                                                      Visibility="{Binding GlyphVisible}" />
+                                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   AutomationProperties.Name="文件缩略图"
+                                                   Visibility="{Binding ThumbVisible}" />
+                                        </Grid>
                                     </Border>
                                     <TextBlock Text="{Binding FileName}" Style="{StaticResource SiphonCellTextStyle}" />
                                 </StackPanel>
 
-                                <TextBlock Grid.Column="1" Text="{Binding Queue}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="2" Text="{Binding SizeText}" Style="{StaticResource SiphonCellMetaTextStyle}" />
+                                <TextBlock Grid.Column="{Binding Column1, Source={StaticResource Columns}}" Text="{Binding Queue}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible1, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column2, Source={StaticResource Columns}}" Text="{Binding SizeText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible2, Source={StaticResource Columns}}" />
 
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="{Binding Column3, Source={StaticResource Columns}}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                            Visibility="{Binding Visible3, Source={StaticResource Columns}}">
                                     <Ellipse Width="7" Height="7" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                                     <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusBrush}"
                                                FontSize="12" VerticalAlignment="Center" />
                                 </StackPanel>
 
-                                <TextBlock Grid.Column="4" Text="{Binding TimeLeft}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="5" Text="{Binding RateText}" Style="{StaticResource SiphonCellTextStyle}" />
-                                <TextBlock Grid.Column="6" Text="{Binding LastTry}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="7" Text="{Binding Description}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="8" Text="{Binding Added}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="9" Text="{Binding Source}" Style="{StaticResource SiphonCellMetaTextStyle}"
-                                           ToolTipService.ToolTip="{Binding Source}" />
-                                <TextBlock Grid.Column="10" Text="{Binding Peers}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="11" Text="{Binding ShareRatio}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="12" Text="{Binding UploadText}" Style="{StaticResource SiphonCellMetaTextStyle}" />
-                                <TextBlock Grid.Column="13" Text="{Binding SaveTo}" Style="{StaticResource SiphonCellMetaTextStyle}"
-                                           ToolTipService.ToolTip="{Binding SaveTo}" />
+                                <TextBlock Grid.Column="{Binding Column4, Source={StaticResource Columns}}" Text="{Binding TimeLeft}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible4, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column5, Source={StaticResource Columns}}" Text="{Binding RateText}" Style="{StaticResource SiphonCellTextStyle}"
+                                           Visibility="{Binding Visible5, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column6, Source={StaticResource Columns}}" Text="{Binding LastTry}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible6, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column7, Source={StaticResource Columns}}" Text="{Binding Description}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible7, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column8, Source={StaticResource Columns}}" Text="{Binding Added}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible8, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column9, Source={StaticResource Columns}}" Text="{Binding Source}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           ToolTipService.ToolTip="{Binding Source}"
+                                           Visibility="{Binding Visible9, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column10, Source={StaticResource Columns}}" Text="{Binding Peers}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible10, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column11, Source={StaticResource Columns}}" Text="{Binding ShareRatio}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible11, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column12, Source={StaticResource Columns}}" Text="{Binding UploadText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible12, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column13, Source={StaticResource Columns}}" Text="{Binding SaveTo}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           ToolTipService.ToolTip="{Binding SaveTo}"
+                                           Visibility="{Binding Visible13, Source={StaticResource Columns}}" />
 
                                 <ProgressBar Grid.Column="0" Grid.ColumnSpan="14"
                                              Height="2" Minimum="0" Maximum="100"
@@ -336,10 +748,15 @@
                                     <Border Style="{StaticResource SiphonCardBorderStyle}">
                                         <StackPanel Spacing="10">
                                             <StackPanel Orientation="Horizontal" Spacing="10">
-                                                <Border Width="40" Height="40" CornerRadius="10"
-                                                        Background="{ThemeResource SiphonAccentGradientBrush}">
-                                                    <FontIcon x:Name="DetailGlyph" Glyph="&#xE896;" FontSize="17"
-                                                              Foreground="White" />
+                                                <Border Width="56" Height="56" CornerRadius="10"
+                                                        Background="{ThemeResource SiphonAccentGradientBrush}"
+                                                        AutomationProperties.Name="文件缩略图">
+                                                    <Grid>
+                                                        <FontIcon x:Name="DetailGlyph" Glyph="&#xE896;" FontSize="17"
+                                                                  Foreground="White" />
+                                                        <Image x:Name="DetailThumb" Stretch="UniformToFill"
+                                                               AutomationProperties.Name="本地文件缩略图" />
+                                                    </Grid>
                                                 </Border>
                                                 <StackPanel Spacing="2" VerticalAlignment="Center" Width="196">
                                                     <TextBlock x:Name="DetailFileName" FontSize="13" FontWeight="SemiBold"
@@ -447,6 +864,12 @@
                             <TextBlock x:Name="StatusSpeed" Text="0 MB/s" FontSize="11"
                                        Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
                             <TextBlock x:Name="StatusQueued" Text="0 个等待" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                            <TextBlock x:Name="StatusQueues" Text="0 个队列" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                            <TextBlock x:Name="StatusDisk" Text="磁盘 —" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                            <TextBlock x:Name="StatusNet" Text="网络 —" FontSize="11"
                                        Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
                         </StackPanel>
 

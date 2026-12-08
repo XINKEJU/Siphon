@@ -365,7 +365,7 @@ public sealed class Aria2RpcClient
             new object[] { gid, new Dictionary<string, string> { ["select-file"] = string.Join(",", indexes) } },
             cancellationToken);
 
-    public Task AddMetalinkAsync(byte[] metalink, IReadOnlyDictionary<string, string> options,
+    public Task<JsonNode?> AddMetalinkAsync(byte[] metalink, IReadOnlyDictionary<string, string> options,
         CancellationToken cancellationToken)
         => CallAsync("aria2.addMetalink", new object[] { Convert.ToBase64String(metalink), options },
             cancellationToken);

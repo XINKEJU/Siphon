@@ -1,14 +1,21 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Siphon.Core;
 using Siphon.Windows.Interop;
 using Siphon.Windows.Models;
+using Siphon.Windows.Services;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 
 namespace Siphon.Windows;
@@ -25,7 +32,12 @@ public sealed partial class MainWindow : Window
 
     private DownloadManager? _manager;
     private LoopbackApiServer? _server;
+    private McpServer? _mcp;
+    private ClickNLoadServer? _clickNLoad;
     private TrayIcon? _tray;
+    private DownloadPanelWindow? _panel;
+    private TaskbarProgress? _taskbar;
+    private ColumnLayout _columns = null!;
     private TaskRow? _selected;
     private string _category = "all";
     private string _query = "";
@@ -33,13 +45,77 @@ public sealed partial class MainWindow : Window
     private bool _closed;
     private bool _hiddenToTray;
     private bool _exiting;
+    private bool _notificationsReady;
+    private bool _quitWhenIdle;
+    private int _sortColumn = -1;
+    private bool _sortDescending;
+    private int _resizeColumn = -1;
+    private double _resizeStartX;
+    private double _resizeStartWidth;
+    private readonly string[] _columnFilters = new string[ColumnLayout.ColumnCount];
+    private int _headerDragColumn = -1;
+    private double _headerDragStartX;
+    private bool _headerDragging;
+    private bool _suppressHeaderTap;
+    private readonly List<(LaunchRequest Request, bool Initial)> _pendingRequests = new();
+    private readonly Dictionary<Guid, DownloadState> _lastStates = new();
+
+    /// <summary>14 列的逻辑列名，供列设置对话框使用。</summary>
+    private static readonly string[] ColumnNames =
+    {
+        "文件名", "队列", "大小", "状态", "剩余时间", "传输速率", "上次尝试",
+        "描述", "添加时间", "来源", "连接", "分享率", "上传速率", "保存到"
+    };
+
+    /// <summary>Link Grabber / 剪贴板导入使用的链接识别（含中文标点清理）。</summary>
+    private static readonly Regex LinkPattern = new(
+        @"(https?://[^\s""'<>，。、；：！？（）【】《》」』]+"
+        + @"|ftp://[^\s""'<>，。、；：！？（）【】《》」』]+"
+        + @"|sftp://[^\s""'<>，。、；：！？（）【】《》」』]+"
+        + @"|magnet:\?[^\s""'<>，。、；：！？（）【】《》」』]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private TaskProgressWindow? _progressWindow;
+
+    /// <summary>断网时被自动暂停的任务，恢复联网后逐个继续（C14）。</summary>
+    private readonly HashSet<Guid> _networkPaused = new();
+    private bool _networkOffline;
+
+    // A4：自定义分类动态导航节点与上次构建签名。
+    private readonly Dictionary<string, NavigationViewItem> _customNavItems = new(StringComparer.Ordinal);
+    private string _customCategorySignature = "\u0000";
+
+    // C13：后台剪贴板监听。
+    private DispatcherTimer? _clipboardTimer;
+    private string _lastClipboardText = "";
+
+    // C9：全部队列完成音效只播一次，直到出现新的未完成任务再复位。
+    private bool _queueDonePlayed;
 
     public MainWindow()
     {
         InitializeComponent();
 
+        Localization.Shared.Changed += OnLocaleChanged;
+        ApplyLocale();
+
+        // E10：动态字号（跟随系统 / 应用内微调），变化时按组合缩放重应用主题。
+        AccessibilityFont.Load();
+        AccessibilityFont.Changed += OnAccessibilityFontChanged;
+
+        // E8：主导航字形统一走 GlyphMap。
+        ApplyGlyphs();
+
         TrySetBackdrop();
         ConfigureWindow();
+
+        _columns = (ColumnLayout)Application.Current.Resources["Columns"];
+        _sortColumn = _columns.SortColumn;
+        _sortDescending = _columns.SortDescending;
+        InitializeColumnMenu();
+        UpdateSortGlyphs();
+
+        _taskbar = new TaskbarProgress(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
         AppWindow.Closing += AppWindow_Closing;
         CreateTrayIcon();
@@ -48,6 +124,8 @@ public sealed partial class MainWindow : Window
 
         RootLayout.Loaded += RootLayout_Loaded;
         Closed += MainWindow_Closed;
+        NetworkChange.NetworkAvailabilityChanged += NetworkChange_NetworkAvailabilityChanged;
+        _networkOffline = !NetworkInterface.GetIsNetworkAvailable();
 
         NavView.SelectedItem = NavAll;
         UpdateDetail();
@@ -107,7 +185,20 @@ public sealed partial class MainWindow : Window
         {
             _manager = new DownloadManager();
             _manager.Changed += Manager_Changed;
+            _manager.ThemeChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
+                ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode,
+                    _manager.Config.UiScale));
             _manager.Initialize();
+
+            // E2/E5：重启后恢复上次选择的主题与界面缩放。
+            ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode, _manager.Config.UiScale);
+
+            // C9：应用启动事件音效（配置了 .wav 播放配置，否则系统提示音）。
+            EventSoundPlayer.Play(EventSoundPlayer.AppStartKey,
+                _manager.Config.EventSounds, _manager.Config.EventSoundsEnabled);
+
+            // C13：按配置启动后台剪贴板监听（窗口隐藏到托盘时仍在 UI 线程计时）。
+            EnsureClipboardMonitor(_manager.Config.ClipboardMonitorEnabled);
         }
         catch (Exception ex)
         {
@@ -119,6 +210,7 @@ public sealed partial class MainWindow : Window
         {
             _server = new LoopbackApiServer(_manager);
             _server.Start();
+            UiWatchdog.Current?.SetIpcStatus($"本地接口 127.0.0.1:{_server.Port} 运行中");
             CommandHint.Text = $"本地接口就绪 · 127.0.0.1:{_server.Port} · 令牌已写入 %LOCALAPPDATA%\\Siphon\\local-api-token";
         }
         catch (Exception ex)
@@ -126,7 +218,37 @@ public sealed partial class MainWindow : Window
             CommandHint.Text = $"本地接口启动失败（端口 17801 可能被占用）：{ex.Message}";
         }
 
+        try
+        {
+            _mcp = new McpServer(_manager);
+            _mcp.Start();
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("MCP Server 启动失败（端口 17802 可能被占用）", ex);
+        }
+
+        if (_manager.Config.ClickNLoadEnabled)
+        {
+            try
+            {
+                _clickNLoad = new ClickNLoadServer(_manager);
+                _clickNLoad.Start();
+            }
+            catch (Exception ex)
+            {
+                SiphonLog.Exception("Click'n'Load 启动失败（端口 9666 可能被占用）", ex);
+            }
+        }
+
         RefreshFromStore();
+
+        foreach (var (request, initial) in _pendingRequests.ToList())
+        {
+            ApplyLaunchRequestCore(request, initial);
+        }
+
+        _pendingRequests.Clear();
     }
 
     private void Manager_Changed(object? sender, EventArgs e)
@@ -176,11 +298,48 @@ public sealed partial class MainWindow : Window
         }
 
         ApplyFilter();
+        UpdateTaskbar(snapshots);
+        UpdateTrayStatus(snapshots);
+        NotifyCompletions(snapshots);
+    }
+
+    /// <summary>托盘悬停提示与下载面板的实时内容。</summary>
+    private void UpdateTrayStatus(IReadOnlyList<DownloadTask> snapshots)
+    {
+        var active = snapshots.Where(task => task.State == DownloadState.Downloading).ToList();
+        var waiting = snapshots.Count(task => task.State is DownloadState.Queued or DownloadState.Stopped);
+
+        string tip;
+        if (active.Count > 0)
+        {
+            var total = active.Sum(task => Math.Max(task.Total, task.Downloaded));
+            var done = active.Sum(task => task.Downloaded);
+            var percent = total > 0 ? done * 100d / total : 0;
+            var speed = active.Sum(task => task.Speed);
+            tip = $"Siphon · {active.Count} 个下载中 · {TaskNaming.FormatBytes((long)speed)}/s · {percent:0}%";
+        }
+        else if (waiting > 0)
+        {
+            tip = $"Siphon · {waiting} 个等待";
+        }
+        else
+        {
+            tip = "Siphon 下载";
+        }
+
+        _tray?.SetTooltip(tip);
+        _panel?.Update(snapshots);
     }
 
     private void ApplyFilter()
     {
-        var desired = _allRows.Where(MatchesFilter).OrderBy(row => row.Snapshot.CreatedAt).ToList();
+        var desired = _allRows.Where(MatchesFilter).ToList();
+        var comparer = ComparerFor(_sortColumn);
+        desired.Sort(comparer ?? ((a, b) => a.Snapshot.CreatedAt.CompareTo(b.Snapshot.CreatedAt)));
+        if (comparer is not null && _sortDescending)
+        {
+            desired.Reverse();
+        }
 
         if (!SameSequence(desired))
         {
@@ -206,6 +365,584 @@ public sealed partial class MainWindow : Window
         UpdateStatusBar();
     }
 
+    /// <summary>各列的比较器；返回 null 表示保持默认的添加顺序。</summary>
+    private static Comparison<TaskRow>? ComparerFor(int column) => column switch
+    {
+        0 => (a, b) => Tie(a, b, CompareText(a.FileName, b.FileName)),
+        1 => (a, b) => Tie(a, b, CompareText(a.Queue, b.Queue)),
+        2 => (a, b) => Tie(a, b, a.Snapshot.Total != b.Snapshot.Total
+            ? a.Snapshot.Total.CompareTo(b.Snapshot.Total)
+            : a.Snapshot.Downloaded.CompareTo(b.Snapshot.Downloaded)),
+        3 => (a, b) => Tie(a, b, ((int)a.Snapshot.State).CompareTo((int)b.Snapshot.State)),
+        4 => (a, b) => Tie(a, b, RemainingSeconds(a).CompareTo(RemainingSeconds(b))),
+        5 => (a, b) => Tie(a, b, a.Snapshot.Speed.CompareTo(b.Snapshot.Speed)),
+        6 => (a, b) => Tie(a, b, (a.Snapshot.LastAttemptAt?.Ticks ?? 0).CompareTo(b.Snapshot.LastAttemptAt?.Ticks ?? 0)),
+        7 => (a, b) => Tie(a, b, CompareText(a.Description, b.Description)),
+        8 => (a, b) => Tie(a, b, a.Snapshot.CreatedAt.CompareTo(b.Snapshot.CreatedAt)),
+        9 => (a, b) => Tie(a, b, CompareText(a.Source, b.Source)),
+        10 => (a, b) => Tie(a, b, a.Snapshot.Peers.CompareTo(b.Snapshot.Peers)),
+        11 => (a, b) => Tie(a, b, CompareText(a.ShareRatio, b.ShareRatio)),
+        12 => (a, b) => Tie(a, b, CompareText(a.UploadText, b.UploadText)),
+        13 => (a, b) => Tie(a, b, CompareText(a.SaveTo, b.SaveTo)),
+        _ => null
+    };
+
+    private static int CompareText(string left, string right) =>
+        string.Compare(left, right, StringComparison.CurrentCultureIgnoreCase);
+
+    private static int Tie(TaskRow a, TaskRow b, int result) =>
+        result != 0 ? result : a.Snapshot.CreatedAt.CompareTo(b.Snapshot.CreatedAt);
+
+    private static double RemainingSeconds(TaskRow row)
+    {
+        var task = row.Snapshot;
+        if (task.State != DownloadState.Downloading || task.Speed <= 0 || task.Total <= task.Downloaded)
+        {
+            return double.MaxValue;
+        }
+
+        return (task.Total - task.Downloaded) / task.Speed;
+    }
+
+    private void ColumnHeader_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (_suppressHeaderTap)
+        {
+            // 本次点击来自刚结束的列拖拽，不应再触发排序。
+            _suppressHeaderTap = false;
+            return;
+        }
+
+        if (sender is not FrameworkElement { Tag: string tag } || !int.TryParse(tag, out var column))
+        {
+            return;
+        }
+
+        if (_sortColumn == column)
+        {
+            _sortDescending = !_sortDescending;
+        }
+        else
+        {
+            _sortColumn = column;
+            _sortDescending = false;
+        }
+
+        _columns.SetSort(_sortColumn, _sortDescending);
+        UpdateSortGlyphs();
+        ApplyFilter();
+    }
+
+    private void UpdateSortGlyphs()
+    {
+        for (var index = 0; index < ColumnLayout.ColumnCount; index++)
+        {
+            if (RootLayout.FindName($"SortGlyph{index}") is TextBlock glyph)
+            {
+                glyph.Text = index == _sortColumn ? (_sortDescending ? "\uE70D" : "\uE70E") : "";
+            }
+        }
+    }
+
+    private void InitializeColumnMenu()
+    {
+        if (HeaderGrid.ContextFlyout is not MenuFlyout flyout)
+        {
+            return;
+        }
+
+        foreach (var item in flyout.Items.OfType<ToggleMenuFlyoutItem>())
+        {
+            if (item.Tag is string tag && int.TryParse(tag, out var column))
+            {
+                item.IsChecked = _columns.IsVisible(column);
+            }
+        }
+    }
+
+    private void ColumnVisibility_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem { Tag: string tag } item && int.TryParse(tag, out var column))
+        {
+            _columns.SetVisible(column, item.IsChecked);
+        }
+    }
+
+    private void Gripper_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } gripper
+            || !int.TryParse(tag, out var column)
+            || !_columns.IsVisible(column))
+        {
+            return;
+        }
+
+        _resizeColumn = column;
+        _resizeStartX = e.GetCurrentPoint(RootLayout).Position.X;
+        _resizeStartWidth = _columns.GetWidth(column);
+        gripper.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void Gripper_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_resizeColumn < 0)
+        {
+            return;
+        }
+
+        var current = e.GetCurrentPoint(RootLayout).Position.X;
+        _columns.SetWidth(_resizeColumn, _resizeStartWidth + (current - _resizeStartX));
+        e.Handled = true;
+    }
+
+    private void Gripper_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_resizeColumn < 0)
+        {
+            return;
+        }
+
+        _resizeColumn = -1;
+        if (sender is UIElement element)
+        {
+            element.ReleasePointerCapture(e.Pointer);
+        }
+
+        _columns.Save();
+        e.Handled = true;
+    }
+
+    /// <summary>表头按下：准备拖拽换列；点击排序仍由 Tapped 处理。</summary>
+    private void Header_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } element || !int.TryParse(tag, out var column))
+        {
+            return;
+        }
+
+        _suppressHeaderTap = false;
+        _headerDragColumn = column;
+        _headerDragStartX = e.GetCurrentPoint(HeaderGrid).Position.X;
+        _headerDragging = false;
+        element.CapturePointer(e.Pointer);
+    }
+
+    /// <summary>水平移动超过阈值即进入换列模式，按指针位置计算目标槽位。</summary>
+    private void Header_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_headerDragColumn < 0)
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(HeaderGrid);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (!_headerDragging && Math.Abs(point.Position.X - _headerDragStartX) < 6)
+        {
+            return;
+        }
+
+        _headerDragging = true;
+        _columns.MoveTo(_headerDragColumn, _columns.SlotAtX(point.Position.X));
+        e.Handled = true;
+    }
+
+    private void Header_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_headerDragColumn < 0)
+        {
+            return;
+        }
+
+        var dragged = _headerDragging;
+        _headerDragColumn = -1;
+        _headerDragging = false;
+
+        if (dragged)
+        {
+            _suppressHeaderTap = true;
+            _columns.Save();
+        }
+
+        if (sender is UIElement element)
+        {
+            element.ReleasePointerCapture(e.Pointer);
+        }
+    }
+
+    /// <summary>每列筛选输入：匹配对应列的显示文本。</summary>
+    private void ColumnFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox { Tag: string tag } box || !int.TryParse(tag, out var column)
+            || column < 0 || column >= _columnFilters.Length)
+        {
+            return;
+        }
+
+        _columnFilters[column] = box.Text.Trim();
+        ApplyFilter();
+    }
+
+    /// <summary>把整体进度同步到任务栏按钮；没有未完成任务时清除进度条。</summary>
+    private void UpdateTaskbar(IReadOnlyList<DownloadTask> snapshots)
+    {
+        if (_taskbar is null)
+        {
+            return;
+        }
+
+        var incomplete = snapshots.Where(task => task.State != DownloadState.Complete).ToList();
+        if (incomplete.Count == 0)
+        {
+            _taskbar.Set(0, 0, TaskbarProgressState.None);
+            return;
+        }
+
+        if (incomplete.Any(task => task.State == DownloadState.Downloading))
+        {
+            var total = incomplete.Sum(task => Math.Max(task.Total, task.Downloaded));
+            if (total <= 0)
+            {
+                _taskbar.Set(0, 0, TaskbarProgressState.Indeterminate);
+                return;
+            }
+
+            _taskbar.Set(incomplete.Sum(task => task.Downloaded), total, TaskbarProgressState.Normal);
+            return;
+        }
+
+        _taskbar.Set(0, 0, incomplete.Any(task => task.State == DownloadState.Error)
+            ? TaskbarProgressState.Error
+            : TaskbarProgressState.Paused);
+    }
+
+    /// <summary>任务完成/失败时给托盘气泡；首次加载不计入，避免启动狂刷。</summary>
+    private void NotifyCompletions(IReadOnlyList<DownloadTask> snapshots)
+    {
+        if (!_notificationsReady)
+        {
+            _notificationsReady = true;
+            foreach (var task in snapshots)
+            {
+                _lastStates[task.Id] = task.State;
+            }
+
+            return;
+        }
+
+        var completed = 0;
+        var failed = 0;
+        DownloadTask? lastCompleted = null;
+        foreach (var task in snapshots)
+        {
+            _lastStates.TryGetValue(task.Id, out var previous);
+            if (task.State == DownloadState.Complete && previous != DownloadState.Complete)
+            {
+                completed++;
+                lastCompleted = task;
+                // A17：完成后写入来源 ADS 与 Zone.Identifier，资源管理器会显示“来自 Internet”。
+                SourceTagging.Apply(task);
+            }
+            else if (task.State == DownloadState.Error && previous != DownloadState.Error)
+            {
+                failed++;
+            }
+
+            _lastStates[task.Id] = task.State;
+        }
+
+        foreach (var stale in _lastStates.Keys.Where(id => snapshots.All(task => task.Id != id)).ToList())
+        {
+            _lastStates.Remove(stale);
+        }
+
+        var notify = _manager?.Config.NotificationsEnabled ?? true;
+        if (notify && completed > 0)
+        {
+            _tray?.ShowNotification("Siphon 下载完成",
+                completed == 1 ? "1 个任务已完成" : $"{completed} 个任务已完成");
+        }
+
+        if (notify && failed > 0)
+        {
+            _tray?.ShowNotification("Siphon 下载失败", $"{failed} 个任务出错");
+        }
+
+        // C9：四事件音效 —— 完成 / 失败 / 全部队列完成。
+        var sounds = (IReadOnlyDictionary<string, string>)(_manager?.Config.EventSounds ?? new Dictionary<string, string>());
+        var soundsEnabled = _manager?.Config.EventSoundsEnabled ?? false;
+        if (completed > 0)
+        {
+            EventSoundPlayer.Play(EventSoundPlayer.CompleteKey, sounds, soundsEnabled);
+        }
+
+        if (failed > 0)
+        {
+            EventSoundPlayer.Play(EventSoundPlayer.ErrorKey, sounds, soundsEnabled);
+        }
+
+        if (snapshots.Count > 0
+            && snapshots.All(task => task.State is DownloadState.Complete or DownloadState.Error))
+        {
+            if (!_queueDonePlayed)
+            {
+                _queueDonePlayed = true;
+                EventSoundPlayer.Play(EventSoundPlayer.QueueDoneKey, sounds, soundsEnabled);
+            }
+        }
+        else
+        {
+            _queueDonePlayed = false;
+        }
+
+        if (completed > 0 && lastCompleted is not null)
+        {
+            RunCompletionAction(lastCompleted);
+        }
+
+        if (_quitWhenIdle && snapshots.All(task => task.State is DownloadState.Complete or DownloadState.Error))
+        {
+            _quitWhenIdle = false;
+            ExitFromTray();
+        }
+    }
+
+    /// <summary>C8/C9：完成动作与事件音效；sleep/shutdown 为真实实现。</summary>
+    private void RunCompletionAction(DownloadTask task)
+    {
+        try
+        {
+            if (_manager?.Config.CompletionSound == true)
+            {
+                SystemIntegration.Beep();
+            }
+
+            switch (_manager?.Config.CompletionAction)
+            {
+                case "openFile":
+                    if (File.Exists(task.Destination))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = task.Destination,
+                            UseShellExecute = true
+                        });
+                    }
+
+                    break;
+                case "openFolder":
+                    OpenFolderFor(task.Destination);
+                    break;
+                case "exit":
+                    _quitWhenIdle = true;
+                    break;
+                case "sleep":
+                    // C8：SetSuspendState 请求睡眠；失败时如实报告，不假装成功。
+                    if (!SystemIntegration.SleepNow())
+                    {
+                        CommandHint.Text = "睡眠请求未成功（可能被系统策略拒绝）";
+                    }
+                    else
+                    {
+                        CommandHint.Text = "全部任务完成，系统已进入睡眠";
+                    }
+
+                    break;
+                case "shutdown":
+                    // C8：30 秒宽限期关机，期间可用 shutdown /a 取消。
+                    if (SystemIntegration.BeginShutdown())
+                    {
+                        CommandHint.Text = "全部任务完成：30 秒后关机，可运行 shutdown /a 取消";
+                        _tray?.ShowNotification("Siphon 计划关机",
+                            "全部任务完成，30 秒后关机；运行 shutdown /a 可取消。");
+                    }
+                    else
+                    {
+                        CommandHint.Text = "关机计划启动失败（shutdown 命令不可用）";
+                    }
+
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("完成动作执行失败", ex);
+        }
+    }
+
+    private void OpenFolderFor(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
+                return;
+            }
+
+            var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
+            }
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("打开文件夹失败", ex);
+        }
+    }
+
+    /// <summary>处理首个实例与管道转交的启动参数；引擎未就绪时先挂起。</summary>
+    internal void ApplyLaunchRequest(LaunchRequest request, bool initial)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => ApplyLaunchRequest(request, initial));
+            return;
+        }
+
+        if (!_initialized)
+        {
+            _pendingRequests.Add((request, initial));
+            return;
+        }
+
+        ApplyLaunchRequestCore(request, initial);
+    }
+
+    private void ApplyLaunchRequestCore(LaunchRequest request, bool initial)
+    {
+        var acted = false;
+
+        foreach (var path in request.TorrentFiles)
+        {
+            AddTorrentFromPath(path);
+            acted = true;
+        }
+
+        foreach (var path in request.MetalinkFiles)
+        {
+            AddMetalinkFromPath(path);
+            acted = true;
+        }
+
+        foreach (var url in request.Urls)
+        {
+            AddUrlFromLaunch(url, request);
+            acted = true;
+        }
+
+        if (request.PauseAll)
+        {
+            _manager?.PauseAll();
+            acted = true;
+        }
+
+        if (request.ResumeAll)
+        {
+            _manager?.ResumeAll();
+            acted = true;
+        }
+
+        if (request.StartQueue)
+        {
+            _manager?.StartQueue();
+            acted = true;
+        }
+
+        if (request.Quit)
+        {
+            ExitFromTray();
+            return;
+        }
+
+        if (request.ExitAfter)
+        {
+            _quitWhenIdle = true;
+        }
+
+        if (request.HideWindow || request.Silent || request.StartupHidden)
+        {
+            HideToTray();
+        }
+        else if (request.ShowWindow || request.ShowOptions || (!initial && !acted))
+        {
+            // 第二个进程直接双击启动（没有任何参数）时把窗口叫到前台。
+            ShowFromTray();
+        }
+
+        if (request.ShowOptions)
+        {
+            _ = ShowOptionsDialogAsync();
+        }
+    }
+
+    private void AddUrlFromLaunch(string url, LaunchRequest request)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var task = _manager.Add(url, new AddOptions
+            {
+                Name = string.IsNullOrWhiteSpace(request.FileName) ? null : request.FileName,
+                Directory = string.IsNullOrWhiteSpace(request.Directory) ? null : request.Directory,
+                Later = request.AddOnly
+            });
+            CommandHint.Text = $"已添加：{task.Name}";
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"添加失败：{ex.Message}";
+        }
+    }
+
+    private void AddTorrentFromPath(string path)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            var task = _manager.AddTorrent(bytes, Path.GetFileName(path));
+            CommandHint.Text = $"已添加种子：{task.Name}";
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"添加种子失败：{ex.Message}";
+        }
+    }
+
+    private void AddMetalinkFromPath(string path)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            var task = _manager.AddMetalink(bytes, Path.GetFileName(path));
+            CommandHint.Text = $"已添加元链接：{task.Name}";
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"添加元链接失败：{ex.Message}";
+        }
+    }
+
     private bool SameSequence(IReadOnlyList<TaskRow> desired)
     {
         if (desired.Count != _visibleTasks.Count)
@@ -227,7 +964,42 @@ public sealed partial class MainWindow : Window
     private bool MatchesFilter(TaskRow row)
     {
         var task = row.Snapshot;
-        var categoryMatches = _category switch
+        var categoryMatches = CategoryMatches(task);
+
+        if (!categoryMatches)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(_query)
+            && !task.Name.Contains(_query, StringComparison.OrdinalIgnoreCase)
+            && !task.Source.Contains(_query, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return MatchesColumnFilters(row);
+    }
+
+    /// <summary>
+    /// A4：分类匹配。custom:&lt;名称&gt; 的自定义分类按扩展名过滤；
+    /// 内置分类保持原有口径。
+    /// </summary>
+    private bool CategoryMatches(DownloadTask task)
+    {
+        if (_category.StartsWith("custom:", StringComparison.Ordinal))
+        {
+            var name = _category["custom:".Length..];
+            List<string>? extensions = null;
+            if (_manager?.Config.CustomCategories.TryGetValue(name, out var configured) == true)
+            {
+                extensions = configured;
+            }
+
+            return MatchesExtensions(task.Name, extensions);
+        }
+
+        return _category switch
         {
             "all" => true,
             "unfinished" => task.State is DownloadState.Queued or DownloadState.Downloading
@@ -237,20 +1009,64 @@ public sealed partial class MainWindow : Window
             _ => string.Equals(TaskNaming.CategoryKey(task.Name, task.Category), _category,
                 StringComparison.OrdinalIgnoreCase)
         };
+    }
 
-        if (!categoryMatches)
+    /// <summary>A4：文件名扩展名是否命中自定义分类的扩展名表（忽略大小写与点号）。</summary>
+    private static bool MatchesExtensions(string fileName, List<string>? extensions)
+    {
+        if (extensions is null || extensions.Count == 0)
         {
             return false;
         }
 
-        if (string.IsNullOrEmpty(_query))
+        var ext = Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant();
+        if (ext.Length == 0)
         {
-            return true;
+            return false;
         }
 
-        return task.Name.Contains(_query, StringComparison.OrdinalIgnoreCase)
-               || task.Source.Contains(_query, StringComparison.OrdinalIgnoreCase);
+        return extensions.Any(configured =>
+            string.Equals(configured.Trim().TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase));
     }
+
+    private bool MatchesColumnFilters(TaskRow row)
+    {
+        for (var index = 0; index < _columnFilters.Length; index++)
+        {
+            var filter = _columnFilters[index];
+            if (string.IsNullOrEmpty(filter))
+            {
+                continue;
+            }
+
+            if (!ColumnText(row, index).Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>列序号 → 该列在界面上展示的文本，供逐列筛选使用。</summary>
+    private static string ColumnText(TaskRow row, int column) => column switch
+    {
+        0 => row.FileName,
+        1 => row.Queue,
+        2 => row.SizeText,
+        3 => row.StatusText,
+        4 => row.TimeLeft,
+        5 => row.RateText,
+        6 => row.LastTry,
+        7 => row.Description,
+        8 => row.Added,
+        9 => row.Source,
+        10 => row.Peers,
+        11 => row.ShareRatio,
+        12 => row.UploadText,
+        13 => row.SaveTo,
+        _ => ""
+    };
 
     private void UpdateNavCounts()
     {
@@ -264,18 +1080,109 @@ public sealed partial class MainWindow : Window
         var finished = Count(t => t.State == DownloadState.Complete);
         var queues = _allRows.Select(row => row.Snapshot.Queue).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
-        NavAll.Content = $"全部下载  ·  {_allRows.Count}";
-        NavUnfinished.Content = $"未完成  ·  {unfinished}";
-        NavFinished.Content = $"已完成  ·  {finished}";
-        NavQueues.Content = $"队列  ·  {queues}";
+        var locale = Localization.Shared;
+        NavAll.Content = $"{locale.Get("category.all")}  ·  {_allRows.Count}";
+        NavUnfinished.Content = $"{locale.Get("category.unfinished")}  ·  {unfinished}";
+        NavFinished.Content = $"{locale.Get("category.finished")}  ·  {finished}";
+        NavQueues.Content = $"{locale.Get("category.queues")}  ·  {queues}";
 
-        NavGeneral.Content = $"常规  ·  {CountCategory("general")}";
-        NavCompressed.Content = $"压缩包  ·  {CountCategory("compressed")}";
-        NavDocuments.Content = $"文档  ·  {CountCategory("documents")}";
-        NavMusic.Content = $"音乐  ·  {CountCategory("music")}";
-        NavPrograms.Content = $"软件  ·  {CountCategory("programs")}";
-        NavVideo.Content = $"视频  ·  {CountCategory("video")}";
-        NavTorrents.Content = $"种子  ·  {CountCategory("torrents")}";
+        NavGeneral.Content = $"{locale.Get("category.general")}  ·  {CountCategory("general")}";
+        NavCompressed.Content = $"{locale.Get("category.compressed")}  ·  {CountCategory("compressed")}";
+        NavDocuments.Content = $"{locale.Get("category.documents")}  ·  {CountCategory("documents")}";
+        NavMusic.Content = $"{locale.Get("category.music")}  ·  {CountCategory("music")}";
+        NavPrograms.Content = $"{locale.Get("category.programs")}  ·  {CountCategory("programs")}";
+        NavVideo.Content = $"{locale.Get("category.video")}  ·  {CountCategory("video")}";
+        NavTorrents.Content = $"{locale.Get("category.torrents")}  ·  {CountCategory("torrents")}";
+
+        RefreshCustomNavItems();
+    }
+
+    // ------------------------------------------------------------------
+    // A4：自定义分类导航节点（写于 Options，导航侧按配置动态生成 + 计数）
+    // ------------------------------------------------------------------
+
+    private void RefreshCustomNavItems()
+    {
+        var categories = _manager?.Config.CustomCategories;
+        var signature = categories is null || categories.Count == 0
+            ? ""
+            : string.Join("\n", categories.Keys.OrderBy(key => key, StringComparer.Ordinal)
+                .Select(key => key + "=" + string.Join(",", categories[key])));
+
+        if (!string.Equals(signature, _customCategorySignature, StringComparison.Ordinal))
+        {
+            RebuildCustomNavItems(categories);
+            _customCategorySignature = signature;
+        }
+
+        foreach (var (name, item) in _customNavItems)
+        {
+            var count = _allRows.Count(row => MatchesExtensions(row.Snapshot.Name,
+                categories is not null && categories.TryGetValue(name, out var list) ? list : null));
+            item.Content = $"{name}  ·  {count}";
+        }
+    }
+
+    private void RebuildCustomNavItems(Dictionary<string, List<string>>? categories)
+    {
+        var insertIndex = NavView.MenuItems.IndexOf(NavTorrents);
+        insertIndex = insertIndex >= 0 ? insertIndex + 1 : NavView.MenuItems.Count;
+
+        foreach (var item in _customNavItems.Values)
+        {
+            NavView.MenuItems.Remove(item);
+        }
+
+        _customNavItems.Clear();
+
+        if (categories is null || categories.Count == 0)
+        {
+            // 当前选中的自定义分类被删除时回到「全部」。
+            if (_category.StartsWith("custom:", StringComparison.Ordinal))
+            {
+                _category = "all";
+                NavView.SelectedItem = NavAll;
+            }
+
+            return;
+        }
+
+        var minHeight = ThemeManager.GetMetric(RootLayout, ThemeManager.NavItemHeightKey,
+            ThemeManager.NavItemHeightBase);
+        foreach (var name in categories.Keys.OrderBy(key => key, StringComparer.CurrentCulture))
+        {
+            var nav = new NavigationViewItem
+            {
+                Content = name,
+                Tag = "custom:" + name,
+                MinHeight = minHeight,
+                Style = (Style)Application.Current.Resources["SiphonNavItemStyle"]
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nav, $"分类 {name}");
+            nav.Icon = new FontIcon { Glyph = GlyphMap.ForCategory(name) };
+            NavView.MenuItems.Insert(insertIndex++, nav);
+            _customNavItems[name] = nav;
+        }
+    }
+
+    /// <summary>E6：应用当前语言与 RTL 方向，语言切换时由 Localization.Changed 触发。</summary>
+    public void ApplyLocale()
+    {
+        var locale = Localization.Shared;
+        RootLayout.FlowDirection = locale.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        UpdateNavCounts();
+    }
+
+    private void OnLocaleChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue?.HasThreadAccess == true)
+        {
+            ApplyLocale();
+        }
+        else
+        {
+            DispatcherQueue?.TryEnqueue(ApplyLocale);
+        }
     }
 
     private void UpdateDetail()
@@ -310,27 +1217,175 @@ public sealed partial class MainWindow : Window
         DetailHint.Text = task.State == DownloadState.Error && !string.IsNullOrWhiteSpace(task.Error)
             ? $"错误：{task.Error}"
             : $"引擎：{task.Engine ?? "待启动"} · {TaskNaming.FormatBytes(task.Downloaded)}";
+
+        // A6：详情页加载本地文件缩略图（失败时保留扩展名图标）；先复位避免显示上一任务的旧图。
+        DetailThumb.Source = null;
+        DetailThumb.Visibility = Visibility.Collapsed;
+        DetailGlyph.Visibility = Visibility.Visible;
+        _ = LoadDetailThumbnailAsync(task.Destination);
+    }
+
+    private async Task LoadDetailThumbnailAsync(string path)
+    {
+        var pixels = await ThumbnailFactory.GetThumbnailPixelsAsync(path);
+        ImageSource? image = null;
+        if (pixels is not null)
+        {
+            // WriteableBitmap 有线程亲和性；GetThumbnailPixelsAsync 的续体已在 UI 线程。
+            image = ThumbnailFactory.ToImageSource(pixels);
+        }
+
+        if (_closed)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            // 选择已经切换到其他任务时丢弃过期的缩略图。
+            if (_selected is null || !string.Equals(_selected.Snapshot.Destination, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            DetailThumb.Source = image;
+            DetailThumb.Visibility = image is null ? Visibility.Collapsed : Visibility.Visible;
+            DetailGlyph.Visibility = image is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(Apply);
+        }
     }
 
     private void UpdateStatusBar()
     {
+        int active;
+        int waiting;
+        double speed;
+
         if (_manager is null)
         {
-            var rowsActive = _allRows.Count(row => row.Snapshot.State == DownloadState.Downloading);
-            var rowsWaiting = _allRows.Count(row => row.Snapshot.State is DownloadState.Queued or DownloadState.Stopped);
-            var rowsSpeed = _allRows.Where(row => row.Snapshot.State == DownloadState.Downloading)
-                .Sum(row => row.Snapshot.Speed) / (1024d * 1024d);
-
-            StatusActive.Text = $"{rowsActive} 个下载中";
-            StatusSpeed.Text = $"{rowsSpeed:0.0} MB/s";
-            StatusQueued.Text = $"{rowsWaiting} 个等待";
-            return;
+            active = _allRows.Count(row => row.Snapshot.State == DownloadState.Downloading);
+            waiting = _allRows.Count(row => row.Snapshot.State is DownloadState.Queued or DownloadState.Stopped);
+            speed = _allRows.Where(row => row.Snapshot.State == DownloadState.Downloading)
+                .Sum(row => row.Snapshot.Speed);
+        }
+        else
+        {
+            (active, speed, waiting) = _manager.GetTotals();
         }
 
-        var (active, speed, waiting) = _manager.GetTotals();
         StatusActive.Text = $"{active} 个下载中";
         StatusSpeed.Text = $"{speed / (1024d * 1024d):0.0} MB/s";
         StatusQueued.Text = $"{waiting} 个等待";
+
+        var queues = _allRows.Select(row => row.Snapshot.Queue)
+            .Where(queue => !string.IsNullOrWhiteSpace(queue))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+        StatusQueues.Text = $"{queues} 个队列";
+
+        StatusDisk.Text = FreeSpaceText();
+        StatusNet.Text = NetworkInterface.GetIsNetworkAvailable()
+            ? "网络正常"
+            : "网络离线";
+
+        // C11：有活动下载时阻止系统自动休眠。
+        SystemIntegration.KeepAwake(active > 0);
+    }
+
+    /// <summary>
+    /// C14：断网时自动暂停正在下载的任务；网络恢复后只继续此前被自动暂停的任务。
+    /// 事件来自后台线程，必须封送到 UI 线程再操作调度器。
+    /// </summary>
+    private void NetworkChange_NetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_manager is null)
+            {
+                return;
+            }
+
+            if (!e.IsAvailable)
+            {
+                if (_networkOffline)
+                {
+                    return;
+                }
+
+                _networkOffline = true;
+                _networkPaused.Clear();
+                foreach (var task in _manager.GetSnapshot())
+                {
+                    if (task.State == DownloadState.Downloading)
+                    {
+                        _networkPaused.Add(task.Id);
+                    }
+                }
+
+                if (_networkPaused.Count > 0)
+                {
+                    _manager.PauseAll();
+                    CommandHint.Text = $"网络已断开：已自动暂停 {_networkPaused.Count} 个任务";
+                    SiphonLog.Warn($"网络断开，自动暂停 {_networkPaused.Count} 个任务");
+                }
+
+                return;
+            }
+
+            if (!_networkOffline)
+            {
+                return;
+            }
+
+            _networkOffline = false;
+            if (_networkPaused.Count == 0)
+            {
+                CommandHint.Text = "网络已恢复";
+                return;
+            }
+
+            var resumed = 0;
+            foreach (var id in _networkPaused)
+            {
+                _manager.Resume(id);
+                resumed++;
+            }
+
+            _networkPaused.Clear();
+            CommandHint.Text = $"网络已恢复：继续 {resumed} 个任务";
+            SiphonLog.Info($"网络恢复，继续 {resumed} 个任务");
+        });
+    }
+
+    /// <summary>默认下载目录所在磁盘的剩余空间；取不到时显示占位符。</summary>
+    private static string FreeSpaceText()
+    {
+        try
+        {
+            var root = Path.GetPathRoot(SiphonPaths.DefaultDownloadDirectory);
+            if (!string.IsNullOrEmpty(root))
+            {
+                var drive = new DriveInfo(root);
+                if (drive.IsReady)
+                {
+                    return $"磁盘 {TaskNaming.FormatBytes(drive.AvailableFreeSpace)} 可用";
+                }
+            }
+        }
+        catch
+        {
+            // 磁盘信息不可用时退回占位符。
+        }
+
+        return "磁盘 —";
     }
 
     private void ThemeItem_Click(object sender, RoutedEventArgs e)
@@ -340,14 +1395,152 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        RootLayout.RequestedTheme = tag switch
+        ApplyTheme(tag switch
         {
             "Light" => ElementTheme.Light,
             "Dark" => ElementTheme.Dark,
             _ => ElementTheme.Default
+        });
+    }
+
+    /// <summary>主题切换：主窗口与选项窗口共用；写入 config 并在重启后恢复。</summary>
+    private void ApplyTheme(ElementTheme theme)
+    {
+        var mode = theme switch
+        {
+            ElementTheme.Light => "light",
+            ElementTheme.Dark => "dark",
+            _ => "system"
         };
 
-        ThemeLabel.Text = item.Text;
+        // SetTheme 会触发 ThemeChanged，由统一订阅封送到 UI 线程应用。
+        _manager?.SetTheme(_manager.Config.ThemeId, mode, _manager.Config.UiScale);
+    }
+
+    /// <summary>Options 页回调：同时应用配色、组合缩放（UiScale × 动态字号）与行高 Metrics。</summary>
+    private void ApplyThemeSelection(string themeId, string mode, double scale)
+    {
+        // E10：动态字号与界面缩放相乘；ThemeManager 内部会收敛到 1.0–2.0。
+        var combined = Math.Clamp(scale * AccessibilityFont.EffectiveScale, 1.0, 2.0);
+        ThemeManager.Apply(RootLayout, themeId, mode, combined);
+        ThemeLabel.Text = $"{ThemeManager.Find(themeId).DisplayName} · " + (mode switch
+        {
+            "light" => "浅色",
+            "dark" => "深色",
+            _ => "跟随系统"
+        });
+
+        ApplyMetricsToControls();
+    }
+
+    /// <summary>E5：把行高 Metrics 应用到主导航项与任务列表行容器。</summary>
+    private void ApplyMetricsToControls()
+    {
+        var navHeight = ThemeManager.GetMetric(RootLayout, ThemeManager.NavItemHeightKey,
+            ThemeManager.NavItemHeightBase);
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+        {
+            item.MinHeight = navHeight;
+        }
+
+        foreach (var item in _customNavItems.Values)
+        {
+            item.MinHeight = navHeight;
+        }
+
+        // 行容器 MinHeight 驱动整行高度（行模板改为 MinHeight，不写死 38）。
+        var rowHeight = ThemeManager.GetMetric(RootLayout, ThemeManager.RowHeightKey,
+            ThemeManager.RowHeightBase);
+        var rowStyle = new Style(typeof(ListViewItem))
+        {
+            BasedOn = (Style)Application.Current.Resources["SiphonRowItemStyle"]
+        };
+        rowStyle.Setters.Add(new Microsoft.UI.Xaml.Setter(ListViewItem.MinHeightProperty, rowHeight));
+        TaskList.ItemContainerStyle = rowStyle;
+    }
+
+    /// <summary>E8：主导航字形统一由 GlyphMap 提供（自定义分类节点在重建时设置）。</summary>
+    private void ApplyGlyphs()
+    {
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+        {
+            item.Icon = new FontIcon { Glyph = GlyphMap.ForCategory(item.Tag as string) };
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // E10：动态字号变化 → 重新应用组合缩放
+    // ------------------------------------------------------------------
+
+    private void OnAccessibilityFontChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closed || _manager is null)
+            {
+                return;
+            }
+
+            ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode,
+                _manager.Config.UiScale);
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // C13：后台剪贴板监听（DispatcherTimer 1.5 秒轮询）
+    // ------------------------------------------------------------------
+
+    private void EnsureClipboardMonitor(bool enabled)
+    {
+        if (enabled)
+        {
+            if (_clipboardTimer is null)
+            {
+                _clipboardTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                _clipboardTimer.Tick += ClipboardTimer_Tick;
+            }
+
+            // 启动时先清空上次内容，让当前剪贴板参与一次比对而不是立即触发。
+            _lastClipboardText = "";
+            _clipboardTimer.Start();
+        }
+        else
+        {
+            _clipboardTimer?.Stop();
+        }
+    }
+
+    private async void ClipboardTimer_Tick(object? sender, object e)
+    {
+        if (_closed || _manager is null || _clipboardTimer is null || !_clipboardTimer.IsEnabled)
+        {
+            return;
+        }
+
+        var text = await ReadClipboardTextAsync();
+        if (_closed || string.Equals(text, _lastClipboardText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastClipboardText = text;
+        var links = ExtractLinks(text);
+        if (links.Count == 0)
+        {
+            return;
+        }
+
+        if (_manager.Config.ClipboardAutoAdd)
+        {
+            AddLinks(links, "剪贴板自动添加");
+        }
+        else
+        {
+            _tray?.ShowNotification("Siphon 剪贴板",
+                links.Count == 1
+                    ? "剪贴板发现 1 个可下载链接，可用 Link Grabber 导入"
+                    : $"剪贴板发现 {links.Count} 个可下载链接，可用 Link Grabber 导入");
+        }
     }
 
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -460,6 +1653,8 @@ public sealed partial class MainWindow : Window
             SuggestedStartLocation = PickerLocationId.Downloads
         };
         picker.FileTypeFilter.Add(".torrent");
+        picker.FileTypeFilter.Add(".metalink");
+        picker.FileTypeFilter.Add(".meta4");
 
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
@@ -473,8 +1668,13 @@ public sealed partial class MainWindow : Window
         try
         {
             var bytes = await File.ReadAllBytesAsync(file.Path);
-            var task = _manager.AddTorrent(bytes, file.Name);
-            CommandHint.Text = $"已添加种子：{task.Name}（aria2）";
+            var isMetalink = Path.GetExtension(file.Name).ToLowerInvariant() is ".metalink" or ".meta4";
+            var task = isMetalink
+                ? _manager.AddMetalink(bytes, file.Name)
+                : _manager.AddTorrent(bytes, file.Name);
+            CommandHint.Text = isMetalink
+                ? $"已添加元链接：{task.Name}（aria2.addMetalink）"
+                : $"已添加种子：{task.Name}（aria2）";
         }
         catch (Exception ex)
         {
@@ -519,6 +1719,11 @@ public sealed partial class MainWindow : Window
 
     private void Remove_Click(object sender, RoutedEventArgs e)
     {
+        if (IsTextInputFocused())
+        {
+            return;
+        }
+
         if (_manager is null || _selected is null)
         {
             CommandHint.Text = "请先选择一个任务";
@@ -533,6 +1738,11 @@ public sealed partial class MainWindow : Window
 
     private void RemoveCompleted_Click(object sender, RoutedEventArgs e)
     {
+        if (IsTextInputFocused())
+        {
+            return;
+        }
+
         if (_manager is null)
         {
             return;
@@ -619,28 +1829,867 @@ public sealed partial class MainWindow : Window
 
     private async void OptionsButton_Click(object sender, RoutedEventArgs e)
     {
-        var aria2 = SiphonPaths.FindAria2() ?? "未找到（BT/Magnet 暂不可用）";
+        await ShowOptionsDialogAsync();
+    }
+
+    private Task ShowOptionsDialogAsync(string? initialPage = null)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return Task.CompletedTask;
+        }
+
+        // A9：独立 Options 窗口，13 个页面；主题回调与主窗口共用。
+        var window = new OptionsWindow(_manager, ApplyThemeSelection, ApplyUiSettingsChanged, initialPage);
+        window.Activate();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Options 直接写 config 后的通知：刷新自定义分类导航与剪贴板监听开关。</summary>
+    private void ApplyUiSettingsChanged()
+    {
+        if (_closed || _manager is null)
+        {
+            return;
+        }
+
+        RefreshCustomNavItems();
+        EnsureClipboardMonitor(_manager.Config.ClipboardMonitorEnabled);
+        ApplyFilter();
+    }
+
+    private void SchedulerButton_Click(object sender, RoutedEventArgs e)
+    {
+        _ = ShowOptionsDialogAsync("scheduler");
+    }
+
+    // ------------------------------------------------------------------
+    // A7 菜单动作 / A10 对话框 / A14 拖放与剪贴板
+    // ------------------------------------------------------------------
+
+    private static readonly char[] LinkTrimChars =
+    {
+        '。', '，', '、', '；', '：', '！', '？', '）', '】', '》', '」', '』',
+        '"', '\'', '>', ']', ')', ',', '.', ';', ':', '!'
+    };
+
+    private bool IsTextInputFocused()
+    {
+        try
+        {
+            return FocusManager.GetFocusedElement(RootLayout.XamlRoot)
+                is TextBox or AutoSuggestBox or PasswordBox;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
         var dialog = new ContentDialog
         {
-            Title = "选项与本地接口",
-            Content = "P0 链路已接入：原生 HTTP 下载、aria2 引擎、浏览器网关与 CLI。\n\n"
-                      + $"下载目录：{_manager?.Config.DownloadDirectory ?? SiphonPaths.DefaultDownloadDirectory}\n"
-                      + $"并发数：{_manager?.Config.GlobalConcurrent ?? 4}\n"
-                      + $"aria2c：{aria2}\n"
-                      + $"令牌文件：{SiphonPaths.TokenFile}\n"
-                      + "本地接口：http://127.0.0.1:17801\n\n"
-                      + "Options 的 13 个配置页仍待后续阶段移植。",
+            Title = title,
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
             CloseButtonText = "知道了",
-            DefaultButton = ContentDialogButton.Close,
             XamlRoot = RootLayout.XamlRoot
         };
 
         await dialog.ShowAsync();
     }
 
-    private void SchedulerButton_Click(object sender, RoutedEventArgs e)
+    private static async Task<string> ReadClipboardTextAsync()
     {
-        CommandHint.Text = "调度器对话框将在后续阶段接入";
+        try
+        {
+            var view = Clipboard.GetContent();
+            return view.Contains(StandardDataFormats.Text) ? await view.GetTextAsync() : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static List<string> ExtractLinks(string text)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        foreach (Match match in LinkPattern.Matches(text))
+        {
+            var link = match.Value.Trim().TrimEnd(LinkTrimChars);
+            if (link.Length > 8 && !result.Contains(link, StringComparer.OrdinalIgnoreCase))
+            {
+                result.Add(link);
+            }
+        }
+
+        return result;
+    }
+
+    private void AddLinks(IReadOnlyCollection<string> links, string prefix)
+    {
+        if (_manager is null || links.Count == 0)
+        {
+            return;
+        }
+
+        var added = 0;
+        var errors = new List<string>();
+        foreach (var link in links)
+        {
+            try
+            {
+                _manager.Add(link);
+                added++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex.Message);
+            }
+        }
+
+        var suffix = errors.Count > 0 ? $"，{errors.Count} 个失败：{errors[0]}" : "";
+        CommandHint.Text = $"{prefix} {added} 个任务{suffix}";
+    }
+
+    private bool AddLinksFromText(string text, string prefix)
+    {
+        var links = ExtractLinks(text);
+        if (links.Count == 0)
+        {
+            CommandHint.Text = "未在文本中找到可下载链接（http/https/ftp/sftp/magnet）";
+            return false;
+        }
+
+        AddLinks(links, prefix);
+        return true;
+    }
+
+    private void RootLayout_DragOver(object sender, DragEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        if (e.DataView.Contains(StandardDataFormats.StorageItems)
+            || e.DataView.Contains(StandardDataFormats.Text))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "添加到 Siphon";
+            e.DragUIOverride.IsCaptionVisible = true;
+            e.DragUIOverride.IsGlyphVisible = true;
+        }
+    }
+
+    private async void RootLayout_Drop(object sender, DragEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var acted = false;
+        try
+        {
+            if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                var items = await e.DataView.GetStorageItemsAsync();
+                foreach (var item in items)
+                {
+                    if (item is not StorageFile file)
+                    {
+                        CommandHint.Text = $"暂不支持拖入文件夹：{item.Name}";
+                        continue;
+                    }
+
+                    var extension = Path.GetExtension(file.Name).ToLowerInvariant();
+                    if (extension == ".torrent")
+                    {
+                        AddTorrentFromPath(file.Path);
+                        acted = true;
+                    }
+                    else if (extension is ".metalink" or ".meta4")
+                    {
+                        AddMetalinkFromPath(file.Path);
+                        acted = true;
+                    }
+                    else
+                    {
+                        CommandHint.Text = $"拖入的文件不是 .torrent / .metalink：{file.Name}";
+                    }
+                }
+            }
+
+            if (!acted && e.DataView.Contains(StandardDataFormats.Text))
+            {
+                var text = await e.DataView.GetTextAsync();
+                acted = AddLinksFromText(text, "已从拖放的文本添加");
+            }
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"拖放失败：{ex.Message}";
+        }
+
+        if (!acted)
+        {
+            // 没有可添加内容时保留上面更具体的原因。
+        }
+    }
+
+    private async void PasteFromClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var text = await ReadClipboardTextAsync();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            CommandHint.Text = "剪贴板中没有文本";
+            return;
+        }
+
+        AddLinksFromText(text, "已从剪贴板添加");
+    }
+
+    private async void LinkGrabber_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var text = await ReadClipboardTextAsync();
+        var links = ExtractLinks(text);
+        if (links.Count == 0)
+        {
+            await ShowMessageAsync("Link Grabber", "剪贴板中没有找到 http/https/ftp/sftp/magnet 链接。");
+            return;
+        }
+
+        var list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Multiple,
+            Height = 340
+        };
+        foreach (var link in links)
+        {
+            list.Items.Add(link);
+        }
+
+        list.SelectAll();
+
+        var panel = new StackPanel { Spacing = 8, Width = 580 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
+            FontSize = 12
+        });
+        panel.Children.Add(list);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Link Grabber",
+            Content = panel,
+            PrimaryButtonText = "添加选中",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var selected = list.SelectedItems.OfType<string>().ToList();
+        if (selected.Count == 0)
+        {
+            CommandHint.Text = "Link Grabber：没有选择链接";
+            return;
+        }
+
+        AddLinks(selected, "Link Grabber 已添加");
+    }
+
+    private async void Find_Click(object sender, RoutedEventArgs e)
+    {
+        var box = new TextBox
+        {
+            Header = "查找",
+            Text = _query,
+            PlaceholderText = "任务名或 URL 片段",
+            Width = 440
+        };
+
+        var dialog = new ContentDialog
+        {
+            Title = "查找任务",
+            Content = box,
+            PrimaryButtonText = "查找",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        _query = box.Text.Trim();
+        if (!string.Equals(SearchBox.Text, _query, StringComparison.Ordinal))
+        {
+            SearchBox.Text = _query;
+        }
+
+        ApplyFilter();
+        CommandHint.Text = _query.Length == 0
+            ? "已清除查找条件"
+            : $"查找：{_query} · 匹配 {_visibleTasks.Count} 个任务";
+    }
+
+    private async void Recent_Click(object sender, RoutedEventArgs e)
+    {
+        var recent = _allRows
+            .OrderByDescending(row => row.Snapshot.CreatedAt)
+            .Take(30)
+            .ToList();
+
+        if (recent.Count == 0)
+        {
+            await ShowMessageAsync("最近任务", "当前没有任务记录。");
+            return;
+        }
+
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Height = 330 };
+        foreach (var row in recent)
+        {
+            list.Items.Add($"{row.Snapshot.CreatedAt.ToLocalTime():MM-dd HH:mm} · {row.StatusText} · {row.FileName}");
+        }
+
+        list.SelectedIndex = 0;
+
+        var dialog = new ContentDialog
+        {
+            Title = "最近任务",
+            Content = list,
+            PrimaryButtonText = "定位",
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary
+            || list.SelectedIndex < 0 || list.SelectedIndex >= recent.Count)
+        {
+            return;
+        }
+
+        var target = recent[list.SelectedIndex];
+        if (!_visibleTasks.Contains(target))
+        {
+            _category = "all";
+            NavView.SelectedItem = NavAll;
+            _query = "";
+            SearchBox.Text = "";
+            ApplyFilter();
+        }
+
+        _selected = target;
+        TaskList.SelectedItem = target;
+        TaskList.ScrollIntoView(target);
+        UpdateDetail();
+        CommandHint.Text = $"已定位：{target.FileName}";
+    }
+
+    private static StackPanel CreateInfoList(IEnumerable<(string Label, string Value)> rows)
+    {
+        var panel = new StackPanel { Spacing = 6, Width = 580 };
+        foreach (var (label, value) in rows)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var labelText = new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                Opacity = 0.65,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            var valueText = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(value) ? "—" : value,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
+            };
+            Grid.SetColumn(valueText, 1);
+            grid.Children.Add(labelText);
+            grid.Children.Add(valueText);
+            panel.Children.Add(grid);
+        }
+
+        return panel;
+    }
+
+    private async void Properties_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        var task = _selected.Snapshot;
+        var rows = new List<(string, string)>
+        {
+            ("任务 ID", task.Id.ToString()),
+            ("文件名", task.Name),
+            ("状态", _selected.StatusText),
+            ("协议", task.Protocol),
+            ("引擎", task.Engine ?? "待启动"),
+            ("来源", task.Source),
+            ("保存路径", task.Destination),
+            ("已下载", $"{TaskNaming.FormatBytes(task.Downloaded)} / "
+                        + (task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : "未知")),
+            ("队列", task.Queue),
+            ("优先级", task.Priority.ToString()),
+            ("冲突策略", task.ConflictPolicy),
+            ("添加时间", task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
+            ("完成时间", task.CompletedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
+            ("上次尝试", task.LastAttemptAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
+            ("校验和", task.Checksum ?? "—"),
+            ("备注", task.Note ?? "—"),
+            ("连接数 / 做种数", task.Peers.ToString()),
+            ("aria2 GID", task.EngineGid ?? "—"),
+            ("种子文件", task.TorrentFile ?? "—"),
+            ("元链接文件", task.MetalinkFile ?? "—"),
+            ("附加请求头", task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys)),
+            ("错误", task.Error ?? "—")
+        };
+
+        var dialog = new ContentDialog
+        {
+            Title = "任务属性",
+            Content = new ScrollViewer
+            {
+                Content = CreateInfoList(rows),
+                MaxHeight = 470,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
+            CloseButtonText = "关闭",
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        await dialog.ShowAsync();
+    }
+
+    private async void Verify_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        var task = _selected.Snapshot;
+        if (!File.Exists(task.Destination))
+        {
+            await ShowMessageAsync("校验文件哈希", "目标文件不存在，可能尚未完成或已被移动。");
+            return;
+        }
+
+        var progress = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4 };
+        var status = new TextBlock { Text = "正在计算 MD5 / SHA-1 / SHA-256 / SHA-512…", FontSize = 11 };
+        var md5 = new TextBox { Header = "MD5", IsReadOnly = true };
+        var sha1 = new TextBox { Header = "SHA-1", IsReadOnly = true };
+        var sha256 = new TextBox { Header = "SHA-256", IsReadOnly = true };
+        var sha512 = new TextBox { Header = "SHA-512", IsReadOnly = true };
+        var compare = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+
+        var panel = new StackPanel { Spacing = 8, Width = 580 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = task.Destination,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 11,
+            Opacity = 0.7
+        });
+        panel.Children.Add(progress);
+        panel.Children.Add(status);
+        panel.Children.Add(md5);
+        panel.Children.Add(sha1);
+        panel.Children.Add(sha256);
+        panel.Children.Add(sha512);
+        panel.Children.Add(compare);
+
+        var dialog = new ContentDialog
+        {
+            Title = "校验文件哈希",
+            Content = panel,
+            CloseButtonText = "关闭",
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        var cts = new CancellationTokenSource();
+        dialog.Closed += (_, _) => cts.Cancel();
+        var token = cts.Token;
+        var reporter = new Progress<double>(value => progress.Value = value);
+        var path = task.Destination;
+        var expected = task.Checksum;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var result = ComputeHashes(path, token, reporter);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    md5.Text = result.Md5;
+                    sha1.Text = result.Sha1;
+                    sha256.Text = result.Sha256;
+                    sha512.Text = result.Sha512;
+                    progress.Value = 100;
+                    status.Text = $"计算完成 · {TaskNaming.FormatBytes(new FileInfo(path).Length)}";
+                    compare.Text = CompareChecksum(expected, result);
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // 对话框已关闭。
+            }
+            catch (Exception ex)
+            {
+                DispatcherQueue.TryEnqueue(() => status.Text = $"计算失败：{ex.Message}");
+            }
+        }, token);
+
+        await dialog.ShowAsync();
+    }
+
+    private readonly record struct HashResult(string Md5, string Sha1, string Sha256, string Sha512);
+
+    private static HashResult ComputeHashes(string path, CancellationToken token, IProgress<double> progress)
+    {
+        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+        using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var sha512 = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1 << 20, FileOptions.SequentialScan);
+
+        var total = stream.Length;
+        var buffer = new byte[1 << 20];
+        long read = 0;
+        int count;
+        while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            var span = buffer.AsSpan(0, count);
+            md5.AppendData(span);
+            sha1.AppendData(span);
+            sha256.AppendData(span);
+            sha512.AppendData(span);
+            read += count;
+            if (total > 0)
+            {
+                progress.Report(read * 100d / total);
+            }
+        }
+
+        return new HashResult(
+            Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant(),
+            Convert.ToHexString(sha1.GetHashAndReset()).ToLowerInvariant(),
+            Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant(),
+            Convert.ToHexString(sha512.GetHashAndReset()).ToLowerInvariant());
+    }
+
+    private static string CompareChecksum(string? expected, HashResult result)
+    {
+        if (string.IsNullOrWhiteSpace(expected))
+        {
+            return "任务没有预设校验和；可复制上面的哈希值自行比对。";
+        }
+
+        var algorithm = "sha256";
+        var value = expected.Trim();
+        var colon = value.IndexOf(':');
+        if (colon > 0)
+        {
+            algorithm = value[..colon].Trim().ToLowerInvariant();
+            value = value[(colon + 1)..].Trim();
+        }
+
+        if (algorithm == "sha384")
+        {
+            return "预设校验和为 SHA-384，本对话框暂未计算该算法。";
+        }
+
+        var actual = algorithm switch
+        {
+            "md5" => result.Md5,
+            "sha1" => result.Sha1,
+            "sha512" => result.Sha512,
+            _ => result.Sha256
+        };
+
+        return string.Equals(actual, value.Replace(" ", "").ToLowerInvariant(), StringComparison.Ordinal)
+            ? $"与任务预设校验和一致（{algorithm.ToUpperInvariant()}）。"
+            : $"与任务预设校验和不一致（{algorithm.ToUpperInvariant()}）。";
+    }
+
+    private async void Columns_Click(object sender, RoutedEventArgs e)
+    {
+        var checks = new List<CheckBox>();
+        var panel = new StackPanel { Spacing = 4, Width = 420 };
+        for (var index = 0; index < ColumnNames.Length; index++)
+        {
+            var box = new CheckBox
+            {
+                Content = ColumnNames[index],
+                IsChecked = _columns.IsVisible(index),
+                Tag = index
+            };
+            checks.Add(box);
+            panel.Children.Add(box);
+        }
+
+        var reset = new Button { Content = "重置列布局", Margin = new Thickness(0, 8, 0, 0) };
+        reset.Click += (_, _) =>
+        {
+            _columns.Reset();
+            foreach (var box in checks)
+            {
+                box.IsChecked = true;
+            }
+
+            CommandHint.Text = "列宽、列序、显隐与排序已重置";
+        };
+        panel.Children.Add(reset);
+
+        var dialog = new ContentDialog
+        {
+            Title = "列设置",
+            Content = panel,
+            PrimaryButtonText = "应用",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        foreach (var box in checks)
+        {
+            if (box.Tag is int index)
+            {
+                _columns.SetVisible(index, box.IsChecked == true);
+            }
+        }
+
+        CommandHint.Text = "列显示设置已保存";
+    }
+
+    private void QuickLook_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        var path = _selected.Snapshot.Destination;
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            CommandHint.Text = "文件尚未下载完成或已被移动";
+            return;
+        }
+
+        var preview = new PreviewWindow();
+        preview.ShowFor(path);
+    }
+
+    private void ProgressWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null || _selected is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        if (_progressWindow is null)
+        {
+            _progressWindow = new TaskProgressWindow(_manager, _selected.Id);
+            _progressWindow.Closed += (_, _) => _progressWindow = null;
+        }
+
+        _progressWindow.ShowFor(_selected.Id);
+    }
+
+    private async void DeleteToRecycle_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsTextInputFocused() || _manager is null || _selected is null)
+        {
+            if (_selected is null)
+            {
+                CommandHint.Text = "请先选择一个任务";
+            }
+
+            return;
+        }
+
+        var task = _selected.Snapshot;
+        var partPath = task.Destination + NativeHttpEngine.PartSuffix;
+        var fileExists = File.Exists(task.Destination) || Directory.Exists(task.Destination);
+        var partExists = File.Exists(partPath);
+
+        var dialog = new ContentDialog
+        {
+            Title = "删除任务并送入回收站",
+            Content = $"将任务“{task.Name}”从列表移除，并把已下载内容送入回收站。\n\n"
+                      + task.Destination
+                      + (partExists ? $"\n{partPath}" : ""),
+            PrimaryButtonText = "送入回收站",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var failed = 0;
+        if (fileExists && !ShellFileOperations.MoveToRecycleBin(task.Destination))
+        {
+            failed++;
+        }
+
+        if (partExists && !ShellFileOperations.MoveToRecycleBin(partPath))
+        {
+            failed++;
+        }
+
+        _manager.Remove(task.Id);
+        _selected = null;
+        CommandHint.Text = failed == 0
+            ? $"已送入回收站并从列表移除：{task.Name}"
+            : $"{task.Name}：{failed} 个路径未能送入回收站";
+    }
+
+    private void MenuResumeAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        _manager.ResumeAll();
+        CommandHint.Text = "已继续全部任务";
+    }
+
+    private void Priority_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null || _selected is null
+            || sender is not MenuFlyoutItem { Tag: string tag } item
+            || !int.TryParse(tag, out var priority))
+        {
+            return;
+        }
+
+        _manager.SetPriority(_selected.Id, priority);
+        CommandHint.Text = $"优先级：{item.Text} · {_selected.FileName}";
+    }
+
+    private void MenuExit_Click(object sender, RoutedEventArgs e) => ExitFromTray();
+
+    private async void Shortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        const string body =
+            "文件\n" +
+            "  Ctrl+N            添加 URL\n" +
+            "  Ctrl+O            添加种子 / 元链接\n" +
+            "  Ctrl+V            从剪贴板添加\n" +
+            "  Ctrl+Shift+O      选项\n" +
+            "  Ctrl+Q            退出 Siphon\n\n" +
+            "编辑\n" +
+            "  Ctrl+F            查找任务\n" +
+            "  Ctrl+Shift+L      Link Grabber\n" +
+            "  Alt+Enter         任务属性\n" +
+            "  Ctrl+Delete       从列表移除\n" +
+            "  Shift+Delete      删除任务并送入回收站\n" +
+            "  Ctrl+Shift+Delete 清理已完成任务\n\n" +
+            "查看\n" +
+            "  Ctrl+Y            Quick Look 预览\n" +
+            "  Ctrl+D            任务进度窗口\n\n" +
+            "任务\n" +
+            "  Ctrl+R            继续\n" +
+            "  Ctrl+P            停止\n" +
+            "  Ctrl+Shift+R      继续全部\n" +
+            "  Ctrl+Shift+P      停止全部\n" +
+            "  Ctrl+E            启动队列\n" +
+            "  Ctrl+Shift+E      停止队列\n\n" +
+            "帮助\n" +
+            "  F1                快捷键与菜单\n\n" +
+            "提示：Delete / Ctrl+R 等快捷键在文本输入框获得焦点时会暂时让位给输入。\n" +
+            "菜单依次为：文件、编辑、查看、任务、帮助。";
+
+        var dialog = new ContentDialog
+        {
+            Title = "快捷键与菜单",
+            Content = new ScrollViewer
+            {
+                Content = new TextBlock
+                {
+                    Text = body,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 12
+                },
+                MaxHeight = 480
+            },
+            CloseButtonText = "关闭",
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        await dialog.ShowAsync();
+    }
+
+    private async void About_Click(object sender, RoutedEventArgs e)
+    {
+        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+        var text = $"Siphon for Windows {version}\n\n"
+                   + $"数据目录：{SiphonPaths.Root}\n"
+                   + $"下载目录：{_manager?.Config.DownloadDirectory ?? SiphonPaths.DefaultDownloadDirectory}\n"
+                   + $"aria2c：{SiphonPaths.FindAria2() ?? "未找到"}\n"
+                   + $"本地接口：http://127.0.0.1:{_server?.Port ?? 17801}\n"
+                   + $"MCP Server：http://127.0.0.1:{_mcp?.Port ?? 17802}/mcp\n"
+                   + $"令牌文件：{SiphonPaths.TokenFile}\n\n"
+                   + "P0 下载内核 + 产品壳层（五组菜单、20 个快捷键、任务进度窗口、\n"
+                   + "属性/校验/列设置/最近任务/快捷键/Link Grabber 对话框、拖放与\n"
+                   + "剪贴板导入、回收站删除、来源 ADS 标记）。";
+
+        await ShowMessageAsync("关于 Siphon", text);
     }
 
     private void CreateTrayIcon()
@@ -650,10 +2699,26 @@ public sealed partial class MainWindow : Window
             _tray = new TrayIcon(
                 showWindow: ShowFromTray,
                 toggleWindow: ToggleFromTray,
+                showPanel: ShowTrayPanel,
                 pauseAll: () => _manager?.PauseAll(),
                 resumeAll: () => _manager?.ResumeAll(),
                 exit: ExitFromTray,
-                isWindowVisible: () => !_hiddenToTray);
+                isWindowVisible: () => !_hiddenToTray,
+                isStartupEnabled: () => StartupRegistration.IsEnabled,
+                toggleStartup: () =>
+                {
+                    var enable = !StartupRegistration.IsEnabled;
+                    StartupRegistration.SetEnabled(enable);
+                    CommandHint.Text = enable ? "已开启开机启动" : "已关闭开机启动";
+                },
+                getSpeedLimit: () => _manager?.Config.SpeedLimit ?? "",
+                setSpeedLimit: limit =>
+                {
+                    _manager?.SetSpeedLimit(limit);
+                    CommandHint.Text = string.IsNullOrEmpty(limit)
+                        ? "已切换为不限速"
+                        : $"已限速到 {(limit == "1M" ? "1 MB/s" : "256 KB/s")}";
+                });
             _tray.Show();
         }
         catch (Exception ex)
@@ -662,6 +2727,28 @@ public sealed partial class MainWindow : Window
             _tray = null;
             CommandHint.Text = $"托盘图标初始化失败：{ex.Message}";
         }
+    }
+
+    /// <summary>托盘左键：在屏幕右下角展示轻量下载面板。</summary>
+    private void ShowTrayPanel()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        if (_panel is null)
+        {
+            _panel = new DownloadPanelWindow
+            {
+                OpenMainRequested = ShowFromTray,
+                PauseAllRequested = () => _manager?.PauseAll(),
+                ResumeAllRequested = () => _manager?.ResumeAll()
+            };
+        }
+
+        _panel.Update(_manager.GetSnapshot());
+        _panel.ShowPanel();
     }
 
     private void ToggleFromTray()
@@ -731,12 +2818,35 @@ public sealed partial class MainWindow : Window
     {
         _closed = true;
 
+        NetworkChange.NetworkAvailabilityChanged -= NetworkChange_NetworkAvailabilityChanged;
+        Localization.Shared.Changed -= OnLocaleChanged;
+        AccessibilityFont.Changed -= OnAccessibilityFontChanged;
+        SystemIntegration.KeepAwake(false);
+
+        // C13：窗口关闭即停止剪贴板轮询。
+        _clipboardTimer?.Stop();
+        _clipboardTimer = null;
+
+        // A6：释放缩略图缓存。
+        ThumbnailFactory.ClearCache();
+
         _tray?.Dispose();
         _tray = null;
+
+        _panel?.Close();
+        _panel = null;
 
         _server?.Stop();
         _server?.Dispose();
         _server = null;
+
+        _mcp?.Stop();
+        _mcp?.Dispose();
+        _mcp = null;
+
+        _clickNLoad?.Stop();
+        _clickNLoad?.Dispose();
+        _clickNLoad = null;
 
         if (_manager is not null)
         {

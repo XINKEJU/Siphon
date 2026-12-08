@@ -37,6 +37,16 @@ public static class TaskNaming
             return "metalink";
         }
 
+        if (path.EndsWith(".m3u8"))
+        {
+            return "hls";
+        }
+
+        if (path.EndsWith(".mpd"))
+        {
+            return "dash";
+        }
+
         return uri.Scheme.ToLowerInvariant() switch
         {
             "http" => "http",

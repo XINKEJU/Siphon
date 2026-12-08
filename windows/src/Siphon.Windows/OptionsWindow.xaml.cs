@@ -1,0 +1,1439 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Siphon.Core;
+using Siphon.Windows.Interop;
+using Siphon.Windows.Services;
+using Windows.Graphics;
+using Windows.Storage.Pickers;
+
+namespace Siphon.Windows;
+
+/// <summary>
+/// A9 Options：13 个页面。只放置真实生效的设置；
+/// 尚未实现的能力按页面明确列出，不用假控件冒充。
+/// </summary>
+public sealed partial class OptionsWindow : Window
+{
+    private readonly DownloadManager _manager;
+    private readonly Action<string, string, double> _applyTheme;
+    private readonly Action? _settingsSaved;
+    private bool _tokenRevealed;
+
+    public OptionsWindow(DownloadManager manager, Action<string, string, double> applyTheme,
+        Action? settingsSaved = null, string? initialPage = null)
+    {
+        _manager = manager;
+        _applyTheme = applyTheme;
+        _settingsSaved = settingsSaved;
+
+        InitializeComponent();
+        Title = "Siphon 选项";
+        AppWindow.Resize(new SizeInt32(860, 640));
+
+        ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);
+
+        var initial = string.IsNullOrWhiteSpace(initialPage)
+            ? null
+            : Nav.MenuItems.OfType<NavigationViewItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, initialPage, StringComparison.Ordinal));
+        Nav.SelectedItem = (object?)initial ?? Nav.MenuItems[0];
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>保存 Core config 中 UI 直接维护的字段并通知主窗口刷新。</summary>
+    private void SaveConfig()
+    {
+        _manager.SaveNow();
+        _settingsSaved?.Invoke();
+    }
+
+    private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItemContainer is not NavigationViewItem { Tag: string tag })
+        {
+            return;
+        }
+
+        PagePanel.Children.Clear();
+        switch (tag)
+        {
+            case "general":
+                BuildGeneralPage();
+                break;
+            case "network":
+                BuildNetworkPage();
+                break;
+            case "queue":
+                BuildQueuePage();
+                break;
+            case "appearance":
+                BuildAppearancePage();
+                break;
+            case "notifications":
+                BuildNotificationsPage();
+                break;
+            case "actions":
+                BuildActionsPage();
+                break;
+            case "scheduler":
+                BuildSchedulerPage();
+                break;
+            case "browser":
+                BuildBrowserPage();
+                break;
+            case "api":
+                BuildApiPage();
+                break;
+            case "cli":
+                BuildCliPage();
+                break;
+            case "proxy":
+                BuildProxyPage();
+                break;
+            case "advanced":
+                BuildAdvancedPage();
+                break;
+            case "about":
+                BuildAboutPage();
+                break;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 页面构建辅助
+    // ------------------------------------------------------------------
+
+    private void AddHeader(string title, string description)
+    {
+        var header = new StackPanel { Spacing = 4 };
+        header.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        header.Children.Add(new TextBlock
+        {
+            Text = description,
+            FontSize = 11,
+            Opacity = 0.65,
+            TextWrapping = TextWrapping.Wrap
+        });
+        PagePanel.Children.Add(header);
+    }
+
+    private Border Card(params UIElement[] content)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        foreach (var element in content)
+        {
+            stack.Children.Add(element);
+        }
+
+        return new Border
+        {
+            Style = (Style)Application.Current.Resources["SiphonCardBorderStyle"],
+            Child = stack
+        };
+    }
+
+    private static StackPanel Field(string label, FrameworkElement control, string? hint = null)
+    {
+        var stack = new StackPanel { Spacing = 4 };
+        stack.Children.Add(new TextBlock { Text = label, FontSize = 12 });
+        // E10：给 Options 输入控件补 UIA Name，读屏软件读的是界面文案。
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
+        stack.Children.Add(control);
+        if (!string.IsNullOrWhiteSpace(hint))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = hint,
+                FontSize = 11,
+                Opacity = 0.65,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        return stack;
+    }
+
+    private void AddNotImplemented(params string[] items)
+    {
+        var stack = new StackPanel { Spacing = 4 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = "尚未实现（不会用假控件冒充）",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        });
+        foreach (var item in items)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "• " + item,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.8
+            });
+        }
+
+        PagePanel.Children.Add(Card(stack));
+    }
+
+    private static TextBlock InfoLine(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        IsTextSelectionEnabled = true
+    };
+
+    // ------------------------------------------------------------------
+    // 1. 常规
+    // ------------------------------------------------------------------
+
+    private void BuildGeneralPage()
+    {
+        AddHeader("常规", "下载目录、并发数与文件名冲突策略会立即写入 config.json 并生效。");
+
+        var directoryBox = new TextBox { Text = _manager.Config.DownloadDirectory };
+        var browse = new Button { Content = "浏览…", HorizontalAlignment = HorizontalAlignment.Left };
+        browse.Click += async (_, _) =>
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                directoryBox.Text = folder.Path;
+            }
+        };
+
+        var concurrent = new NumberBox
+        {
+            Value = _manager.Config.GlobalConcurrent,
+            Minimum = 1,
+            Maximum = 32,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 160
+        };
+
+        var policy = new ComboBox { Width = 220 };
+        policy.Items.Add(new ComboBoxItem { Content = "自动重命名（追加 (n)）", Tag = "rename" });
+        policy.Items.Add(new ComboBoxItem { Content = "覆盖已有文件", Tag = "overwrite" });
+        policy.Items.Add(new ComboBoxItem { Content = "跳过已存在目标", Tag = "skip" });
+        policy.SelectedIndex = _manager.Config.ConflictPolicy switch
+        {
+            "overwrite" => 1,
+            "skip" => 2,
+            _ => 0
+        };
+
+        var autoCategorize = new CheckBox
+        {
+            Content = "完成后按文件类型自动归档到下载目录下的分类子目录",
+            IsChecked = _manager.Config.AutoCategorize
+        };
+
+        var apply = new Button { Content = "应用常规设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) =>
+        {
+            _manager.SetDownloadDirectory(directoryBox.Text.Trim());
+            _manager.SetGlobalConcurrent(double.IsNaN(concurrent.Value) ? 4 : (int)concurrent.Value);
+            if (policy.SelectedItem is ComboBoxItem { Tag: string tag })
+            {
+                _manager.SetConflictPolicy(tag);
+            }
+
+            _manager.SetAutoCategorize(autoCategorize.IsChecked == true);
+            StatusText.Text = "常规设置已保存并生效";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("默认下载目录", directoryBox),
+            browse,
+            Field("同时下载数", concurrent, "1–32；调度器会按该上限启动排队任务。"),
+            Field("文件名冲突策略", policy),
+            autoCategorize,
+            apply,
+            InfoLine($"当前下载目录：{_manager.Config.DownloadDirectory}")));
+
+        BuildCustomCategoriesCard();
+    }
+
+    // ------------------------------------------------------------------
+    // A4：自定义分类管理（名称 + 逗号分隔扩展名，写入 config.CustomCategories）
+    // ------------------------------------------------------------------
+
+    private void BuildCustomCategoriesCard()
+    {
+        var nameBox = new TextBox
+        {
+            Width = 180,
+            PlaceholderText = "分类名，如 学习资料"
+        };
+        var extsBox = new TextBox
+        {
+            Width = 250,
+            PlaceholderText = "扩展名，逗号分隔：pdf, djvu, epub"
+        };
+
+        var listPanel = new StackPanel { Spacing = 4 };
+        void RebuildList()
+        {
+            listPanel.Children.Clear();
+            if (_manager.Config.CustomCategories.Count == 0)
+            {
+                listPanel.Children.Add(InfoLine("还没有自定义分类；主窗口导航会按这里的配置动态生成。"));
+                return;
+            }
+
+            foreach (var name in _manager.Config.CustomCategories.Keys
+                .OrderBy(key => key, StringComparer.CurrentCulture))
+            {
+                var extensions = string.Join(", ", _manager.Config.CustomCategories[name]);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"{name}（{extensions}）",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var delete = new Button { Content = "删除" };
+                delete.Click += (_, _) =>
+                {
+                    _manager.Config.CustomCategories.Remove(name);
+                    SaveConfig();
+                    RebuildList();
+                    StatusText.Text = $"已删除自定义分类：{name}";
+                };
+                row.Children.Add(delete);
+                listPanel.Children.Add(row);
+            }
+        }
+
+        var add = new Button
+        {
+            Content = "添加分类",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        add.Click += (_, _) =>
+        {
+            var name = nameBox.Text.Trim();
+            var extensions = extsBox.Text
+                .Split(',', '，', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(ext => ext.Length > 0)
+                .Select(ext => ext.StartsWith('.') ? ext : "." + ext)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (name.Length == 0 || extensions.Count == 0)
+            {
+                StatusText.Text = "添加失败：需要分类名与至少一个扩展名";
+                return;
+            }
+
+            _manager.Config.CustomCategories[name] = extensions;
+            SaveConfig();
+            RebuildList();
+            nameBox.Text = "";
+            extsBox.Text = "";
+            StatusText.Text = $"已保存自定义分类：{name}（{string.Join(", ", extensions)}）";
+        };
+
+        RebuildList();
+
+        PagePanel.Children.Add(Card(
+            Field("分类名", nameBox),
+            Field("扩展名", extsBox, "保存后主窗口导航会出现「分类名 · 数量」节点，点击按扩展名过滤任务列表。"),
+            add,
+            listPanel));
+    }
+
+    // ------------------------------------------------------------------
+    // 2. 网络与限速
+    // ------------------------------------------------------------------
+
+    private void BuildNetworkPage()
+    {
+        AddHeader("网络与限速", "限速会同时作用于原生 HTTP 引擎与 aria2（changeGlobalOption）。");
+
+        var limitBox = new TextBox
+        {
+            Text = _manager.Config.SpeedLimit,
+            PlaceholderText = "留空或 0 表示不限速"
+        };
+
+        var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var (text, value) in new[] { ("不限速", ""), ("1 MB/s", "1M"), ("512 KB/s", "512K"), ("256 KB/s", "256K") })
+        {
+            var button = new Button { Content = text };
+            button.Click += (_, _) =>
+            {
+                limitBox.Text = value;
+                StatusText.Text = value.Length == 0 ? "已切换为不限速" : $"已限速到 {text}";
+                _manager.SetSpeedLimit(value);
+            };
+            presets.Children.Add(button);
+        }
+
+        var apply = new Button { Content = "应用限速", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) =>
+        {
+            _manager.SetSpeedLimit(limitBox.Text.Trim());
+            StatusText.Text = string.IsNullOrWhiteSpace(limitBox.Text)
+                ? "已切换为不限速"
+                : $"已应用限速：{limitBox.Text.Trim()}";
+        };
+
+        var idleToggle = new ToggleSwitch
+        {
+            Header = "空闲时自动降速（C5）",
+            IsOn = _manager.Config.IdleLimitEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var idleLimitBox = new TextBox
+        {
+            Text = _manager.Config.IdleSpeedLimit,
+            PlaceholderText = "例如 256K"
+        };
+        var idleMinutes = new NumberBox
+        {
+            Value = _manager.Config.IdleThresholdMinutes,
+            Minimum = 1,
+            Maximum = 1440,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 160
+        };
+
+        var quotaToggle = new ToggleSwitch
+        {
+            Header = "每小时下载配额（C6）",
+            IsOn = _manager.Config.HourlyQuotaEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var quotaBox = new TextBox
+        {
+            Text = _manager.Config.HourlyQuota,
+            PlaceholderText = "例如 2G；达到后暂停到下一个整点"
+        };
+
+        var statusLine = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Text = AutomationSummary()
+        };
+
+        var applyAutomation = new Button
+        {
+            Content = "应用自动化设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyAutomation.Click += (_, _) =>
+        {
+            _manager.SetSpeedLimit(limitBox.Text.Trim());
+            _manager.SetIdleLimit(idleToggle.IsOn, idleLimitBox.Text.Trim(),
+                double.IsNaN(idleMinutes.Value) ? 5 : (int)idleMinutes.Value);
+            _manager.SetHourlyQuota(quotaToggle.IsOn, quotaBox.Text.Trim());
+            statusLine.Text = AutomationSummary();
+            StatusText.Text = "网络、空闲限速与每小时配额已保存并生效";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("速度上限", limitBox, "支持 1048576 / 1M / 512K / 0。"),
+            presets,
+            apply,
+            InfoLine("提示：aria2 正在运行时通过 RPC 立即调整；未运行时下次启动带上 --max-overall-download-limit。")));
+
+        PagePanel.Children.Add(Card(
+            idleToggle,
+            Field("空闲限速", idleLimitBox),
+            Field("判定空闲所需分钟数", idleMinutes, "使用 GetLastInputInfo 统计键鼠无输入时长。"),
+            quotaToggle,
+            Field("每小时配额", quotaBox, "按任务实际新增字节累计；超限后暂停活动任务，下一个整点自动恢复。"),
+            applyAutomation,
+            statusLine));
+
+        AddNotImplemented(
+            "PAC 解析与 FindProxyForURL（B12）",
+            "代理路由、DoH/DoT、自定义 DNS、多网卡绑定（B13）",
+            "多 CDN 故障转移与主机健康度（B14）");
+    }
+
+    private string AutomationSummary()
+    {
+        var status = _manager.GetAutomationStatus();
+        var quota = status.HourlyQuotaEnabled
+            ? $"{TaskNaming.FormatBytes(status.QuotaUsedBytes)} / {TaskNaming.FormatBytes(status.QuotaLimitBytes)}" +
+              (status.QuotaExhausted ? "（已用尽，已暂停）" : "")
+            : "已关闭";
+        return $"空闲 {status.IdleSeconds:0} 秒 · 空闲降速：{(status.IdleActive ? "已生效" : "未触发")} · " +
+               $"当前生效限速：{(status.EffectiveSpeedLimitBytes > 0 ? TaskNaming.FormatBytes(status.EffectiveSpeedLimitBytes) + "/s" : "不限速")}\n" +
+               $"本小时用量（{status.QuotaHour}）：{quota}";
+    }
+
+    // ------------------------------------------------------------------
+    // 3. 队列
+    // ------------------------------------------------------------------
+
+    private void BuildQueuePage()
+    {
+        AddHeader("队列", "队列开关会立即开始或暂停全部排队任务。");
+
+        var toggle = new ToggleSwitch
+        {
+            Header = "队列运行中",
+            IsOn = _manager.QueueRunning
+        };
+        toggle.Toggled += (_, _) =>
+        {
+            if (toggle.IsOn)
+            {
+                _manager.StartQueue();
+            }
+            else
+            {
+                _manager.StopQueue();
+            }
+
+            StatusText.Text = toggle.IsOn ? "队列已启动" : "队列已停止";
+        };
+
+        var queueList = new StackPanel { Spacing = 3 };
+        foreach (var queue in _manager.GetQueues())
+        {
+            queueList.Children.Add(InfoLine($"• {queue}"));
+        }
+
+        if (queueList.Children.Count == 0)
+        {
+            queueList.Children.Add(InfoLine("当前没有任务队列。"));
+        }
+
+        var refresh = new Button { Content = "刷新列表" };
+        refresh.Click += (_, _) =>
+        {
+            var queues = _manager.GetQueues();
+            queueList.Children.Clear();
+            foreach (var queue in queues)
+            {
+                queueList.Children.Add(InfoLine($"• {queue}"));
+            }
+
+            if (queues.Count == 0)
+            {
+                queueList.Children.Add(InfoLine("当前没有任务队列。"));
+            }
+        };
+
+        PagePanel.Children.Add(Card(toggle, InfoLine("当前队列："), queueList, refresh));
+        AddNotImplemented(
+            "每队列并发上限与顺序/并发模式（C3）",
+            "队列时段窗口与队列子节点（C3/A4）",
+            "每小时 N MB 限额与整点恢复（C6）");
+    }
+
+    // ------------------------------------------------------------------
+    // 4. 外观
+    // ------------------------------------------------------------------
+
+    private void BuildAppearancePage()
+    {
+        AddHeader("外观", "10 套内置配色与 100–200% 缩放；选择后立即生效并写入 config.json。");
+
+        var mode = new RadioButtons { Header = "明暗模式" };
+        mode.Items.Add("跟随系统");
+        mode.Items.Add("浅色");
+        mode.Items.Add("深色");
+        mode.SelectedIndex = _manager.Config.ThemeMode switch
+        {
+            "light" => 1,
+            "dark" => 2,
+            _ => 0
+        };
+
+        var palette = new ComboBox { Width = 260, Header = "主题配色" };
+        foreach (var theme in ThemeManager.Themes)
+        {
+            palette.Items.Add(new ComboBoxItem { Content = theme.DisplayName, Tag = theme.Id });
+        }
+
+        palette.SelectedIndex = Math.Max(0, ThemeManager.Themes.ToList()
+            .FindIndex(theme => string.Equals(theme.Id, _manager.Config.ThemeId,
+                StringComparison.OrdinalIgnoreCase)));
+
+        var zoom = new Slider
+        {
+            Header = "界面缩放",
+            Minimum = 1.0,
+            Maximum = 2.0,
+            StepFrequency = 0.1,
+            Value = Math.Clamp(_manager.Config.UiScale, 1.0, 2.0),
+            Width = 320
+        };
+        var zoomText = new TextBlock
+        {
+            Text = $"{zoom.Value * 100:0}%",
+            FontSize = 12,
+            Opacity = 0.75
+        };
+        zoom.ValueChanged += (_, _) => zoomText.Text = $"{zoom.Value * 100:0}%";
+
+        var apply = new Button
+        {
+            Content = "应用外观设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        apply.Click += (_, _) =>
+        {
+            var themeId = palette.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "siphon";
+            var modeId = mode.SelectedIndex switch
+            {
+                1 => "light",
+                2 => "dark",
+                _ => "system"
+            };
+            var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
+
+            _manager.SetTheme(themeId, modeId, scale);
+            ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+            _applyTheme(themeId, modeId, scale);
+            StatusText.Text = $"外观已应用：{ThemeManager.Find(themeId).DisplayName} · {zoomText.Text}";
+        };
+
+        var customActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var importTheme = new Button { Content = "导入自定义主题（JSON / Base16 / pywal）…" };
+        importTheme.Click += async (_, _) =>
+        {
+            var picker = new FileOpenPicker();
+            foreach (var ext in new[] { ".json", ".yaml", ".yml", ".txt" })
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            try
+            {
+                var imported = CustomThemeStore.Import(file.Path);
+                var themeId = CustomThemeStore.Id;
+                var modeId = mode.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+                var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
+                palette.SelectedItem = palette.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => Equals(item.Tag as string, themeId));
+                _manager.SetTheme(themeId, modeId, scale);
+                ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+                _applyTheme(themeId, modeId, scale);
+                StatusText.Text = $"已导入自定义主题：{imported.Name}（{imported.Format}）";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"导入失败：{ex.Message}";
+            }
+        };
+
+        var removeTheme = new Button { Content = "移除自定义主题" };
+        removeTheme.Click += (_, _) =>
+        {
+            CustomThemeStore.Remove();
+            var themeId = "siphon";
+            var modeId = mode.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+            var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
+            palette.SelectedItem = palette.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => Equals(item.Tag as string, themeId));
+            _manager.SetTheme(themeId, modeId, scale);
+            ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+            _applyTheme(themeId, modeId, scale);
+            StatusText.Text = "已移除自定义主题，恢复 Siphon 默认配色";
+        };
+        customActions.Children.Add(importTheme);
+        customActions.Children.Add(removeTheme);
+
+        // E6：92 个 TSV 语言目录（含英文回退），选择后立即切换 FlowDirection 并持久化。
+        var locale = Localization.Shared;
+        var language = new ComboBox { Width = 260, Header = "界面语言（含 RTL）" };
+        foreach (var catalog in locale.Catalogs)
+        {
+            language.Items.Add(new ComboBoxItem
+            {
+                Content = $"{catalog.Name} ({catalog.Language})",
+                Tag = catalog.Language
+            });
+        }
+
+        language.SelectedItem = language.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => Equals(item.Tag as string, locale.Current));
+        language.SelectionChanged += (_, _) =>
+        {
+            if (language.SelectedItem is not ComboBoxItem { Tag: string code })
+            {
+                return;
+            }
+
+            locale.SetLanguage(code);
+            locale.SaveLanguage();
+            RootGrid.FlowDirection = locale.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            StatusText.Text = $"界面语言：{locale.Current}{(locale.IsRtl ? "（RTL）" : "")}";
+        };
+
+        PagePanel.Children.Add(Card(mode, palette, zoom, zoomText, apply, customActions, language));
+
+        BuildDynamicFontCard(mode, palette, zoom);
+    }
+
+    // ------------------------------------------------------------------
+    // E10：动态字号（跟随系统 / 独立微调），与界面缩放组合生效
+    // ------------------------------------------------------------------
+
+    private void BuildDynamicFontCard(RadioButtons mode, ComboBox palette, Slider zoom)
+    {
+        // 打开页面时刷新系统文本缩放，保证展示的是当前系统值。
+        AccessibilityFont.RefreshSystemScale();
+
+        var follow = new ToggleSwitch
+        {
+            Header = "跟随系统动态字号（Windows 设置 → 辅助功能 → 文本大小）",
+            IsOn = AccessibilityFont.FollowSystem,
+            OnContent = "跟随系统",
+            OffContent = "使用下面的微调值"
+        };
+
+        var overrideSlider = new Slider
+        {
+            Header = "独立字号微调",
+            Minimum = 1.0,
+            Maximum = 2.0,
+            StepFrequency = 0.05,
+            Value = AccessibilityFont.OverrideScale,
+            Width = 320
+        };
+        var overrideText = new TextBlock
+        {
+            Text = $"{overrideSlider.Value * 100:0}%",
+            FontSize = 12,
+            Opacity = 0.75
+        };
+        overrideSlider.ValueChanged += (_, _) => overrideText.Text = $"{overrideSlider.Value * 100:0}%";
+
+        var systemLine = InfoLine($"系统文本缩放当前值：{AccessibilityFont.SystemTextScale * 100:0}%；" +
+                                  "变化会实时应用（UISettings.TextScaleFactorChanged）。");
+
+        var apply = new Button
+        {
+            Content = "应用动态字号",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        apply.Click += (_, _) =>
+        {
+            AccessibilityFont.FollowSystem = follow.IsOn;
+            AccessibilityFont.OverrideScale = Math.Clamp(overrideSlider.Value, 1.0, 2.0);
+            AccessibilityFont.Save();
+
+            // 重新走 ApplyThemeSelection：组合缩放 = UiScale × 动态字号。
+            var themeId = palette.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : _manager.Config.ThemeId;
+            var modeId = mode.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+            var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
+            _manager.SetTheme(themeId, modeId, scale);
+            _applyTheme(themeId, modeId, scale);
+
+            StatusText.Text = follow.IsOn
+                ? $"动态字号：跟随系统（{AccessibilityFont.SystemTextScale * 100:0}%）× 界面缩放"
+                : $"动态字号：独立微调 {AccessibilityFont.OverrideScale * 100:0}% × 界面缩放";
+        };
+
+        PagePanel.Children.Add(Card(follow, overrideSlider, overrideText, apply, systemLine));
+    }
+
+    // ------------------------------------------------------------------
+    // 5. 通知
+    // ------------------------------------------------------------------
+
+    private void BuildNotificationsPage()
+    {
+        AddHeader("通知", "托盘气泡、四事件音效（C9）与后台剪贴板监听（C13）均真实生效。");
+
+        var toggle = new ToggleSwitch
+        {
+            Header = "下载完成 / 失败气泡",
+            IsOn = _manager.Config.NotificationsEnabled
+        };
+        toggle.Toggled += (_, _) =>
+        {
+            _manager.SetNotificationsEnabled(toggle.IsOn);
+            StatusText.Text = toggle.IsOn ? "已开启下载气泡通知" : "已关闭下载气泡通知";
+        };
+
+        PagePanel.Children.Add(Card(toggle));
+
+        var webhookUrl = new TextBox
+        {
+            Text = _manager.Config.WebhookUrl,
+            PlaceholderText = "https://example.com/siphon-hook"
+        };
+        var webhookSecret = new PasswordBox
+        {
+            Password = _manager.Config.WebhookSecret,
+            PlaceholderText = "HMAC-SHA256 密钥（可选）"
+        };
+        var onComplete = new CheckBox
+        {
+            Content = "任务完成时发送",
+            IsChecked = _manager.Config.WebhookOnComplete
+        };
+        var onError = new CheckBox
+        {
+            Content = "任务失败时发送",
+            IsChecked = _manager.Config.WebhookOnError
+        };
+        var webhookResult = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Text = string.IsNullOrWhiteSpace(_manager.Config.WebhookUrl) ? "Webhook 未启用" : "Webhook 已配置"
+        };
+
+        var saveWebhook = new Button
+        {
+            Content = "保存 Webhook",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        saveWebhook.Click += (_, _) =>
+        {
+            _manager.SetWebhook(webhookUrl.Text.Trim(), webhookSecret.Password,
+                onComplete.IsChecked == true, onError.IsChecked == true);
+            webhookResult.Text = string.IsNullOrWhiteSpace(webhookUrl.Text) ? "Webhook 未启用" : "Webhook 已保存";
+            StatusText.Text = "Webhook 设置已保存";
+        };
+
+        var testWebhook = new Button { Content = "发送测试事件" };
+        testWebhook.Click += async (_, _) =>
+        {
+            var result = await _manager.SendTestWebhookAsync(webhookUrl.Text.Trim(), webhookSecret.Password);
+            webhookResult.Text = result.Ok
+                ? $"测试成功：HTTP {result.StatusCode}"
+                : $"测试失败：{(result.Blocked ? "目标被 SSRF 防护拒绝 · " : "")}{result.Error}";
+            StatusText.Text = result.Ok ? "Webhook 测试事件已送达" : "Webhook 测试失败";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("Webhook 地址", webhookUrl, "仅允许 http/https 公网地址；环回、私网、链路本地目标会被拒绝（C12）。"),
+            Field("签名密钥", webhookSecret, "请求体签名放在 X-Siphon-Signature: sha256=<hex>。"),
+            onComplete,
+            onError,
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { saveWebhook, testWebhook }
+            },
+            webhookResult));
+
+        // ------------------------------------------------------------------
+        // C9：四套事件音效
+        // ------------------------------------------------------------------
+
+        var soundsToggle = new ToggleSwitch
+        {
+            Header = "启用事件音效（未配置 .wav 或关闭时使用可区分的系统提示音）",
+            IsOn = _manager.Config.EventSoundsEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        soundsToggle.Toggled += (_, _) =>
+        {
+            _manager.Config.EventSoundsEnabled = soundsToggle.IsOn;
+            SaveConfig();
+            StatusText.Text = soundsToggle.IsOn ? "已启用事件音效" : "已停用事件音效（回退系统提示音）";
+        };
+
+        var soundRows = new StackPanel { Spacing = 10 };
+        foreach (var key in EventSoundPlayer.Keys)
+        {
+            var box = new TextBox
+            {
+                Width = 330,
+                Text = _manager.Config.EventSounds.TryGetValue(key, out var saved) ? saved : "",
+                PlaceholderText = "wav 文件完整路径，留空用系统提示音"
+            };
+
+            var browse = new Button { Content = "选择…" };
+            browse.Click += async (_, _) =>
+            {
+                var picker = new FileOpenPicker();
+                picker.FileTypeFilter.Add(".wav");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                    WinRT.Interop.WindowNative.GetWindowHandle(this));
+                var file = await picker.PickSingleFileAsync();
+                if (file is not null)
+                {
+                    box.Text = file.Path;
+                    _manager.Config.EventSounds[key] = file.Path;
+                    SaveConfig();
+                    StatusText.Text = $"{EventSoundPlayer.DisplayName(key)} 音效已保存";
+                }
+            };
+
+            var test = new Button { Content = "测试" };
+            test.Click += (_, _) =>
+            {
+                StatusText.Text = $"{EventSoundPlayer.DisplayName(key)}：{EventSoundPlayer.Test(key, box.Text.Trim())}";
+            };
+
+            var saveRow = new Button
+            {
+                Content = "保存",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            };
+            saveRow.Click += (_, _) =>
+            {
+                _manager.Config.EventSounds[key] = box.Text.Trim();
+                SaveConfig();
+                StatusText.Text = $"{EventSoundPlayer.DisplayName(key)} 音效路径已保存";
+            };
+
+            soundRows.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = EventSoundPlayer.DisplayName(key),
+                        FontSize = 12,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Width = 92
+                    },
+                    box,
+                    browse,
+                    test,
+                    saveRow
+                }
+            });
+        }
+
+        PagePanel.Children.Add(Card(
+            soundsToggle,
+            soundRows,
+            InfoLine("触发点：任务完成、任务失败、全部队列完成、应用启动；播放失败会自动回退系统提示音。")));
+
+        // ------------------------------------------------------------------
+        // C13：后台剪贴板监听
+        // ------------------------------------------------------------------
+
+        var clipToggle = new ToggleSwitch
+        {
+            Header = "后台剪贴板监听（每 1.5 秒检测链接变化）",
+            IsOn = _manager.Config.ClipboardMonitorEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var clipAutoAdd = new CheckBox
+        {
+            Content = "自动添加发现的链接（关闭时仅弹托盘提示）",
+            IsChecked = _manager.Config.ClipboardAutoAdd
+        };
+        var clipApply = new Button
+        {
+            Content = "应用剪贴板监听设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        clipApply.Click += (_, _) =>
+        {
+            _manager.Config.ClipboardMonitorEnabled = clipToggle.IsOn;
+            _manager.Config.ClipboardAutoAdd = clipAutoAdd.IsChecked == true;
+            SaveConfig();
+            StatusText.Text = clipToggle.IsOn
+                ? (clipAutoAdd.IsChecked == true ? "剪贴板监听已开启：发现链接将自动添加" : "剪贴板监听已开启：发现链接将弹托盘提示")
+                : "剪贴板监听已关闭";
+        };
+
+        PagePanel.Children.Add(Card(
+            clipToggle,
+            clipAutoAdd,
+            clipApply,
+            InfoLine("识别 http/https/ftp/sftp/magnet 链接；主窗口关闭时监听随之停止。")));
+    }
+
+    // ------------------------------------------------------------------
+    // 6. 完成动作
+    // ------------------------------------------------------------------
+
+    private void BuildActionsPage()
+    {
+        AddHeader("完成动作", "打开 / 退出 / 睡眠 / 关机均真实生效；关机为 30 秒延迟，可 shutdown /a 取消。");
+
+        var action = new ComboBox { Width = 260 };
+        action.Items.Add(new ComboBoxItem { Content = "无操作", Tag = "none" });
+        action.Items.Add(new ComboBoxItem { Content = "打开下载的文件", Tag = "openFile" });
+        action.Items.Add(new ComboBoxItem { Content = "打开所在文件夹", Tag = "openFolder" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后退出 Siphon", Tag = "exit" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后睡眠（C8）", Tag = "sleep" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后关机（30 秒延迟）", Tag = "shutdown" });
+        action.SelectedIndex = _manager.Config.CompletionAction switch
+        {
+            "openFile" => 1,
+            "openFolder" => 2,
+            "exit" => 3,
+            "sleep" => 4,
+            "shutdown" => 5,
+            _ => 0
+        };
+
+        var sound = new CheckBox
+        {
+            Content = "完成时播放系统提示音",
+            IsChecked = _manager.Config.CompletionSound
+        };
+
+        var apply = new Button { Content = "应用完成动作", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) =>
+        {
+            if (action.SelectedItem is ComboBoxItem { Tag: string tag })
+            {
+                _manager.SetCompletionAction(tag);
+            }
+
+            _manager.SetCompletionSound(sound.IsChecked == true);
+            StatusText.Text = "完成动作已保存";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("完成后的动作", action, "睡眠使用 PowrProf SetSuspendState；关机执行 shutdown /s /t 30，运行 shutdown /a 可取消。"),
+            sound,
+            apply,
+            InfoLine("提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。")));
+    }
+
+    // ------------------------------------------------------------------
+    // 7. 调度器
+    // ------------------------------------------------------------------
+
+    private void BuildSchedulerPage()
+    {
+        AddHeader("调度器", "C10：每日时间窗口、一次性开始或启动时启动队列；判定由后台每秒执行，唤醒后会补判定。");
+
+        var enable = new ToggleSwitch
+        {
+            Header = "启用调度器",
+            IsOn = _manager.Config.SchedulerEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+
+        var mode = new ComboBox { Width = 240 };
+        mode.Items.Add(new ComboBoxItem { Content = "每日时间窗口", Tag = "daily" });
+        mode.Items.Add(new ComboBoxItem { Content = "一次性开始", Tag = "once" });
+        mode.Items.Add(new ComboBoxItem { Content = "启动时开始队列", Tag = "startup" });
+        mode.SelectedIndex = _manager.Config.SchedulerMode switch
+        {
+            "once" => 1,
+            "startup" => 2,
+            _ => 0
+        };
+
+        var startBox = new TextBox { Text = _manager.Config.SchedulerStartTime, PlaceholderText = "01:00" };
+        var stopBox = new TextBox { Text = _manager.Config.SchedulerStopTime, PlaceholderText = "07:00" };
+        var onceBox = new TextBox
+        {
+            Text = _manager.Config.SchedulerOnceAt,
+            PlaceholderText = "2026-12-06 01:00"
+        };
+
+        var stateLine = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Text = SchedulerSummary()
+        };
+
+        var apply = new Button
+        {
+            Content = "应用调度器设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        apply.Click += (_, _) =>
+        {
+            var selectedMode = mode.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "daily";
+            _manager.SetScheduler(enable.IsOn, selectedMode, startBox.Text.Trim(),
+                stopBox.Text.Trim(), onceBox.Text.Trim());
+            stateLine.Text = SchedulerSummary();
+            StatusText.Text = enable.IsOn ? "调度器设置已保存" : "调度器已关闭，队列状态保持不变";
+        };
+
+        PagePanel.Children.Add(Card(
+            enable,
+            Field("调度模式", mode),
+            Field("每日开始时间", startBox, "HH:mm；可与停止时间跨午夜（例如 22:00–06:00）。"),
+            Field("每日停止时间", stopBox),
+            Field("一次性开始时间", onceBox, "仅“一次性开始”模式使用，格式 yyyy-MM-dd HH:mm。"),
+            apply,
+            stateLine));
+
+        var startNow = new Button { Content = "立即启动队列" };
+        startNow.Click += (_, _) =>
+        {
+            _manager.StartQueue();
+            stateLine.Text = SchedulerSummary();
+            StatusText.Text = "队列已启动（手动）";
+        };
+        var stopNow = new Button { Content = "立即停止队列", Margin = new Thickness(8, 0, 0, 0) };
+        stopNow.Click += (_, _) =>
+        {
+            _manager.StopQueue();
+            stateLine.Text = SchedulerSummary();
+            StatusText.Text = "队列已停止（手动）";
+        };
+
+        PagePanel.Children.Add(Card(
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { startNow, stopNow }
+            },
+            InfoLine("手动启停不会改变调度器配置；每日窗口内手动停止后不会在同一次窗口内被重新启动。")));
+    }
+
+    private string SchedulerSummary()
+    {
+        var status = _manager.GetAutomationStatus();
+        return $"队列：{(status.QueueRunning ? "运行中" : "已停止")}\n" +
+               $"调度器：{(status.SchedulerEnabled ? status.SchedulerMode : "已关闭")}\n" +
+               $"状态：{status.SchedulerState}\n" +
+               $"下一次：{(string.IsNullOrWhiteSpace(status.SchedulerNextEvent) ? "—" : status.SchedulerNextEvent)}\n" +
+               $"本地时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}";
+    }
+
+    // ------------------------------------------------------------------
+    // 8. 浏览器扩展
+    // ------------------------------------------------------------------
+
+    private void BuildBrowserPage()
+    {
+        AddHeader("浏览器扩展", "本地网关与 Click'n'Load 2 均只监听回环地址；扩展本体位于 windows/browser-extension。");
+
+        var cnlToggle = new ToggleSwitch
+        {
+            Header = "Click'n'Load 2 接收端（127.0.0.1:9666）",
+            IsOn = _manager.Config.ClickNLoadEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var passwordBox = new TextBox
+        {
+            Text = _manager.Config.ClickNLoadPassword,
+            PlaceholderText = "解密口令"
+        };
+        var cnlStatus = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Text = ClickNLoadServer.Current is null
+                ? "接收端未启动"
+                : $"接收端运行中 · 端口 {ClickNLoadServer.Current.Port}"
+        };
+
+        var applyCnl = new Button
+        {
+            Content = "应用 Click'n'Load 设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyCnl.Click += (_, _) =>
+        {
+            _manager.SetClickNLoad(cnlToggle.IsOn, passwordBox.Text.Trim());
+            var server = ClickNLoadServer.Current;
+            try
+            {
+                if (cnlToggle.IsOn)
+                {
+                    server ??= new ClickNLoadServer(_manager);
+                    if (!server.IsRunning)
+                    {
+                        server.Start();
+                    }
+                }
+                else if (server is not null && server.IsRunning)
+                {
+                    server.Stop();
+                }
+
+                cnlStatus.Text = cnlToggle.IsOn
+                    ? $"接收端运行中 · 端口 {server?.Port ?? 9666}"
+                    : "接收端已停止";
+                StatusText.Text = "Click'n'Load 设置已保存";
+            }
+            catch (Exception ex)
+            {
+                cnlStatus.Text = $"启动失败：{ex.Message}";
+                StatusText.Text = "Click'n'Load 启动失败";
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            InfoLine("网关端口：127.0.0.1:17801（Bearer 令牌）"),
+            InfoLine($"令牌文件：{SiphonPaths.TokenFile}"),
+            InfoLine($"Native Messaging 目录：{SiphonPaths.NativeMessagingDir}"),
+            InfoLine("注册脚本：windows/scripts/register-native-messaging.ps1")));
+
+        PagePanel.Children.Add(Card(
+            cnlToggle,
+            Field("Click'n'Load 口令", passwordBox,
+                "AES-128-CBC；密钥 = SHA256(口令) 前 16 字节，IV = 密钥。兼容旧实现时会再尝试 MD5(口令)。"),
+            applyCnl,
+            cnlStatus,
+            InfoLine("扩展侧：windows/browser-extension（Manifest V3，支持右键链接/页面链接发送与 CNL 2）。"),
+            InfoLine("未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。")));
+
+        AddNotImplemented(
+            "51 个扩展 locale（D8）",
+            "Brave/Chromium/Vivaldi/Opera/Firefox/Zen/LibreWolf/Waterfox 注册（D4，当前仅 Chrome/Edge）",
+            "远程 HTTPS 控制与配对（D11）");
+    }
+
+    // ------------------------------------------------------------------
+    // 9. 本地接口
+    // ------------------------------------------------------------------
+
+    private void BuildApiPage()
+    {
+        AddHeader("本地接口", "回环地址 + Bearer 令牌；令牌文件已收紧为仅当前用户可读。");
+
+        var token = LocalAuthToken.Current();
+        var masked = MaskToken(token);
+        var tokenText = new TextBlock
+        {
+            Text = masked,
+            FontSize = 12,
+            IsTextSelectionEnabled = true,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        var reveal = new Button { Content = "显示令牌" };
+        reveal.Click += (_, _) =>
+        {
+            _tokenRevealed = !_tokenRevealed;
+            tokenText.Text = _tokenRevealed ? token : MaskToken(token);
+            reveal.Content = _tokenRevealed ? "隐藏令牌" : "显示令牌";
+        };
+
+        var rotate = new Button { Content = "重新生成令牌" };
+        rotate.Click += (_, _) =>
+        {
+            var next = LocalAuthToken.Rotate();
+            token = next;
+            tokenText.Text = _tokenRevealed ? next : MaskToken(next);
+            StatusText.Text = "本地接口令牌已轮换；浏览器扩展需要重新读取令牌";
+        };
+
+        PagePanel.Children.Add(Card(
+            InfoLine("GET /ping 无需鉴权；其余端点需要 Authorization: Bearer <token>。"),
+            InfoLine("绑定：127.0.0.1:17801（仅回环，校验 Host 防 DNS rebinding）"),
+            InfoLine("MCP Server：http://127.0.0.1:17802/mcp（JSON-RPC，同一令牌；GET /mcp/card 查看服务器卡片）"),
+            Field("当前令牌", tokenText),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { reveal, rotate }
+            }));
+    }
+
+    private static string MaskToken(string token) =>
+        token.Length <= 12 ? new string('•', token.Length) : $"{token[..8]}…{new string('•', 12)}";
+
+    // ------------------------------------------------------------------
+    // 10. 命令行
+    // ------------------------------------------------------------------
+
+    private void BuildCliPage()
+    {
+        AddHeader("命令行", "CLI 与 UI / REST 共用同一份任务状态；会自动读取本地令牌。");
+
+        var cliPath = FindCli();
+        if (cliPath is null)
+        {
+            PagePanel.Children.Add(Card(InfoLine("未找到 Siphon.Cli.exe；请先构建 windows/src/Siphon.Cli。")));
+        }
+        else
+        {
+            PagePanel.Children.Add(Card(InfoLine($"CLI 路径：{cliPath}")));
+        }
+
+        PagePanel.Children.Add(Card(
+            InfoLine("siphon add \"https://example.com/file.zip\" --name file.zip"),
+            InfoLine("siphon list"),
+            InfoLine("siphon status"),
+            InfoLine("siphon pause <id> / siphon resume <id>"),
+            InfoLine("siphon config / siphon config-set speedLimit 1M"),
+            InfoLine("siphon schema"),
+            InfoLine("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败")));
+
+        AddNotImplemented("torrents / video-info 等 6 个子命令对应的服务端路由（D10）");
+    }
+
+    private static string? FindCli()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "Siphon.Cli.exe"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", "Siphon.Cli", "bin", "Debug", "net8.0", "Siphon.Cli.exe")),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", "Siphon.Cli", "bin", "Release", "net8.0", "Siphon.Cli.exe"))
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    // ------------------------------------------------------------------
+    // 11. 代理与 DNS
+    // ------------------------------------------------------------------
+
+    private void BuildProxyPage()
+    {
+        AddHeader("代理与 DNS", "当前使用系统默认代理与 DNS，页面中的高级选项均为待实现。");
+        AddNotImplemented(
+            "PAC 脚本解析与 WinHttpGetProxyForUrl（B12）",
+            "按规则/域名代理路由（B13）",
+            "DoH / DoT 与自定义 DNS（B13）",
+            "多网卡绑定与出站地址选择（B13）",
+            "SOCKS / HTTP 代理认证界面");
+    }
+
+    // ------------------------------------------------------------------
+    // 12. 高级
+    // ------------------------------------------------------------------
+
+    private void BuildAdvancedPage()
+    {
+        AddHeader("高级", "数据目录与运行路径；日志、崩溃防护与自动更新尚未接入。");
+
+        var openData = new Button { Content = "打开数据目录" };
+        openData.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{SiphonPaths.Root}\""));
+            }
+            catch
+            {
+                // 忽略资源管理器启动失败。
+            }
+        };
+
+        var openLogs = new Button { Content = "打开日志目录", Margin = new Thickness(8, 0, 0, 0) };
+        openLogs.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{SiphonPaths.LogsDir}\""));
+            }
+            catch
+            {
+                // 忽略资源管理器启动失败。
+            }
+        };
+
+        var watchdog = UiWatchdog.Current;
+        var watchdogText = watchdog is null
+            ? "未启动"
+            : $"{watchdog.Status}；上次心跳 {watchdog.LastBeat:HH:mm:ss}；" +
+              $"上次冻结 {(watchdog.LastStall is { } stall ? stall.ToString("yyyy-MM-dd HH:mm:ss") : "无")}";
+
+        PagePanel.Children.Add(Card(
+            InfoLine($"数据目录：{SiphonPaths.Root}"),
+            InfoLine($"任务文件：{SiphonPaths.TasksFile}"),
+            InfoLine($"配置文件：{SiphonPaths.ConfigFile}"),
+            InfoLine($"日志文件：{SiphonLog.FilePath}（2 MB 轮转）"),
+            InfoLine($"aria2c：{SiphonPaths.FindAria2() ?? "未找到"}"),
+            InfoLine($"任务数量：{_manager.GetSnapshot().Count}"),
+            InfoLine($"UI 冻结看门狗（C15）：{watchdogText}"),
+            InfoLine("冻结超过 30 秒会写入 logs/siphon.log 与 logs/freeze-*.txt（线程/句柄/IPC 状态，不生成转储）。"),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { openData, openLogs }
+            }));
+
+        var ytDlpPath = new TextBox
+        {
+            Header = "yt-dlp 可执行文件",
+            Text = _manager.Config.YtDlpPath,
+            PlaceholderText = "留空时在 PATH 中查找，例如 C:\\tools\\yt-dlp.exe"
+        };
+        var galleryDlPath = new TextBox
+        {
+            Header = "gallery-dl 可执行文件",
+            Text = _manager.Config.GalleryDlPath,
+            PlaceholderText = "留空时在 PATH 中查找"
+        };
+        var toolStatus = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Text = DescribeTool("yt-dlp", _manager.Config.YtDlpPath) + "\n" +
+                   DescribeTool("gallery-dl", _manager.Config.GalleryDlPath)
+        };
+        var applyTools = new Button
+        {
+            Content = "保存并检测工具路径",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyTools.Click += (_, _) =>
+        {
+            _manager.SetExternalTools(ytDlpPath.Text.Trim(), galleryDlPath.Text.Trim());
+            toolStatus.Text = DescribeTool("yt-dlp", _manager.Config.YtDlpPath) + "\n" +
+                              DescribeTool("gallery-dl", _manager.Config.GalleryDlPath);
+            StatusText.Text = "外部工具路径已保存";
+        };
+
+        PagePanel.Children.Add(Card(
+            ytDlpPath,
+            galleryDlPath,
+            applyTools,
+            toolStatus,
+            InfoLine("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。")));
+
+        AddNotImplemented(
+            "自动更新 feed + SHA-256 + 签名校验（C16/F9）",
+            "Authenticode 代码签名与 MSI/MSIX 安装包（F6/F7）");
+    }
+
+    private static string DescribeTool(string name, string configured)
+    {
+        var (path, error) = ExternalToolEngine.LocateTool(name, configured);
+        return path is not null
+            ? $"{name}：已找到 {path}"
+            : $"{name}：未找到 — {error}";
+    }
+
+    // ------------------------------------------------------------------
+    // 13. 关于
+    // ------------------------------------------------------------------
+
+    private void BuildAboutPage()
+    {
+        AddHeader("关于 Siphon", "Windows 移植版当前的工程状态。");
+
+        var version = typeof(OptionsWindow).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+        PagePanel.Children.Add(Card(
+            InfoLine($"版本：{version}"),
+            InfoLine($"运行环境：{Environment.OSVersion.VersionString} · .NET {Environment.Version}"),
+            InfoLine("下载引擎：原生 HTTP 单流 + aria2（BT / Magnet / Metalink）"),
+            InfoLine("协议：http / https / ftp / ftps / sftp（取决于 aria2 构建）/ magnet / torrent / metalink"),
+            InfoLine("本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接"),
+            InfoLine("托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S"),
+            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 13 页")));
+
+        AddNotImplemented(
+            "HLS / DASH / eD2K / yt-dlp / gallery-dl（B3/B4/B5/B9）",
+            "SCP / rsync / NFS / AFP（B7）",
+            "扩展本体与全套 locale（D5/D7/D8）");
+    }
+}

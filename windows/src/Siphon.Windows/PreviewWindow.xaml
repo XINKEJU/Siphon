@@ -1,0 +1,55 @@
+<Window
+    x:Class="Siphon.Windows.PreviewWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Background="{ThemeResource SiphonSurfaceBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Padding="16,12" ColumnSpacing="10"
+              Background="{ThemeResource SiphonSurfaceAltBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="FileNameText" Text="预览"
+                           Style="{StaticResource SiphonTitleTextStyle}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="PathText" Text=""
+                           Style="{StaticResource SiphonCaptionTextStyle}"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <Button Grid.Column="1" Content="用默认应用打开" Click="OpenDefault_Click" />
+            <Button Grid.Column="2" Content="关闭" Click="Close_Click" />
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" Padding="16" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Auto">
+            <Grid>
+                <Image x:Name="PreviewImage" Stretch="Uniform" Visibility="Collapsed"
+                       MaxWidth="1200" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                <TextBlock x:Name="PreviewText" Visibility="Collapsed"
+                           FontFamily="Consolas" FontSize="12"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           Foreground="{ThemeResource SiphonTextPrimaryBrush}" />
+
+                <StackPanel x:Name="UnsupportedPanel" Visibility="Collapsed" Spacing="12"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Padding="0,60,0,0">
+                    <FontIcon Glyph="&#xE7C3;" FontSize="42"
+                              Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                    <TextBlock x:Name="UnsupportedText" Text="该类型暂不支持应用内预览"
+                               TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"
+                               Style="{StaticResource SiphonCaptionTextStyle}" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Window>

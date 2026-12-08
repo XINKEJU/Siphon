@@ -1,0 +1,692 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace Siphon.Core;
+
+/// <summary>多段并发下载结果。</summary>
+public sealed record SegmentHttpResult(long Bytes, int Segments, string Sha256, bool RangeSupported,
+    string? FinalPath = null);
+
+/// <summary>
+/// B2：多段并发原生 HTTP 下载引擎（work-stealing + 慢段抢占）。
+///
+/// - HEAD/Range 探测（GET Range 0-0，206 即支持）取得总长与 Accept-Ranges 支持性；
+/// - 服务器不支持 Range 时回退单流下载，明确报告 RangeSupported=false；
+/// - 分段调度采用 work-stealing：先取未开始的分段；没有未开始分段时，
+///   抢占当前剩余字节最多的在途分段（慢段的代理指标）的尾半段继续下载；
+/// - 慢段抢占：分段耗时超过 slowSegmentSeconds，或过宽限期后速率低于
+///   SlowRateBytesPerSecond（64 KB/s），该分段剩余区间被重新放回队列分派；
+///   一个分段被抢占超过 MaxPreemptions 次后判定整任务失败，不做静默死循环；
+/// - 所有分段字节经 RandomAccess 预分配随机写入 .siphon-seg-part，
+///   每次写入完成后才发布推进偏移，抢占/窃取按“已发布偏移”切分，重叠区间重写相同字节，结果一致；
+/// - 进度经 IProgress&lt;TransferProgress&gt; 按 200ms 节流上报；完成后计算 SHA-256 并原子改名落盘。
+/// </summary>
+public sealed class SegmentHttpEngine : IDownloadEngine
+{
+    public const string PartSuffix = ".siphon-seg-part";
+    private const int MaxSegments = 64;
+    private const int MaxConnections = 32;
+    private const int MaxRetries = 3;
+    private const int MaxPreemptions = 8;
+    private const long MinStealBytes = 4 * 1024 * 1024;
+    private const long SlowRateBytesPerSecond = 64 * 1024;
+    private const double SlowGraceSeconds = 3;
+    private const double ReportIntervalMs = 200;
+
+    private static readonly HttpClient Client = CreateClient();
+
+    private readonly HttpClient _http;
+
+    public string Name => "segment-http";
+
+    public bool CanHandle(DownloadTask task) => task.Protocol is "http" or "https";
+
+    /// <summary>与 NativeHttpEngine 一致的默认构造；可注入 HttpClient 便于测试。</summary>
+    public SegmentHttpEngine(HttpClient? httpClient = null)
+    {
+        _http = httpClient ?? Client;
+    }
+
+    /// <summary>探测 Range 支持性与文件总长。</summary>
+    public async Task<(bool RangeSupported, long Total)> ProbeAsync(string url,
+        IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Range = new RangeHeaderValue(0, 0);
+        ApplyHeaders(request, headers);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            var total = response.Content.Headers.ContentRange?.Length
+                        ?? ParseContentRangeTotal(response.Content.Headers.TryGetValues("Content-Range", out var values)
+                            ? values.FirstOrDefault() : null);
+            if (total is > 0)
+            {
+                return (true, total.Value);
+            }
+
+            throw new InvalidDataException("Range 探测返回 206 但缺少 Content-Range 总长度");
+        }
+
+        if (response.IsSuccessStatusCode)
+        {
+            var length = response.Content.Headers.ContentLength;
+            if (length is > 0)
+            {
+                return (false, length.Value);
+            }
+
+            return (false, 0); // 总长未知，交由单流下载按实际到达字节处理。
+        }
+
+        throw new HttpRequestException($"Range 探测返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+    }
+
+    public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        if (!CanHandle(task))
+        {
+            throw new NotSupportedException($"segment-http 引擎只支持 http/https：{task.Source}");
+        }
+
+        if (string.IsNullOrWhiteSpace(task.Destination))
+        {
+            throw new InvalidOperationException("任务缺少保存路径");
+        }
+
+        var directory = Path.GetDirectoryName(task.Destination);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            throw new InvalidOperationException("任务保存路径无效");
+        }
+
+        var result = await DownloadAsync(
+            task.Source,
+            task.Destination,
+            headers: task.Headers,
+            overwrite: string.Equals(task.ConflictPolicy, "overwrite", StringComparison.OrdinalIgnoreCase),
+            progress: progress,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (result.FinalPath is not null)
+        {
+            task.Destination = result.FinalPath;
+        }
+
+        task.Total = result.Bytes;
+        task.Downloaded = result.Bytes;
+        progress.Report(new TransferProgress(result.Bytes, result.Bytes, 0, 0));
+    }
+
+    /// <summary>多段并发下载入口（service 与引擎共用）。</summary>
+    public async Task<SegmentHttpResult> DownloadAsync(string url, string destination,
+        int segments = 4,
+        int concurrency = 4,
+        IReadOnlyDictionary<string, string>? headers = null,
+        int slowSegmentSeconds = 0,
+        long minFreeBytes = 0,
+        bool overwrite = false,
+        IProgress<TransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            throw new ArgumentException("destination 不能为空", nameof(destination));
+        }
+
+        var (rangeSupported, total) = await ProbeAsync(url, headers, cancellationToken).ConfigureAwait(false);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var disk = DiskGuard.Check(destination, total, minFreeBytes);
+        if (!disk.Ok)
+        {
+            throw new DiskGuardException(disk.Error ?? "磁盘剩余空间不足");
+        }
+
+        var partPath = destination + PartSuffix;
+        TryDelete(partPath);
+
+        int usedSegments;
+        try
+        {
+            if (!rangeSupported || total <= 0 || total < 2 * MinStealBytes)
+            {
+                await CopyWholeAsync(url, partPath, total, headers, progress, cancellationToken)
+                    .ConfigureAwait(false);
+                usedSegments = 1;
+            }
+            else
+            {
+                usedSegments = await RunSegmentedAsync(url, partPath, total,
+                    Math.Clamp(segments <= 0 ? 4 : segments, 1, MaxSegments),
+                    Math.Clamp(concurrency <= 0 ? 4 : concurrency, 1, MaxConnections),
+                    headers, slowSegmentSeconds, progress, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            TryDelete(partPath);
+            throw;
+        }
+
+        var sha256 = ComputeSha256(partPath);
+        var finalPath = overwrite || !File.Exists(destination)
+            ? destination
+            : TaskNaming.UniquePath(directory!, Path.GetFileName(destination));
+        File.Move(partPath, finalPath, overwrite);
+        return new SegmentHttpResult(
+            new FileInfo(finalPath).Length, usedSegments, sha256, rangeSupported, finalPath);
+    }
+
+    // ------------------------------------------------------------------
+    // 分段调度核心
+    // ------------------------------------------------------------------
+
+    private sealed class SegmentState
+    {
+        public int Id;
+        public long Cursor;      // 已持久化写入到的偏移（含起点推进），发布于写入成功之后
+        public long End;         // 当前归属区间的包含端
+        public bool Claimed;
+        public int Preemptions;
+        public CancellationTokenSource? Cts;
+    }
+
+    private async Task<int> RunSegmentedAsync(string url, string partPath, long total, int segments,
+        int concurrency, IReadOnlyDictionary<string, string>? headers, int slowSegmentSeconds,
+        IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        var upperBound = (int)Math.Min(Math.Max(total, 1), int.MaxValue);
+        var count = Math.Clamp(segments, 1, Math.Min(MaxSegments, upperBound));
+        var chunk = total / count;
+        var states = new List<SegmentState>(count);
+        long cursor = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var end = i == count - 1 ? total - 1 : Math.Min(cursor + chunk - 1, total - 1);
+            if (end < cursor)
+            {
+                break;
+            }
+
+            states.Add(new SegmentState { Id = i, Cursor = cursor, End = end });
+            cursor = end + 1;
+        }
+
+        var gate = new object();
+        Exception? failure = null;
+        long written = 0;
+        var fileHandle = File.OpenHandle(partPath, FileMode.Create, FileAccess.Write, FileShare.Read);
+        var progressWatch = Stopwatch.StartNew();
+        long lastReported = 0;
+        var progressGate = new object();
+
+        void Report(long current)
+        {
+            if (progress is null)
+            {
+                return;
+            }
+
+            double speed;
+            lock (progressGate)
+            {
+                if (progressWatch.ElapsedMilliseconds < ReportIntervalMs)
+                {
+                    return;
+                }
+
+                speed = (current - lastReported) * 1000.0
+                        / Math.Max(progressWatch.ElapsedMilliseconds, 1);
+                lastReported = current;
+                progressWatch.Restart();
+            }
+
+            progress.Report(new TransferProgress(current, total, speed, 0));
+        }
+
+        try
+        {
+            async Task AttemptAsync(SegmentState state)
+            {
+                var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                // 兜底超时：防止连接完全停滞导致读阻塞永不返回；
+                // 到期按“抢占”处理——剩余区间重新入队（受 MaxPreemptions 约束）。
+                cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(slowSegmentSeconds * 4, 600)));
+                long cursorLocal;
+                long endLocal;
+                lock (gate)
+                {
+                    cursorLocal = state.Cursor;
+                    endLocal = state.End;
+                    state.Cts = cts;
+                }
+
+                var attemptWatch = Stopwatch.StartNew();
+                try
+                {
+                    for (var attempt = 0; attempt <= MaxRetries; attempt++)
+                    {
+                        try
+                        {
+                            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
+                            request.Headers.Range = new RangeHeaderValue(cursorLocal, endLocal);
+                            ApplyHeaders(request, headers);
+                            using var response = await _http.SendAsync(request,
+                                HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                            if ((int)response.StatusCode is < 200 or >= 300)
+                            {
+                                throw new HttpRequestException(
+                                    $"分段 {state.Id} 返回 HTTP {(int)response.StatusCode}");
+                            }
+
+                            var expected = endLocal - cursorLocal + 1;
+                            if (response.Content.Headers.ContentLength is { } length && length != expected)
+                            {
+                                throw new InvalidDataException(
+                                    $"分段 {state.Id} 长度不符：期望 {expected}，响应 {length}");
+                            }
+
+                            await using var network = await response.Content
+                                .ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                            var buffer = new byte[256 * 1024];
+                            long offset = cursorLocal;
+                            long attemptBytes = 0;
+                            while (true)
+                            {
+                                // 慢段抢占：分段超时 / 低于阈值速率 → 放弃剩余区间回队重分派。
+                                var elapsed = attemptWatch.Elapsed.TotalSeconds;
+                                var slow = slowSegmentSeconds > 0 && elapsed >= slowSegmentSeconds;
+                                if (!slow && elapsed >= SlowGraceSeconds)
+                                {
+                                    slow = attemptBytes / elapsed < SlowRateBytesPerSecond;
+                                }
+
+                                if (slow)
+                                {
+                                    lock (gate)
+                                    {
+                                        state.Preemptions++;
+                                        if (state.Preemptions > MaxPreemptions)
+                                        {
+                                            failure ??= new InvalidDataException(
+                                                $"分段 {state.Id} 已被抢占 {state.Preemptions} 次" +
+                                                $"（超时 {slowSegmentSeconds}s 或速率 < {SlowRateBytesPerSecond} B/s），判定链路不可用");
+                                        }
+                                    }
+
+                                    return;
+                                }
+
+                                var read = await network.ReadAsync(buffer.AsMemory(0, buffer.Length), cts.Token)
+                                    .ConfigureAwait(false);
+                                if (read == 0)
+                                {
+                                    break;
+                                }
+
+                                await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, read), offset, cts.Token)
+                                    .ConfigureAwait(false);
+                                offset += read;
+                                attemptBytes += read;
+                                Interlocked.Add(ref written, read);
+                                lock (gate)
+                                {
+                                    state.Cursor = offset; // 只有写入成功后才发布推进
+                                }
+
+                                Report(Interlocked.Read(ref written));
+                            }
+
+                            if (offset <= endLocal)
+                            {
+                                throw new IOException(
+                                    $"分段 {state.Id} 连接提前结束：{offset - cursorLocal}/{expected} 字节");
+                            }
+
+                            return; // 本区间完成
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            // 被 work-stealing 抢占或兜底超时：剩余区间留在 state（Cursor 已发布），回队重分派。
+                            lock (gate)
+                            {
+                                state.Preemptions++;
+                                if (state.Preemptions > MaxPreemptions)
+                                {
+                                    failure ??= new InvalidDataException(
+                                        $"分段 {state.Id} 被抢占 {state.Preemptions} 次，判定链路不可用");
+                                }
+                            }
+
+                            return;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw; // 全局取消
+                        }
+                        catch (Exception) when (attempt < MaxRetries)
+                        {
+                            await Task.Delay(200 * (attempt + 1), ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    throw new HttpRequestException($"分段 {state.Id} 重试 {MaxRetries} 次后仍失败");
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        state.Cts = null;
+                        state.Claimed = false; // 剩余区间（若有）重新可被领取
+                    }
+
+                    cts.Dispose();
+                }
+            }
+
+            async Task WorkerLoopAsync(int workerId)
+            {
+                while (true)
+                {
+                    SegmentState? mine = null;
+                    CancellationTokenSource? victimCts = null;
+                    lock (gate)
+                    {
+                        if (failure is not null)
+                        {
+                            throw failure;
+                        }
+
+                        // 先取未开始的分段（最慢/最早未完成优先）。
+                        mine = states.FirstOrDefault(s => !s.Claimed && s.Cursor <= s.End);
+                        if (mine is not null)
+                        {
+                            mine.Claimed = true;
+                        }
+                        else
+                        {
+                            // work-stealing：所有分段都在途时，抢占剩余最多的分段（最慢段的代理指标）的尾半段。
+                            var victim = states
+                                .Where(s => s.Claimed
+                                            && s.Cursor <= s.End
+                                            && s.End - s.Cursor + 1 >= 2 * MinStealBytes
+                                            && s.Preemptions <= MaxPreemptions)
+                                .OrderByDescending(s => s.End - s.Cursor)
+                                .FirstOrDefault();
+                            if (victim is not null)
+                            {
+                                var remaining = victim.End - victim.Cursor + 1;
+                                var mid = victim.Cursor + remaining / 2 - 1;
+                                var tail = new SegmentState
+                                {
+                                    Id = victim.Id,
+                                    Cursor = mid + 1,
+                                    End = victim.End,
+                                    Claimed = true,
+                                    Preemptions = victim.Preemptions + 1
+                                };
+                                victim.End = mid;
+                                victim.Preemptions++;
+                                states.Add(tail);
+                                victimCts = victim.Cts; // 让原 worker 在下一个安全点让出
+                                mine = tail;
+                            }
+                        }
+                    }
+
+                    // 必须在锁外 Cancel：取消回调可能内联执行并再次竞争同一把锁。
+                    victimCts?.Cancel();
+
+                    if (mine is null)
+                    {
+                        var allDone = false;
+                        lock (gate)
+                        {
+                            allDone = failure is not null || states.All(s => s.Cursor > s.End);
+                        }
+
+                        if (allDone)
+                        {
+                            return;
+                        }
+
+                        // 还有分段在途：短暂等待后再试（可能在途段会失败回队）。
+                        await Task.Delay(50, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    await AttemptAsync(mine).ConfigureAwait(false);
+                }
+            }
+
+            var workers = Enumerable.Range(0, Math.Min(concurrency, count))
+                .Select(workerId => Task.Run(() => WorkerLoopAsync(workerId), ct))
+                .ToArray();
+            await Task.WhenAll(workers).ConfigureAwait(false);
+
+            lock (gate)
+            {
+                if (failure is not null)
+                {
+                    throw failure;
+                }
+
+                if (!states.All(s => s.Cursor > s.End))
+                {
+                    throw new IOException("分段调度提前退出，仍有未完成区间");
+                }
+            }
+
+            RandomAccess.FlushToDisk(fileHandle);
+        }
+        finally
+        {
+            fileHandle.Dispose();
+        }
+
+        return count;
+    }
+
+    // ------------------------------------------------------------------
+    // 单流回退与公共辅助
+    // ------------------------------------------------------------------
+
+    private async Task CopyWholeAsync(string url, string partPath, long total,
+        IReadOnlyDictionary<string, string>? headers, IProgress<TransferProgress>? progress,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
+        request.Headers.UserAgent.ParseAdd("Siphon/0.5 (Windows)");
+        ApplyHeaders(request, headers);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+        }
+
+        await using var network = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var file = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.Read,
+            1 << 20, useAsync: true);
+        var buffer = new byte[128 * 1024];
+        long downloaded = 0;
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            var read = await network.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            downloaded += read;
+            if (progress is not null && watch.ElapsedMilliseconds >= ReportIntervalMs)
+            {
+                progress.Report(new TransferProgress(downloaded,
+                    total > 0 ? total : downloaded, downloaded / Math.Max(watch.Elapsed.TotalSeconds, 0.001), 0));
+                watch.Restart();
+            }
+        }
+
+        await file.FlushAsync(ct).ConfigureAwait(false);
+        if (total > 0 && downloaded != total)
+        {
+            throw new IOException($"连接提前结束：{downloaded}/{total} 字节");
+        }
+    }
+
+    private static long? ParseContentRangeTotal(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header))
+        {
+            return null;
+        }
+
+        var slash = header.LastIndexOf('/');
+        return slash >= 0
+            && long.TryParse(header[(slash + 1)..].Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            && parsed > 0
+            ? parsed
+            : null;
+    }
+
+    private static void ApplyHeaders(HttpRequestMessage request, IReadOnlyDictionary<string, string>? headers)
+    {
+        if (headers is null)
+        {
+            return;
+        }
+
+        foreach (var pair in headers)
+        {
+            if (string.IsNullOrWhiteSpace(pair.Key) ||
+                string.Equals(pair.Key, "Range", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
+        }
+    }
+
+    private static string ComputeSha256(string path)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var buffer = new byte[1024 * 1024];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            hasher.AppendData(buffer.AsSpan(0, read));
+        }
+
+        return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // 清理失败不掩盖真正的下载错误。
+        }
+    }
+
+    private static HttpClient CreateClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 10,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(30),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+}
+
+// MARK: - IFeatureService 服务
+
+public sealed class SegmentHttpDownloadService : IFeatureService
+{
+    public string Name => "segment-http-download";
+    public string Description => "多段并发原生 HTTP 下载（work-stealing + 慢段抢占），返回字节数、分段数与 SHA256";
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var url = FeatureResult.String(args, "url");
+        var dest = FeatureResult.String(args, "dest");
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(dest))
+        {
+            return FeatureResult.Fail("url 与 dest 不能为空");
+        }
+
+        try
+        {
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (args.TryGetPropertyValue("headers", out var headerNode) && headerNode is JsonObject headerObject)
+            {
+                foreach (var pair in headerObject)
+                {
+                    if (pair.Value is not null)
+                    {
+                        headers[pair.Key] = pair.Value.GetValue<string>();
+                    }
+                }
+            }
+
+            var engine = new SegmentHttpEngine();
+            var result = await engine.DownloadAsync(
+                url,
+                dest,
+                FeatureResult.Int(args, "segments", 4),
+                FeatureResult.Int(args, "concurrency", 4),
+                headers,
+                FeatureResult.Int(args, "slowSegmentSeconds", 0),
+                SiphonConfig.Load().MinFreeDiskBytes,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            return FeatureResult.Ok(node =>
+            {
+                node["bytes"] = result.Bytes;
+                node["segments"] = result.Segments;
+                node["sha256"] = result.Sha256;
+                node["rangeSupported"] = result.RangeSupported;
+            });
+        }
+        catch (DiskGuardException ex)
+        {
+            return FeatureResult.Fail(ex.Message, ex.Code);
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
+        }
+    }
+}

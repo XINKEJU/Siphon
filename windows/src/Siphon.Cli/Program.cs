@@ -62,6 +62,9 @@ internal static class Program
                 case "torrent-rename": await TorrentRename(args[1..]); break;
                 case "torrent-recheck": await TorrentRecheck(args[1..]); break;
                 case "video-info": await VideoInfo(args[1..]); break;
+                case "theme-import": ThemeImport(args[1..]); break;
+                case "feature": await Feature(args[1..]); break;
+                case "features": await Features(args[1..]); break;
                 case "api-status": await PrintJson("/ping"); break;
                 case "schema": await Schema(); break;
                 case "--version":
@@ -115,6 +118,11 @@ internal static class Program
               torrent-rename <id> <index> <new-path>   (未实现，返回明确错误)
               torrent-recheck <id>                       (未实现，返回明确错误)
               video-info <url> [--quality auto|1080p|720p|480p|audio]   (未实现)
+              theme-import <file>  导入 role map / Base16 / pywal 主题
+              features             列出全部已实现的 macOS 对齐功能
+              feature <name> [key=value ... | '{json}'] [--local]
+                                   调用功能；默认经本地 API 在应用进程执行，
+                                   --local 则在 CLI 进程内执行（纯计算类功能）
               api-status | schema | --version
 
             环境变量:
@@ -171,7 +179,7 @@ internal static class Program
 
         if (jsonOutput)
         {
-            Console.WriteLine(result.ToJsonString(Json.Indented));
+            Console.WriteLine(Json.ToJson(result, indented: true));
             return;
         }
 
@@ -200,7 +208,7 @@ internal static class Program
     private static async Task ShowTask(string[] args)
     {
         var id = RequireId(args);
-        Console.WriteLine((await Get($"/tasks/{id}")).ToJsonString(Json.Indented));
+        Console.WriteLine(Json.ToJson(await Get($"/tasks/{id}"), indented: true));
     }
 
     private static async Task Status()
@@ -294,7 +302,7 @@ internal static class Program
             throw new CliException(1, "nothing to set");
         }
 
-        Console.WriteLine((await Post("/config", payload)).ToJsonString(Json.Indented));
+        Console.WriteLine(Json.ToJson(await Post("/config", payload), indented: true));
     }
 
     private static async Task Queue(string action, string[] args)
@@ -368,18 +376,18 @@ internal static class Program
             }
         }
 
-        Console.WriteLine((await Post("/video/info", payload)).ToJsonString(Json.Indented));
+        Console.WriteLine(Json.ToJson(await Post("/video/info", payload), indented: true));
     }
 
     private static async Task Schema()
     {
         var result = await Get("/schema");
-        Console.WriteLine(result.ToJsonString(Json.Indented));
+        Console.WriteLine(Json.ToJson(result, indented: true));
     }
 
     private static async Task PrintJson(string path)
     {
-        Console.WriteLine((await Get(path)).ToJsonString(Json.Indented));
+        Console.WriteLine(Json.ToJson(await Get(path), indented: true));
     }
 
     private static string RequireId(string[] args)
@@ -395,6 +403,95 @@ internal static class Program
     private static Task<JsonNode> Get(string path) => Send(HttpMethod.Get, path, null);
 
     private static Task<JsonNode> Post(string path, JsonNode body) => Send(HttpMethod.Post, path, body);
+
+    private static void ThemeImport(string[] args)
+    {
+        if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
+        {
+            throw new CliException(1, "missing theme file");
+        }
+
+        var palette = CustomThemeStore.Import(args[0]);
+        Console.WriteLine(Json.ToJson(palette, indented: true));
+    }
+
+    private static async Task Features(string[] args)
+    {
+        if (args.Length == 0 || args[0] == "--local")
+        {
+            foreach (var service in FeatureRegistry.All)
+            {
+                Console.WriteLine($"{service.Name,-24} {service.Description}");
+            }
+
+            Console.WriteLine($"共 {FeatureRegistry.All.Count} 项功能");
+            return;
+        }
+
+        await PrintJson("/features");
+    }
+
+    private static async Task Feature(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "--help" or "-h")
+        {
+            await Features(new[] { "--local" });
+            return;
+        }
+
+        var local = args.Contains("--local");
+        var name = args[0];
+        var payload = ParseFeatureArgs(args.Where(a => a != "--local").Skip(1).ToArray());
+
+        JsonNode result;
+        if (local)
+        {
+            result = await FeatureRegistry.InvokeAsync(name, payload);
+        }
+        else
+        {
+            result = await Post($"/feature/{Uri.EscapeDataString(name)}", payload);
+        }
+
+        Console.WriteLine(Json.ToJson(result, indented: true));
+        if (result["ok"]?.GetValue<bool>() == false)
+        {
+            throw new CliException(3, result["error"]?.ToString() ?? "feature failed");
+        }
+    }
+
+    private static JsonObject ParseFeatureArgs(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return new JsonObject();
+        }
+
+        var joined = string.Join(' ', args).Trim();
+        if (joined.StartsWith('{'))
+        {
+            return JsonNode.Parse(joined) as JsonObject
+                   ?? throw new CliException(1, "feature json must be an object");
+        }
+
+        var payload = new JsonObject();
+        foreach (var item in args)
+        {
+            var separator = item.IndexOf('=');
+            if (separator <= 0)
+            {
+                throw new CliException(1, $"invalid argument: {item}（应使用 key=value 或 JSON 对象）");
+            }
+
+            var key = item[..separator];
+            var value = item[(separator + 1)..];
+            payload[key] = bool.TryParse(value, out var boolean) ? JsonValue.Create(boolean)
+                : long.TryParse(value, out var number) ? JsonValue.Create(number)
+                : JsonValue.Create(value);
+        }
+
+        return payload;
+    }
 
     private static async Task<JsonNode> Send(HttpMethod method, string path, JsonNode? body)
     {

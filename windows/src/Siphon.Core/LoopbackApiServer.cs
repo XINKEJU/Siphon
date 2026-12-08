@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 
 namespace Siphon.Core;
 
@@ -24,8 +27,12 @@ public sealed class LoopbackApiServer : IDisposable
     private readonly DownloadManager _manager;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentDictionary<string, IdempotencyEntry> _idempotency = new(StringComparer.Ordinal);
     private Task? _acceptTask;
     private bool _disposed;
+
+    private const int IdempotencyTtlMinutes = 60;
+    private const int IdempotencyMaxEntries = 512;
 
     public LoopbackApiServer(DownloadManager manager, int port = DefaultPort)
     {
@@ -114,6 +121,29 @@ public sealed class LoopbackApiServer : IDisposable
                     return;
                 }
 
+                // SSE 是长连接，不能走普通的 Content-Length 响应路径。
+                if (request.Method == "GET" && request.Path == "/events")
+                {
+                    if (!IsLocalHost(request.Headers))
+                    {
+                        await WriteResponseAsync(stream, "403 Forbidden", Error("invalid_host", "invalid host"),
+                            cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (!request.Headers.TryGetValue("Authorization", out var sseAuth) ||
+                        !LocalAuthToken.Verify(sseAuth))
+                    {
+                        await WriteResponseAsync(stream, "401 Unauthorized",
+                            Error("unauthorized", "missing or invalid token"), cancellationToken)
+                            .ConfigureAwait(false);
+                        return;
+                    }
+
+                    await HandleEventsAsync(stream, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
                 var (status, body) = await DispatchAsync(request, cancellationToken).ConfigureAwait(false);
                 await WriteResponseAsync(stream, status, body, cancellationToken).ConfigureAwait(false);
             }
@@ -155,9 +185,41 @@ public sealed class LoopbackApiServer : IDisposable
             return ("401 Unauthorized", Error("unauthorized", "missing or invalid token"));
         }
 
+        var idempotencyKey = GetIdempotencyKey(request);
+        if (idempotencyKey is { Length: > 200 })
+        {
+            return ("400 Bad Request", Error("invalid_params", "Idempotency-Key too long"));
+        }
+
+        var fingerprint = idempotencyKey is null ? null : Fingerprint(request);
+        if (idempotencyKey is not null && fingerprint is not null &&
+            _idempotency.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (cached.Expires <= DateTimeOffset.UtcNow)
+            {
+                _idempotency.TryRemove(idempotencyKey, out _);
+            }
+            else if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                return ("409 Conflict", Error("idempotency_conflict",
+                    "Idempotency-Key was already used with a different request"));
+            }
+            else
+            {
+                return (cached.Status, cached.Body);
+            }
+        }
+
         try
         {
-            return await RouteAsync(request, cancellationToken).ConfigureAwait(false);
+            var result = await RouteAsync(request, cancellationToken).ConfigureAwait(false);
+            if (idempotencyKey is not null && fingerprint is not null &&
+                result.Status.StartsWith("2", StringComparison.Ordinal))
+            {
+                StoreIdempotency(idempotencyKey, fingerprint, result);
+            }
+
+            return result;
         }
         catch (KeyNotFoundException ex)
         {
@@ -199,11 +261,33 @@ public sealed class LoopbackApiServer : IDisposable
                         "POST /pause", "POST /resume", "POST /remove",
                         "POST /pause-all", "POST /resume-all", "POST /remove-completed",
                         "GET /config", "POST /config", "GET /queues", "POST /queue",
-                        "POST /priority", "GET /recent", "POST /browser/add", "POST /act"
+                        "POST /priority", "GET /recent", "POST /browser/add", "POST /act",
+                        "GET /automation", "POST /webhook/test", "GET /events",
+                        "GET /features", "POST /feature/{name}"
                     }
                 }
             };
             return Ok((object)schema);
+        }
+
+        if (method == "GET" && path == "/features")
+        {
+            return Ok(new
+            {
+                ok = true,
+                count = FeatureRegistry.All.Count,
+                features = FeatureRegistry.All.Select(s => new { name = s.Name, description = s.Description })
+                    .ToArray()
+            });
+        }
+
+        if (method == "POST" && path.StartsWith("/feature/", StringComparison.Ordinal))
+        {
+            var name = Uri.UnescapeDataString(path["/feature/".Length..]);
+            var args = ParseBody(request.Body) as JsonObject ?? new JsonObject();
+            var result = await FeatureRegistry.InvokeAsync(name, args, cancellationToken).ConfigureAwait(false);
+            var failed = result["ok"]?.GetValue<bool>() == false;
+            return (failed ? "400 Bad Request" : "200 OK", Json.ToJson(result));
         }
 
         if (method == "GET" && path == "/tasks")
@@ -422,6 +506,11 @@ public sealed class LoopbackApiServer : IDisposable
                 Headers = headers
             };
 
+            // D6：excludedSites 规则真实参与接管判断——命中排除站点直接拒绝。
+            if (IsSiteExcluded(url))
+            {
+                return ("403 Forbidden", Error("site_excluded", "该站点已被用户规则排除接管（excludedSites）"));
+            }
             var task = _manager.Add(url, options);
             return Ok(new { ok = true, id = task.Id.ToString() });
         }
@@ -519,7 +608,91 @@ public sealed class LoopbackApiServer : IDisposable
                 _manager.SetConflictPolicy(policy);
             }
 
+            if (json["idleLimitEnabled"] is not null || json["idleLimit"] is not null ||
+                json["idleThresholdMinutes"] is not null)
+            {
+                _manager.SetIdleLimit(
+                    GetBool(json, "idleLimitEnabled"),
+                    GetString(json, "idleLimit") ?? _manager.Config.IdleSpeedLimit,
+                    GetInt(json, "idleThresholdMinutes") ?? _manager.Config.IdleThresholdMinutes);
+            }
+
+            if (json["hourlyQuotaEnabled"] is not null || json["hourlyQuota"] is not null)
+            {
+                _manager.SetHourlyQuota(
+                    GetBool(json, "hourlyQuotaEnabled"),
+                    GetString(json, "hourlyQuota") ?? _manager.Config.HourlyQuota);
+            }
+
+            if (json["schedulerEnabled"] is not null || json["schedulerMode"] is not null ||
+                json["schedulerStart"] is not null || json["schedulerStop"] is not null ||
+                json["schedulerOnceAt"] is not null)
+            {
+                _manager.SetScheduler(
+                    GetBool(json, "schedulerEnabled"),
+                    GetString(json, "schedulerMode") ?? _manager.Config.SchedulerMode,
+                    GetString(json, "schedulerStart") ?? _manager.Config.SchedulerStartTime,
+                    GetString(json, "schedulerStop") ?? _manager.Config.SchedulerStopTime,
+                    GetString(json, "schedulerOnceAt") ?? _manager.Config.SchedulerOnceAt);
+            }
+
+            if (json["ytDlpPath"] is not null || json["galleryDlPath"] is not null)
+            {
+                _manager.SetExternalTools(
+                    GetString(json, "ytDlpPath") ?? _manager.Config.YtDlpPath,
+                    GetString(json, "galleryDlPath") ?? _manager.Config.GalleryDlPath);
+            }
+
+            if (json["themeId"] is not null || json["themeMode"] is not null || json["uiScale"] is not null)
+            {
+                _manager.SetTheme(
+                    GetString(json, "themeId") ?? _manager.Config.ThemeId,
+                    GetString(json, "themeMode") ?? _manager.Config.ThemeMode,
+                    GetDouble(json, "uiScale") ?? _manager.Config.UiScale);
+            }
+
+            if (json["clickNLoadEnabled"] is not null || json["clickNLoadPassword"] is not null)
+            {
+                _manager.SetClickNLoad(
+                    json["clickNLoadEnabled"] is null
+                        ? _manager.Config.ClickNLoadEnabled
+                        : GetBool(json, "clickNLoadEnabled"),
+                    GetString(json, "clickNLoadPassword") ?? _manager.Config.ClickNLoadPassword);
+            }
+
+            if (json["webhookUrl"] is not null || json["webhookSecret"] is not null)
+            {
+                _manager.SetWebhook(
+                    GetString(json, "webhookUrl") ?? _manager.Config.WebhookUrl,
+                    GetString(json, "webhookSecret") ?? _manager.Config.WebhookSecret,
+                    json["webhookOnComplete"] is null
+                        ? _manager.Config.WebhookOnComplete
+                        : GetBool(json, "webhookOnComplete"),
+                    json["webhookOnError"] is null
+                        ? _manager.Config.WebhookOnError
+                        : GetBool(json, "webhookOnError"));
+            }
+
             return Ok(ConfigPayload());
+        }
+
+        if (method == "GET" && path == "/automation")
+        {
+            return Ok(new { ok = true, status = _manager.GetAutomationStatus() });
+        }
+
+        if (method == "POST" && path == "/webhook/test")
+        {
+            var json = ParseBody(request.Body);
+            var result = await _manager.SendTestWebhookAsync(
+                GetString(json, "url"), GetString(json, "secret")).ConfigureAwait(false);
+            return Ok(new
+            {
+                ok = result.Ok,
+                statusCode = result.StatusCode,
+                error = result.Error ?? "",
+                blocked = result.Blocked
+            });
         }
 
         if (method == "GET" && path == "/queues")
@@ -579,8 +752,10 @@ public sealed class LoopbackApiServer : IDisposable
                 ok = true,
                 types = new[] { "http", "https", "ftp", "magnet", "torrent", "metalink" },
                 capture = true,
-                excludedSites = Array.Empty<string>(),
-                version = "0.5.0"
+                excludedSites = _manager.Config.ExcludedSites,
+                captureExtensions = _manager.Config.CaptureExtensions,
+                captureMinSize = _manager.Config.CaptureMinSize,
+                version = "0.6.0"
             });
         }
 
@@ -599,6 +774,40 @@ public sealed class LoopbackApiServer : IDisposable
         }
 
         return ("404 Not Found", Error("not_found", "not found"));
+    }
+
+    /// <summary>
+    /// D6：判断 URL 是否命中 excludedSites 排除规则（域名后缀匹配，大小写不敏感）。
+    /// </summary>
+    private bool IsSiteExcluded(string url)
+    {
+        var excluded = _manager.Config.ExcludedSites;
+        if (excluded is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+        {
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        foreach (var raw in excluded)
+        {
+            var site = raw.Trim().TrimStart('.').ToLowerInvariant();
+            if (site.Length == 0)
+            {
+                continue;
+            }
+
+            if (host == site || host.EndsWith("." + site, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void PerformAction(string act, IReadOnlyList<string> ids)
@@ -637,7 +846,23 @@ public sealed class LoopbackApiServer : IDisposable
         speedLimit = _manager.Config.SpeedLimit,
         downloadDirectory = _manager.Config.DownloadDirectory,
         conflictPolicy = _manager.Config.ConflictPolicy,
-        queueRunning = _manager.Config.QueueRunning
+        queueRunning = _manager.Config.QueueRunning,
+        idleLimitEnabled = _manager.Config.IdleLimitEnabled,
+        idleLimit = _manager.Config.IdleSpeedLimit,
+        idleThresholdMinutes = _manager.Config.IdleThresholdMinutes,
+        hourlyQuotaEnabled = _manager.Config.HourlyQuotaEnabled,
+        hourlyQuota = _manager.Config.HourlyQuota,
+        schedulerEnabled = _manager.Config.SchedulerEnabled,
+        schedulerMode = _manager.Config.SchedulerMode,
+        schedulerStart = _manager.Config.SchedulerStartTime,
+        schedulerStop = _manager.Config.SchedulerStopTime,
+        schedulerOnceAt = _manager.Config.SchedulerOnceAt,
+        webhookUrl = _manager.Config.WebhookUrl,
+        webhookOnComplete = _manager.Config.WebhookOnComplete,
+        webhookOnError = _manager.Config.WebhookOnError,
+        clickNLoadEnabled = _manager.Config.ClickNLoadEnabled,
+        ytDlpPath = _manager.Config.YtDlpPath,
+        galleryDlPath = _manager.Config.GalleryDlPath
     };
 
     private static object TaskSummary(DownloadTask task) => new
@@ -765,6 +990,32 @@ public sealed class LoopbackApiServer : IDisposable
             }
 
             return int.TryParse(value.ToString(), out var parsed) ? parsed : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static double? GetDouble(JsonNode node, string name)
+    {
+        var value = node[name];
+        if (value is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (value.GetValueKind() == System.Text.Json.JsonValueKind.Number)
+            {
+                return value.GetValue<double>();
+            }
+
+            return double.TryParse(value.ToString(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : null;
         }
         catch
         {
@@ -966,6 +1217,120 @@ public sealed class LoopbackApiServer : IDisposable
         return -1;
     }
 
+    private static string? GetIdempotencyKey(HttpRequest request)
+    {
+        if (request.Method != "POST" || request.Path is not ("/add" or "/browser/add"))
+        {
+            return null;
+        }
+
+        return request.Headers.TryGetValue("Idempotency-Key", out var key) &&
+               !string.IsNullOrWhiteSpace(key)
+            ? key.Trim()
+            : null;
+    }
+
+    private static string Fingerprint(HttpRequest request)
+        => Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(request.Path + "\n" + Convert.ToBase64String(request.Body))));
+
+    private void StoreIdempotency(string key, string fingerprint, (string Status, string Body) result)
+    {
+        _idempotency[key] = new IdempotencyEntry(
+            fingerprint, result.Status, result.Body,
+            DateTimeOffset.UtcNow.AddMinutes(IdempotencyTtlMinutes));
+
+        if (_idempotency.Count <= IdempotencyMaxEntries)
+        {
+            return;
+        }
+
+        foreach (var old in _idempotency
+                     .OrderBy(pair => pair.Value.Expires)
+                     .Take(_idempotency.Count - IdempotencyMaxEntries))
+        {
+            _idempotency.TryRemove(old.Key, out _);
+        }
+    }
+
+    private async Task HandleEventsAsync(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        var header = "HTTP/1.1 200 OK\r\n"
+                     + "Content-Type: text/event-stream; charset=utf-8\r\n"
+                     + "Cache-Control: no-cache\r\n"
+                     + "Connection: keep-alive\r\n"
+                     + "X-Accel-Buffering: no\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(header), cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+        var channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+
+        EventHandler onChange = (_, _) =>
+        {
+            var payload = Json.ToJson(new
+            {
+                ok = true,
+                tasks = _manager.GetSnapshot().Select(TaskSummary).ToList()
+            });
+            channel.Writer.TryWrite($"event: tasks\r\ndata: {payload}\r\n\r\n");
+        };
+        _manager.Changed += onChange;
+
+        try
+        {
+            await WriteSseFrameAsync(stream, "event: ready\r\ndata: {\"ok\":true}\r\n\r\n", cancellationToken)
+                .ConfigureAwait(false);
+
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            while (!linked.IsCancellationRequested)
+            {
+                var read = channel.Reader.WaitToReadAsync(linked.Token).AsTask();
+                var heartbeat = Task.Delay(TimeSpan.FromSeconds(15), linked.Token);
+                var winner = await Task.WhenAny(read, heartbeat).ConfigureAwait(false);
+                if (winner == heartbeat)
+                {
+                    await WriteSseFrameAsync(stream, ": ping\r\n\r\n", linked.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (!await read.ConfigureAwait(false))
+                {
+                    break;
+                }
+
+                while (channel.Reader.TryRead(out var frame))
+                {
+                    await WriteSseFrameAsync(stream, frame, linked.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 客户端断开或服务停止。
+        }
+        catch (IOException)
+        {
+            // 客户端断开。
+        }
+        finally
+        {
+            _manager.Changed -= onChange;
+            channel.Writer.TryComplete();
+        }
+    }
+
+    private static async Task WriteSseFrameAsync(NetworkStream stream, string frame,
+        CancellationToken cancellationToken)
+    {
+        var bytes = Encoding.UTF8.GetBytes(frame);
+        await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task WriteResponseAsync(NetworkStream stream, string status, string body,
         CancellationToken cancellationToken)
     {
@@ -999,4 +1364,10 @@ public sealed class LoopbackApiServer : IDisposable
         string Query,
         Dictionary<string, string> Headers,
         byte[] Body);
+
+    private sealed record IdempotencyEntry(
+        string Fingerprint,
+        string Status,
+        string Body,
+        DateTimeOffset Expires);
 }

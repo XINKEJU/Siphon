@@ -27,6 +27,30 @@
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3121620" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3121620" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3121620" />
+
+            <!-- E6：MDM 22 角色色板（Default / 深色），与 ThemeManager 运行时逐角色对应。 -->
+            <SolidColorBrush x:Key="MDMRoleListBackgroundBrush" Color="#FF151922" />
+            <SolidColorBrush x:Key="MDMRoleListRowBrush" Color="#FF191E28" />
+            <SolidColorBrush x:Key="MDMRoleListRowAlternateBrush" Color="#FF1B202B" />
+            <SolidColorBrush x:Key="MDMRoleListRowHotBrush" Color="#FF242A37" />
+            <SolidColorBrush x:Key="MDMRoleSelectionBrush" Color="#3338BDF8" />
+            <SolidColorBrush x:Key="MDMRoleSelectionFocusBrush" Color="#FF38BDF8" />
+            <SolidColorBrush x:Key="MDMRoleCaptionBrush" Color="#FF6F7B8C" />
+            <SolidColorBrush x:Key="MDMRoleTextBrush" Color="#F5F7FA" />
+            <SolidColorBrush x:Key="MDMRoleSecondaryTextBrush" Color="#FF9BA6B8" />
+            <SolidColorBrush x:Key="MDMRoleButtonHotBrush" Color="#FF242A37" />
+            <SolidColorBrush x:Key="MDMRoleButtonPressedBrush" Color="#FF2A3140" />
+            <SolidColorBrush x:Key="MDMRoleDefaultButtonBorderBrush" Color="#FF38BDF8" />
+            <SolidColorBrush x:Key="MDMRoleMeterFillBrush" Color="#FF34D399" />
+            <SolidColorBrush x:Key="MDMRoleProgressBarBrush" Color="#FF38BDF8" />
+            <SolidColorBrush x:Key="MDMRoleErrorBrush" Color="#FFF87171" />
+            <SolidColorBrush x:Key="MDMRoleWarningBrush" Color="#FFFBBF24" />
+            <SolidColorBrush x:Key="MDMRoleSuccessBrush" Color="#FF34D399" />
+            <SolidColorBrush x:Key="MDMRoleTabPageBrush" Color="#FF1B202B" />
+            <SolidColorBrush x:Key="MDMRoleGroupLineBrush" Color="#1F2A3446" />
+            <SolidColorBrush x:Key="MDMRoleFieldBorderBrush" Color="#332A3446" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceBrush" Color="#FF151922" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceRaisedBrush" Color="#FF1E2430" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -49,6 +73,30 @@
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3F4F6FA" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3F4F6FA" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3F4F6FA" />
+
+            <!-- E6：MDM 22 角色色板（Light / 浅色），每角色独立条目，不共享兜底。 -->
+            <SolidColorBrush x:Key="MDMRoleListBackgroundBrush" Color="#FFF7F9FC" />
+            <SolidColorBrush x:Key="MDMRoleListRowBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MDMRoleListRowAlternateBrush" Color="#FFF1F5F9" />
+            <SolidColorBrush x:Key="MDMRoleListRowHotBrush" Color="#FFE6F1FB" />
+            <SolidColorBrush x:Key="MDMRoleSelectionBrush" Color="#262563EB" />
+            <SolidColorBrush x:Key="MDMRoleSelectionFocusBrush" Color="#FF2563EB" />
+            <SolidColorBrush x:Key="MDMRoleCaptionBrush" Color="#FF8A94A3" />
+            <SolidColorBrush x:Key="MDMRoleTextBrush" Color="#FF0F172A" />
+            <SolidColorBrush x:Key="MDMRoleSecondaryTextBrush" Color="#FF5B6675" />
+            <SolidColorBrush x:Key="MDMRoleButtonHotBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MDMRoleButtonPressedBrush" Color="#FFE2E8F0" />
+            <SolidColorBrush x:Key="MDMRoleDefaultButtonBorderBrush" Color="#FF2563EB" />
+            <SolidColorBrush x:Key="MDMRoleMeterFillBrush" Color="#FF059669" />
+            <SolidColorBrush x:Key="MDMRoleProgressBarBrush" Color="#FF2563EB" />
+            <SolidColorBrush x:Key="MDMRoleErrorBrush" Color="#FFDC2626" />
+            <SolidColorBrush x:Key="MDMRoleWarningBrush" Color="#FFD97706" />
+            <SolidColorBrush x:Key="MDMRoleSuccessBrush" Color="#FF059669" />
+            <SolidColorBrush x:Key="MDMRoleTabPageBrush" Color="#FFF1F5F9" />
+            <SolidColorBrush x:Key="MDMRoleGroupLineBrush" Color="#140F172A" />
+            <SolidColorBrush x:Key="MDMRoleFieldBorderBrush" Color="#1F0F172A" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceBrush" Color="#FFF7F9FC" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceRaisedBrush" Color="#FFFFFFFF" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="HighContrast">
@@ -71,8 +119,39 @@
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="Black" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Black" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Black" />
+
+            <!-- E6：MDM 22 角色色板（HighContrast），逐角色区分而非统一黑色。 -->
+            <SolidColorBrush x:Key="MDMRoleListBackgroundBrush" Color="Black" />
+            <SolidColorBrush x:Key="MDMRoleListRowBrush" Color="#101010" />
+            <SolidColorBrush x:Key="MDMRoleListRowAlternateBrush" Color="#181818" />
+            <SolidColorBrush x:Key="MDMRoleListRowHotBrush" Color="#252525" />
+            <SolidColorBrush x:Key="MDMRoleSelectionBrush" Color="#104010" />
+            <SolidColorBrush x:Key="MDMRoleSelectionFocusBrush" Color="#FFAAFFAA" />
+            <SolidColorBrush x:Key="MDMRoleCaptionBrush" Color="#FFC0C0C0" />
+            <SolidColorBrush x:Key="MDMRoleTextBrush" Color="White" />
+            <SolidColorBrush x:Key="MDMRoleSecondaryTextBrush" Color="#FFE0E0E0" />
+            <SolidColorBrush x:Key="MDMRoleButtonHotBrush" Color="#252525" />
+            <SolidColorBrush x:Key="MDMRoleButtonPressedBrush" Color="#303030" />
+            <SolidColorBrush x:Key="MDMRoleDefaultButtonBorderBrush" Color="Yellow" />
+            <SolidColorBrush x:Key="MDMRoleMeterFillBrush" Color="#33FF33" />
+            <SolidColorBrush x:Key="MDMRoleProgressBarBrush" Color="Yellow" />
+            <SolidColorBrush x:Key="MDMRoleErrorBrush" Color="Red" />
+            <SolidColorBrush x:Key="MDMRoleWarningBrush" Color="Yellow" />
+            <SolidColorBrush x:Key="MDMRoleSuccessBrush" Color="#33FF33" />
+            <SolidColorBrush x:Key="MDMRoleTabPageBrush" Color="#181818" />
+            <SolidColorBrush x:Key="MDMRoleGroupLineBrush" Color="White" />
+            <SolidColorBrush x:Key="MDMRoleFieldBorderBrush" Color="White" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceBrush" Color="Black" />
+            <SolidColorBrush x:Key="MDMRoleSurfaceRaisedBrush" Color="#101010" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
+
+    <!-- E5：行高 Metrics 基准值（与主题无关）；运行时由 ThemeManager 按 UiScale 覆盖窗口资源。 -->
+    <x:Double x:Key="SiphonMetricBodyLineHeight">20</x:Double>
+    <x:Double x:Key="SiphonMetricTitleLineHeight">22</x:Double>
+    <x:Double x:Key="SiphonMetricControlHeight">36</x:Double>
+    <x:Double x:Key="SiphonMetricRowHeight">38</x:Double>
+    <x:Double x:Key="SiphonMetricNavItemHeight">36</x:Double>
 
     <!-- 品牌渐变：青蓝 → 靛蓝，呼应 macOS 版的「虹吸」图标。 -->
     <LinearGradientBrush x:Key="SiphonAccentGradientBrush" StartPoint="0,0" EndPoint="1,1">

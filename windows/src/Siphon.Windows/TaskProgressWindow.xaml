@@ -1,0 +1,96 @@
+<Window
+    x:Class="Siphon.Windows.TaskProgressWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Background="{ThemeResource SiphonSurfaceBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Padding="16,14" ColumnSpacing="12"
+              Background="{ThemeResource SiphonSurfaceAltBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Width="38" Height="38" CornerRadius="10"
+                    Background="{ThemeResource SiphonAccentGradientBrush}" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE896;" FontSize="16" Foreground="White" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="TaskNameText" Text="任务进度"
+                           Style="{StaticResource SiphonTitleTextStyle}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="TaskStatusText" Text="等待数据…"
+                           Style="{StaticResource SiphonCaptionTextStyle}" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Button Content="打开文件" Click="OpenFile_Click" />
+                <Button Content="所在文件夹" Click="OpenFolder_Click" />
+            </StackPanel>
+        </Grid>
+
+        <Pivot Grid.Row="1" Margin="8,0,8,0">
+            <PivotItem Header="概览">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="14">
+                        <ProgressBar x:Name="OverviewProgress" Height="8" Minimum="0" Maximum="100" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="OverviewStatus" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock x:Name="OverviewPercent" Grid.Column="1" FontSize="12" />
+                        </Grid>
+
+                        <Border Style="{StaticResource SiphonCardBorderStyle}">
+                            <StackPanel x:Name="OverviewInfo" Spacing="8" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <PivotItem Header="分段">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="SegmentInfoText" TextWrapping="Wrap" FontSize="12" />
+                        <Border Style="{StaticResource SiphonCardBorderStyle}">
+                            <StackPanel x:Name="SegmentsStack" Spacing="4" />
+                        </Border>
+                        <TextBlock Text="每个小块代表 1/64 的完成区间；颜色按任务真实进度填充，不代表连接数。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <PivotItem Header="连接">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <Border Style="{StaticResource SiphonCardBorderStyle}">
+                            <StackPanel x:Name="ConnectionInfo" Spacing="8" />
+                        </Border>
+                        <TextBlock Text="连接明细来自引擎真实上报：原生 HTTP 引擎不暴露逐连接地址；aria2 只提供连接/做种计数，不提供远端地址列表。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+        </Pivot>
+
+        <Border Grid.Row="2" Padding="16,8"
+                Background="{ThemeResource SiphonSurfaceAltBrush}"
+                BorderBrush="{ThemeResource SiphonDividerBrush}"
+                BorderThickness="0,1,0,0">
+            <TextBlock x:Name="PathText" Text=""
+                       Style="{StaticResource SiphonCaptionTextStyle}"
+                       TextTrimming="CharacterEllipsis" />
+        </Border>
+    </Grid>
+</Window>

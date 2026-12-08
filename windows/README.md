@@ -122,11 +122,14 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.0
 - **限速**：`config.speedLimit` 支持 `1048576` / `1M` / `512K` / `0`（不限）；
   原生引擎按已下载字节做节流，aria2 引擎启动时传 `--max-overall-download-limit`，
   运行中调用 `changeGlobalOption` 立即生效；单任务可用 `task.speedLimitBytes` 覆盖。
+  托盘菜单提供「不限速 / 1 MB/s / 256 KB/s」三档预设，选择后立即生效并写入配置。
 - **冲突策略**：`config.conflictPolicy` = `rename`（默认，追加 ` (n)`）/ `overwrite`（覆盖）/
   `skip`（目标已存在时返回明确错误）；原生引擎与 aria2 均遵循。
 - **断点认领**：`engineGid` 持久化到 `tasks.json`，重启时沿用 aria2 session 恢复原任务，
   暂停中的任务不会重复创建。
-- **安全**：本地 API 令牌与 aria2 secret 文件使用 ACL 收紧为「仅当前用户 FullControl」。
+- **安全**：本地 API 令牌与 aria2 secret 文件使用 ACL 收紧为「仅当前用户 FullControl」；
+  数据目录（默认 `%LOCALAPPDATA%\Siphon`）首次创建时同样收紧为仅当前用户并关闭继承，
+  可用 `SIPHON_DATA_DIR` 环境变量整体迁移。
 - **本地接口**：`127.0.0.1:17801`，除 `GET /ping` 外均需 `Authorization: Bearer <token>`；
   校验 Host 防 DNS rebinding；不返回 CORS 头。
 - **CLI**：`add / list / get / status / pause / resume / priority / pause-all / resume-all /
@@ -137,8 +140,115 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.0
 - **UI**：分类导航计数、14 列任务表、搜索、详情检查器、状态栏、暂停/继续/删除/全部停止/
   删除已完成/队列启停、添加 URL（含 Magnet）、添加 .torrent 均为真实动作。
 - **托盘**：Win32 `Shell_NotifyIcon`（无第三方库）常驻图标，复用品牌图标的多尺寸 ICO，
-  按任务栏明暗主题切换；左键双击还原并激活主窗口；右键菜单含显示/隐藏、暂停全部、
-  继续全部、退出；关闭窗口收起为托盘，托盘菜单才是真正退出。
+  按任务栏明暗主题切换；左键单击弹出无边框下载面板（活动任务名/百分比/速度，失焦自动收起），
+  双击还原并激活主窗口；悬停提示实时显示下载数、总速度与总百分比；右键菜单含显示/隐藏、
+  暂停全部、继续全部、三档限速、开机启动（可勾选）、退出；任务栏 Jump List 提供
+  「显示主窗口 / 暂停全部 / 继续全部」；关闭窗口收起为托盘，托盘菜单才是真正退出。
+- **系统集成**：任务栏进度条（`ITaskbarList3`）、下载完成/失败的托盘气泡通知、
+  全局热键 `Ctrl+Alt+S` 显示/隐藏主窗口；注册 `http/https/ftp/ftps/sftp/magnet` 的
+  URL 能力与 `Siphon.Url/Siphon.Torrent/Siphon.Metalink` ProgID（`RegisteredApplications`，
+  不抢占已有默认程序）；`.torrent/.metalink/.meta4` 增加资源管理器右键「用 Siphon 下载」，
+  并生成「发送到 → Siphon」快捷方式。
+- **单实例与外部唤起**：命名 Mutex + 命名管道把第二个进程的命令行转交给已运行实例；
+  启动时幂等注册 `siphon://` 控制链接，支持
+  `add` / `pause` / `resume` / `popup` / `options` / `quit`；
+  兼容 IDM 风格参数 `/d <url>`、`/p <dir>`、`/f <name>`、`/a`、`/n`（静默进托盘）、
+  `/s`（启动队列）、`/exit`、`/startup`。
+- **14 列表格**：点击表头排序（再点切换升降序）、拖动表头左右换列、拖动列右缘调整列宽、
+  右键表头切换列的显示/隐藏；表头下方每列一个筛选框，输入即按该列文本过滤；
+  列宽、列序、显隐与排序状态持久化到 `%LOCALAPPDATA%\Siphon\ui-state.json`。
+- **状态栏**：下载中/等待数量、队列数、实时总速度、默认下载盘剩余空间与网络可用状态。
+
+## P1 产品壳层与策略（2026-12-05）
+
+- **A7 五组菜单 + 20 个快捷键**：文件 / 编辑 / 查看 / 任务 / 帮助；快捷键覆盖添加、
+  粘贴、查找、Link Grabber、属性、删除、回收站删除、列设置、Quick Look、进度窗口、
+  继续/停止、队列启停、选项、退出与 F1 帮助。文本框获得焦点时删除类快捷键让位输入。
+- **A8 每任务进度窗口**：概览 / 分段 / 连接三个 tab；数据每 500 ms 从
+  `DownloadManager.Find` 读取，分段位图按真实进度点亮，连接页只显示引擎真实上报的
+  `Peers`（aria2 connections），不伪造远端地址表。
+- **A9 Options 13 页**：常规、网络与限速、队列、外观、通知、完成动作、调度器、
+  浏览器扩展、本地接口、命令行、代理与 DNS、高级、关于。真实生效项：下载目录、并发数、
+  冲突策略、自动归档、限速、空闲限速、每小时配额、队列启停、10 套主题与界面缩放、
+  气泡通知开关、完成动作/提示音、Webhook、Click'n'Load、调度器、外部工具路径、
+  令牌显示与轮换、日志目录、数据目录。未实现项在对应页面逐条列出，不用假控件冒充。
+- **A10 对话框**：任务属性、文件哈希校验（MD5/SHA-1/SHA-256/SHA-512）、列设置与重置、
+  最近任务、快捷键帮助、查找、Link Grabber；工具栏调度器按钮现在直接打开 Options 的调度器页。
+- **A11 下载浮窗**：`WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW`，用
+  `SetWindowPos(SWP_NOACTIVATE|SWP_SHOWWINDOW)` 显示，不抢焦点；最近 40 次采样的
+  速度曲线；鼠标离开 4 秒后自动收起。
+- **A14 拖放与剪贴板**：主窗口接受拖入的 `.torrent/.metalink` 与文本链接；
+  菜单「从剪贴板添加」与 Link Grabber 提取 http/https/ftp/sftp/magnet，按中英文标点切分。
+- **A15 Quick Look**：应用内预览图片与文本（最多 512 KB），其他类型引导用默认应用打开。
+- **A16 回收站删除**：`SHFileOperation(FO_DELETE + FOF_ALLOWUNDO)` 把文件/目录送入回收站，
+  同时移除任务记录；下载中的 `.siphon-part` 也一并处理。
+- **A17 来源标记**：完成后写入 `Zone.Identifier`（`ZoneId=3`、`HostUrl`）与
+  `Siphon.Source` 备用数据流。
+- **C7 自动归档**：开启后完成时按类型移动到下载目录下的
+  `Documents / Music / Video / Programs / Compressed / Torrents / General`，并更新任务路径。
+- **C8/C9 完成动作与提示音**：打开文件、打开所在文件夹、完成后退出、系统提示音；
+  睡眠/关机与四套独立音效仍未实现。
+- **C11 防休眠**：有活动下载时调用 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`，空闲时释放。
+- **C14 网络感知**：`NetworkChange.NetworkAvailabilityChanged` 断网自动暂停正在下载的任务，
+  恢复后只继续此前被自动暂停的任务。
+- **C15/F4 日志与冻结看门狗**：`%LOCALAPPDATA%\Siphon\logs\siphon.log`，2 MB 轮转为
+  `siphon.1.log`；UI / AppDomain / 未观察任务异常都写入日志。UI 线程每秒写心跳，后台线程
+  监控，超过 30 秒无心跳会写 `logs/freeze-*.txt`（线程状态、工作集、句柄数、线程池、IPC 状态）
+  并在恢复后记录「UI 心跳恢复」；不生成内存转储，也不伪造恢复。
+- **C5 空闲限速**：`GetLastInputInfo` 统计键鼠空闲时长，达到阈值后切换到
+  `idleSpeedLimit`，检测到输入立即还原常驻限速；配置 `idleLimitEnabled / idleSpeedLimit /
+  idleThresholdMinutes`，Options → 网络页可开关并显示当前空闲秒数。
+- **C6 每小时配额**：按任务实际新增字节累计当前自然小时用量；达到 `hourlyQuota` 后暂停
+  活动任务，下一个整点自动恢复此前被配额暂停的任务，不误恢复用户手动暂停的任务。
+  `/automation` 返回 `quotaUsedBytes / quotaExhausted / quotaHour`。
+- **C10 调度器**：支持每日时间窗口（可跨午夜）、一次性开始与启动时开始；队列状态、窗口
+  切换与休眠后补判定都持久化在 `config.json`。Options → 调度器页可配置并显示当前状态/
+  下一次事件，也可立即启停队列。
+- **C12 Webhook**：完成/失败 JSON POST；`X-Siphon-Signature: sha256=<hex>`
+  （HMAC-SHA256）。只允许 http/https，连接阶段校验解析后的全部 IP，拒绝环回、私网、
+  链路本地、CGNAT、组播与保留地址；禁用系统代理防止 SSRF 校验被代理绕过。
+  Options → 通知页可保存并发送测试事件，`POST /webhook/test` 同源可用。
+- **D2 MCP Server**：`127.0.0.1:17802/mcp`，JSON-RPC 2.0，Bearer 令牌与 17801 共用；
+  7 个工具 `siphon_list_tasks / add_download / pause_task / resume_task / remove_task /
+  get_status / set_config`，另有 `GET /health` 与 `GET /mcp/card`。工具直接操作同一
+  `DownloadManager`，不是只读镜像。
+- **D7/D12 浏览器扩展与 Click'n'Load 2**：`windows/browser-extension` 提供 Manifest V3
+  扩展（右键链接/页面、页面全部链接、CNL 2 投递、popup 内保存令牌与口令）；本机
+  `127.0.0.1:9666` 接收端做 AES-128-CBC 解密（SHA256(口令)[0..16] 为密钥、IV=密钥，
+  兼容 MD5 旧实现），支持 `urls=` 表单、纯文本或 JSON，去重后逐条添加，明文 POST 拒绝。
+- **B3/B4 HLS / DASH**：`.m3u8` 支持 master 选最高码率、media playlist、`EXT-X-MAP`、
+  `EXT-X-BYTERANGE`、AES-128（显式 IV 或媒体序列号）；`.mpd` 支持 SegmentTemplate
+  （`$Number$ / $Time$ / $RepresentationID$ / $Bandwidth$`、格式化占位符、SegmentTimeline）、
+  init 段与多层 BaseURL。DRM、持续跟播直播与复杂 SegmentBase 会明确报错。
+- **B9 yt-dlp / gallery-dl**：可配置可执行文件路径，缺失时回落到 PATH；找不到会明确失败，
+  不生成占位文件。yt-dlp 使用 `--progress-template` 解析真实字节进度，gallery-dl 按目标
+  目录新增文件大小汇报；两者都已用真实二进制实测。
+- **E2/E5 主题与缩放**：10 套内置主题（Siphon/Classic/Native/Metro/Adwaita/Breeze/Luna/
+  Aero/Aqua/Emerald），明暗模式与主题独立选择，100–200% 字号缩放；选择写入
+  `config.json`，重启后恢复。运行时切换通过根元素角色 Brush 与 ThemeResource 刷新完成。
+
+## 第三轮：扩展分发与自定义主题（2026-12-05）
+
+- **D4 全浏览器注册**：`register-native-messaging.ps1` 的 `-Browser` 支持 `all / chrome /
+  edge / brave / chromium / vivaldi / opera / firefox / zen / librewolf / waterfox`。
+  Chromium 系写 `allowed_origins`，Gecko 系写 `allowed_extensions`；Brave 复用 Chrome 键，
+  Zen/LibreWolf/Waterfox 同时写自有键与 Mozilla 键。`-Unregister` 会清理全部键与两份 manifest。
+- **D5/D8/E7 扩展随包分发**：`sync-browser-extension.ps1` 把扩展同步到
+  `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}`，并生成
+  `SiphonExtension.xpi`；Firefox 目录使用 `manifest-firefox.json` 作为 manifest。
+  扩展内置 51 个 `_locales`，popup、右键菜单与状态文案全部走 `chrome.i18n`，
+  缺失键回退英文（中/英/俄/德/法/日/韩/西/葡/意/乌/阿/印地已提供译文）。
+- **E3 自定义主题导入**：`CustomThemeStore` 接受 role map JSON、Base16 JSON/YAML 与
+  pywal `colors.json`，归一化为角色色板写入 `custom-theme.json`；Options → 外观页提供
+  「导入自定义主题」与「移除自定义主题」，也可从 CLI 执行 `siphon theme-import <file>`。
+  导入后选择 `Custom` 配色即可生效，重启后保持。
+- **D10 清理**：CLI 的 `torrents / torrent-info / torrent-select / torrent-rename /
+  torrent-recheck / video-info` 对应服务端路由均已存在，未实现动作返回 501 + 退出码 3，
+  不再是 404。
+- **D9 幂等与事件流**：`POST /add` 与 `POST /browser/add` 支持 `Idempotency-Key`：
+  同键同请求体在 60 分钟内返回首次结果，同键不同请求体返回 409
+  `idempotency_conflict`，避免浏览器/脚本重试时重复建任务。`GET /events` 为 SSE
+  （`text/event-stream`），先发 `ready`，任务状态变化时发 `tasks` 帧，15 秒心跳保活。
 
 ## 本地接口与 CLI
 
@@ -161,6 +271,36 @@ siphon torrent-select <id> 0 2         # 只下载第 1、3 个文件
 siphon torrent-rename <id> ...         # 返回 not_implemented（退出码 3）
 siphon torrent-recheck <id>            # 返回 not_implemented（退出码 3）
 siphon video-info <url>                # 返回 not_implemented（退出码 3）
+
+# 扩展功能服务（第五轮新增，60+ 个）
+siphon features --local                # 列出全部可用服务
+siphon feature <服务名> '<json 参数>' --local
+# 例：
+siphon feature ed2k-md4-selftest '{}' --local
+siphon feature ed2k-hash '{"path":"C:\\big.bin"}' --local
+siphon feature segment-download '{"url":"...","dest":"...","concurrency":4}' --local
+siphon feature remote-zip-list '{"url":"https://host/pkg.zip"}' --local
+siphon feature archive-extract '{"path":"a.zip","dest":"out"}' --local
+siphon feature pac-resolve '{"url":"...","host":"...","path":"pac.js"}' --local
+siphon feature locale-list '{}' --local
+siphon feature plugin-call '{"name":"demo","method":"ping"}' --local
+siphon feature mdxp-call '{"method":"status"}' --local
+siphon feature remote-start '{}' --local   # 自签 HTTPS + 配对码
+```
+
+```powershell
+# 从浏览器/脚本唤起
+start siphon://add?url=https://example.com/file.zip
+start siphon://pause
+start siphon://resume
+start siphon://show
+start siphon://options
+start siphon://quit
+
+# IDM 风格参数（第二个进程会自动转交给已运行实例）
+Siphon.exe /d "https://example.com/file.zip" /p "$env:USERPROFILE\Downloads"
+Siphon.exe /d "https://example.com/file.zip" /n    # 静默进托盘
+Siphon.exe /startup                                 # 开机启动
 ```
 
 REST 形状：
@@ -168,9 +308,12 @@ REST 形状：
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/ping` | 无需鉴权，存活探测 |
+| GET | `/events` | SSE 事件流（`ready` / `tasks`），15 秒心跳 |
+| GET | `/features` | 全部扩展功能服务清单（60+ 个） |
+| POST | `/features/{服务名}` | 调用扩展功能服务，参数与返回同 CLI `feature` |
 | GET | `/tasks` | 任务列表，支持 `state/queue/category/query` |
 | GET | `/tasks/{id}` | 单个任务详情 |
-| POST | `/add` | `{url, name?, dir?, queue?, later?, headers?, checksum?, engine?}`；`ed2k:` 返回 `unsupported` |
+| POST | `/add` | `{url, name?, dir?, queue?, later?, headers?, checksum?, engine?}`；可带 `Idempotency-Key`（60 分钟幂等）；`ed2k:` 由 eD2K 引擎接管 |
 | GET | `/torrents` | BT 任务列表 |
 | GET | `/torrents/{id}` | 任务详情 + 种子文件清单 + `gid` |
 | POST | `/torrent/select` | `{id, indexes:[...]}` 选择要下载的文件 |
@@ -185,16 +328,23 @@ REST 形状：
 ## 浏览器网关注册
 
 ```powershell
-# 先编译，再把 <扩展ID> 换成扩展的 chrome-extension:// ID
+# 先编译，再把 <扩展ID> 换成扩展的 chrome-extension:// ID（32 位字母）
 .\windows\scripts\register-native-messaging.ps1 -ExtensionId <扩展ID>
 
-# 注销
+# 只注册 Firefox；其扩展 ID 不是 chrome-extension:// 形式
+.\windows\scripts\register-native-messaging.ps1 -ExtensionId <任意占位ID> `
+    -Browser firefox -FirefoxExtensionId "siphon-connector@inkeju.com"
+
+# 同步扩展到浏览器目录并生成 Firefox .xpi
+.\windows\scripts\sync-browser-extension.ps1
+
+# 注销全部浏览器
 .\windows\scripts\register-native-messaging.ps1 -ExtensionId <扩展ID> -Unregister
 ```
 
-脚本会写入 `%LOCALAPPDATA%\Siphon\native-messaging\com.xinkeju.siphon.json`，并在
-`HKCU\Software\Google\Chrome\NativeMessagingHosts` 与
-`HKCU\Software\Microsoft\Edge\NativeMessagingHosts` 注册同一个主机名。
+脚本会写入 `%LOCALAPPDATA%\Siphon\native-messaging\com.xinkeju.siphon.json`
+（Chromium 系）与 `com.xinkeju.siphon.firefox.json`（Gecko 系），并注册 10 种浏览器的
+HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister` 清理全部键。
 
 ## 验证记录（本机实测）
 
@@ -203,6 +353,25 @@ REST 形状：
 - 浏览器网关：`{type:"ping"}`、`{type:"add"}`、MDM 扁平 `{url, filename, referrer, cookies}` 均返回 `ok:true` 并创建真实任务。
 - CLI：`add/list/get/status/pause/resume/config/queues/schema` 全链路通过；错误令牌返回退出码 4。
 - 持久化：应用重启后 9 条测试任务与完成状态完整恢复。
+- 系统集成：托盘图标注册与 ACL 收紧正常；关闭窗口后进程继续运行，双击托盘/`Ctrl+Alt+S`
+  可恢复；托盘气泡显示「Siphon 下载完成 / 1 个任务已完成」；任务栏进度条随
+  15%→80% 同步变化，任务完成后清除。
+- 外部唤起：`siphon://show` 拉起窗口并将第二个进程退出；第二个进程 `/d ...` 的任务
+  出现在同一实例（单实例转发）；`/n` 启动直接进托盘。
+- 表格：点击「文件名」表头写入 `sortColumn=0`；拖动分隔条把列宽 250 → 374；
+  重启后列宽仍为 374（`ui-state.json`）；右键隐藏「连接」列后表头少一列，恢复后回来。
+- 列重排 / 过滤：拖动「文件名」表头到第 3 槽位，`ui-state.json` 写入 `order=[1,2,0,...]`
+  且表头 X 顺序变为「队列、大小、文件名」；在文件名筛选框输入 `bt`，可见行 9 → 1。
+- 状态栏：显示「1 个队列」「磁盘 1.6 GB 可用」「网络正常」。
+- 托盘：左键唤起下载面板窗口（标题「Siphon 下载面板」、可见、失焦收起）；三档限速
+  依次写入 `speedLimit=1M / 256K / 空`；Jump List 提交后在 `CustomDestinations` 生成数据文件。
+- 本地 Metalink：`.metalink` 文件直接走 `aria2.addMetalink`，1 MiB 内容按 SHA-256 校验完成
+  （同时修复 `addMetalink` 返回 GID 数组的解析）。
+- 数据目录：`SIPHON_DATA_DIR` 指向自定义目录后文件落在该目录；`icacls` 仅当前用户 `(F)`，
+  无继承项。
+- Shell 集成：`HKCU\Software\Siphon\Capabilities` 登记 6 种 URL 协议与 3 种文件扩展名，
+  `RegisteredApplications`、magnet 关联、`SystemFileAssociations` 右键动词与
+  `SendTo\Siphon.lnk` 均已写入。
 - 限速：8 MB 文件 + 1 MB/s，原生引擎 9.1 s、aria2 引擎 9.5 s 完成，SHA-256 均一致。
 - 冲突策略：`rename` 生成 `conflict (1).txt` 并保留原文件；`overwrite` 覆盖成功；
   `skip` 返回明确错误（退出码 3）。
@@ -212,10 +381,124 @@ REST 形状：
 - 令牌 ACL：`icacls` 仅显示当前用户 `(F)`，无继承的 SYSTEM/Administrators/Users。
 - `.bak` 回滚：主文件损坏时从 `tasks.json.bak` 恢复，并保留 `.bad-<时间戳>`。
 
+### 2026-12-05 产品壳层与 P1 实测
+
+- 菜单与快捷键：UIAutomation 找到「文件 / 编辑 / 查看 / 任务 / 帮助」5 个菜单与 20 个
+  `KeyboardAccelerator`；`Ctrl+Shift+O` 打开 Options 13 页。
+- Options：13 个导航项逐页切换均成功，进程保持响应；「应用常规设置」写入
+  `config.json`（`downloadDirectory/concurrent/conflictPolicy/autoCategorize`）。
+- 每任务进度窗口：`查看 → 任务进度窗口` 打开「Siphon 任务进度」，
+  UIAutomation 检出「概览 / 分段 / 连接」3 个 tab，数据来自真实任务快照。
+- Quick Look：下载的 `ui-test.html` 在预览窗中显示源文本 `siphon ui test`；
+  不支持的扩展名显示提示并给出「用默认应用打开」。
+- 文件校验：SHA-256 计算结果为 64 位十六进制；MD5/SHA-1/SHA-512 同步计算，
+  对话框可关闭且不阻塞主窗口。
+- Link Grabber：剪贴板文本「看这两个：https://example.com/a.zip，https://example.com/b.zip。」
+  正确切分为 2 个链接，中文逗号与句号被剥离。
+- 查找：输入 `payload` 后提示「匹配 1 个任务」。
+- 列设置：取消「连接」列后 `ui-state.json` 的 `hidden[10]=true`；「重置列布局」恢复默认。
+- 回收站删除：对已完成的 `payload.bin` 执行「删除任务并送入回收站」，磁盘文件消失
+  （进入回收站），`tasks.json` 中任务被移除。
+- 来源标记：本地 HTTP 下载 1 MiB 完成后，`payload.bin` 的 `Zone.Identifier` 含
+  `ZoneId=3`/`HostUrl=127.0.0.1`，`Siphon.Source` 含完整 URL。
+- 下载浮窗：`PostMessage(tray, WM_TRAYLPARAM, …, WM_LBUTTONUP)` 后窗口可见，
+  前台窗口句柄前后一致（未抢焦点），5 秒后重新隐藏（4 秒定时器）。
+- 自动归档：`autoCategorize=true` 下载 `report.pdf` 后落在
+  `Downloads\Documents\report.pdf`，任务 `destination` 与 `category` 同步更新。
+- 日志：`logs\siphon.log` 记录启动与「自动归档：report.pdf → Documents」，
+  UI/AppDomain/未观察任务异常均接入全局处理。
+
+### 2026-12-05 第二轮实测（C5/C6/C10/C12/C15 + 协议扩展）
+
+- 隔离数据目录 `SIPHON_DATA_DIR=%TEMP%\SiphonAutoTest\data`；单实例标识已包含数据目录
+  哈希，测试实例不会与日常实例互相转交命令行。
+- **C6 配额**：限速 200K、配额 1M 下载 5 MiB 文件，约 1 MiB 后 `/automation` 返回
+  `quotaExhausted=true`、任务 `stopped`；关闭配额后自动恢复并完成到 5 MiB。
+- **C5 空闲限速**：阈值 1 分钟、空闲限速 128K、常驻 1M；无输入时
+  `idleActive=true / effectiveSpeedLimitBytes=131072`，注入一次鼠标输入后 3 秒内还原
+  `1048576`。
+- **C10 调度器**：每日窗口（当前时间前 2 分钟开始、12 秒后停止）进入窗口即启动队列，
+  跨过后自动停止；一次性模式、启动模式与手动启停均通过 `/automation` 验证。
+- **C12 Webhook**：`127.0.0.1:18080`、`localhost`、`192.168.1.5`、`169.254.1.1` 与
+  `file:///` 全部被拒（`blocked=true`）；`https://httpbin.org/post` 返回 HTTP 200，
+  证明公网投递与 HMAC 头路径可用（本机系统代理场景下已改为直连）。
+- **C15 看门狗**：用 `SuspendThread` 暂停 UI 线程 36 秒，后台线程写出
+  `logs/freeze-20261205-013251.txt`（含 `线程 48168 状态=Wait 等待原因=Suspended`、
+  工作集/句柄/线程池/IPC 状态），恢复后日志出现「UI 心跳恢复，界面重新响应」。
+- **D2 MCP**：`initialize / tools/list / tools/call` 实测；7 个工具全部返回真实数据，
+  `siphon_add_download` 创建的任务可从 17801 `/tasks` 读到并成功删除。
+- **D12 Click'n'Load**：PowerShell AES 生成 `data=`，`received=2, added=2`（重复链接去重），
+  错误口令返回 HTTP 400；任务通过真实下载完成。
+- **B3/B4**：本地 master/media HLS、AES-128 HLS 与 SegmentTemplate DASH 三种源均完成，
+  输出 SHA-256 与预期拼接完全一致（6000 / 6000 / 1900 字节）。
+- **B9**：临时安装真实 yt-dlp 2026.11.23 与 gallery-dl 1.32.21，通过包装脚本实测：
+  yt-dlp 下载 1300 字节文本、gallery-dl 下载 4096 字节图片，状态均为 complete。
+- **E2/E5**：截图验证 Classic 浅色 + 120% 与运行时切换 Emerald 深色 + 100%，
+  配置写入 `config.json`，重启后保持。
+
+### 2026-12-05 第三轮实测（D4/D5/D8/E3/E7）
+
+- **扩展 locale**：51 个 `_locales/<locale>/messages.json` 全部生成，JSON 可解析、键集合
+  完全一致（每份 21 键）；`zh_CN` 的 `win_sentCount` 解析为「已发送 {0} 个链接」；
+  `manifest.json` 与 popup/background 的 `__MSG_win_*__` / `chrome.i18n.getMessage` 接线正常。
+- **扩展分发**：`sync-browser-extension.ps1` 生成 Chromium 目录 55 个文件、Firefox 目录
+  56 个文件（51 locale）；`SiphonExtension.xpi` 39,421 字节、56 个条目，内含 Firefox
+  manifest（`browser_specific_settings.gecko.id = siphon-connector@inkeju.com`、background scripts）
+  与 51 份 locale 文件。
+- **全浏览器注册**：以测试扩展 ID 执行 `-Browser all` 后，9 个 HKCU 根键 9/9 命中；
+  Chromium 系 manifest 含 `allowed_origins`，Gecko 系含 `allowed_extensions`；
+  随后 `-Unregister` 清理，剩余键 0、manifest 0。
+- **自定义主题导入**：`siphon theme-import` 分别导入 role map JSON、Base16 YAML 与 pywal
+  colors.json，三种格式都返回归一化角色色板并写入 `custom-theme.json`（退出码 0）；
+  不可识别文件返回退出码 3 并保留原主题文件不变。
+- **构建**：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误。
+
+### 2026-12-05 第四轮实测（D9 幂等与 SSE）
+
+- 隔离数据目录 `SIPHON_DATA_DIR=%TEMP%\siphon-d9-test\data` 启动应用，`/ping` 返回
+  `{"ok":true,"app":"Siphon","port":17801}`。
+- 同一 `Idempotency-Key: idem-test-001` + 同一请求体连续 `POST /add`：两次均返回
+  `id` `c746cf03-…`（同一任务），`/tasks` 只有 1 条；同键换请求体返回 HTTP 409
+  与 `code:"idempotency_conflict"`。
+- `GET /events` 建立 SSE 长连接：先收到 `event: ready`，随后 `POST /add` 触发任务变化时
+  收到 `event: tasks` 帧，帧内 `tasks` 从 0 条变为 2 条且名称与新建任务一致。
+- 测试结束后仅停止测试实例（PID 12740），其他正在运行的 Siphon 实例未受影响。
+
+### 2026-12-05 第五轮实测（22 个「未实现」项清零）
+
+新增约 15 个 Core 服务文件 + `FeatureRegistry`，统一经 `IFeatureService` 暴露为 60+ 个
+`feature <服务名>` CLI 子命令与 `POST /features/<服务名>` REST 路由。本轮 40 项自动化
+验证套件（本地 Range/WebDAV 服务器 + 夹具）连续两轮 **40/40 通过**：
+
+- **自校验**：`ed2k-md4-selftest`（"abc" → a448017a…）、`s3-selftest`（SigV4 修复 URI
+  编码后与 AWS/Python 交叉验证一致）均 `pass:true`。
+- **协议**：`local-copy`（SHA-256 一致）、`data-decode`、`special-link`（thunder 解码）、
+  `playlist-parse`（m3u8 标题/时长）、`ipfs-resolve`、`site-resolve`（direct 兜底）、
+  `webdav-list`（PROPFIND 解析 207 多状态）通过。
+- **归档**：`archive-list/test/extract/classify` 对 zip 夹具通过（zip slip 防护在实现内）。
+- **分段与远端 ZIP**：`segment-download` 4 段并发 + 限速，SHA-256/MD5 校验一致；
+  `remote-zip-list/extract` 经 Range 读取 EOCD 与 central directory 成功解出条目。
+- **网络**：`pac-resolve`（node 引擎，PROXY/SOCKS5 两种决策）、`proxy-rules/route`（规则
+  持久化）、`mirror-health/select`、`network-interfaces` 通过。
+- **服务**：`browser-ua` 识别 Microsoft Edge 158（Blink）；`sign-status` 检出 signtool
+  10.0.26100 与证书存储；`debrid-providers` 列出 5 家；`plugin-install` + `plugin-call`
+  demo 插件安装并调用成功；`mdxp-call status` 返回 `mdxp/1`；`update-check` 对
+  HTTPS 404 优雅报错（HTTP 源按安全策略拒绝）；`remote-start` 返回自签 HTTPS URL、
+  SHA-256 指纹与 8 位配对码，`remote-stop` 正常停止。
+- **i18n（E6）**：`locale-list` 枚举全部 TSV 语言，`locale-translate` 中/阿回退正确，
+  `locale-set ar` 返回 `rtl:true`；主窗口导航、RootGrid FlowDirection 与选项外观页
+  语言选择已接入。
+- **构建**：0 警告 0 错误。测试用临时目录/服务器已清理。
+
 ## 尚未实现（后续阶段）
 
-- Options 13 页、每任务进度窗口、列排序/拖宽/显隐与列宽持久化。
-- 通知、全局热键、开机启动、任务栏进度。
-- HLS / DASH / yt-dlp / gallery-dl、eD2K、Metalink 分片校验、多段 work-stealing。
-  eD2K 目前会返回明确 `unsupported` 错误，不会静默落到 aria2。
-- 自定义分类、调度器、远程配对、MDXP。
+第五轮后 **96 项中未实现为 0**（已对齐 73 / 部分实现 23）。剩余差距集中在两类：
+
+- **需要外部真实条件的实测**（代码已就绪，无法在仓库内凭空验证）：
+  eD2K 真实服务器下载（B5）、UPnP 网关（B19）、DoH/DoT 外网 DNS（B13）、
+  Debrid 真实账号解锁（C20）、站点适配真实页面（B21）、Authenticode 代码签名证书与
+  自动更新发布 feed（C16/F7/F9）、MSI/MSIX 安装包（F6/F3）。
+- **平台深水区的部分实现**：HLS/DASH 的 DRM/直播/SegmentBase 子集（B4）、
+  扩展视频浮钮/早期拦截/批量 4 路限流（D7）、调度器 RTC 唤醒与失败自动重试（C3/C8）、
+  四套独立音效（C9）、后台剪贴板监听（C13）、行高建模（E5）、`excludedSites`（D6）、
+  自定义分类（A4）、缩略图（A6）等，均已在对应审计行中如实标注。

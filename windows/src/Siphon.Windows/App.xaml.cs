@@ -1,19 +1,99 @@
 using Microsoft.UI.Xaml;
+using Siphon.Core;
+using Siphon.Windows.Interop;
 
 namespace Siphon.Windows;
 
 public partial class App : Application
 {
     private Window? _window;
+    private SingleInstance? _singleInstance;
+    private UiWatchdog? _watchdog;
 
     public App()
     {
         InitializeComponent();
+
+        // C15：全局异常写入轮转日志，UI 线程异常尽量保活。
+        UnhandledException += (_, e) =>
+        {
+            SiphonLog.Exception("UI 线程未处理异常", e.Exception);
+            e.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception exception)
+            {
+                SiphonLog.Exception("AppDomain 未处理异常", exception);
+            }
+            else
+            {
+                SiphonLog.Error($"AppDomain 未处理异常：{e.ExceptionObject}");
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            SiphonLog.Exception("未观察的任务异常", e.Exception);
+            e.SetObserved();
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _window = new MainWindow();
-        _window.Activate();
+        SiphonLog.Info($"Siphon 启动 · 数据目录 {SiphonPaths.Root}");
+
+        var rawArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
+
+        // 单实例：第二个进程把命令行转交给已运行的实例后立刻退出。
+        _singleInstance = new SingleInstance();
+        if (!_singleInstance.IsFirstInstance)
+        {
+            _singleInstance.TryForward(rawArgs);
+            Environment.Exit(0);
+            return;
+        }
+
+        _singleInstance.ArgumentsReceived += OnForwardedArguments;
+        _singleInstance.StartListening();
+
+        // 注册 siphon:// 控制链接（幂等，失败不影响启动）。
+        UrlSchemeRegistrar.EnsureRegistered();
+
+        // 任务栏 Jump List 需要显式的 AppUserModelID，必须在窗口创建前设置。
+        JumpList.SetAppId();
+
+        // 14 列表头的共享列宽状态：先放进应用资源，窗口解析 StaticResource 时即可取到。
+        Resources["Columns"] = new Models.ColumnLayout();
+
+        var window = new MainWindow();
+        _window = window;
+
+        // C15：UI 心跳 + 后台冻结监控；日志与诊断报告落在 logs 目录。
+        _watchdog = new UiWatchdog(window.DispatcherQueue);
+
+        window.Activate();
+
+        var request = LaunchRequest.Parse(rawArgs);
+        window.ApplyLaunchRequest(request, initial: true);
+
+        // 生成 Jump List 会访问磁盘和 COM，放到后台线程避免拖慢启动；
+        // 退出类请求不再启动后台任务，避免与进程关闭竞争。
+        if (!request.Quit)
+        {
+            Task.Run(JumpList.Apply);
+        }
+    }
+
+    private void OnForwardedArguments(string[] args)
+    {
+        if (_window is not MainWindow window)
+        {
+            return;
+        }
+
+        var request = LaunchRequest.Parse(args);
+        window.DispatcherQueue.TryEnqueue(() => window.ApplyLaunchRequest(request, initial: false));
     }
 }

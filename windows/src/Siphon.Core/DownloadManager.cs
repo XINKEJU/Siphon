@@ -16,10 +16,36 @@ public sealed class DownloadManager : IAsyncDisposable
     private readonly HashSet<Guid> _removed = new();
     private readonly TaskStore _store;
     private readonly NativeHttpEngine _native;
+    private readonly StreamingEngine _streaming;
+    private readonly ExternalToolEngine _external;
     private readonly Aria2Bootstrap _aria2Bootstrap;
     private readonly Aria2Engine _aria2;
     private readonly EngineRouter _router;
     private readonly Timer _ticker;
+    private readonly Timer _automationTimer;
+    private readonly WebhookNotifier _webhook = new();
+    private readonly RtcWakeTimer _wakeTimer = new();
+    private readonly Dictionary<Guid, CancellationTokenSource> _retryTokens = new();
+
+    // C5：空闲限速当前状态与最终生效值。
+    private bool _idleActive;
+    private long _effectiveLimitBytes;
+
+    // C6：当前自然小时已下载字节、暂停的任务集合。
+    private readonly Dictionary<Guid, long> _quotaBytes = new();
+    private readonly HashSet<Guid> _quotaPaused = new();
+    private long _quotaUsedBytes;
+    private string _quotaHour = "";
+    private bool _quotaExhausted;
+
+    // C10：调度器运行状态（分钟级判定，窗口内启停各触发一次）。
+    private bool _schedulerWindowActive;
+    private bool _schedulerOnceFired;
+    private bool _schedulerStartupFired;
+    private string _schedulerState = "未启用";
+    private DateTime _lastAutomationUtc;
+    private DateTime? _rtcDue;
+    private string _rtcState = "未设置";
 
     private DateTime _lastTick = DateTime.UtcNow;
     private DateTime _lastSave = DateTime.UtcNow;
@@ -35,15 +61,28 @@ public sealed class DownloadManager : IAsyncDisposable
         Config = config ?? SiphonConfig.Load();
         _store = store ?? new TaskStore();
         _native = new NativeHttpEngine();
+        _streaming = new StreamingEngine();
+        _external = new ExternalToolEngine(() => Config);
         _aria2Bootstrap = aria2Bootstrap ?? new Aria2Bootstrap();
-        _aria2Bootstrap.MaxOverallDownloadLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
+        _effectiveLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
+        _aria2Bootstrap.MaxOverallDownloadLimitBytes = _effectiveLimitBytes;
         _aria2 = new Aria2Engine(_aria2Bootstrap);
-        _router = new EngineRouter(_native, _aria2);
+        _router = new EngineRouter(_native, _aria2, _streaming, _external);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
+        _automationTimer = new Timer(_ => AutomationTick(), null, 1000, 1000);
+        _wakeTimer.Elapsed += () =>
+        {
+            SiphonLog.Info("RTC 定时唤醒触发，补判定调度器");
+            // 不在定时器线程里直接改状态，避免与 Arm/Disarm 的线程 join 相互等待。
+            _ = Task.Run(AutomationTick);
+        };
     }
 
     /// <summary>任务发生变化（新增、状态、进度）。可能来自任意线程，UI 需要封送到主线程。</summary>
     public event EventHandler? Changed;
+
+    /// <summary>主题/缩放发生变化。可能来自本地接口线程，UI 需要封送到主线程。</summary>
+    public event EventHandler? ThemeChanged;
 
     public SiphonConfig Config { get; }
 
@@ -68,11 +107,15 @@ public sealed class DownloadManager : IAsyncDisposable
             {
                 _tasks[task.Id] = task;
                 _lastBytes[task.Id] = task.Downloaded;
+                _quotaBytes[task.Id] = task.Downloaded;
             }
+
+            _quotaHour = DateTime.Now.ToString("yyyyMMddHH");
         }
 
         RaiseChanged();
         Schedule();
+        ArmRtcWakeTimer();
     }
 
     public IReadOnlyList<DownloadTask> GetSnapshot()
@@ -103,16 +146,20 @@ public sealed class DownloadManager : IAsyncDisposable
             throw new ArgumentException("缺少 URL", nameof(url));
         }
 
-        var protocol = TaskNaming.DetectProtocol(source);
-        if (protocol == "ed2k")
+        // 迅雷 / 快车 / QQ 旋风等专用链先还原成真实 URL，避免把包装壳当普通文件下载。
+        if (SpecialLinkResolver.TryResolve(source, out var resolved, out var suggestedName))
         {
-            // aria2 不支持 eD2K；Windows 版尚未实现对应引擎，明确拒绝而不是静默失败。
-            throw new NotSupportedException("eD2K 链接尚未在 Windows 版实现（aria2 不支持该协议）。");
+            source = resolved;
+            if (string.IsNullOrWhiteSpace(options.Name) && !string.IsNullOrWhiteSpace(suggestedName))
+            {
+                options.Name = suggestedName;
+            }
         }
 
+        var protocol = TaskNaming.DetectProtocol(source);
         var directory = ExpandDirectory(options.Directory) ?? Config.DownloadDirectory;
         var name = TaskNaming.SanitizeFileName(
-            string.IsNullOrWhiteSpace(options.Name) ? TaskNaming.InferName(source) : options.Name.Trim());
+            string.IsNullOrWhiteSpace(options.Name) ? InferTaskName(source, protocol) : options.Name.Trim());
         var policy = NormalizeConflictPolicy(Config.ConflictPolicy);
         var destination = ResolveDestination(directory, name, policy);
 
@@ -129,7 +176,7 @@ public sealed class DownloadManager : IAsyncDisposable
             Note = options.Note,
             PreferredEngine = options.Engine,
             ConflictPolicy = policy,
-            SpeedLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit),
+            SpeedLimitBytes = _effectiveLimitBytes,
             Headers = SanitizeHeaders(options.Headers)
         };
 
@@ -178,8 +225,58 @@ public sealed class DownloadManager : IAsyncDisposable
             Note = options.Note,
             PreferredEngine = "aria2",
             ConflictPolicy = policy,
-            SpeedLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit),
+            SpeedLimitBytes = _effectiveLimitBytes,
             TorrentFile = torrentPath,
+            Headers = SanitizeHeaders(options.Headers)
+        };
+
+        AddTaskInternal(task, options.Later);
+        return task.Clone();
+    }
+
+    /// <summary>添加 .metalink 文件：落盘后由 aria2.addMetalink 接管（不会误走 addTorrent）。</summary>
+    public DownloadTask AddMetalink(byte[] metalink, string fileName, AddOptions? options = null)
+    {
+        if (metalink.Length == 0)
+        {
+            throw new ArgumentException("Metallink 文件为空", nameof(metalink));
+        }
+
+        options ??= new AddOptions();
+        SiphonPaths.EnsureCreated();
+
+        var taskId = Guid.NewGuid();
+        var metalinkPath = Path.Combine(SiphonPaths.TorrentDir, $"{taskId:N}.metalink");
+        File.WriteAllBytes(metalinkPath, metalink);
+
+        var directory = ExpandDirectory(options.Directory) ?? Config.DownloadDirectory;
+        var rawName = string.IsNullOrWhiteSpace(options.Name)
+            ? Path.GetFileNameWithoutExtension(fileName)
+            : options.Name.Trim();
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            rawName = "metalink-download";
+        }
+
+        var name = TaskNaming.SanitizeFileName(rawName);
+        var policy = NormalizeConflictPolicy(Config.ConflictPolicy);
+        var destination = ResolveDestination(directory, name, policy);
+
+        var task = new DownloadTask
+        {
+            Id = taskId,
+            Name = name,
+            Source = $"metalink:{TaskNaming.SanitizeFileName(fileName)}",
+            Destination = destination,
+            Protocol = "metalink",
+            Queue = string.IsNullOrWhiteSpace(options.Queue) ? "Default" : options.Queue.Trim(),
+            Priority = options.Priority,
+            Category = options.Category,
+            Note = options.Note,
+            PreferredEngine = "aria2",
+            ConflictPolicy = policy,
+            SpeedLimitBytes = _effectiveLimitBytes,
+            MetalinkFile = metalinkPath,
             Headers = SanitizeHeaders(options.Headers)
         };
 
@@ -193,6 +290,8 @@ public sealed class DownloadManager : IAsyncDisposable
         {
             _tasks[task.Id] = task;
             _lastBytes[task.Id] = task.Downloaded;
+            // C6：新任务从当前字节数起算，后续增量计入当前小时配额。
+            _quotaBytes[task.Id] = task.Downloaded;
             _dirty = true;
         }
 
@@ -208,6 +307,7 @@ public sealed class DownloadManager : IAsyncDisposable
     public void Pause(Guid id)
     {
         CancellationTokenSource? cts = null;
+        CancellationTokenSource? retry = null;
         lock (_gate)
         {
             if (!_tasks.TryGetValue(id, out var task))
@@ -215,7 +315,13 @@ public sealed class DownloadManager : IAsyncDisposable
                 return;
             }
 
-            if (_running.TryGetValue(id, out cts))
+            if (_retryTokens.Remove(id, out retry))
+            {
+                task.State = DownloadState.Stopped;
+                task.Speed = 0;
+                _dirty = true;
+            }
+            else if (_running.TryGetValue(id, out cts))
             {
                 task.State = DownloadState.Stopped;
                 task.Speed = 0;
@@ -230,12 +336,14 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         cts?.Cancel();
+        retry?.Cancel();
         RaiseChanged();
         SaveSoon();
     }
 
     public void Resume(Guid id)
     {
+        CancellationTokenSource? retry = null;
         lock (_gate)
         {
             if (!_tasks.TryGetValue(id, out var task) || task.State == DownloadState.Complete)
@@ -243,11 +351,14 @@ public sealed class DownloadManager : IAsyncDisposable
                 return;
             }
 
+            _retryTokens.Remove(id, out retry);
             task.State = DownloadState.Queued;
             task.Error = null;
+            task.RetryCount = 0;
             _dirty = true;
         }
 
+        retry?.Cancel();
         RaiseChanged();
         Schedule();
     }
@@ -255,6 +366,7 @@ public sealed class DownloadManager : IAsyncDisposable
     public void Remove(Guid id)
     {
         CancellationTokenSource? cts = null;
+        CancellationTokenSource? retry = null;
         string? gid = null;
         lock (_gate)
         {
@@ -264,6 +376,7 @@ public sealed class DownloadManager : IAsyncDisposable
             }
 
             _lastBytes.Remove(id);
+            _retryTokens.Remove(id, out retry);
             if (_running.Remove(id, out cts))
             {
                 // 只有仍在运行的引擎需要靠这个集合避免“取消后又被写成完成/错误”。
@@ -277,6 +390,7 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         cts?.Cancel();
+        retry?.Cancel();
         if (!string.IsNullOrWhiteSpace(gid))
         {
             _ = Task.Run(async () =>
@@ -307,7 +421,7 @@ public sealed class DownloadManager : IAsyncDisposable
         {
             foreach (var task in _tasks.Values)
             {
-                if (task.State is DownloadState.Queued or DownloadState.Downloading)
+                if (task.State is DownloadState.Queued or DownloadState.Downloading or DownloadState.Error)
                 {
                     task.State = DownloadState.Stopped;
                     task.Speed = 0;
@@ -317,6 +431,11 @@ public sealed class DownloadManager : IAsyncDisposable
                 if (_running.TryGetValue(task.Id, out var cts))
                 {
                     toCancel.Add(cts);
+                }
+
+                if (_retryTokens.Remove(task.Id, out var retry))
+                {
+                    toCancel.Add(retry);
                 }
             }
         }
@@ -332,6 +451,7 @@ public sealed class DownloadManager : IAsyncDisposable
 
     public void ResumeAll()
     {
+        List<CancellationTokenSource> retries = new();
         lock (_gate)
         {
             foreach (var task in _tasks.Values)
@@ -340,9 +460,19 @@ public sealed class DownloadManager : IAsyncDisposable
                 {
                     task.State = DownloadState.Queued;
                     task.Error = null;
+                    task.RetryCount = 0;
                     _dirty = true;
+                    if (_retryTokens.Remove(task.Id, out var retry))
+                    {
+                        retries.Add(retry);
+                    }
                 }
             }
+        }
+
+        foreach (var retry in retries)
+        {
+            retry.Cancel();
         }
 
         RaiseChanged();
@@ -421,14 +551,30 @@ public sealed class DownloadManager : IAsyncDisposable
 
     public void SetSpeedLimit(string limit)
     {
-        long bytes;
         lock (_gate)
         {
             Config.SpeedLimit = limit ?? "";
             Config.Save();
-            bytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
+        }
 
-            // 运行中的原生下载每读一块都会重新读取该值，因此可以即时生效。
+        ApplyRuntimeSpeedLimit();
+        RaiseChanged();
+    }
+
+    /// <summary>
+    /// 把当前生效限速（空闲限速优先于常驻限速）同步到所有任务与 aria2。
+    /// 原生引擎每读一块都读取 SpeedLimitBytes，因此运行中调整即时生效。
+    /// </summary>
+    private void ApplyRuntimeSpeedLimit()
+    {
+        long bytes;
+        lock (_gate)
+        {
+            var baseBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
+            var idleBytes = SiphonConfig.ParseSpeedLimit(Config.IdleSpeedLimit);
+            bytes = _idleActive && idleBytes > 0 ? idleBytes : baseBytes;
+            _effectiveLimitBytes = bytes;
+
             foreach (var task in _tasks.Values)
             {
                 task.SpeedLimitBytes = bytes;
@@ -453,8 +599,6 @@ public sealed class DownloadManager : IAsyncDisposable
                 }
             });
         }
-
-        RaiseChanged();
     }
 
     public void SetDownloadDirectory(string directory)
@@ -487,6 +631,348 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         RaiseChanged();
+    }
+
+    public void SetNotificationsEnabled(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.NotificationsEnabled = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetAutoCategorize(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.AutoCategorize = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetCompletionAction(string action)
+    {
+        lock (_gate)
+        {
+            Config.CompletionAction = action;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetCompletionSound(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.CompletionSound = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    // ------------------------------------------------------------------
+    // C5 空闲限速 / C6 每小时配额 / C10 调度器 / C12 Webhook
+    // ------------------------------------------------------------------
+
+    public void SetIdleLimit(bool enabled, string limit, int thresholdMinutes)
+    {
+        lock (_gate)
+        {
+            Config.IdleLimitEnabled = enabled;
+            Config.IdleSpeedLimit = string.IsNullOrWhiteSpace(limit) ? "256K" : limit.Trim();
+            Config.IdleThresholdMinutes = Math.Clamp(thresholdMinutes, 1, 1440);
+            Config.Save();
+            if (!enabled)
+            {
+                _idleActive = false;
+            }
+        }
+
+        ApplyRuntimeSpeedLimit();
+        RaiseChanged();
+    }
+
+    public void SetHourlyQuota(bool enabled, string quota)
+    {
+        lock (_gate)
+        {
+            Config.HourlyQuotaEnabled = enabled;
+            Config.HourlyQuota = string.IsNullOrWhiteSpace(quota) ? "2G" : quota.Trim();
+            Config.Save();
+            if (!enabled)
+            {
+                _quotaExhausted = false;
+            }
+        }
+
+        ResumeQuotaPaused();
+        RaiseChanged();
+    }
+
+    public void SetScheduler(bool enabled, string mode, string startTime, string stopTime, string onceAt)
+    {
+        lock (_gate)
+        {
+            Config.SchedulerEnabled = enabled;
+            Config.SchedulerMode = (mode ?? "daily").Trim().ToLowerInvariant();
+            Config.SchedulerStartTime = (startTime ?? "01:00").Trim();
+            Config.SchedulerStopTime = (stopTime ?? "07:00").Trim();
+            Config.SchedulerOnceAt = (onceAt ?? "").Trim();
+            Config.Save();
+
+            _schedulerWindowActive = false;
+            _schedulerOnceFired = false;
+            _schedulerStartupFired = false;
+            _schedulerState = enabled ? "等待下次判定" : "未启用";
+            _rtcDue = null;
+        }
+
+        RaiseChanged();
+        ArmRtcWakeTimer();
+    }
+
+    public void SetAutoRetry(bool enabled, int maxRetries, int delaySeconds)
+    {
+        lock (_gate)
+        {
+            Config.AutoRetryEnabled = enabled;
+            Config.AutoRetryMax = Math.Clamp(maxRetries, 1, 20);
+            Config.AutoRetryDelaySeconds = Math.Clamp(delaySeconds, 1, 3600);
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetWebhook(string url, string secret, bool onComplete, bool onError)
+    {
+        lock (_gate)
+        {
+            Config.WebhookUrl = (url ?? "").Trim();
+            Config.WebhookSecret = secret ?? "";
+            Config.WebhookOnComplete = onComplete;
+            Config.WebhookOnError = onError;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetExternalTools(string? ytDlpPath, string? galleryDlPath)
+    {
+        lock (_gate)
+        {
+            Config.YtDlpPath = (ytDlpPath ?? "").Trim();
+            Config.GalleryDlPath = (galleryDlPath ?? "").Trim();
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    public void SetTheme(string themeId, string mode, double uiScale)
+    {
+        lock (_gate)
+        {
+            Config.ThemeId = string.IsNullOrWhiteSpace(themeId) ? "siphon" : themeId.Trim();
+            Config.ThemeMode = mode is "light" or "dark" ? mode : "system";
+            Config.UiScale = Math.Clamp(uiScale, 1.0, 2.0);
+            Config.Save();
+        }
+
+        RaiseChanged();
+        ThemeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetClickNLoad(bool enabled, string password)
+    {
+        lock (_gate)
+        {
+            Config.ClickNLoadEnabled = enabled;
+            if (!string.IsNullOrWhiteSpace(password))
+            {
+                Config.ClickNLoadPassword = password.Trim();
+            }
+
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>发送一条测试事件；使用与正式事件相同的 SSRF 校验与签名逻辑。</summary>
+    public async Task<WebhookResult> SendTestWebhookAsync(string? url = null, string? secret = null)
+    {
+        var sample = new DownloadTask
+        {
+            Name = "Webhook 测试",
+            Source = "https://example.com/test.bin",
+            Destination = Path.Combine(Config.DownloadDirectory, "test.bin"),
+            State = DownloadState.Complete,
+            Total = 1024,
+            Downloaded = 1024,
+            CompletedAt = DateTimeOffset.Now
+        };
+
+        var target = string.IsNullOrWhiteSpace(url) ? Config.WebhookUrl : url.Trim();
+        return await _webhook.SendAsync(target, secret ?? Config.WebhookSecret, "test", sample)
+            .ConfigureAwait(false);
+    }
+
+    public AutomationStatus GetAutomationStatus()
+    {
+        var idle = IdleMonitor.GetIdleTime();
+        lock (_gate)
+        {
+            return new AutomationStatus
+            {
+                IdleLimitEnabled = Config.IdleLimitEnabled,
+                IdleActive = _idleActive,
+                IdleSeconds = Math.Round(idle.TotalSeconds, 1),
+                IdleSpeedLimit = Config.IdleSpeedLimit,
+                EffectiveSpeedLimitBytes = _effectiveLimitBytes,
+                HourlyQuotaEnabled = Config.HourlyQuotaEnabled,
+                HourlyQuota = Config.HourlyQuota,
+                QuotaLimitBytes = SiphonConfig.ParseSpeedLimit(Config.HourlyQuota),
+                QuotaUsedBytes = _quotaUsedBytes,
+                QuotaHour = _quotaHour,
+                QuotaExhausted = _quotaExhausted,
+                SchedulerEnabled = Config.SchedulerEnabled,
+                SchedulerMode = Config.SchedulerMode,
+                SchedulerState = _schedulerState,
+                SchedulerNextEvent = NextSchedulerEvent(),
+                RtcWakeArmed = _wakeTimer.IsArmed,
+                RtcWakeState = _rtcState,
+                AutoRetryEnabled = Config.AutoRetryEnabled,
+                AutoRetryMax = Config.AutoRetryMax,
+                AutoRetryDelaySeconds = Config.AutoRetryDelaySeconds,
+                QueueRunning = Config.QueueRunning,
+                WebhookUrl = Config.WebhookUrl,
+                WebhookOnComplete = Config.WebhookOnComplete,
+                WebhookOnError = Config.WebhookOnError
+            };
+        }
+    }
+
+    /// <summary>C7：完成后把文件/目录移动到下载目录下的分类子目录，并更新任务落盘路径。</summary>
+    /// <summary>
+    /// F3：为完成任务写入 sidecar 元数据文件 `&lt;目标&gt;.siphon.json`
+    /// （URL、原始名称、尺寸、引擎、校验和、时间戳）；失败静默——sidecar 不影响任务状态。
+    /// </summary>
+    private void WriteSidecar(DownloadTask task)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(task.Destination) || !File.Exists(task.Destination))
+            {
+                return;
+            }
+
+            var sidecar = new JsonObject
+            {
+                ["url"] = task.Source,
+                ["name"] = task.Name,
+                ["destination"] = task.Destination,
+                ["size"] = task.Downloaded,
+                ["engine"] = task.Engine ?? "",
+                ["checksum"] = task.Checksum ?? "",
+                ["createdAt"] = task.CreatedAt.ToString("O"),
+                ["completedAt"] = (task.CompletedAt ?? DateTimeOffset.Now).ToString("O"),
+                ["category"] = task.Category ?? ""
+            };
+
+            File.WriteAllText(task.Destination + ".siphon.json", sidecar.ToJsonString(), System.Text.Encoding.UTF8);
+        }
+        catch
+        {
+            // sidecar 失败不影响任务完成状态。
+        }
+    }
+
+    private void TryAutoCategorize(DownloadTask task)
+    {
+        try
+        {
+            var category = TaskNaming.CategoryKey(task.Name, task.Category);
+            var folder = category switch
+            {
+                "compressed" => "Compressed",
+                "documents" => "Documents",
+                "music" => "Music",
+                "programs" => "Programs",
+                "video" => "Video",
+                "torrents" => "Torrents",
+                _ => "General"
+            };
+
+            var targetDirectory = Path.Combine(Config.DownloadDirectory, folder);
+            if (task.Destination.StartsWith(
+                    targetDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(targetDirectory);
+
+            if (File.Exists(task.Destination))
+            {
+                var target = TaskNaming.UniquePath(targetDirectory, Path.GetFileName(task.Destination));
+                File.Move(task.Destination, target);
+                lock (_gate)
+                {
+                    task.Destination = target;
+                    task.Category = category;
+                    _dirty = true;
+                }
+
+                SiphonLog.Info($"自动归档：{Path.GetFileName(target)} → {folder}");
+            }
+            else if (Directory.Exists(task.Destination))
+            {
+                var name = Path.GetFileName(task.Destination.TrimEnd(Path.DirectorySeparatorChar));
+                var target = UniqueDirectoryPath(targetDirectory, name);
+                Directory.Move(task.Destination, target);
+                lock (_gate)
+                {
+                    task.Destination = target;
+                    task.Category = category;
+                    _dirty = true;
+                }
+
+                SiphonLog.Info($"自动归档目录：{name} → {folder}");
+            }
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("自动归档失败", ex);
+        }
+    }
+
+    private static string UniqueDirectoryPath(string parent, string name)
+    {
+        var candidate = Path.Combine(parent, name);
+        if (!Directory.Exists(candidate))
+        {
+            return candidate;
+        }
+
+        for (var index = 1; index < 10000; index++)
+        {
+            var next = Path.Combine(parent, $"{name} ({index})");
+            if (!Directory.Exists(next))
+            {
+                return next;
+            }
+        }
+
+        return Path.Combine(parent, $"{name}-{Guid.NewGuid():N}");
     }
 
     /// <summary>队列名（P0 只有 Default，但保留 rest/CLI 的完整形状）。</summary>
@@ -540,6 +1026,12 @@ public sealed class DownloadManager : IAsyncDisposable
                 return;
             }
 
+            // C6：配额耗尽后不再启动新任务，直到下一个自然小时或用户关闭配额。
+            if (_quotaExhausted)
+            {
+                return;
+            }
+
             var runningCount = _running.Count;
             var capacity = Config.GlobalConcurrent - runningCount;
             if (capacity <= 0)
@@ -547,12 +1039,53 @@ public sealed class DownloadManager : IAsyncDisposable
                 return;
             }
 
-            var candidates = _tasks.Values
+            // C3：按队列分组应用每队列策略——顺序模式 / 每队列并发上限 / 时段窗口。
+            var candidates = new List<DownloadTask>();
+            foreach (var group in _tasks.Values
                 .Where(t => t.State == DownloadState.Queued && !_running.ContainsKey(t.Id))
-                .OrderByDescending(t => t.Priority)
-                .ThenBy(t => t.CreatedAt)
-                .Take(capacity)
-                .ToList();
+                .GroupBy(t => string.IsNullOrWhiteSpace(t.Queue) ? "默认" : t.Queue!))
+            {
+                if (!QueueWindowOpen(group.Key))
+                {
+                    continue;
+                }
+
+                var runningInQueue = _running.Keys
+                    .Select(id => _tasks.TryGetValue(id, out var t) ? t : null)
+                    .OfType<DownloadTask>()
+                    .Count(t => string.IsNullOrWhiteSpace(t.Queue) ? "默认" == group.Key : t.Queue == group.Key);
+
+                Config.QueuePolicies.TryGetValue(group.Key, out var policy);
+
+                int queueCapacity;
+                if (policy is not null && string.Equals(policy.Mode, "sequential", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 顺序模式：该队列有任务在跑就不再启动新的；一次只放行 1 个。
+                    if (runningInQueue > 0)
+                    {
+                        continue;
+                    }
+
+                    queueCapacity = 1;
+                }
+                else if (policy is not null && policy.MaxConcurrent > 0)
+                {
+                    queueCapacity = policy.MaxConcurrent - runningInQueue;
+                    if (queueCapacity <= 0)
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    queueCapacity = capacity;
+                }
+
+                candidates.AddRange(group
+                    .OrderByDescending(t => t.Priority)
+                    .ThenBy(t => t.CreatedAt)
+                    .Take(Math.Min(queueCapacity, capacity)));
+            }
 
             foreach (var task in candidates)
             {
@@ -562,7 +1095,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 task.LastAttemptAt = DateTimeOffset.Now;
                 task.Error = null;
                 task.Speed = 0;
-                task.SpeedLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
+                task.SpeedLimitBytes = _effectiveLimitBytes;
                 _lastBytes[task.Id] = task.Downloaded;
                 _dirty = true;
                 toStart.Add(task);
@@ -578,6 +1111,38 @@ public sealed class DownloadManager : IAsyncDisposable
         {
             RaiseChanged();
         }
+    }
+
+    /// <summary>
+    /// C3：判断指定队列当前是否处于调度时段窗口内。
+    /// 未配置窗口（空字符串）表示始终开放；支持跨午夜（开始 &gt; 结束）。
+    /// </summary>
+    private bool QueueWindowOpen(string queue)
+    {
+        if (!Config.QueuePolicies.TryGetValue(queue, out var policy) || policy is null)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(policy.WindowStart) || string.IsNullOrWhiteSpace(policy.WindowStop))
+        {
+            return true;
+        }
+
+        if (!TimeOnly.TryParseExact(policy.WindowStart, "HH:mm", out var start)
+            || !TimeOnly.TryParseExact(policy.WindowStop, "HH:mm", out var stop))
+        {
+            return true; // 配置非法时不拦截任务。
+        }
+
+        var now = TimeOnly.FromDateTime(DateTime.Now);
+        if (start <= stop)
+        {
+            return now >= start && now <= stop;
+        }
+
+        // 跨午夜：23:00-07:00 → now >= 23:00 || now <= 07:00。
+        return now >= start || now <= stop;
     }
 
     private async Task RunTaskAsync(DownloadTask task)
@@ -648,6 +1213,19 @@ public sealed class DownloadManager : IAsyncDisposable
                 _lastBytes[task.Id] = task.Downloaded;
                 _dirty = true;
             }
+
+            if (Config.AutoCategorize)
+            {
+                TryAutoCategorize(task);
+            }
+
+            // F3：.siphon.json 元数据 sidecar（在 AutoCategorize 之后写，路径为最终落点）。
+            if (Config.SidecarMetadataEnabled)
+            {
+                WriteSidecar(task);
+            }
+
+            FireWebhook("complete", task);
         }
         catch (OperationCanceledException)
         {
@@ -675,6 +1253,8 @@ public sealed class DownloadManager : IAsyncDisposable
                 task.Speed = 0;
                 _dirty = true;
             }
+
+            FireWebhook("error", task);
         }
         finally
         {
@@ -688,6 +1268,472 @@ public sealed class DownloadManager : IAsyncDisposable
             SaveSoon();
             Schedule();
         }
+    }
+
+    private void FireWebhook(string eventName, DownloadTask task)
+    {
+        if (string.IsNullOrWhiteSpace(Config.WebhookUrl))
+        {
+            return;
+        }
+
+        if (eventName == "complete" && !Config.WebhookOnComplete)
+        {
+            return;
+        }
+
+        if (eventName == "error" && !Config.WebhookOnError)
+        {
+            return;
+        }
+
+        var snapshot = task.Clone();
+        var url = Config.WebhookUrl;
+        var secret = Config.WebhookSecret;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _webhook.SendAsync(url, secret, eventName, snapshot).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                SiphonLog.Exception("Webhook 异步发送失败", ex);
+            }
+        });
+    }
+
+    /// <summary>C5/C6/C10 每秒判定一次；所有启停都走真实调度方法。</summary>
+    private void AutomationTick()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var wokeFromSleep = _lastAutomationUtc != default &&
+                            (nowUtc - _lastAutomationUtc).TotalSeconds > 30;
+        _lastAutomationUtc = nowUtc;
+
+        if (wokeFromSleep)
+        {
+            SiphonLog.Info("检测到系统休眠/挂起结束，重新评估调度器与限额状态");
+        }
+
+        var changed = false;
+        try
+        {
+            var idle = IdleMonitor.GetIdleTime();
+            var threshold = TimeSpan.FromMinutes(Math.Clamp(Config.IdleThresholdMinutes, 1, 1440));
+            var idleActive = Config.IdleLimitEnabled &&
+                             SiphonConfig.ParseSpeedLimit(Config.IdleSpeedLimit) > 0 &&
+                             idle >= threshold;
+
+            if (idleActive != _idleActive)
+            {
+                lock (_gate)
+                {
+                    _idleActive = idleActive;
+                }
+
+                ApplyRuntimeSpeedLimit();
+                SiphonLog.Info(idleActive
+                    ? $"空闲 {idle.TotalMinutes:0.#} 分钟，切换到空闲限速 {Config.IdleSpeedLimit}"
+                    : "恢复用户输入，还原常驻限速");
+                changed = true;
+            }
+
+            changed |= UpdateQuota();
+            changed |= EvaluateScheduler(wokeFromSleep);
+            ArmRtcWakeTimer();
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("自动化检查失败", ex);
+        }
+
+        if (changed)
+        {
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>C6：按任务 Downloaded 增量累计当前小时用量，超限后暂停并下小时恢复。</summary>
+    private bool UpdateQuota()
+    {
+        var hourKey = DateTime.Now.ToString("yyyyMMddHH");
+        var changed = false;
+        var hourRolled = false;
+        List<CancellationTokenSource> toCancel = new();
+        List<Guid> pauseIds = new();
+
+        lock (_gate)
+        {
+            if (_quotaHour != hourKey)
+            {
+                _quotaHour = hourKey;
+                _quotaUsedBytes = 0;
+                _quotaExhausted = false;
+                hourRolled = true;
+                foreach (var task in _tasks.Values)
+                {
+                    _quotaBytes[task.Id] = task.Downloaded;
+                }
+            }
+
+            foreach (var task in _tasks.Values)
+            {
+                if (!_quotaBytes.TryGetValue(task.Id, out var previous))
+                {
+                    _quotaBytes[task.Id] = task.Downloaded;
+                    continue;
+                }
+
+                if (task.Downloaded > previous)
+                {
+                    _quotaUsedBytes += task.Downloaded - previous;
+                }
+
+                _quotaBytes[task.Id] = task.Downloaded;
+            }
+
+            foreach (var stale in _quotaBytes.Keys.Where(id => !_tasks.ContainsKey(id)).ToList())
+            {
+                _quotaBytes.Remove(stale);
+            }
+
+            var limit = SiphonConfig.ParseSpeedLimit(Config.HourlyQuota);
+            if (Config.HourlyQuotaEnabled && limit > 0 && _quotaUsedBytes >= limit && !_quotaExhausted)
+            {
+                _quotaExhausted = true;
+                changed = true;
+                SiphonLog.Info($"每小时配额已用尽（{TaskNaming.FormatBytes(_quotaUsedBytes)} / " +
+                               $"{TaskNaming.FormatBytes(limit)}），暂停活动任务至下一个整点");
+
+                foreach (var task in _tasks.Values.Where(t => t.State == DownloadState.Downloading))
+                {
+                    task.State = DownloadState.Stopped;
+                    task.Speed = 0;
+                    _quotaPaused.Add(task.Id);
+                    pauseIds.Add(task.Id);
+                    if (_running.TryGetValue(task.Id, out var cts))
+                    {
+                        toCancel.Add(cts);
+                    }
+
+                    _dirty = true;
+                }
+            }
+            else if (!Config.HourlyQuotaEnabled || limit <= 0)
+            {
+                if (_quotaExhausted)
+                {
+                    _quotaExhausted = false;
+                    changed = true;
+                }
+            }
+        }
+
+        foreach (var cts in toCancel)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch
+            {
+                // 已释放。
+            }
+        }
+
+        if (hourRolled)
+        {
+            ResumeQuotaPaused();
+            changed = true;
+        }
+
+        if (pauseIds.Count > 0 || hourRolled)
+        {
+            RaiseChanged();
+        }
+
+        return changed;
+    }
+
+    private void ResumeQuotaPaused()
+    {
+        var resumed = 0;
+        lock (_gate)
+        {
+            foreach (var id in _quotaPaused)
+            {
+                if (_tasks.TryGetValue(id, out var task) && task.State == DownloadState.Stopped)
+                {
+                    task.State = DownloadState.Queued;
+                    _dirty = true;
+                    resumed++;
+                }
+            }
+
+            _quotaPaused.Clear();
+            _quotaExhausted = false;
+        }
+
+        if (resumed > 0)
+        {
+            SiphonLog.Info($"配额重置，恢复 {resumed} 个此前被配额暂停的任务");
+            RaiseChanged();
+            Schedule();
+        }
+    }
+
+    /// <summary>C10：daily 按时间窗口、once 按一次性时间、startup 在启动后启动队列。</summary>
+    private bool EvaluateScheduler(bool wokeFromSleep)
+    {
+        if (!Config.SchedulerEnabled)
+        {
+            _schedulerState = "未启用";
+            _schedulerWindowActive = false;
+            return false;
+        }
+
+        var now = DateTime.Now;
+        switch (Config.SchedulerMode)
+        {
+            case "startup":
+                if (!_schedulerStartupFired)
+                {
+                    _schedulerStartupFired = true;
+                    _schedulerState = "启动时已启动队列";
+                    SiphonLog.Info("调度器：启动时启动队列");
+                    StartQueue();
+                    return true;
+                }
+
+                return false;
+
+            case "once":
+                if (!DateTime.TryParse(Config.SchedulerOnceAt, out var onceAt))
+                {
+                    _schedulerState = "一次性时间格式无效（需要 yyyy-MM-dd HH:mm）";
+                    return false;
+                }
+
+                if (_schedulerOnceFired)
+                {
+                    _schedulerState = $"已在 {onceAt:yyyy-MM-dd HH:mm} 启动队列";
+                    return false;
+                }
+
+                if (string.Equals(Config.SchedulerOnceDone, Config.SchedulerOnceAt,
+                        StringComparison.Ordinal))
+                {
+                    _schedulerOnceFired = true;
+                    _schedulerState = $"一次性调度已完成（{onceAt:yyyy-MM-dd HH:mm}）";
+                    return false;
+                }
+
+                if (now >= onceAt)
+                {
+                    _schedulerOnceFired = true;
+                    Config.SchedulerOnceDone = Config.SchedulerOnceAt;
+                    Config.Save();
+                    _schedulerState = $"已在 {onceAt:yyyy-MM-dd HH:mm} 启动队列";
+                    SiphonLog.Info($"调度器：一次性启动（{onceAt:yyyy-MM-dd HH:mm}）");
+                    StartQueue();
+                    return true;
+                }
+
+                _schedulerState = $"等待 {onceAt:yyyy-MM-dd HH:mm}";
+                return false;
+
+            default:
+                if (!TryParseTimeOfDay(Config.SchedulerStartTime, out var start) ||
+                    !TryParseTimeOfDay(Config.SchedulerStopTime, out var stop) ||
+                    start == stop)
+                {
+                    _schedulerState = "每日开始/停止时间格式无效（需要 HH:mm，且二者不能相同）";
+                    return false;
+                }
+
+                var time = now.TimeOfDay;
+                var within = start < stop
+                    ? time >= start && time < stop
+                    : time >= start || time < stop;
+
+                if (within && !_schedulerWindowActive)
+                {
+                    _schedulerWindowActive = true;
+                    _schedulerState = $"运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}";
+                    SiphonLog.Info($"调度器：进入运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}" +
+                                   (wokeFromSleep ? "（休眠恢复补判定）" : ""));
+                    StartQueue();
+                    return true;
+                }
+
+                if (!within && _schedulerWindowActive)
+                {
+                    _schedulerWindowActive = false;
+                    _schedulerState = $"窗口外（{start:hh\\:mm}–{stop:hh\\:mm}）";
+                    SiphonLog.Info($"调度器：离开运行窗口，停止队列");
+                    StopQueue();
+                    return true;
+                }
+
+                _schedulerState = within
+                    ? $"运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}"
+                    : $"窗口外（{start:hh\\:mm}–{stop:hh\\:mm}）";
+                return false;
+        }
+    }
+
+    private string NextSchedulerEvent()
+    {
+        if (!Config.SchedulerEnabled)
+        {
+            return "";
+        }
+
+        if (Config.SchedulerMode == "once")
+        {
+            if (string.Equals(Config.SchedulerOnceDone, Config.SchedulerOnceAt,
+                    StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(Config.SchedulerOnceAt))
+            {
+                return "已完成";
+            }
+
+            return DateTime.TryParse(Config.SchedulerOnceAt, out var onceAt)
+                ? $"{onceAt:yyyy-MM-dd HH:mm}"
+                : "";
+        }
+
+        if (Config.SchedulerMode == "startup")
+        {
+            return "下一次启动";
+        }
+
+        if (!TryParseTimeOfDay(Config.SchedulerStartTime, out var start) ||
+            !TryParseTimeOfDay(Config.SchedulerStopTime, out var stop))
+        {
+            return "";
+        }
+
+        return _schedulerWindowActive
+            ? $"停止于 {stop:hh\\:mm}"
+            : $"开始于 {start:hh\\:mm}";
+    }
+
+    /// <summary>C10：计算下一次需要唤醒系统的本地时间；startup 模式不需要 RTC。</summary>
+    private DateTime? NextSchedulerBoundary(DateTime now)
+    {
+        if (!Config.SchedulerEnabled)
+        {
+            return null;
+        }
+
+        if (Config.SchedulerMode == "once")
+        {
+            if (!DateTime.TryParse(Config.SchedulerOnceAt, out var onceAt) || onceAt <= now)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Config.SchedulerOnceDone) &&
+                string.Equals(Config.SchedulerOnceDone, Config.SchedulerOnceAt, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return onceAt;
+        }
+
+        if (Config.SchedulerMode == "startup")
+        {
+            return null;
+        }
+
+        if (!TryParseTimeOfDay(Config.SchedulerStartTime, out var start) ||
+            !TryParseTimeOfDay(Config.SchedulerStopTime, out var stop) ||
+            start == stop)
+        {
+            return null;
+        }
+
+        var time = now.TimeOfDay;
+        var within = start < stop
+            ? time >= start && time < stop
+            : time >= start || time < stop;
+
+        if (within)
+        {
+            var stopAt = now.Date + stop;
+            if (stopAt <= now)
+            {
+                stopAt = stopAt.AddDays(1);
+            }
+
+            return stopAt;
+        }
+
+        var startAt = now.Date + start;
+        if (startAt <= now)
+        {
+            startAt = startAt.AddDays(1);
+        }
+
+        return startAt;
+    }
+
+    /// <summary>按下一次调度边界设置可唤醒系统的 RTC 定时器。</summary>
+    private void ArmRtcWakeTimer()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DateTime? next;
+        lock (_gate)
+        {
+            next = NextSchedulerBoundary(DateTime.Now);
+        }
+
+        if (next == _rtcDue)
+        {
+            return;
+        }
+
+        if (next is null)
+        {
+            _wakeTimer.Disarm();
+            _rtcDue = null;
+            _rtcState = "未设置（当前模式无唤醒点）";
+            return;
+        }
+
+        var due = new DateTimeOffset(next.Value);
+        if (_wakeTimer.Arm(due.ToUniversalTime(), out var error))
+        {
+            _rtcDue = next;
+            _rtcState = $"已设置 {next:yyyy-MM-dd HH:mm:ss}";
+            SiphonLog.Info($"RTC 定时唤醒已设置：{next:yyyy-MM-dd HH:mm:ss}");
+        }
+        else
+        {
+            // 记录 due 避免每秒重复尝试与刷屏；修改调度设置可重新尝试。
+            _rtcDue = next;
+            _rtcState = $"设置失败：{error}";
+            SiphonLog.Warn($"RTC 定时唤醒设置失败：{error}");
+        }
+    }
+
+    private static bool TryParseTimeOfDay(string? text, out TimeSpan value)
+    {
+        return TimeSpan.TryParseExact((text ?? "").Trim(), new[] { @"hh\:mm", @"h\:mm" },
+            System.Globalization.CultureInfo.InvariantCulture, out value)
+            || TimeSpan.TryParse((text ?? "").Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                out value);
     }
 
     private void Tick()
@@ -877,6 +1923,26 @@ public sealed class DownloadManager : IAsyncDisposable
             : node.GetValue<long>();
     }
 
+    /// <summary>HLS/DASH 的默认输出扩展名不是播放列表本身，而是拼接后的媒体文件。</summary>
+    private static string InferTaskName(string source, string protocol)
+    {
+        var inferred = TaskNaming.InferName(source);
+        if (protocol == "ed2k" && Ed2kUri.TryParse(source, out var link) &&
+            !string.IsNullOrWhiteSpace(link.Name))
+        {
+            inferred = link.Name;
+        }
+
+        return protocol switch
+        {
+            "hls" when inferred.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+                => Path.ChangeExtension(inferred, ".ts"),
+            "dash" when inferred.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase)
+                => Path.ChangeExtension(inferred, ".mp4"),
+            _ => inferred
+        };
+    }
+
     /// <summary>把 alts 等未知策略收敛到 P0 支持的 rename / overwrite / skip。</summary>
     private static string NormalizeConflictPolicy(string? policy) => policy?.Trim().ToLowerInvariant() switch
     {
@@ -969,6 +2035,8 @@ public sealed class DownloadManager : IAsyncDisposable
 
         _disposed = true;
         _ticker.Dispose();
+        _automationTimer.Dispose();
+        _webhook.Dispose();
 
         List<CancellationTokenSource> toCancel;
         lock (_gate)

@@ -1,0 +1,95 @@
+{
+  "win_extName": {
+    "message": "Siphon 下載助手"
+  },
+  "win_extDescription": {
+    "message": "將瀏覽器連結傳送至本機 Siphon；支援右鍵、目前頁面與 Click'n'Load 2。"
+  },
+  "win_tokenLabel": {
+    "message": "本機介面權杖"
+  },
+  "win_tokenPlaceholder": {
+    "message": "%LOCALAPPDATA%\\Siphon\\local-api-token"
+  },
+  "win_cnlLabel": {
+    "message": "Click'n'Load 密碼"
+  },
+  "win_cnlPlaceholder": {
+    "message": "請至 Siphon 選項 → 瀏覽器擴充功能檢視"
+  },
+  "win_save": {
+    "message": "儲存"
+  },
+  "win_sendPage": {
+    "message": "傳送目前頁面"
+  },
+  "win_sendLinks": {
+    "message": "傳送頁面所有連結"
+  },
+  "win_sendCnl": {
+    "message": "透過 Click'n'Load 傳送"
+  },
+  "win_hint": {
+    "message": "右鍵選單提供相同動作。權杖與密碼只儲存在瀏覽器本機儲存區。"
+  },
+  "win_saved": {
+    "message": "設定已儲存"
+  },
+  "win_noLinks": {
+    "message": "此頁面沒有可傳送的連結"
+  },
+  "win_needToken": {
+    "message": "請先輸入本機介面權杖"
+  },
+  "win_needPassword": {
+    "message": "請先輸入 Click'n'Load 密碼"
+  },
+  "win_sentCount": {
+    "message": "已傳送 {0} 個連結"
+  },
+  "win_cnlSentCount": {
+    "message": "Click'n'Load 已傳送 {0} 個連結"
+  },
+  "win_ctxLink": {
+    "message": "使用 Siphon 下載此連結"
+  },
+  "win_ctxPage": {
+    "message": "使用 Siphon 下載目前頁面"
+  },
+  "win_ctxPageLinks": {
+    "message": "使用 Siphon 下載目前頁面所有連結"
+  },
+  "win_ctxCnl": {
+    "message": "透過 Click'n'Load 2 傳送至 Siphon"
+  },
+  "win_videoBtnTitle": {
+    "message": "用 Siphon 下載此影片"
+  },
+  "win_videoBtnClose": {
+    "message": "隱藏浮動按鈕（可在擴充功能彈出視窗中重新開啟）"
+  },
+  "win_videoSent": {
+    "message": "影片已傳送到 Siphon"
+  },
+  "win_videoFail": {
+    "message": "傳送失敗：{0}"
+  },
+  "win_videoToggle": {
+    "message": "在包含影片的頁面上顯示影片浮動按鈕"
+  },
+  "win_foundTitle": {
+    "message": "Siphon 發現可下載的資源"
+  },
+  "win_foundBody": {
+    "message": "{0}——點擊影片浮動按鈕或右鍵傳送到 Siphon。"
+  },
+  "win_batchQueued": {
+    "message": "已加入佇列 {0} 個連結，最多 4 路並行傳送"
+  },
+  "win_batchProgress": {
+    "message": "傳送中：{0}/{1} 完成，{2} 失敗（{3} 個進行中，{4} 個排隊）"
+  },
+  "win_batchDone": {
+    "message": "批次傳送完成：{0}/{1} 成功"
+  }
+}

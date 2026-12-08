@@ -205,12 +205,25 @@ public sealed class Aria2Engine : IDownloadEngine
             var bytes = await File.ReadAllBytesAsync(task.TorrentFile, cancellationToken).ConfigureAwait(false);
             result = await client.AddTorrentAsync(bytes, options, cancellationToken).ConfigureAwait(false);
         }
+        else if (!string.IsNullOrWhiteSpace(task.MetalinkFile) && File.Exists(task.MetalinkFile))
+        {
+            // 本地 .metalink 必须走 addMetalink，否则会被当作种子解析失败。
+            var bytes = await File.ReadAllBytesAsync(task.MetalinkFile, cancellationToken).ConfigureAwait(false);
+            result = await client.AddMetalinkAsync(bytes, options, cancellationToken).ConfigureAwait(false);
+        }
         else
         {
             result = await client.AddUriAsync(task.Source, options, cancellationToken).ConfigureAwait(false);
         }
 
-        var gid = result?.GetValue<string>() ?? "";
+        // addUri / addTorrent 返回单个 GID；addMetalink 返回每个文件一个 GID 的数组。
+        var gid = result switch
+        {
+            JsonArray array when array.Count > 0 => array[0]?.GetValue<string>(),
+            JsonValue value => value.GetValue<string>(),
+            _ => null
+        };
+
         if (string.IsNullOrWhiteSpace(gid))
         {
             throw new Aria2Exception("aria2 未返回 GID");

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml.Media;
 using Siphon.Core;
+using Siphon.Windows.Interop;
+using Siphon.Windows.Services;
 using Windows.UI;
 
 namespace Siphon.Windows.Models;
@@ -32,15 +34,23 @@ public sealed class TaskRow : INotifyPropertyChanged
     private string _uploadText = "";
     private string _saveTo = "";
     private string _categoryKey = "general";
-    private string _fileGlyph = "\uE896";
+    private string _fileGlyph = GlyphMap.DefaultFile;
+    private ImageSource? _thumbnail;
     private double _progress;
     private double _speedBytesPerSecond;
     private DownloadState _state;
+
+    /// <summary>A6：异步加载缩略图用的 UI 线程上下文（构造在 UI 线程上）。</summary>
+    private readonly System.Threading.SynchronizationContext? _uiContext;
+
+    /// <summary>当前缩略图请求对应的路径；Destination 变化后重新加载。</summary>
+    private string _thumbnailPath = "";
 
     public TaskRow(DownloadTask task)
     {
         Id = task.Id;
         Snapshot = task.Clone();
+        _uiContext = System.Threading.SynchronizationContext.Current;
         Apply(task);
     }
 
@@ -77,6 +87,23 @@ public sealed class TaskRow : INotifyPropertyChanged
     public string SaveTo { get => _saveTo; private set => Set(ref _saveTo, value); }
     public string CategoryKey { get => _categoryKey; private set => Set(ref _categoryKey, value); }
     public string FileGlyph { get => _fileGlyph; private set => Set(ref _fileGlyph, value); }
+
+    /// <summary>A6：目标文件的 shell 缩略图；null 时列表回退到扩展名字形图标。</summary>
+    public ImageSource? Thumbnail
+    {
+        get => _thumbnail;
+        private set
+        {
+            _thumbnail = value;
+            Raise(nameof(Thumbnail));
+            Raise(nameof(ThumbVisible));
+            Raise(nameof(GlyphVisible));
+        }
+    }
+
+    public bool ThumbVisible => Thumbnail is not null;
+    public bool GlyphVisible => Thumbnail is null;
+
     public double Progress { get => _progress; private set => Set(ref _progress, value); }
     public double SpeedBytesPerSecond { get => _speedBytesPerSecond; private set => Set(ref _speedBytesPerSecond, value); }
 
@@ -102,11 +129,42 @@ public sealed class TaskRow : INotifyPropertyChanged
         UploadText = "—";
         SaveTo = Path.GetDirectoryName(task.Destination) ?? "—";
         CategoryKey = TaskNaming.CategoryKey(task.Name, task.Category);
-        FileGlyph = GlyphFor(task.Name, CategoryKey);
+        FileGlyph = GlyphMap.ForExtension(task.Name, CategoryKey);
         Progress = task.ProgressPercent;
         SpeedBytesPerSecond = task.Speed;
+        RequestThumbnail(task.Destination);
 
         Raise(nameof(StatusBrush));
+    }
+
+    /// <summary>A6：目标路径变化后异步刷新缩略图；结果封送回 UI 线程。</summary>
+    private void RequestThumbnail(string destination)
+    {
+        if (string.Equals(_thumbnailPath, destination, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _thumbnailPath = destination;
+        Thumbnail = null;
+        if (string.IsNullOrWhiteSpace(destination) || _uiContext is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var pixels = await ThumbnailFactory.GetThumbnailPixelsAsync(destination);
+            _uiContext.Post(_ =>
+            {
+                // 期间路径又被改过（目标变更）就丢弃这张旧图。
+                if (string.Equals(_thumbnailPath, destination, StringComparison.OrdinalIgnoreCase))
+                {
+                    // WriteableBitmap 有线程亲和性，必须在 UI 线程创建。
+                    Thumbnail = pixels is null ? null : ThumbnailFactory.ToImageSource(pixels);
+                }
+            }, null);
+        });
     }
 
     private static string StatusTextOf(DownloadState state) => state switch
@@ -141,20 +199,6 @@ public sealed class TaskRow : INotifyPropertyChanged
         return span.TotalMinutes >= 1 ? $"{span.Minutes}m {span.Seconds}s" : $"{span.Seconds}s";
     }
 
-    private static string GlyphFor(string fileName, string categoryKey)
-    {
-        var ext = Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant();
-        return ext switch
-        {
-            "mp4" or "mkv" or "avi" or "mov" or "wmv" or "flv" or "webm" => "\uE8B2",
-            "mp3" or "flac" or "wav" or "aac" or "m4a" or "ogg" or "wma" => "\uE8D6",
-            "zip" or "rar" or "7z" or "tar" or "gz" or "xz" or "iso" => "\uE7B8",
-            "pdf" or "doc" or "docx" or "xls" or "xlsx" or "ppt" or "pptx" or "txt" or "md" => "\uE8A5",
-            "exe" or "msi" or "msix" or "appx" => "\uE7B8",
-            _ => categoryKey == "torrents" ? "\uE896" : "\uE896"
-        };
-    }
-
     private static SolidColorBrush Frozen(byte r, byte g, byte b)
         => new(Color.FromArgb(255, r, g, b));
 
@@ -176,4 +220,7 @@ public sealed class TaskRow : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
     }
+
+    /// <summary>供 UI Automation / 调试器显示的稳定文本。</summary>
+    public override string ToString() => FileName;
 }

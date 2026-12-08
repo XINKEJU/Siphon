@@ -21,18 +21,62 @@ public sealed class EngineRouter
 {
     private readonly NativeHttpEngine _native;
     private readonly Aria2Engine _aria2;
+    private readonly StreamingEngine _streaming;
+    private readonly ExternalToolEngine _external;
+    private readonly Ed2kEngine _ed2k;
+    private readonly LocalFileEngine _local;
+    private readonly ScpRsyncEngine _system;
+    private readonly SystemCurlEngine _curl = new();
 
-    public EngineRouter(NativeHttpEngine native, Aria2Engine aria2)
+    public EngineRouter(NativeHttpEngine native, Aria2Engine aria2, StreamingEngine streaming,
+        ExternalToolEngine external, Ed2kEngine? ed2k = null, LocalFileEngine? local = null,
+        ScpRsyncEngine? system = null)
     {
         _native = native;
         _aria2 = aria2;
+        _streaming = streaming;
+        _external = external;
+        _ed2k = ed2k ?? new Ed2kEngine();
+        _local = local ?? new LocalFileEngine();
+        _system = system ?? new ScpRsyncEngine();
     }
 
     public IDownloadEngine Resolve(DownloadTask task, string? forcedEngine = null)
     {
-        if (task.Protocol == "ed2k")
+        if (task.Protocol == "ed2k" || task.Source.StartsWith("ed2k://", StringComparison.OrdinalIgnoreCase))
         {
-            throw new NotSupportedException("eD2K 链接尚未在 Windows 版实现（aria2 不支持该协议）。");
+            return _ed2k;
+        }
+
+        // file: 与 data: 由本地引擎分块复制，不走 aria2。
+        if (task.Protocol is "file" or "data" ||
+            task.Source.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+            task.Source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return _local;
+        }
+
+        if (task.Protocol is "scp" or "rsync" or "nfs" or "afp" ||
+            (!task.Source.StartsWith("http", StringComparison.OrdinalIgnoreCase) && _system.CanHandle(task)))
+        {
+            return _system;
+        }
+
+        // B6：curl 协议族（ftp/sftp/smb/tftp/rtsp/…）由系统 curl.exe 接管。
+        if (_curl.CanHandle(task))
+        {
+            return _curl;
+        }
+
+        // HLS / DASH 必须由分片引擎处理，否则会把播放列表当成普通文件下载。
+        if (task.Protocol is "hls" or "dash")
+        {
+            return _streaming;
+        }
+
+        if (forcedEngine is "ytdlp" or "yt-dlp" or "gallery-dl" or "gallerydl" or "external")
+        {
+            return _external;
         }
 
         if (string.Equals(forcedEngine, "aria2", StringComparison.OrdinalIgnoreCase))
@@ -43,6 +87,11 @@ public sealed class EngineRouter
         if (string.Equals(forcedEngine, "native", StringComparison.OrdinalIgnoreCase))
         {
             return _native;
+        }
+
+        if (string.Equals(forcedEngine, "curl", StringComparison.OrdinalIgnoreCase))
+        {
+            return _curl;
         }
 
         if (TaskNaming.RequiresAria2(task.Protocol, task.Source))

@@ -1,0 +1,95 @@
+{
+  "win_extName": {
+    "message": "Помічник завантаження Siphon"
+  },
+  "win_extDescription": {
+    "message": "Надсилайте посилання з браузера до локального Siphon. Контекстне меню, поточна сторінка та Click'n'Load 2."
+  },
+  "win_tokenLabel": {
+    "message": "Токен локального API"
+  },
+  "win_tokenPlaceholder": {
+    "message": "%LOCALAPPDATA%\\Siphon\\local-api-token"
+  },
+  "win_cnlLabel": {
+    "message": "Пароль Click'n'Load"
+  },
+  "win_cnlPlaceholder": {
+    "message": "Дивіться «Параметри Siphon → Розширення браузера»"
+  },
+  "win_save": {
+    "message": "Зберегти"
+  },
+  "win_sendPage": {
+    "message": "Надіслати поточну сторінку"
+  },
+  "win_sendLinks": {
+    "message": "Надіслати всі посилання сторінки"
+  },
+  "win_sendCnl": {
+    "message": "Надіслати через Click'n'Load"
+  },
+  "win_hint": {
+    "message": "Ті самі дії доступні в контекстному меню. Токен і пароль зберігаються лише в локальному сховищі браузера."
+  },
+  "win_saved": {
+    "message": "Налаштування збережено"
+  },
+  "win_noLinks": {
+    "message": "На сторінці немає посилань"
+  },
+  "win_needToken": {
+    "message": "Спочатку введіть токен локального API"
+  },
+  "win_needPassword": {
+    "message": "Спочатку введіть пароль Click'n'Load"
+  },
+  "win_sentCount": {
+    "message": "Надіслано посилань: {0}"
+  },
+  "win_cnlSentCount": {
+    "message": "Click'n'Load надіслано посилань: {0}"
+  },
+  "win_ctxLink": {
+    "message": "Завантажити це посилання через Siphon"
+  },
+  "win_ctxPage": {
+    "message": "Завантажити цю сторінку через Siphon"
+  },
+  "win_ctxPageLinks": {
+    "message": "Завантажити всі посилання через Siphon"
+  },
+  "win_ctxCnl": {
+    "message": "Надіслати до Siphon через Click'n'Load 2"
+  },
+  "win_videoBtnTitle": {
+    "message": "Send this video to Siphon"
+  },
+  "win_videoBtnClose": {
+    "message": "Hide this button (re-enable it in the extension popup)"
+  },
+  "win_videoSent": {
+    "message": "Video sent to Siphon"
+  },
+  "win_videoFail": {
+    "message": "Send failed: {0}"
+  },
+  "win_videoToggle": {
+    "message": "Show floating video button on pages with videos"
+  },
+  "win_foundTitle": {
+    "message": "Siphon found a downloadable resource"
+  },
+  "win_foundBody": {
+    "message": "{0} — click the floating video button or right-click to send it to Siphon."
+  },
+  "win_batchQueued": {
+    "message": "Queued {0} link(s), sending up to 4 at a time"
+  },
+  "win_batchProgress": {
+    "message": "Sending: {0}/{1} done, {2} failed ({3} active, {4} pending)"
+  },
+  "win_batchDone": {
+    "message": "Batch complete: {0}/{1} sent"
+  }
+}

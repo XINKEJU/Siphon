@@ -1,0 +1,425 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Siphon.Core;
+
+/// <summary>
+/// B6/B7：yt-dlp 与 gallery-dl 进程封装。
+///
+/// 只有配置了路径或在 PATH 中找到可执行文件时才会运行；找不到时明确失败，
+/// 不会生成占位文件或伪造进度。yt-dlp 使用机器可读的 progress-template，
+/// gallery-dl 则按目标目录新增文件大小汇报进度。
+/// </summary>
+public sealed class ExternalToolEngine : IDownloadEngine
+{
+    private static readonly Regex PercentRegex = new(
+        @"\[download\]\s+(?<percent>[\d.]+)%\s+of\s+~?\s*(?<size>[\d.]+)\s*(?<unit>[KMGTP]?i?B)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private readonly Func<SiphonConfig> _config;
+
+    public ExternalToolEngine(Func<SiphonConfig> config)
+    {
+        _config = config;
+    }
+
+    public string Name => "external";
+
+    public bool CanHandle(DownloadTask task)
+    {
+        var engine = task.PreferredEngine;
+        return engine is "ytdlp" or "yt-dlp" or "gallery-dl" or "gallerydl";
+    }
+
+    public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var engine = task.PreferredEngine;
+        if (engine is "gallery-dl" or "gallerydl")
+        {
+            await RunGalleryDlAsync(task, progress, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await RunYtDlpAsync(task, progress, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunYtDlpAsync(DownloadTask task, IProgress<TransferProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var exe = ResolveTool("yt-dlp", _config().YtDlpPath);
+        var destination = task.Destination;
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            throw new InvalidOperationException("任务缺少保存路径");
+        }
+
+        var directory = Path.GetDirectoryName(destination)
+                        ?? throw new InvalidOperationException("任务保存路径无效");
+        Directory.CreateDirectory(directory);
+
+        var arguments = new List<string>
+        {
+            "--newline",
+            "--no-colors",
+            "--no-part",
+            "--no-playlist",
+            "--progress-template",
+            "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
+            "-o", destination,
+            task.Source
+        };
+
+        var (exitCode, error) = await RunProcessAsync(exe, arguments, directory, line =>
+        {
+            if (!TryParseYtDlpProgress(line, out var downloaded, out var total))
+            {
+                return;
+            }
+
+            progress.Report(new TransferProgress(downloaded, total, 0, 0));
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException($"yt-dlp 退出码 {exitCode}：{error}");
+        }
+
+        var actual = File.Exists(destination)
+            ? destination
+            : FindNewest(directory, Path.GetFileNameWithoutExtension(destination));
+        if (actual is null)
+        {
+            throw new FileNotFoundException($"yt-dlp 未生成输出文件：{destination}");
+        }
+
+        if (!string.Equals(actual, destination, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Move(actual, destination, true);
+        }
+
+        var size = new FileInfo(destination).Length;
+        task.Total = size;
+        task.Downloaded = size;
+        progress.Report(new TransferProgress(size, size, 0, 0));
+    }
+
+    private async Task RunGalleryDlAsync(DownloadTask task, IProgress<TransferProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var exe = ResolveTool("gallery-dl", _config().GalleryDlPath);
+        var destination = task.Destination;
+        var directory = Path.GetDirectoryName(destination)
+                        ?? throw new InvalidOperationException("任务保存路径无效");
+        Directory.CreateDirectory(directory);
+
+        var before = SnapshotFiles(directory);
+        var arguments = new List<string> { "--directory", directory, "--no-colors", task.Source };
+
+        using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var monitor = Task.Run(async () =>
+        {
+            while (!progressCts.IsCancellationRequested)
+            {
+                try
+                {
+                    var (count, bytes) = MeasureNewFiles(directory, before);
+                    if (count > 0)
+                    {
+                        progress.Report(new TransferProgress(bytes, 0, 0, 0));
+                    }
+                }
+                catch
+                {
+                    // 目录正在写入时忽略单次枚举错误。
+                }
+
+                await Task.Delay(500, progressCts.Token).ConfigureAwait(false);
+            }
+        }, CancellationToken.None);
+
+        int exitCode;
+        string error;
+        try
+        {
+            (exitCode, error) = await RunProcessAsync(exe, arguments, directory, _ => { }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            progressCts.Cancel();
+            try
+            {
+                await monitor.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 正常结束。
+            }
+        }
+
+        var (finalCount, finalBytes) = MeasureNewFiles(directory, before);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"gallery-dl 退出码 {exitCode}，新增文件 {finalCount} 个：{error}");
+        }
+
+        if (finalCount == 0)
+        {
+            throw new InvalidOperationException($"gallery-dl 未下载任何文件：{error}");
+        }
+
+        // gallery-dl 的输出是一组文件，任务路径改为目标目录。
+        task.Destination = directory;
+        task.Total = finalBytes;
+        task.Downloaded = finalBytes;
+        progress.Report(new TransferProgress(finalBytes, finalBytes, 0, 0));
+    }
+
+    /// <summary>供 Options 页做“检测路径”展示，不会启动进程。</summary>
+    public static (string? Path, string? Error) LocateTool(string name, string configured)
+    {
+        try
+        {
+            return (ResolveTool(name, configured), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    private static string ResolveTool(string name, string configured)
+    {
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            if (File.Exists(configured))
+            {
+                return configured;
+            }
+
+            throw new FileNotFoundException(
+                $"配置的 {name} 路径不存在：{configured}。请在选项 → 高级中修正，或清空后使用 PATH 查找。");
+        }
+
+        var candidates = new[] { name + ".exe", name, name + ".cmd", name + ".bat" };
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var directory in path.Split(Path.PathSeparator,
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var candidate in candidates)
+            {
+                var full = Path.Combine(directory, candidate);
+                if (File.Exists(full))
+                {
+                    return full;
+                }
+            }
+        }
+
+        throw new FileNotFoundException(
+            $"未找到 {name}。请安装后把可执行文件路径填入选项 → 高级；未安装时不会伪造下载结果。");
+    }
+
+    private async Task<(int ExitCode, string Error)> RunProcessAsync(string exe,
+        IReadOnlyList<string> arguments, string workingDirectory,
+        Action<string> onOutputLine, CancellationToken cancellationToken)
+    {
+        var isScript = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                       exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+        var info = new ProcessStartInfo
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = workingDirectory
+        };
+
+        if (isScript)
+        {
+            info.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            info.Arguments = $"/c \"\"{exe}\" {string.Join(' ', arguments.Select(QuoteForCmd))}\"";
+        }
+        else
+        {
+            info.FileName = exe;
+            foreach (var argument in arguments)
+            {
+                info.ArgumentList.Add(argument);
+            }
+        }
+
+        using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+        var stderr = new StringBuilder();
+        process.ErrorDataReceived += (_, args) =>
+        {
+            if (args.Data is null)
+            {
+                return;
+            }
+
+            lock (stderr)
+            {
+                stderr.AppendLine(args.Data);
+                if (stderr.Length > 8000)
+                {
+                    stderr.Remove(0, stderr.Length - 8000);
+                }
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"无法启动 {exe}");
+        }
+
+        process.BeginErrorReadLine();
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // 进程已退出。
+            }
+        });
+
+        while (true)
+        {
+            var line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (line is null)
+            {
+                break;
+            }
+
+            onOutputLine(line);
+        }
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        string error;
+        lock (stderr)
+        {
+            error = stderr.ToString().Trim();
+        }
+
+        return (process.ExitCode, error);
+    }
+
+    private static string QuoteForCmd(string value)
+        => "\"" + value.Replace("\"", "\\\"") + "\"";
+
+    private static bool TryParseYtDlpProgress(string line, out long downloaded, out long total)
+    {
+        downloaded = 0;
+        total = 0;
+
+        var trimmed = line.Trim();
+        if (trimmed.StartsWith("download:", StringComparison.OrdinalIgnoreCase))
+        {
+            var payload = trimmed["download:".Length..];
+            var slash = payload.IndexOf('/');
+            if (slash > 0)
+            {
+                long.TryParse(payload[..slash], out downloaded);
+                long.TryParse(payload[(slash + 1)..], out total);
+                return downloaded > 0;
+            }
+        }
+
+        var match = PercentRegex.Match(trimmed);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        if (!double.TryParse(match.Groups["percent"].Value, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var percent))
+        {
+            return false;
+        }
+
+        var size = double.Parse(match.Groups["size"].Value, CultureInfo.InvariantCulture);
+        total = (long)(size * UnitMultiplier(match.Groups["unit"].Value));
+        downloaded = (long)(total * percent / 100d);
+        return downloaded > 0;
+    }
+
+    private static double UnitMultiplier(string unit) => unit.ToUpperInvariant() switch
+    {
+        "KB" => 1000d,
+        "KIB" => 1024d,
+        "MB" => 1000d * 1000,
+        "MIB" => 1024d * 1024,
+        "GB" => 1000d * 1000 * 1000,
+        "GIB" => 1024d * 1024 * 1024,
+        "TB" => 1000d * 1000 * 1000 * 1000,
+        "TIB" => 1024d * 1024 * 1024 * 1024,
+        _ => 1d
+    };
+
+    private static HashSet<string> SnapshotFiles(string directory)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static (int Count, long Bytes) MeasureNewFiles(string directory, HashSet<string> before)
+    {
+        var count = 0;
+        long bytes = 0;
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            if (before.Contains(file))
+            {
+                continue;
+            }
+
+            try
+            {
+                count++;
+                bytes += new FileInfo(file).Length;
+            }
+            catch
+            {
+                // 文件可能仍在写入。
+            }
+        }
+
+        return (count, bytes);
+    }
+
+    private static string? FindNewest(string directory, string stem)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(directory, stem + ".*")
+                .Select(path => new FileInfo(path))
+                .OrderByDescending(info => info.LastWriteTimeUtc)
+                .Select(info => info.FullName)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

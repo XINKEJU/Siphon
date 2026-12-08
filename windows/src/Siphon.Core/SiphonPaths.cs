@@ -12,8 +12,29 @@ public static class SiphonPaths
 {
     public const string AppName = "Siphon";
 
-    public static string Root { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+    /// <summary>
+    /// 数据根目录。默认 %LOCALAPPDATA%\Siphon；可用 SIPHON_DATA_DIR 覆盖（测试/便携部署）。
+    /// </summary>
+    public static string Root { get; } = ResolveRoot();
+
+    private static string ResolveRoot()
+    {
+        var custom = Environment.GetEnvironmentVariable("SIPHON_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(custom))
+        {
+            try
+            {
+                return Path.GetFullPath(Environment.ExpandEnvironmentVariables(custom.Trim()));
+            }
+            catch
+            {
+                // 非法路径回退默认目录。
+            }
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+    }
 
     public static string TasksFile => Path.Combine(Root, "tasks.json");
     public static string ConfigFile => Path.Combine(Root, "config.json");
@@ -23,13 +44,58 @@ public static class SiphonPaths
     public static string TorrentDir => Path.Combine(Root, "torrents");
     public static string NativeMessagingDir => Path.Combine(Root, "native-messaging");
 
+    /// <summary>轮转日志目录（C15/F4）。</summary>
+    public static string LogsDir => Path.Combine(Root, "logs");
+
     public static string DefaultDownloadDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+    private static bool _aclApplied;
 
     public static void EnsureCreated()
     {
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(TorrentDir);
+
+        // 数据目录等价于 macOS 的 0700：关闭继承，只保留当前用户。
+        if (!_aclApplied)
+        {
+            _aclApplied = true;
+            RestrictDirectoryToCurrentUser(Root);
+        }
+    }
+
+    /// <summary>目录 DACL 收紧到仅当前用户（等价 0700），新文件继承该规则。</summary>
+    public static void RestrictDirectoryToCurrentUser(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            var user = WindowsIdentity.GetCurrent().User;
+            if (user is null)
+            {
+                return;
+            }
+
+            var security = new DirectorySecurity();
+            security.SetOwner(user);
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(
+                user,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+            new DirectoryInfo(path).SetAccessControl(security);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Siphon] 收紧目录 ACL 失败：{ex.Message}");
+        }
     }
 
     /// <summary>

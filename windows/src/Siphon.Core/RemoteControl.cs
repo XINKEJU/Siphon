@@ -1,0 +1,921 @@
+using System.Net;
+using System.Net.Security;
+using System.Security.Authentication;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Siphon.Core;
+
+public sealed record RemoteStatus(bool Running, string Url, bool Paired, string Fingerprint, string PairCode);
+
+/// <summary>
+/// D11：可选 LAN HTTPS 控制台。
+///
+/// 自签证书（CN=Siphon Remote，RSA 2048 / SHA256）持久化在 SiphonPaths.Root 并收紧 DACL；
+/// 8 位数字配对码首次启动打印到控制台并写入 owner-only 文件；配对后签发 token，
+/// 除 /api/pair 与首页外全部要求 Bearer token。Web 页面与 API 都在进程内实现，
+/// 本地任务操作优先直连 DownloadManager，否则走 127.0.0.1:17801 的本地 API 回环。
+/// </summary>
+public sealed class RemoteControlServer : IAsyncDisposable
+{
+    public const int DefaultPort = 17802;
+
+    private const string CertificateFile = "remote-cert.pfx";
+    private const string PairCodeFile = "remote-pair-code";
+    private const string PairedDevicesFile = "remote-paired.json";
+    private static readonly TimeSpan PairCodeTtl = TimeSpan.FromMinutes(5);
+
+    private readonly object _gate = new();
+    private readonly HttpClient _loopbackHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly List<PairedDevice> _devices = new();
+    private DownloadManager? _manager;
+    private TcpListener? _listener;
+    private CancellationTokenSource? _cts;
+    private Task? _loop;
+    private X509Certificate2? _certificate;
+    private string _fingerprint = "";
+    private string _pairCode = "";
+    private DateTimeOffset _pairExpires;
+    private int _pairFailures;
+    private int _port;
+    private bool _running;
+
+    /// <summary>CLI/服务共享的单例；宿主可调用 RegisterManager 注入当前进程的任务管理器。</summary>
+    public static RemoteControlServer Shared { get; } = new();
+
+    public RemoteControlServer(DownloadManager? manager = null)
+    {
+        _manager = manager;
+        LoadDevices();
+    }
+
+    public void RegisterManager(DownloadManager manager) => _manager = manager;
+
+    public RemoteStatus Status
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return new RemoteStatus(
+                    _running,
+                    _running ? $"https://{GetLocalAddress()}:{_port}/" : "",
+                    _devices.Count > 0,
+                    _fingerprint,
+                    _pairCode);
+            }
+        }
+    }
+
+    public async Task<RemoteStatus> StartAsync(
+        int port = DefaultPort, string? pairCode = null, CancellationToken cancellationToken = default)
+    {
+        if (port is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(port), "端口必须在 1-65535 之间");
+        }
+
+        await StopAsync().ConfigureAwait(false);
+
+        var certificate = LoadOrCreateCertificate();
+        var fingerprint = Fingerprint(certificate);
+        var code = BeginPairing(pairCode);
+        var cts = new CancellationTokenSource();
+
+        lock (_gate)
+        {
+            _certificate = certificate;
+            _fingerprint = fingerprint;
+            _port = port;
+            _cts = cts;
+        }
+
+        var listener = new TcpListener(IPAddress.Any, port);
+        try
+        {
+            listener.Start();
+        }
+        catch (Exception ex)
+        {
+            lock (_gate)
+            {
+                _certificate = null;
+                _cts = null;
+                _pairCode = "";
+            }
+            throw new InvalidOperationException($"HTTPS 端口 {port} 无法监听：{ex.Message}");
+        }
+
+        lock (_gate)
+        {
+            _listener = listener;
+            _running = true;
+        }
+
+        var loop = Task.Run(() => AcceptLoopAsync(listener, certificate, cts.Token), CancellationToken.None);
+        lock (_gate)
+        {
+            _loop = loop;
+        }
+
+        Console.WriteLine($"[Siphon Remote] HTTPS: https://{GetLocalAddress()}:{port}/");
+        Console.WriteLine($"[Siphon Remote] 配对码（{PairCodeTtl.TotalMinutes:0} 分钟有效）: {code}");
+        Console.WriteLine($"[Siphon Remote] 证书指纹 SHA-256: {fingerprint}");
+        SiphonLog.Info($"[remote] 已启动 HTTPS 控制台，端口 {port}，配对码 {code}，指纹 {fingerprint}");
+        return Status;
+    }
+
+    public async Task StopAsync()
+    {
+        TcpListener? listener;
+        CancellationTokenSource? cts;
+        Task? loop;
+        lock (_gate)
+        {
+            listener = _listener;
+            cts = _cts;
+            loop = _loop;
+            _listener = null;
+            _cts = null;
+            _loop = null;
+            _running = false;
+            _pairCode = "";
+        }
+
+        cts?.Cancel();
+        try { listener?.Stop(); } catch { /* 已停止 */ }
+        if (loop is not null)
+        {
+            try { await loop.ConfigureAwait(false); }
+            catch (Exception ex) { SiphonLog.Warn($"[remote] 监听循环结束：{ex.Message}"); }
+        }
+
+        cts?.Dispose();
+    }
+
+    /// <summary>生成（或按参数固定）8 位数字配对码，并写入 owner-only 文件。</summary>
+    public string BeginPairing(string? explicitCode = null)
+    {
+        string code;
+        if (!string.IsNullOrWhiteSpace(explicitCode))
+        {
+            code = explicitCode.Trim();
+            if (code.Length != 8 || !code.All(char.IsAsciiDigit))
+            {
+                throw new ArgumentException("pairCode 必须是 8 位数字");
+            }
+        }
+        else
+        {
+            var chars = new char[8];
+            for (var i = 0; i < chars.Length; i++)
+            {
+                chars[i] = (char)('0' + RandomNumberGenerator.GetInt32(0, 10));
+            }
+            code = new string(chars);
+        }
+
+        lock (_gate)
+        {
+            _pairCode = code;
+            _pairExpires = DateTimeOffset.UtcNow.Add(PairCodeTtl);
+            _pairFailures = 0;
+        }
+
+        SiphonPaths.EnsureCreated();
+        var path = Path.Combine(SiphonPaths.Root, PairCodeFile);
+        File.WriteAllText(path, $"{code}\n{_pairExpires:O}\n", new UTF8Encoding(false));
+        LocalAuthToken.RestrictToCurrentUser(path);
+        return code;
+    }
+
+    // MARK: - certificate
+
+    /// <summary>加载或创建自签证书；任何 PFX 损坏都明确报错，不静默重建覆盖。</summary>
+    public static X509Certificate2 LoadOrCreateCertificate()
+    {
+        SiphonPaths.EnsureCreated();
+        var path = Path.Combine(SiphonPaths.Root, CertificateFile);
+        if (File.Exists(path))
+        {
+            try
+            {
+                return new X509Certificate2(path, (string?)null);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"远端控制证书无法加载（{path}）：{ex.Message}");
+            }
+        }
+
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest(
+            "CN=Siphon Remote",
+            rsa,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(san.Build());
+
+        var certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(2));
+        File.WriteAllBytes(path, certificate.Export(X509ContentType.Pfx));
+        LocalAuthToken.RestrictToCurrentUser(path);
+        SiphonLog.Info($"[remote] 已创建自签证书，指纹 {Fingerprint(certificate)}");
+        return certificate;
+    }
+
+    public static string Fingerprint(X509Certificate2 certificate)
+    {
+        var hash = SHA256.HashData(certificate.RawData);
+        return string.Join(":", hash.Select(b => b.ToString("X2")));
+    }
+
+    // MARK: - HTTPS listener
+
+    private async Task AcceptLoopAsync(
+        TcpListener listener, X509Certificate2 certificate, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (SocketException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                SiphonLog.Warn($"[remote] 接受连接失败：{ex.Message}");
+                break;
+            }
+
+            _ = Task.Run(() => HandleClientAsync(client, certificate, cancellationToken), CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientAsync(
+        TcpClient client, X509Certificate2 certificate, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using (client)
+            {
+                using var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
+                await ssl.AuthenticateAsServerAsync(
+                    certificate, clientCertificateRequired: false,
+                    SslProtocols.Tls12 | SslProtocols.Tls13, checkCertificateRevocation: false)
+                    .ConfigureAwait(false);
+
+                var requestBytes = await ReadRequestAsync(ssl, cancellationToken).ConfigureAwait(false);
+                var raw = Encoding.UTF8.GetString(requestBytes);
+                var (response, _) = await DispatchAsync(raw, cancellationToken).ConfigureAwait(false);
+                var payload = Encoding.UTF8.GetBytes(response);
+                await ssl.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+                await ssl.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[remote] 处理连接失败：{ex.Message}");
+        }
+    }
+
+    private async Task<(string Response, string RequestPath)> DispatchAsync(
+        string raw, CancellationToken cancellationToken)
+    {
+        var separator = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (separator < 0)
+        {
+            return (Http("400 Bad Request", "Bad request"), "");
+        }
+
+        var headerText = raw[..separator];
+        var lines = headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        var parts = lines.Length > 0 ? lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
+        if (parts.Length < 2)
+        {
+            return (Http("400 Bad Request", "Bad request"), "");
+        }
+
+        var method = parts[0].ToUpperInvariant();
+        var path = parts[1];
+        var queryIndex = path.IndexOf('?');
+        if (queryIndex >= 0)
+        {
+            path = path[..queryIndex];
+        }
+
+        var headers = ParseHeaders(lines);
+        if (!headers.TryGetValue("host", out var host) || string.IsNullOrWhiteSpace(host))
+        {
+            return (Http("403 Forbidden", "Missing Host"), path);
+        }
+
+        var body = raw[(separator + 4)..];
+
+        if (path == "/api/pair" && method == "POST")
+        {
+            return (await HandlePairAsync(body, cancellationToken).ConfigureAwait(false), path);
+        }
+
+        if (path == "/" && method == "GET")
+        {
+            string fingerprint;
+            lock (_gate) { fingerprint = _fingerprint; }
+            return (Http("200 OK", WebPage.Replace("__FINGERPRINT__", fingerprint), "text/html; charset=utf-8"), path);
+        }
+
+        if (path.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            var authorization = headers.TryGetValue("authorization", out var value) ? value : null;
+            if (!VerifyToken(authorization))
+            {
+                return (Http("401 Unauthorized", "Unauthorized"), path);
+            }
+        }
+
+        try
+        {
+            if (path == "/api/status" && method == "GET")
+            {
+                var status = Status;
+                return (Json(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["name"] = "Siphon",
+                    ["version"] = UpdateChecker.CurrentVersion,
+                    ["running"] = status.Running,
+                    ["paired"] = status.Paired,
+                    ["fingerprint"] = status.Fingerprint
+                }), path);
+            }
+
+            if (path == "/api/tasks" && method == "GET")
+            {
+                var tasks = await RemoteTasksAsync(cancellationToken).ConfigureAwait(false);
+                return (Json(new JsonObject { ["ok"] = true, ["tasks"] = tasks }), path);
+            }
+
+            if (path == "/api/add" && method == "POST")
+            {
+                var url = Field(ParseObject(body), "url");
+                if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out _))
+                {
+                    return (Json(new JsonObject { ["ok"] = false, ["error"] = "missing or invalid url" }, 400), path);
+                }
+
+                var id = await RemoteAddAsync(url, cancellationToken).ConfigureAwait(false);
+                return (Json(new JsonObject { ["ok"] = true, ["id"] = id }), path);
+            }
+
+            if (method == "POST" &&
+                path is "/api/pause" or "/api/resume" or "/api/remove")
+            {
+                var id = Field(ParseObject(body), "id");
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    return (Json(new JsonObject { ["ok"] = false, ["error"] = "missing id" }, 400), path);
+                }
+
+                var action = path["/api/".Length..];
+                var ok = await RemoteTaskActionAsync(id, action, cancellationToken).ConfigureAwait(false);
+                return (Json(new JsonObject { ["ok"] = ok }), path);
+            }
+
+            return (Http("404 Not Found", "Not found"), path);
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("[remote] API 调用失败", ex);
+            return (Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500), path);
+        }
+    }
+
+    private async Task<string> HandlePairAsync(string body, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        JsonObject json;
+        try
+        {
+            json = ParseObject(body);
+        }
+        catch (Exception ex)
+        {
+            return Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 400);
+        }
+
+        var code = Field(json, "code");
+        string expected;
+        DateTimeOffset expires;
+        bool tooManyAttempts;
+        lock (_gate)
+        {
+            expected = _pairCode;
+            expires = _pairExpires;
+            tooManyAttempts = _pairFailures >= 5;
+            if (!tooManyAttempts &&
+                (string.IsNullOrWhiteSpace(expected) || DateTimeOffset.UtcNow > expires ||
+                 !LocalAuthToken.ConstantTimeEquals(code, expected)))
+            {
+                _pairFailures++;
+                tooManyAttempts = _pairFailures >= 5;
+            }
+        }
+
+        if (tooManyAttempts || string.IsNullOrWhiteSpace(expected) || DateTimeOffset.UtcNow > expires ||
+            !LocalAuthToken.ConstantTimeEquals(code, expected))
+        {
+            return Json(new JsonObject { ["ok"] = false, ["error"] = "配对码无效、已过期或尝试次数过多" }, 403);
+        }
+
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var device = new PairedDevice(
+            Guid.NewGuid().ToString("N"),
+            string.IsNullOrWhiteSpace(Field(json, "name")) ? "Remote device" : Field(json, "name"),
+            token,
+            DateTimeOffset.UtcNow.ToString("O"));
+
+        lock (_gate)
+        {
+            _devices.Add(device);
+            _pairCode = "";
+            PersistDevices();
+        }
+
+        SiphonLog.Info($"[remote] 设备已配对：{device.Name}（{device.Id}）");
+        return Json(new JsonObject
+        {
+            ["ok"] = true,
+            ["token"] = token,
+            ["id"] = device.Id
+        });
+    }
+
+    private bool VerifyToken(string? presented)
+    {
+        if (string.IsNullOrWhiteSpace(presented))
+        {
+            return false;
+        }
+
+        var token = presented.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? presented[7..].Trim()
+            : presented.Trim();
+        if (token.Length == 0)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            foreach (var device in _devices)
+            {
+                if (LocalAuthToken.ConstantTimeEquals(token, device.Token))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // MARK: - task bridge
+
+    private async Task<JsonArray> RemoteTasksAsync(CancellationToken cancellationToken)
+    {
+        var manager = _manager;
+        if (manager is not null)
+        {
+            var array = new JsonArray();
+            foreach (var task in manager.GetSnapshot())
+            {
+                array.Add(new JsonObject
+                {
+                    ["id"] = task.Id.ToString(),
+                    ["name"] = task.Name,
+                    ["url"] = task.Source,
+                    ["state"] = task.State.ToString().ToLowerInvariant(),
+                    ["downloaded"] = task.Downloaded,
+                    ["total"] = task.Total
+                });
+            }
+
+            return array;
+        }
+
+        var response = await LocalAsync(HttpMethod.Get, "/tasks", null, cancellationToken).ConfigureAwait(false);
+        return response["tasks"] as JsonArray is { } remote
+            ? (JsonArray)remote.DeepClone()
+            : new JsonArray();
+    }
+
+    private async Task<string> RemoteAddAsync(string url, CancellationToken cancellationToken)
+    {
+        var manager = _manager;
+        if (manager is not null)
+        {
+            return manager.Add(url).Id.ToString();
+        }
+
+        var response = await LocalAsync(HttpMethod.Post, "/add",
+            new JsonObject { ["url"] = url }, cancellationToken).ConfigureAwait(false);
+        return response["id"]?.ToString() ?? "";
+    }
+
+    private async Task<bool> RemoteTaskActionAsync(
+        string id, string action, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(id, out var guid))
+        {
+            return false;
+        }
+
+        var manager = _manager;
+        if (manager is not null)
+        {
+            if (manager.Find(guid) is null)
+            {
+                return false;
+            }
+
+            switch (action)
+            {
+                case "pause": manager.Pause(guid); break;
+                case "resume": manager.Resume(guid); break;
+                case "remove": manager.Remove(guid); break;
+                default: return false;
+            }
+
+            return true;
+        }
+
+        var response = await LocalAsync(HttpMethod.Post, "/act", new JsonObject
+        {
+            ["act"] = action,
+            ["ids"] = new JsonArray(id)
+        }, cancellationToken).ConfigureAwait(false);
+        return response["ok"] is JsonValue value && value.TryGetValue<bool>(out var ok) && ok;
+    }
+
+    private async Task<JsonObject> LocalAsync(
+        HttpMethod method, string path, JsonObject? body, CancellationToken cancellationToken)
+    {
+        var token = LocalAuthToken.ReadExisting()
+            ?? throw new InvalidOperationException("本地 API 令牌不存在：请先启动 Siphon 主程序");
+        using var request = new HttpRequestMessage(method, $"http://127.0.0.1:{LoopbackApiServer.DefaultPort}{path}");
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        if (body is not null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
+
+        using var response = await _loopbackHttp.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"本地 API HTTP {(int)response.StatusCode}：{text}");
+        }
+
+        return JsonNode.Parse(text) as JsonObject
+            ?? throw new InvalidOperationException("本地 API 返回不是 JSON 对象");
+    }
+
+    // MARK: - persistence
+
+    private sealed record PairedDevice(string Id, string Name, string Token, string PairedAt);
+
+    private void LoadDevices()
+    {
+        if (_devices.Count > 0 || !File.Exists(PairedPath))
+        {
+            return;
+        }
+
+        LocalAuthToken.RestrictToCurrentUser(PairedPath);
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(PairedPath)) is JsonArray array)
+            {
+                foreach (var element in array.OfType<JsonObject>())
+                {
+                    var token = Field(element, "token");
+                    if (string.IsNullOrWhiteSpace(token))
+                    {
+                        continue;
+                    }
+
+                    _devices.Add(new PairedDevice(
+                        Field(element, "id"), Field(element, "name"), token, Field(element, "pairedAt")));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[remote] 读取已配对设备失败：{ex.Message}");
+        }
+    }
+
+    private string PairedPath => Path.Combine(SiphonPaths.Root, PairedDevicesFile);
+
+    private void PersistDevices()
+    {
+        SiphonPaths.EnsureCreated();
+        var array = new JsonArray();
+        foreach (var device in _devices)
+        {
+            array.Add(new JsonObject
+            {
+                ["id"] = device.Id,
+                ["name"] = device.Name,
+                ["token"] = device.Token,
+                ["pairedAt"] = device.PairedAt
+            });
+        }
+
+        var temp = PairedPath + ".tmp";
+        File.WriteAllText(temp, array.ToJsonString(), new UTF8Encoding(false));
+        File.Move(temp, PairedPath, overwrite: true);
+        LocalAuthToken.RestrictToCurrentUser(PairedPath);
+    }
+
+    // MARK: - HTTP helpers
+
+    private static async Task<byte[]> ReadRequestAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var temp = new byte[8192];
+        while (true)
+        {
+            var read = await stream.ReadAsync(temp, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return buffer.ToArray();
+            }
+
+            buffer.Write(temp, 0, read);
+            var length = (int)buffer.Length;
+            var headerEnd = FindHeaderEnd(buffer.GetBuffer(), length);
+            if (headerEnd >= 0)
+            {
+                var contentLength = 0;
+                var header = Encoding.ASCII.GetString(buffer.GetBuffer(), 0, headerEnd);
+                foreach (var line in header.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Skip(1))
+                {
+                    var colon = line.IndexOf(':');
+                    if (colon <= 0)
+                    {
+                        continue;
+                    }
+
+                    if (line[..colon].Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(line[(colon + 1)..].Trim(), out var declared))
+                    {
+                        contentLength = declared;
+                    }
+                }
+
+                if (contentLength is < 0 or > 1_000_000)
+                {
+                    throw new InvalidOperationException("HTTP 请求体过大或被拒绝");
+                }
+
+                if (length - (headerEnd + 4) >= contentLength)
+                {
+                    return buffer.ToArray();
+                }
+            }
+
+            if (buffer.Length > 1_100_000)
+            {
+                throw new InvalidOperationException("HTTP 请求过大");
+            }
+        }
+    }
+
+    private static int FindHeaderEnd(byte[] buffer, int length)
+    {
+        for (var i = 0; i <= length - 4; i++)
+        {
+            if (buffer[i] == '\r' && buffer[i + 1] == '\n' && buffer[i + 2] == '\r' && buffer[i + 3] == '\n')
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static Dictionary<string, string> ParseHeaders(IReadOnlyList<string> lines)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines.Skip(1))
+        {
+            var colon = line.IndexOf(':');
+            if (colon > 0)
+            {
+                result[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+            }
+        }
+
+        return result;
+    }
+
+    private static JsonObject ParseObject(string body)
+        => JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body) as JsonObject
+           ?? throw new InvalidOperationException("请求体必须是 JSON 对象");
+
+    private static string Field(JsonObject node, string key)
+        => node.TryGetPropertyValue(key, out var value) && value is not null ? value.ToString() : "";
+
+    private static string Json(JsonObject payload, int status = 200)
+        => Http($"{status} {(status == 200 ? "OK" : "Error")}", payload.ToJsonString());
+
+    private static string Http(string status, string body, string contentType = "application/json")
+    {
+        var bytes = Encoding.UTF8.GetByteCount(body);
+        return $"HTTP/1.1 {status}\r\n" +
+               $"Content-Type: {contentType}\r\n" +
+               $"Content-Length: {bytes}\r\n" +
+               "Connection: close\r\n" +
+               "Cache-Control: no-store\r\n" +
+               "Strict-Transport-Security: max-age=31536000\r\n" +
+               "X-Content-Type-Options: nosniff\r\n" +
+               "X-Frame-Options: DENY\r\n" +
+               "\r\n" + body;
+    }
+
+    private static string GetLocalAddress()
+    {
+        try
+        {
+            foreach (var address in Dns.GetHostAddresses(Dns.GetHostName()))
+            {
+                if (address.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    return address.ToString();
+                }
+            }
+        }
+        catch
+        {
+            // DNS 不可用时退回回环地址。
+        }
+
+        return "127.0.0.1";
+    }
+
+    private static string WebPage => """
+        <!DOCTYPE html>
+        <html lang="zh-CN">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Siphon Remote</title>
+          <style>
+            body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f5f5f7;color:#1d1d1f}
+            h1{font-size:20px}
+            button{background:#0a84ff;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
+            input{padding:8px;border:1px solid #d2d2d7;border-radius:6px;font-size:14px}
+            .card{background:#fff;border-radius:10px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+            .muted{color:#6e6e73;font-size:12px;overflow-wrap:anywhere}
+            .row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+            code{font-size:12px;overflow-wrap:anywhere}
+          </style>
+        </head>
+        <body>
+          <h1>Siphon Remote</h1>
+          <p class="muted">证书指纹 SHA-256：<code id="fp">__FINGERPRINT__</code></p>
+          <p class="muted" id="conn">未连接</p>
+          <p class="muted">配对：把控制台上显示的 8 位配对码提交到 <code>/api/pair</code> 获取 token。</p>
+          <div class="row">
+            <input id="url" placeholder="https://example.com/file.zip" style="flex:1;min-width:200px">
+            <button onclick="add()">添加任务</button>
+          </div>
+          <div id="tasks"></div>
+          <script>
+            const FP = '__FINGERPRINT__';
+            let token = localStorage.getItem('siphon-remote-token') || '';
+            if (!token) { token = prompt('请输入配对后获得的 token') || ''; localStorage.setItem('siphon-remote-token', token); }
+            const headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
+            function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+            function fmt(n){if(!n)return'0 B';const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
+            async function refresh(){
+              try{
+                const r=await fetch('/api/tasks',{headers});
+                if(!r.ok)throw new Error('unauthorized');
+                const d=await r.json();
+                document.getElementById('conn').textContent='已连接 · 指纹 '+FP;
+                const list=(d.tasks||[]).map(t=>'<div class="card"><strong>'+esc(t.name)+'</strong>'+
+                  '<div class="muted">'+esc(t.state)+' · '+fmt(t.downloaded)+' / '+fmt(t.total)+'</div>'+
+                  '<div class="row" style="margin-top:8px">'+
+                  '<button onclick="act(\'pause\',\''+esc(t.id)+'\')">暂停</button>'+
+                  '<button onclick="act(\'resume\',\''+esc(t.id)+'\')">继续</button>'+
+                  '<button onclick="act(\'remove\',\''+esc(t.id)+'\')">移除</button></div></div>').join('');
+                document.getElementById('tasks').innerHTML=list;
+              }catch(e){document.getElementById('conn').textContent='未连接：'+e.message}
+            }
+            async function add(){const u=document.getElementById('url').value;if(!u)return;
+              await fetch('/api/add',{method:'POST',headers,body:JSON.stringify({url:u})});
+              document.getElementById('url').value='';refresh()}
+            async function act(a,id){await fetch('/api/'+a,{method:'POST',headers,body:JSON.stringify({id:id})});refresh()}
+            setInterval(refresh,3000);refresh();
+          </script>
+        </body>
+        </html>
+        """;
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+}
+
+// MARK: - IFeatureService 服务
+
+public sealed class RemoteStartService : IFeatureService
+{
+    public string Name => "remote-start";
+    public string Description => "启动 HTTPS 远程控制服务（自签证书 + 8 位配对码）";
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var port = FeatureResult.Int(args, "port", RemoteControlServer.DefaultPort);
+            var code = FeatureResult.String(args, "pairCode");
+            var status = await RemoteControlServer.Shared.StartAsync(
+                port, string.IsNullOrWhiteSpace(code) ? null : code, cancellationToken).ConfigureAwait(false);
+            return FeatureResult.Ok(node =>
+            {
+                node["url"] = status.Url;
+                node["fingerprint"] = status.Fingerprint;
+                node["pairCode"] = status.PairCode;
+            });
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
+        }
+    }
+}
+
+public sealed class RemoteStopService : IFeatureService
+{
+    public string Name => "remote-stop";
+    public string Description => "停止 HTTPS 远程控制服务";
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RemoteControlServer.Shared.StopAsync().ConfigureAwait(false);
+            return FeatureResult.Ok(node => node["stopped"] = true);
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
+        }
+    }
+}
+
+public sealed class RemoteStatusService : IFeatureService
+{
+    public string Name => "remote-status";
+    public string Description => "查询 HTTPS 远程控制服务运行状态";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var status = RemoteControlServer.Shared.Status;
+            return Task.FromResult(FeatureResult.Ok(node =>
+            {
+                node["running"] = status.Running;
+                node["url"] = status.Url;
+                node["paired"] = status.Paired;
+                node["fingerprint"] = status.Fingerprint;
+            }));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult(FeatureResult.FromException(ex));
+        }
+    }
+}

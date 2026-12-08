@@ -1,0 +1,282 @@
+using System.Diagnostics;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Siphon.Core;
+using Windows.Graphics;
+using Windows.UI;
+using Path = System.IO.Path;
+
+namespace Siphon.Windows;
+
+/// <summary>
+/// A8 每任务进度窗口：概览 / 分段 / 连接三个 tab。
+/// 数据全部来自 <see cref="DownloadManager"/> 的真实任务快照，不伪造连接表。
+/// </summary>
+public sealed partial class TaskProgressWindow : Window
+{
+    private static readonly SolidColorBrush FilledBrush = new(Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8));
+    private static readonly SolidColorBrush EmptyBrush = new(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8));
+
+    private static readonly string[] OverviewLabels =
+    {
+        "传输速率", "已下载", "总大小", "剩余时间", "引擎", "协议",
+        "队列", "优先级", "添加时间", "完成时间", "校验和", "连接 / 做种数"
+    };
+
+    private static readonly string[] ConnectionLabels =
+    {
+        "引擎", "协议", "主机", "当前连接 / 做种数", "附加请求头", "原始来源"
+    };
+
+    private readonly DownloadManager _manager;
+    private readonly DispatcherTimer _timer;
+    private readonly List<TextBlock> _overviewValues = new();
+    private readonly List<TextBlock> _connectionValues = new();
+    private readonly List<Rectangle> _segmentCells = new();
+
+    private Guid _taskId;
+    private DownloadTask? _current;
+
+    public TaskProgressWindow(DownloadManager manager, Guid taskId)
+    {
+        _manager = manager;
+        _taskId = taskId;
+
+        InitializeComponent();
+        Title = "Siphon 任务进度";
+        AppWindow.Resize(new SizeInt32(740, 580));
+
+        BuildInfoRows(OverviewInfo, OverviewLabels, _overviewValues);
+        BuildInfoRows(ConnectionInfo, ConnectionLabels, _connectionValues);
+        BuildSegments();
+
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _timer.Tick += (_, _) => Refresh();
+        _timer.Start();
+
+        Refresh();
+        Closed += (_, _) => _timer.Stop();
+    }
+
+    public void ShowFor(Guid taskId)
+    {
+        _taskId = taskId;
+        Refresh();
+        AppWindow.Show();
+        Activate();
+    }
+
+    private static void BuildInfoRows(Panel host, IReadOnlyList<string> labels, List<TextBlock> values)
+    {
+        foreach (var label in labels)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var labelText = new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                Opacity = 0.65,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var valueText = new TextBlock
+            {
+                Text = "—",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
+            };
+            Grid.SetColumn(valueText, 1);
+            grid.Children.Add(labelText);
+            grid.Children.Add(valueText);
+            host.Children.Add(grid);
+            values.Add(valueText);
+        }
+    }
+
+    private void BuildSegments()
+    {
+        for (var row = 0; row < 8; row++)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            for (var column = 0; column < 8; column++)
+            {
+                var cell = new Rectangle
+                {
+                    Width = 46,
+                    Height = 18,
+                    RadiusX = 3,
+                    RadiusY = 3,
+                    Fill = EmptyBrush
+                };
+                _segmentCells.Add(cell);
+                line.Children.Add(cell);
+            }
+
+            SegmentsStack.Children.Add(line);
+        }
+    }
+
+    private void Refresh()
+    {
+        var task = _manager.Find(_taskId);
+        if (task is null)
+        {
+            _current = null;
+            TaskNameText.Text = "任务已从列表移除";
+            TaskStatusText.Text = "关闭窗口即可";
+            SegmentInfoText.Text = "任务不存在，无法显示分段。";
+            return;
+        }
+
+        _current = task;
+
+        TaskNameText.Text = task.Name;
+        TaskStatusText.Text = $"{StateText(task.State)} · {task.ProgressPercent:0}% · "
+                              + $"{(task.Speed > 0 ? TaskNaming.FormatBytes((long)task.Speed) + "/s" : "—")}";
+
+        OverviewProgress.Value = task.ProgressPercent;
+        OverviewStatus.Text = StateText(task.State);
+        OverviewPercent.Text = $"{task.ProgressPercent:0}%";
+
+        var remaining = RemainingText(task);
+        var values = new[]
+        {
+            task.Speed > 0 ? TaskNaming.FormatBytes((long)task.Speed) + "/s" : "—",
+            TaskNaming.FormatBytes(task.Downloaded),
+            task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : "未知",
+            remaining,
+            task.Engine ?? "待启动",
+            task.Protocol,
+            task.Queue,
+            task.Priority.ToString(),
+            task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            task.CompletedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—",
+            task.Checksum ?? "—",
+            task.Peers.ToString()
+        };
+
+        for (var i = 0; i < _overviewValues.Count && i < values.Length; i++)
+        {
+            _overviewValues[i].Text = values[i];
+        }
+
+        // 分段：按真实百分比点亮 64 个格子。
+        var filled = (int)Math.Round(Math.Clamp(task.ProgressPercent, 0, 100) / 100d * _segmentCells.Count);
+        for (var i = 0; i < _segmentCells.Count; i++)
+        {
+            _segmentCells[i].Fill = i < filled ? FilledBrush : EmptyBrush;
+        }
+
+        var isAria2 = string.Equals(task.Engine, "aria2", StringComparison.OrdinalIgnoreCase);
+        SegmentInfoText.Text = isAria2
+            ? $"aria2 引擎：分段与并发由 aria2 托管，界面按整体进度显示；当前报告 {task.Peers} 个连接 / 做种。"
+            : $"原生 HTTP 引擎：单流 Range 下载，共 1 个活动段；已下载 {TaskNaming.FormatBytes(task.Downloaded)}。";
+
+        var host = task.Source;
+        if (Uri.TryCreate(task.Source, UriKind.Absolute, out var uri))
+        {
+            host = uri.Host;
+        }
+
+        var connectionValues = new[]
+        {
+            task.Engine ?? "待启动",
+            task.Protocol,
+            string.IsNullOrWhiteSpace(host) ? "—" : host,
+            task.Peers > 0
+                ? $"{task.Peers}（{(isAria2 ? "aria2 connections" : "原生引擎不提供")}）"
+                : isAria2 ? "0（aria2 未报告连接）" : "1（原生单连接）",
+            task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys),
+            task.Source
+        };
+
+        for (var i = 0; i < _connectionValues.Count && i < connectionValues.Length; i++)
+        {
+            _connectionValues[i].Text = connectionValues[i];
+        }
+
+        PathText.Text = task.Destination;
+    }
+
+    private static string StateText(DownloadState state) => state switch
+    {
+        DownloadState.Queued => "排队中",
+        DownloadState.Downloading => "下载中",
+        DownloadState.Stopped => "已停止",
+        DownloadState.Complete => "已完成",
+        DownloadState.Error => "错误",
+        _ => "未知"
+    };
+
+    private static string RemainingText(DownloadTask task)
+    {
+        if (task.State != DownloadState.Downloading || task.Speed <= 0 || task.Total <= task.Downloaded)
+        {
+            return "—";
+        }
+
+        var seconds = (long)((task.Total - task.Downloaded) / task.Speed);
+        if (seconds <= 0)
+        {
+            return "—";
+        }
+
+        var span = TimeSpan.FromSeconds(seconds);
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}h {span.Minutes}m"
+            : span.TotalMinutes >= 1 ? $"{span.Minutes}m {span.Seconds}s" : $"{span.Seconds}s";
+    }
+
+    private void OpenFile_Click(object sender, RoutedEventArgs e)
+    {
+        var path = _current?.Destination;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch
+        {
+            // 没有关联程序时忽略。
+        }
+    }
+
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var path = _current?.Destination;
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
+            }
+            else
+            {
+                var directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
+                }
+            }
+        }
+        catch
+        {
+            // 忽略资源管理器启动失败。
+        }
+    }
+}

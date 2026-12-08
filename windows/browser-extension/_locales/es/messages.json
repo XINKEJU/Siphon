@@ -1,0 +1,95 @@
+{
+  "win_extName": {
+    "message": "Asistente de descarga de Siphon"
+  },
+  "win_extDescription": {
+    "message": "Envía enlaces del navegador al descargador local Siphon. Menú contextual, página actual y Click'n'Load 2."
+  },
+  "win_tokenLabel": {
+    "message": "Token de la API local"
+  },
+  "win_tokenPlaceholder": {
+    "message": "%LOCALAPPDATA%\\Siphon\\local-api-token"
+  },
+  "win_cnlLabel": {
+    "message": "Contraseña de Click'n'Load"
+  },
+  "win_cnlPlaceholder": {
+    "message": "Ver Opciones de Siphon → Extensión del navegador"
+  },
+  "win_save": {
+    "message": "Guardar"
+  },
+  "win_sendPage": {
+    "message": "Enviar página actual"
+  },
+  "win_sendLinks": {
+    "message": "Enviar todos los enlaces"
+  },
+  "win_sendCnl": {
+    "message": "Enviar por Click'n'Load"
+  },
+  "win_hint": {
+    "message": "Las mismas acciones están en el menú contextual. El token y la contraseña solo se guardan en el almacenamiento local del navegador."
+  },
+  "win_saved": {
+    "message": "Ajustes guardados"
+  },
+  "win_noLinks": {
+    "message": "No hay enlaces en esta página"
+  },
+  "win_needToken": {
+    "message": "Introduce primero el token de la API local"
+  },
+  "win_needPassword": {
+    "message": "Introduce primero la contraseña de Click'n'Load"
+  },
+  "win_sentCount": {
+    "message": "{0} enlace(s) enviado(s)"
+  },
+  "win_cnlSentCount": {
+    "message": "Click'n'Load envió {0} enlace(s)"
+  },
+  "win_ctxLink": {
+    "message": "Descargar este enlace con Siphon"
+  },
+  "win_ctxPage": {
+    "message": "Descargar esta página con Siphon"
+  },
+  "win_ctxPageLinks": {
+    "message": "Descargar todos los enlaces con Siphon"
+  },
+  "win_ctxCnl": {
+    "message": "Enviar a Siphon por Click'n'Load 2"
+  },
+  "win_videoBtnTitle": {
+    "message": "Enviar este vídeo a Siphon"
+  },
+  "win_videoBtnClose": {
+    "message": "Ocultar este botón (se puede reactivar en la ventana emergente de la extensión)"
+  },
+  "win_videoSent": {
+    "message": "Vídeo enviado a Siphon"
+  },
+  "win_videoFail": {
+    "message": "Error al enviar: {0}"
+  },
+  "win_videoToggle": {
+    "message": "Mostrar botón flotante de vídeo en páginas con vídeos"
+  },
+  "win_foundTitle": {
+    "message": "Siphon encontró un recurso descargable"
+  },
+  "win_foundBody": {
+    "message": "{0}: haz clic en el botón flotante de vídeo o haz clic derecho para enviarlo a Siphon."
+  },
+  "win_batchQueued": {
+    "message": "{0} enlace(s) en cola, enviando hasta 4 a la vez"
+  },
+  "win_batchProgress": {
+    "message": "Enviando: {0}/{1} completados, {2} fallidos ({3} activos, {4} en espera)"
+  },
+  "win_batchDone": {
+    "message": "Envío por lotes completado: {0}/{1} enviados"
+  }
+}

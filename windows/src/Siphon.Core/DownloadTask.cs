@@ -69,6 +69,9 @@ public sealed class DownloadTask
     /// <summary>本地 .torrent 文件路径（添加种子时落盘，重启后 aria2 仍可读取）。</summary>
     public string? TorrentFile { get; set; }
 
+    /// <summary>本地 .metalink 文件路径；必须走 aria2.addMetalink，而不是 addTorrent。</summary>
+    public string? MetalinkFile { get; set; }
+
     /// <summary>当前使用的引擎名（native / aria2），仅用于展示与诊断。</summary>
     public string? Engine { get; set; }
 
@@ -84,6 +87,9 @@ public sealed class DownloadTask
 
     /// <summary>aria2 GID；持久化后重启可尝试认领原下载。</summary>
     public string? EngineGid { get; set; }
+
+    /// <summary>C10：已自动重试次数；手动继续会清零。</summary>
+    public int RetryCount { get; set; }
 
     public bool IsComplete => State == DownloadState.Complete;
 
@@ -114,10 +120,12 @@ public sealed class DownloadTask
         Category = Category,
         Headers = new Dictionary<string, string>(Headers, StringComparer.OrdinalIgnoreCase),
         TorrentFile = TorrentFile,
+        MetalinkFile = MetalinkFile,
         Engine = Engine,
         ConflictPolicy = ConflictPolicy,
         PreferredEngine = PreferredEngine,
-        EngineGid = EngineGid
+        EngineGid = EngineGid,
+        RetryCount = RetryCount
     };
 }
 
@@ -139,6 +147,25 @@ public sealed class AddOptions
 }
 
 /// <summary>全局配置，持久化到 %LOCALAPPDATA%\Siphon\config.json。</summary>
+/// <summary>C3：单个队列的调度策略。</summary>
+public sealed class QueuePolicy
+{
+    /// <summary>parallel（默认，受 GlobalConcurrent 约束）或 sequential。</summary>
+    public string Mode { get; set; } = "parallel";
+
+    /// <summary>该队列最大并发数；0 表示跟随全局。</summary>
+    public int MaxConcurrent { get; set; }
+
+    /// <summary>时段窗口开始 HH:mm；空表示不限制。</summary>
+    public string WindowStart { get; set; } = "";
+
+    /// <summary>时段窗口结束 HH:mm；可与开始时间跨午夜。</summary>
+    public string WindowStop { get; set; } = "";
+
+    /// <summary>是否处于窗口内（由调度器按本地时间计算并覆写）。</summary>
+    public bool WindowActive { get; set; } = true;
+}
+
 public sealed class SiphonConfig
 {
     public int GlobalConcurrent { get; set; } = 4;
@@ -146,6 +173,130 @@ public sealed class SiphonConfig
     public string DownloadDirectory { get; set; } = SiphonPaths.DefaultDownloadDirectory;
     public string ConflictPolicy { get; set; } = "rename";
     public bool QueueRunning { get; set; } = true;
+
+    /// <summary>完成/失败的托盘气泡通知开关。</summary>
+    public bool NotificationsEnabled { get; set; } = true;
+
+    /// <summary>C7：完成后按文件类型自动归档到下载目录下的分类子目录。</summary>
+    public bool AutoCategorize { get; set; }
+
+    /// <summary>C8：完成动作 none / openFile / openFolder / exit。</summary>
+    public string CompletionAction { get; set; } = "none";
+
+    /// <summary>C9：完成事件提示音。</summary>
+    public bool CompletionSound { get; set; }
+
+    /// <summary>C5：空闲限速开关。</summary>
+    public bool IdleLimitEnabled { get; set; }
+
+    /// <summary>C5：空闲时使用的限速文本（语法同 SpeedLimit）。</summary>
+    public string IdleSpeedLimit { get; set; } = "256K";
+
+    /// <summary>C5：无输入多少分钟后判定为空闲。</summary>
+    public int IdleThresholdMinutes { get; set; } = 5;
+
+    /// <summary>C6：每小时下载配额开关。</summary>
+    public bool HourlyQuotaEnabled { get; set; }
+
+    /// <summary>C6：每小时配额文本（语法同 SpeedLimit，但表示字节总量）。</summary>
+    public string HourlyQuota { get; set; } = "2G";
+
+    /// <summary>C10：调度器开关。</summary>
+    public bool SchedulerEnabled { get; set; }
+
+    /// <summary>C10：调度模式 daily / once / startup。</summary>
+    public string SchedulerMode { get; set; } = "daily";
+
+    /// <summary>C10：每日开始时间 HH:mm。</summary>
+    public string SchedulerStartTime { get; set; } = "01:00";
+
+    /// <summary>C10：每日停止时间 HH:mm；可与开始时间跨午夜。</summary>
+    public string SchedulerStopTime { get; set; } = "07:00";
+
+    /// <summary>C10：一次性开始时间（本地时间 yyyy-MM-dd HH:mm）。</summary>
+    public string SchedulerOnceAt { get; set; } = "";
+
+    /// <summary>C10：已经触发过的一次性时间；避免重启后重复启动队列。</summary>
+    public string SchedulerOnceDone { get; set; } = "";
+
+    /// <summary>C10：下载失败后自动重试（只对传输类错误生效）。</summary>
+    public bool AutoRetryEnabled { get; set; } = true;
+
+    /// <summary>C10：最大自动重试次数。</summary>
+    public int AutoRetryMax { get; set; } = 3;
+
+    /// <summary>C10：每次重试前的等待秒数。</summary>
+    public int AutoRetryDelaySeconds { get; set; } = 15;
+
+    /// <summary>C12：完成/失败 Webhook 地址；空表示不启用。</summary>
+    public string WebhookUrl { get; set; } = "";
+
+    /// <summary>C12：Webhook HMAC-SHA256 密钥；为空则只发送签名头中的空签名。</summary>
+    public string WebhookSecret { get; set; } = "";
+
+    public bool WebhookOnComplete { get; set; } = true;
+
+    public bool WebhookOnError { get; set; } = true;
+
+    /// <summary>D12：Click'n'Load 2 本地接收开关（127.0.0.1:9666）。</summary>
+    public bool ClickNLoadEnabled { get; set; } = true;
+
+    /// <summary>D12：Click'n'Load 解密口令；首次启动时自动生成。</summary>
+    public string ClickNLoadPassword { get; set; } = "";
+
+    /// <summary>E2：主题配色 ID（siphon / classic / native / ...）。</summary>
+    public string ThemeId { get; set; } = "siphon";
+
+    /// <summary>E2：主题模式 system / light / dark。</summary>
+    public string ThemeMode { get; set; } = "system";
+
+    /// <summary>E5：界面缩放 1.0–2.0。</summary>
+    public double UiScale { get; set; } = 1.0;
+
+    /// <summary>C3：每个队列的并发上限与调度模式；键为队列名，"sequential" 表示顺序模式。</summary>
+    public Dictionary<string, QueuePolicy> QueuePolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A4：自定义分类（名称 → 扩展名列表，如 "设计" → [".psd", ".ai"]）。</summary>
+    public Dictionary<string, List<string>> CustomCategories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>C8：完成后动作扩展 none / openFile / openFolder / sleep / shutdown / exit。</summary>
+    public string CompletionAction2 { get; set; } = "";
+
+    /// <summary>C9：四类事件音效文件路径；空用系统默认提示音。事件 = complete / error / queueDone / appStart。</summary>
+    public Dictionary<string, string> EventSounds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>C9：启用事件音效总开关（替代旧 CompletionSound 语义，二者任一开启即生效）。</summary>
+    public bool EventSoundsEnabled { get; set; }
+
+    /// <summary>C13：后台剪贴板链接监听开关。</summary>
+    public bool ClipboardMonitorEnabled { get; set; }
+
+    /// <summary>C13：剪贴板监听发现的链接是否自动加入任务（false 时只弹通知/入待确认列表）。</summary>
+    public bool ClipboardAutoAdd { get; set; }
+
+    /// <summary>D6：排除站点列表（域名后缀），浏览器扩展握手返回且参与接管判断。</summary>
+    public List<string> ExcludedSites { get; set; } = new();
+
+    /// <summary>D6：只对指定文件扩展名接管的白名单；空表示不限制。</summary>
+    public List<string> CaptureExtensions { get; set; } = new();
+
+    /// <summary>D6：接管的最小文件体积（字节）；0 表示不限制。</summary>
+    public long CaptureMinSize { get; set; }
+
+    /// <summary>F3：写入 .siphon.json 元数据 sidecar（URL/时间/校验和等）。</summary>
+    public bool SidecarMetadataEnabled { get; set; } = true;
+
+    /// <summary>B15：下载前磁盘空间守卫：目标盘剩余空间低于该字节时拒绝启动任务；0 关闭。</summary>
+    public long MinFreeDiskBytes { get; set; }
+
+    /// <summary>B15：完成尺寸策略：ignore / warn / fail（实际尺寸与预期不符时的行为）。</summary>
+    public string SizeMismatchPolicy { get; set; } = "warn";
+
+    /// <summary>B6：yt-dlp 可执行文件路径；为空时尝试从 PATH 查找。</summary>
+    public string YtDlpPath { get; set; } = "";
+
+    /// <summary>B7：gallery-dl 可执行文件路径；为空时尝试从 PATH 查找。</summary>
+    public string GalleryDlPath { get; set; } = "";
 
     /// <summary>把 "1048576" / "1M" / "512K" / "0" 解析成字节/秒；0 表示不限速。</summary>
     public static long ParseSpeedLimit(string? text)
@@ -180,8 +331,7 @@ public sealed class SiphonConfig
     {
         try
         {
-            if (File.Exists(SiphonPaths.ConfigFile))
-            {
+            if (File.Exists(SiphonPaths.ConfigFile))            {
                 var text = File.ReadAllText(SiphonPaths.ConfigFile);
                 var loaded = JsonSerializer.Deserialize<SiphonConfig>(text, Json.Options);
                 if (loaded is not null)
@@ -192,6 +342,7 @@ public sealed class SiphonConfig
                     }
 
                     loaded.GlobalConcurrent = Math.Clamp(loaded.GlobalConcurrent, 1, 32);
+                    loaded.UiScale = loaded.UiScale is > 0 and var scale ? Math.Clamp(scale, 1.0, 2.0) : 1.0;
                     return loaded;
                 }
             }

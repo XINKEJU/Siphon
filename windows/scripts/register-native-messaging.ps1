@@ -2,10 +2,14 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ExtensionId,
 
-    [ValidateSet('all', 'chrome', 'edge')]
+    [ValidateSet('all', 'chrome', 'edge', 'brave', 'chromium', 'vivaldi', 'opera',
+        'firefox', 'zen', 'librewolf', 'waterfox')]
     [string]$Browser = 'all',
 
     [string]$GatewayPath = '',
+
+    # Gecko-based browsers use an extension ID, not a chrome-extension:// origin.
+    [string]$FirefoxExtensionId = 'siphon-connector@inkeju.com',
 
     [switch]$Unregister
 )
@@ -14,21 +18,41 @@ $ErrorActionPreference = 'Stop'
 $hostName = 'com.xinkeju.siphon'
 $supportDir = Join-Path $env:LOCALAPPDATA 'Siphon\native-messaging'
 $manifestPath = Join-Path $supportDir "$hostName.json"
+$firefoxManifestPath = Join-Path $supportDir "$hostName.firefox.json"
+
+# D4: HKCU native messaging host keys for 10 browsers. Brave shares the Chrome key;
+# Gecko forks get their own key plus the Mozilla key (some forks only read Mozilla).
+$allRoots = [ordered]@{
+    chrome    = @('HKCU:\Software\Google\Chrome\NativeMessagingHosts')
+    brave     = @('HKCU:\Software\Google\Chrome\NativeMessagingHosts')
+    edge      = @('HKCU:\Software\Microsoft\Edge\NativeMessagingHosts')
+    chromium  = @('HKCU:\Software\Chromium\NativeMessagingHosts')
+    vivaldi   = @('HKCU:\Software\Vivaldi\NativeMessagingHosts')
+    opera     = @('HKCU:\Software\Opera Software\NativeMessagingHosts')
+    firefox   = @('HKCU:\Software\Mozilla\NativeMessagingHosts')
+    zen       = @('HKCU:\Software\Zen\NativeMessagingHosts', 'HKCU:\Software\Mozilla\NativeMessagingHosts')
+    librewolf = @('HKCU:\Software\LibreWolf\NativeMessagingHosts', 'HKCU:\Software\Mozilla\NativeMessagingHosts')
+    waterfox  = @('HKCU:\Software\Waterfox\NativeMessagingHosts', 'HKCU:\Software\Mozilla\NativeMessagingHosts')
+}
+
+$selected = if ($Browser -eq 'all') { @($allRoots.Keys) } else { @($Browser) }
 
 if ($Unregister) {
-    foreach ($root in @(
-            'HKCU:\Software\Google\Chrome\NativeMessagingHosts',
-            'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts')) {
-        $key = Join-Path $root $hostName
-        if (Test-Path $key) {
-            Remove-Item $key -Recurse -Force
-            Write-Host "Removed $key"
+    foreach ($browser in $selected) {
+        foreach ($root in $allRoots[$browser]) {
+            $key = Join-Path $root $hostName
+            if (Test-Path $key) {
+                Remove-Item -LiteralPath $key -Recurse -Force
+                Write-Host "Removed $key"
+            }
         }
     }
 
-    if (Test-Path $manifestPath) {
-        Remove-Item $manifestPath -Force
-        Write-Host "Removed $manifestPath"
+    foreach ($path in @($manifestPath, $firefoxManifestPath)) {
+        if (Test-Path $path) {
+            Remove-Item -LiteralPath $path -Force
+            Write-Host "Removed $path"
+        }
     }
 
     exit 0
@@ -43,37 +67,41 @@ if ([string]::IsNullOrWhiteSpace($GatewayPath)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($GatewayPath) -or -not (Test-Path $GatewayPath)) {
-    throw "找不到 Siphon.BrowserHost.exe；请先编译，或用 -GatewayPath 指定路径。"
+    throw "Siphon.BrowserHost.exe not found. Build first or pass -GatewayPath."
 }
 
 $GatewayPath = (Resolve-Path $GatewayPath).Path
 New-Item -ItemType Directory -Force $supportDir | Out-Null
 
-$manifest = [ordered]@{
-    name            = $hostName
-    description     = 'Siphon browser download gateway'
-    path            = $GatewayPath
-    type            = 'stdio'
-    allowed_origins = @("chrome-extension://$ExtensionId/")
+$common = [ordered]@{
+    name        = $hostName
+    description = 'Siphon browser download gateway'
+    path        = $GatewayPath
+    type        = 'stdio'
 }
 
-$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+$chromiumManifest = [ordered]@{}
+foreach ($entry in $common.GetEnumerator()) { $chromiumManifest[$entry.Key] = $entry.Value }
+$chromiumManifest['allowed_origins'] = @("chrome-extension://$ExtensionId/")
+$chromiumManifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
 Write-Host "Wrote $manifestPath"
 
-$roots = @()
-if ($Browser -in @('all', 'chrome')) {
-    $roots += 'HKCU:\Software\Google\Chrome\NativeMessagingHosts'
-}
-if ($Browser -in @('all', 'edge')) {
-    $roots += 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts'
+$firefoxManifest = [ordered]@{}
+foreach ($entry in $common.GetEnumerator()) { $firefoxManifest[$entry.Key] = $entry.Value }
+$firefoxManifest['allowed_extensions'] = @($FirefoxExtensionId)
+$firefoxManifest | ConvertTo-Json -Depth 4 | Set-Content -Path $firefoxManifestPath -Encoding UTF8
+Write-Host "Wrote $firefoxManifestPath"
+
+foreach ($browser in $selected) {
+    foreach ($root in $allRoots[$browser]) {
+        New-Item -Path $root -Force | Out-Null
+        $key = Join-Path $root $hostName
+        New-Item -Path $key -Force | Out-Null
+        $isGecko = $browser -in @('firefox', 'zen', 'librewolf', 'waterfox')
+        $value = if ($isGecko) { $firefoxManifestPath } else { $manifestPath }
+        Set-Item -Path $key -Value $value
+        Write-Host "Registered $browser -> $key"
+    }
 }
 
-foreach ($root in $roots) {
-    New-Item -Path $root -Force | Out-Null
-    $key = Join-Path $root $hostName
-    New-Item -Path $key -Force | Out-Null
-    Set-Item -Path $key -Value $manifestPath
-    Write-Host "Registered $key -> $manifestPath"
-}
-
-Write-Host "完成。重启浏览器后，扩展即可通过 $hostName 调用 Siphon。"
+Write-Host "Done. Restart browsers to pick up the native messaging host."
