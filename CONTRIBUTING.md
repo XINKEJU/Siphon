@@ -17,7 +17,7 @@ cd Siphon
 # 1) 验证：编译 + 官方向量 + 解析 + 分段装配 + 真实 aria2 RPC + 全协议矩阵端到端
 ./scripts/verify.sh
 
-# 2) 快速编译检查：约 35 秒，只做类型检查、不留产物（改代码时用这个循环）
+# 2) 快速编译检查：约 40 秒，只做类型检查、不留产物（改代码时用这个循环）
 ./scripts/typecheck.sh
 
 # 3) 仅编译
@@ -49,7 +49,7 @@ open build/Siphon.app
 
 ## 验证循环
 
-- 改代码时：`./scripts/typecheck.sh`（约 35 秒，全 target 类型检查，无产物）。
+- 改代码时：`./scripts/typecheck.sh`（约 40 秒，全 target 类型检查，无产物）。
 - 提交前：`./scripts/verify.sh`（34 步，含真实 aria2 RPC 与协议矩阵端到端）。必须直接运行，不要接 `tail`——退出码会被管道覆盖。
 - 新增能力要同时补一条机械断言，见 [TESTING.md](docs/TESTING.md#给改动补一条断言)。
 

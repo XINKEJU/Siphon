@@ -10,14 +10,14 @@
 | 界面层 | `Views/`、`AppDelegate.swift` | SwiftUI/AppKit 呈现、工具栏与菜单、系统集成（Dock / 菜单栏 / 通知 / Quick Look） | 不直接读写任务状态，不自己调引擎 |
 | 产品层 | `MDM/` | 五态映射、分类树、`MDMCommand` 契约、主题、i18n | 不含传输逻辑 |
 | 任务层 | `Managers/DownloadStore/` | 唯一数据源：任务增删改、调度、队列、持久化、REST/MCP 命令落地 | 不知道协议细节，只选引擎 |
-| 引擎层 | `Engines/` | `DownloadEngine` 的九个实现，负责真实传输与进度上报 | 不碰 UI，不直接落库 |
+| 引擎层 | `Engines/` | `DownloadEngine` 的十个实现（aria2 / 原生 HTTP / HLS / DASH / eD2K / curl 族 / 系统工具 / 本地 / yt-dlp / gallery-dl），负责真实传输与进度上报 | 不碰 UI，不直接落库 |
 | 协议适配 | `Protocols/` | `URINormalizer` 统一入口：专用链解码、网关重写、播放列表展开 | 不发起传输 |
 | 本地服务 | `BrowserExtension/`、`Managers/PreviewServer*` | 回环 HTTP（17801 控制 / 17802 MCP / 17803 预览） | 不绕过任务层改状态 |
 
 ## 一次下载的数据流
 
 1. **规范化**：URL 交给 `URINormalizer`，产出 `URL + 请求头 + 原始协议徽章`。专用链（迅雷 / 快车 / QQ旋风）在这里解码，WebDAV / IPFS / S3 在这里改写成 HTTPS，M3U/PLS 在这里展开成多条。
-2. **建任务**：`DownloadStore.add` 做去重（同 URL / 同 BTIH）、命名冲突解决、`ConflictsPolicy` 落盘决策，写入内存与 `tasks.json`。
+2. **建任务**：`DownloadStore.add` 做去重（同 URL / 同 BTIH）、命名冲突解决、`ConflictPolicy` 落盘决策，写入内存与 `tasks.json`。
 3. **选引擎**：按 `DownloadProtocol.transport` 在 `DownloadEngine.canHandle` 之间路由；aria2 实例按需拉起，原生引擎常驻。
 4. **传输**：引擎在后台 `Task` 中推进，通过 `EngineDelegate`（`@MainActor` 协议）回报字节与状态；预览水位同时写给 `PreviewRegistry`。
 5. **终态校验**：非 aria2 引擎在报 `.completed` 前用 `CompletionSizePolicy` 以独立字节数核对落盘文件，零字节或截断不算成功。

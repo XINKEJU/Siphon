@@ -6,7 +6,7 @@
 ## 运行方式
 
 ```bash
-./scripts/typecheck.sh   # 约 35 秒，只做类型检查，改代码时的循环
+./scripts/typecheck.sh   # 约 40 秒，只做类型检查，改代码时的循环
 ./scripts/verify.sh      # 全量 34 步，提交前必跑
 ```
 
@@ -29,6 +29,10 @@
 ## CI
 
 GitHub Actions 在每次 push / PR 上执行 `swift build` 与完整 34 步套件；`./scripts/verify.sh` 请直接运行（不要用管道接 `tail`，否则退出码会被管道末端的命令覆盖）。
+
+## 端口卫生
+
+套件用固定端口（18765–18791）跑真实网络用例。启动时会先清理上一轮中断遗留的 python `http.server` 与 aria2c 测试 daemon：遗留的监听者会让就绪探测（纯 TCP connect）连到错误对端，套件于是把守护进程的行为报成引擎缺陷——曾因此出现「预分配 `.part` 被当作全零发布」的假失败。`NativeHTTPResumeTests` 另在启动 fixture 前预检端口占用，占用时直接以可执行提示退出，不再静默测量陌生进程。
 
 ## 给改动补一条断言
 
