@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- **`siphon://settings` 与菜单栏面板打不开设置**：`NSApp.sendAction("showSettingsWindow:")` 在本应用（同时拥有主 `Window` 场景）上会返回 `true` 却不抬起 Settings 场景，原有的提前返回把后面的兜底路径整个吞掉。改为直接激活 SwiftUI 注册的「设置…」菜单项（唯一真正绑定到场景的入口），仅在该项缺失时才回退到两个 selector；菜单项被禁用时视为窗口已在最前。
 - **浮钮报「发送失败」却没有线索**：`pageMedia` 处理体抛错时整条消息不予应答，而「没有应答」只能被渲染成通用失败。改为把处理体抽成返回值的 `pageMediaHandoff`，外层统一兜底应答 `why: "failed"` 并带上异常原文；批量交接 `sendBatch` 也把第一个失败的原因（`error` / `why` / `status`）向上传递。
 - **连不上应用与「应用过旧」被混为一谈**：`/rules` 取不到（网关或应用不可达）现在回 `not-running`，只有应用确实作答且没有 `videoIntent` 才回 `app-outdated`。
 - 套件不再因残留 fixture 进程产生假失败：启动时清理上一轮中断遗留的 `http.server` / aria2c，第 14 步（原生 HTTP 续传）与第 17 步（RSS guid 差分）此前被误判为既有回归的两处失败随之消失；固定端口 fixture 增加占用预检。

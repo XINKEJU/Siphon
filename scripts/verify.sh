@@ -1077,6 +1077,27 @@ grep -Fq 'private func card<Content: View>(_ page: Content) -> some View {' Sour
 ! grep -Fq 'case .general: card(' Sources/Siphon/Views/SettingsView.swift
 # The primary action must still auto-enable capture (first-run reachability).
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+# Opening Settings from code must go through the menu item first. Trusting
+# `showSettingsWindow:` (or the legacy selector) swallows the call: it returns
+# true without raising the scene, so `siphon://settings` and the menu-bar panel
+# silently do nothing. The menu path is the only one wired to the scene.
+python3 - <<'PY'
+import sys
+src = open("Sources/Siphon/Managers/SettingsWindow.swift", encoding="utf-8").read()
+body = src.split("static func open()", 1)
+if len(body) != 2:
+    sys.exit("FAIL  SettingsWindow.open() disappeared")
+open_body = body[1].split("@discardableResult", 1)[0]
+menu = open_body.find("performMenuItem()")
+show = open_body.find('Selector(("showSettingsWindow:"))')
+if menu < 0:
+    sys.exit("FAIL  SettingsWindow.open() no longer tries the menu item")
+if show >= 0 and show < menu:
+    sys.exit("FAIL  SettingsWindow.open() trusts showSettingsWindow: before the menu item")
+if "guard item.isEnabled else { return true }" not in src:
+    sys.exit("FAIL  SettingsWindow no longer treats a disabled Settings item as success")
+print("PASS  Settings opens through the menu item, not the responder chain")
+PY
 echo "PASS  settings behaviour guards"
 
 echo
