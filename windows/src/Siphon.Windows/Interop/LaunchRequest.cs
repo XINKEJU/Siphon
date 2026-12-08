@@ -31,13 +31,17 @@ internal sealed class LaunchRequest
     public bool ShowWindow { get; set; }
     public bool HideWindow { get; set; }
     public bool ShowOptions { get; set; }
+
+    /// <summary>siphon://popup：只打开下载小窗，不把主窗口叫到前台。</summary>
+    public bool ShowPopup { get; set; }
+
     public bool PauseAll { get; set; }
     public bool ResumeAll { get; set; }
     public bool Quit { get; set; }
 
     public bool HasActions =>
         Urls.Count > 0 || TorrentFiles.Count > 0 || MetalinkFiles.Count > 0 || StartQueue || ExitAfter || StartupHidden
-        || ShowWindow || HideWindow || ShowOptions || PauseAll || ResumeAll || Quit || Silent;
+        || ShowWindow || HideWindow || ShowOptions || ShowPopup || PauseAll || ResumeAll || Quit || Silent;
 
     public static LaunchRequest Parse(IReadOnlyList<string> args)
     {
@@ -190,6 +194,8 @@ internal sealed class LaunchRequest
                 request.ResumeAll = true;
                 break;
             case "popup":
+                request.ShowPopup = true;
+                break;
             case "show":
                 request.ShowWindow = true;
                 break;

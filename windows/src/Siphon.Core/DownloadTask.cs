@@ -209,6 +209,27 @@ public sealed class SiphonConfig
     /// <summary>右侧任务详情检查器是否展开；折叠后只保留 44px 竖条。</summary>
     public bool DetailPaneOpen { get; set; } = true;
 
+    /// <summary>A11 下载小窗：新任务出现时自动弹出（默认开，对齐 macOS popupOnDownload）。</summary>
+    public bool MiniWindowOnDownload { get; set; } = true;
+
+    /// <summary>小窗弹出时是否把主窗口带到前台（默认关，避免打断正在输入的浏览器）。</summary>
+    public bool MiniWindowActivate { get; set; }
+
+    /// <summary>小窗未固定时，全部任务进入终态后自动收起（默认开，对齐 macOS popupAutoHide）。</summary>
+    public bool MiniWindowAutoHide { get; set; } = true;
+
+    /// <summary>小窗是否被用户固定；固定后不自动收起。</summary>
+    public bool MiniWindowPinned { get; set; }
+
+    /// <summary>小窗上次的位置与尺寸（物理像素）；宽高为 0 表示贴着任务栏角落。</summary>
+    public int MiniWindowX { get; set; }
+
+    public int MiniWindowY { get; set; }
+
+    public int MiniWindowWidth { get; set; }
+
+    public int MiniWindowHeight { get; set; }
+
     /// <summary>C5：空闲限速开关。</summary>
     public bool IdleLimitEnabled { get; set; }
 

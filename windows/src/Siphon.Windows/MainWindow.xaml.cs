@@ -36,8 +36,12 @@ public sealed partial class MainWindow : Window
     private McpServer? _mcp;
     private ClickNLoadServer? _clickNLoad;
     private TrayIcon? _tray;
-    private DownloadPanelWindow? _panel;
+    private MiniWindow? _mini;
     private TaskbarProgress? _taskbar;
+    private TaskbarThumbBar? _thumbBar;
+    private WindowSubclass? _subclass;
+    private readonly HashSet<Guid> _knownTaskIds = new();
+    private bool _taskIdsSeeded;
     private ColumnLayout _columns = null!;
 
     // 状态栏速率走势：60 个 1 秒采样点，环形缓冲。
@@ -127,6 +131,12 @@ public sealed partial class MainWindow : Window
 
         _taskbar = new TaskbarProgress(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
+        // 任务栏缩略图工具栏（继续全部 / 暂停全部 / 下载小窗）：按钮点击走 WM_COMMAND，
+        // WinUI 3 不暴露 WndProc，所以需要子类化主窗口来接这条消息。
+        var mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        _thumbBar = new TaskbarThumbBar(mainHwnd);
+        _subclass = new WindowSubclass(mainHwnd) { Handler = OnWindowMessage };
+
         AppWindow.Closing += AppWindow_Closing;
         CreateTrayIcon();
 
@@ -151,6 +161,10 @@ public sealed partial class MainWindow : Window
     private void ConfigureWindow()
     {
         Title = "Siphon";
+
+        // 任务栏按钮 / Alt+Tab / 任务视图的图标：WinUI 3 窗口类默认没有图标，
+        // 不显式设置时任务栏显示的是 Windows 通用占位图形。
+        Interop.WindowIcon.Apply(this);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragRegion);
@@ -177,6 +191,9 @@ public sealed partial class MainWindow : Window
         }
 
         _initialized = true;
+
+        // 窗口已经上屏，可以把缩略图工具栏按钮挂到任务栏按钮上。
+        _thumbBar?.EnsureButtons();
 
         try
         {
@@ -364,11 +381,44 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        DetectNewTasks(snapshots, seen);
         ApplyFilter();
         UpdateTaskbar(snapshots);
         UpdateTrayStatus(snapshots);
         NotifyCompletions(snapshots);
         UpdateCommandState();
+    }
+
+    /// <summary>
+    /// 新任务出现时按偏好弹出下载小窗。
+    /// 首次刷新是「恢复已有任务」，不能当成新下载弹一堆小窗，所以先播种一次已知集合。
+    /// </summary>
+    private void DetectNewTasks(IReadOnlyList<DownloadTask> snapshots, HashSet<Guid> seen)
+    {
+        if (!_taskIdsSeeded)
+        {
+            _taskIdsSeeded = true;
+            foreach (var id in seen)
+            {
+                _knownTaskIds.Add(id);
+            }
+
+            return;
+        }
+
+        var added = snapshots.Where(task => !_knownTaskIds.Contains(task.Id)).ToList();
+        _knownTaskIds.Clear();
+        foreach (var id in seen)
+        {
+            _knownTaskIds.Add(id);
+        }
+
+        if (added.Count == 0 || _manager?.Config.MiniWindowOnDownload != true)
+        {
+            return;
+        }
+
+        ShowMiniWindow(added[^1].Id, peek: false, armAutoHide: true);
     }
 
     /// <summary>托盘悬停提示与下载面板的实时内容。</summary>
@@ -396,7 +446,7 @@ public sealed partial class MainWindow : Window
         }
 
         _tray?.SetTooltip(tip);
-        _panel?.Update(snapshots);
+        _mini?.Update(snapshots);
     }
 
     private void ApplyFilter()
@@ -684,6 +734,12 @@ public sealed partial class MainWindow : Window
     /// <summary>把整体进度同步到任务栏按钮；没有未完成任务时清除进度条。</summary>
     private void UpdateTaskbar(IReadOnlyList<DownloadTask> snapshots)
     {
+        // 缩略图工具栏按钮的可用性跟着队列状态走：没有可继续的任务时「继续全部」置灰。
+        _thumbBar?.EnsureButtons();
+        _thumbBar?.Update(
+            snapshots.Any(task => task.State is DownloadState.Stopped or DownloadState.Error),
+            snapshots.Any(task => task.State is DownloadState.Downloading or DownloadState.Queued));
+
         if (_taskbar is null)
         {
             return;
@@ -970,10 +1026,16 @@ public sealed partial class MainWindow : Window
         {
             HideToTray();
         }
-        else if (request.ShowWindow || request.ShowOptions || (!initial && !acted))
+        else if (request.ShowWindow || request.ShowOptions || (!initial && !acted && !request.ShowPopup))
         {
             // 第二个进程直接双击启动（没有任何参数）时把窗口叫到前台。
             ShowFromTray();
+        }
+
+        if (request.ShowPopup)
+        {
+            ShowMiniWindow();
+            acted = true;
         }
 
         if (request.ShowOptions)
@@ -3557,26 +3619,187 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>托盘左键：在屏幕右下角展示轻量下载面板。</summary>
-    private void ShowTrayPanel()
+    /// <summary>托盘左键：速览小窗（鼠标离开 4 秒或失焦后自动收起）。</summary>
+    private void ShowTrayPanel() => ShowMiniWindow(peek: true);
+
+    private void EnsureMiniWindow()
+    {
+        if (_mini is not null || _manager is null)
+        {
+            return;
+        }
+
+        var config = _manager.Config;
+        _mini = new MiniWindow
+        {
+            OpenMainRequested = ShowFromTray,
+            PauseRequested = id => _manager?.Pause(id),
+            ResumeRequested = id => _manager?.Resume(id),
+            PauseAllRequested = () => _manager?.PauseAll(),
+            ResumeAllRequested = () => _manager?.ResumeAll(),
+            RevealRequested = RevealTask,
+            CopyLinkRequested = CopyTaskLink,
+            AutoHideWhenIdle = config.MiniWindowAutoHide,
+            PinnedChanged = pinned =>
+            {
+                if (_manager is null)
+                {
+                    return;
+                }
+
+                _manager.Config.MiniWindowPinned = pinned;
+                _manager.Config.Save();
+            },
+            PlacementChanged = placement =>
+            {
+                if (_manager is null)
+                {
+                    return;
+                }
+
+                _manager.Config.MiniWindowX = placement.X;
+                _manager.Config.MiniWindowY = placement.Y;
+                _manager.Config.MiniWindowWidth = placement.Width;
+                _manager.Config.MiniWindowHeight = placement.Height;
+                _manager.Config.Save();
+            }
+        };
+
+        _mini.SetPinned(config.MiniWindowPinned);
+        if (config.MiniWindowWidth > 0 && config.MiniWindowHeight > 0)
+        {
+            _mini.ApplyPlacement(
+                config.MiniWindowX, config.MiniWindowY,
+                config.MiniWindowWidth, config.MiniWindowHeight);
+        }
+
+        _mini.Update(_manager.GetSnapshot());
+    }
+
+    /// <summary>打开下载小窗；peek=true 时是托盘速览，否则常驻。</summary>
+    private void ShowMiniWindow(Guid? focus = null, bool peek = false, bool armAutoHide = false)
     {
         if (_manager is null)
         {
             return;
         }
 
-        if (_panel is null)
+        EnsureMiniWindow();
+        if (_mini is null)
         {
-            _panel = new DownloadPanelWindow
-            {
-                OpenMainRequested = ShowFromTray,
-                PauseAllRequested = () => _manager?.PauseAll(),
-                ResumeAllRequested = () => _manager?.ResumeAll()
-            };
+            return;
         }
 
-        _panel.Update(_manager.GetSnapshot());
-        _panel.ShowPanel();
+        _mini.AutoHideWhenIdle = _manager.Config.MiniWindowAutoHide;
+        if (focus is { } id)
+        {
+            _mini.FocusTask(id);
+        }
+
+        _mini.Update(_manager.GetSnapshot());
+        if (armAutoHide)
+        {
+            _mini.ArmAutoHide();
+        }
+
+        _mini.ShowMini(peek);
+
+        if (_manager.Config.MiniWindowActivate && !peek)
+        {
+            ShowFromTray();
+        }
+    }
+
+    private void ToggleMiniWindow()
+    {
+        if (_mini is { IsMiniVisible: true })
+        {
+            _mini.HideMini();
+            return;
+        }
+
+        ShowMiniWindow();
+    }
+
+    private void MiniWindowButton_Click(object sender, RoutedEventArgs e) => ToggleMiniWindow();
+
+    private void MiniWindowMenu_Click(object sender, RoutedEventArgs e) => ToggleMiniWindow();
+
+    private void MiniWindowAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        ToggleMiniWindow();
+        args.Handled = true;
+    }
+
+    /// <summary>小窗「文件夹」：成品还不存在时退回下载目录。</summary>
+    private void RevealTask(Guid id)
+    {
+        var task = _manager?.GetSnapshot().FirstOrDefault(item => item.Id == id);
+        if (task is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(task.Destination))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{task.Destination}\""));
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(task.Destination);
+            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
+            }
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"无法打开文件夹：{ex.Message}";
+        }
+    }
+
+    private void CopyTaskLink(Guid id)
+    {
+        var task = _manager?.GetSnapshot().FirstOrDefault(item => item.Id == id);
+        if (task is null || string.IsNullOrWhiteSpace(task.Source))
+        {
+            return;
+        }
+
+        var package = new DataPackage();
+        package.SetText(task.Source);
+        Clipboard.SetContent(package);
+        CommandHint.Text = $"已复制：{task.Source}";
+    }
+
+    private const int WmCommand = 0x0111;
+
+    /// <summary>接收任务栏缩略图工具栏按钮的点击。</summary>
+    private bool OnWindowMessage(uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg != WmCommand || !TaskbarThumbBar.TryGetCommand(wParam, out var command))
+        {
+            return false;
+        }
+
+        switch (command)
+        {
+            case TaskbarThumbBar.CommandResumeAll:
+                _manager?.ResumeAll();
+                CommandHint.Text = "已继续全部任务";
+                break;
+            case TaskbarThumbBar.CommandPauseAll:
+                _manager?.PauseAll();
+                CommandHint.Text = "已暂停全部任务";
+                break;
+            case TaskbarThumbBar.CommandMini:
+                ToggleMiniWindow();
+                break;
+        }
+
+        return true;
     }
 
     private void ToggleFromTray()
@@ -3671,8 +3894,14 @@ public sealed partial class MainWindow : Window
         _tray?.Dispose();
         _tray = null;
 
-        _panel?.Close();
-        _panel = null;
+        _mini?.Close();
+        _mini = null;
+
+        _thumbBar?.Dispose();
+        _thumbBar = null;
+
+        _subclass?.Dispose();
+        _subclass = null;
 
         _server?.Stop();
         _server?.Dispose();

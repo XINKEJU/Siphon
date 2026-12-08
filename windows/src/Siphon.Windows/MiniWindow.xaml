@@ -1,0 +1,280 @@
+<Window
+    x:Class="Siphon.Windows.MiniWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="RootPanel" Background="{ThemeResource SiphonSurfaceBrush}"
+          IsTabStop="True"
+          PointerEntered="RootPanel_PointerEntered"
+          PointerExited="RootPanel_PointerExited"
+          KeyDown="RootPanel_KeyDown">
+        <Grid.Resources>
+            <!-- 底部动作按钮：默认无底，悬停由默认模板给浅色底；禁用时保留 35% 不透明度，
+                 让人一眼看出「这里有个动作，只是现在不能用」。 -->
+            <Style x:Key="MiniFooterButtonStyle" TargetType="Button">
+                <Setter Property="Padding" Value="6,5" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="MiniTaskRowStyle" TargetType="Button">
+                <Setter Property="Padding" Value="8,6" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题栏：左侧整块是拖动区（原生 WM_NCLBUTTONDOWN 拖动），右侧固定 / 收起。 -->
+        <Border Grid.Row="0" Height="46" Padding="13,0"
+                Background="{ThemeResource SiphonSurfaceAltBrush}"
+                BorderBrush="{ThemeResource SiphonDividerBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="DragArea" Grid.Column="0" Background="Transparent"
+                        PointerPressed="DragArea_PointerPressed">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <Border Width="22" Height="22" CornerRadius="7" VerticalAlignment="Center"
+                                Background="{ThemeResource SiphonAccentGradientBrush}">
+                            <FontIcon Glyph="&#xE896;" FontSize="12" Foreground="White" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                            <TextBlock Text="Siphon 下载" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock x:Name="HeaderSubtitle" FontSize="10" Opacity="0.7"
+                                       TextTrimming="CharacterEllipsis" Text="暂无进行中的任务" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Button x:Name="PinButton" Grid.Column="1" Style="{StaticResource SiphonIconButtonStyle}"
+                        AutomationProperties.Name="固定小窗"
+                        ToolTipService.ToolTip="固定：固定后不会自动收起" Click="Pin_Click">
+                    <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="13" />
+                </Button>
+                <Button x:Name="CloseButton" Grid.Column="2" Style="{StaticResource SiphonIconButtonStyle}"
+                        AutomationProperties.Name="收起小窗"
+                        ToolTipService.ToolTip="收起小窗（下载继续进行）" Click="Close_Click">
+                    <FontIcon Glyph="&#xE711;" FontSize="13" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" Padding="14,12"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="14">
+
+                <StackPanel x:Name="EmptyState" Spacing="8" Padding="0,36" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE896;" FontSize="34" Opacity="0.35" HorizontalAlignment="Center" />
+                    <TextBlock Text="还没有下载任务" FontSize="15" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="浏览器接管、剪贴板链接或手动新建下载后，这里会立即显示速度、总进度和分段进度。"
+                               FontSize="11" Opacity="0.7" TextWrapping="Wrap" TextAlignment="Center" />
+                </StackPanel>
+
+                <!-- 实时速度 + 曲线 -->
+                <StackPanel x:Name="SpeedBlock" Spacing="6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Bottom">
+                            <TextBlock Text="实时速度" FontSize="11" Opacity="0.7" />
+                            <TextBlock x:Name="SpeedText" Text="0 B/s" FontSize="26" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Canvas x:Name="SparkCanvas" Grid.Column="1" Width="148" Height="40"
+                                VerticalAlignment="Bottom">
+                            <Polygon x:Name="SpeedArea" Fill="{ThemeResource SiphonAccentSoftBrush}" />
+                            <Polyline x:Name="SpeedLine" Stroke="{ThemeResource SiphonAccentBrush}"
+                                      StrokeThickness="1.5" />
+                        </Canvas>
+                    </Grid>
+                    <TextBlock x:Name="SpeedMeta" FontSize="10" Opacity="0.65"
+                               Text="峰值 0 B/s · 平均 0 B/s · 0 个活动中" />
+                </StackPanel>
+
+                <!-- 总进度（所有活动 / 排队任务字节合计） -->
+                <Border x:Name="OverallCard" Style="{StaticResource SiphonCardBorderStyle}">
+                    <StackPanel Spacing="7">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="总进度" FontSize="11" Opacity="0.7" />
+                            <TextBlock x:Name="OverallPercent" Grid.Column="1" Text="—" FontSize="14"
+                                       FontWeight="SemiBold" />
+                        </Grid>
+                        <Grid Height="8">
+                            <Border CornerRadius="4" Background="{ThemeResource SiphonDividerBrush}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="OverallFillColumn" Width="0*" />
+                                    <ColumnDefinition x:Name="OverallRestColumn" Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="4"
+                                        Background="{ThemeResource SiphonAccentBrush}" />
+                            </Grid>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="OverallBytes" FontSize="10" Opacity="0.65" Text="0 B / —" />
+                            <TextBlock x:Name="OverallEta" Grid.Column="1" FontSize="10" Opacity="0.65" Text="—" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 焦点任务：速度、进度、分段进度 -->
+                <Border x:Name="FocusCard" Style="{StaticResource SiphonCardBorderStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="FocusIcon" Glyph="&#xE896;" FontSize="13" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FocusName" Grid.Column="1" Margin="7,0,6,0" FontSize="12"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Text="—" />
+                            <Border Grid.Column="2" CornerRadius="9" Padding="7,2"
+                                    Background="{ThemeResource SiphonSurfaceAltBrush}">
+                                <TextBlock x:Name="FocusState" FontSize="10" Opacity="0.85" Text="—" />
+                            </Border>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="FocusSpeed" FontSize="15" FontWeight="SemiBold" Text="—" />
+                            <TextBlock x:Name="FocusPercent" Grid.Column="1" Margin="8,0,0,0" FontSize="11"
+                                       Opacity="0.7" VerticalAlignment="Bottom" Text="—" />
+                            <TextBlock x:Name="FocusBytes" Grid.Column="3" FontSize="10" Opacity="0.65"
+                                       VerticalAlignment="Bottom" Text="—" />
+                        </Grid>
+
+                        <Grid Height="8">
+                            <Border CornerRadius="4" Background="{ThemeResource SiphonDividerBrush}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="FocusFillColumn" Width="0*" />
+                                    <ColumnDefinition x:Name="FocusRestColumn" Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="4"
+                                        Background="{ThemeResource SiphonAccentBrush}" />
+                            </Grid>
+                        </Grid>
+
+                        <TextBlock Text="分段进度" FontSize="10" Opacity="0.7" />
+                        <Grid x:Name="SegmentMap" Height="11" MinWidth="200" />
+                        <TextBlock x:Name="SegmentMeta" FontSize="10" Opacity="0.65" TextWrapping="Wrap" Text="—" />
+                        <TextBlock x:Name="FocusError" FontSize="10" TextWrapping="Wrap" MaxLines="2"
+                                   Foreground="{ThemeResource SiphonErrorBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 最近任务：点击切换焦点 -->
+                <StackPanel x:Name="RecentBlock" Spacing="5" Visibility="Collapsed">
+                    <TextBlock Text="最近任务" FontSize="11" Opacity="0.7" />
+                    <ItemsControl x:Name="RecentList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource MiniTaskRowStyle}"
+                                        Background="{Binding RowBackground}"
+                                        Tag="{Binding Id}" Click="RecentRow_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="{Binding Glyph}" FontSize="11" VerticalAlignment="Center"
+                                                  Foreground="{ThemeResource SiphonAccentBrush}" />
+                                        <TextBlock Grid.Column="1" Margin="8,0,6,0" FontSize="11"
+                                                   Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" FontSize="10" Opacity="0.65"
+                                                   Text="{Binding Right}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 底部动作：暂停/继续、全部暂停/继续、文件夹、链接、主窗口 -->
+        <Border Grid.Row="2" Padding="8,6"
+                BorderBrush="{ThemeResource SiphonDividerBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="ToggleFocusButton" Grid.Column="0" Style="{StaticResource MiniFooterButtonStyle}"
+                        AutomationProperties.Name="暂停或继续当前任务" Click="ToggleFocus_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon x:Name="ToggleFocusIcon" Glyph="&#xE769;" FontSize="10" />
+                        <TextBlock x:Name="ToggleFocusLabel" Text="暂停" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ToggleAllButton" Grid.Column="1" Style="{StaticResource MiniFooterButtonStyle}"
+                        AutomationProperties.Name="暂停或继续全部任务" Click="ToggleAll_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon x:Name="ToggleAllIcon" Glyph="&#xE769;" FontSize="10" />
+                        <TextBlock x:Name="ToggleAllLabel" Text="全部暂停" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RevealButton" Grid.Column="2" Style="{StaticResource MiniFooterButtonStyle}"
+                        AutomationProperties.Name="在文件夹中显示" Click="Reveal_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="10" />
+                        <TextBlock Text="文件夹" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="LinkButton" Grid.Column="3" Style="{StaticResource MiniFooterButtonStyle}"
+                        AutomationProperties.Name="复制下载链接" Click="Link_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE71B;" FontSize="10" />
+                        <TextBlock x:Name="LinkLabel" Text="链接" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="MainButton" Grid.Column="4" Style="{StaticResource MiniFooterButtonStyle}"
+                        AutomationProperties.Name="打开主窗口" Click="OpenMain_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="10" />
+                        <TextBlock Text="主窗口" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

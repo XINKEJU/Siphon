@@ -178,9 +178,27 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
   令牌显示与轮换、日志目录、数据目录。未实现项在对应页面逐条列出，不用假控件冒充。
 - **A10 对话框**：任务属性、文件哈希校验（MD5/SHA-1/SHA-256/SHA-512）、列设置与重置、
   最近任务、快捷键帮助、查找、Link Grabber；工具栏调度器按钮现在直接打开 Options 的调度器页。
-- **A11 下载浮窗**：`WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW`，用
-  `SetWindowPos(SWP_NOACTIVATE|SWP_SHOWWINDOW)` 显示，不抢焦点；最近 40 次采样的
-  速度曲线；鼠标离开 4 秒后自动收起。
+- **A11 下载小窗**（`MiniWindow`，对齐 macOS `DownloadPopupView`）：无边框、置顶、工具窗
+  （不占任务栏按钮、不进 Alt+Tab），显示时用 `SetWindowPos(SWP_NOACTIVATE|SWP_SHOWWINDOW)`
+  不抢焦点；内容含实时速度 + 40 次采样曲线、总进度（字节合计 + ETA）、焦点任务卡
+  （速度 / 进度 / `SegmentTelemetry` 分段格子 / 错误信息）、最近 6 个任务点击切换焦点；
+  底部动作：暂停/继续、全部暂停/继续、文件夹、复制链接、主窗口；键盘 Esc 收起、空格切换
+  焦点任务；标题栏整块可拖动（`WM_NCLBUTTONDOWN`），位置与尺寸持久化到 config；
+  Windows 11 圆角（`DWMWA_WINDOW_CORNER_PREFERENCE`）与最小尺寸约束（`WM_GETMINMAXINFO`）。
+  入口：工具栏「小窗」、查看菜单、Ctrl+Shift+D、托盘左键速览、任务栏缩略图工具栏按钮、
+  `siphon://popup`；新任务出现时按 `MiniWindowOnDownload` 自动弹出，全部任务进入终态 4 秒后
+  按 `MiniWindowAutoHide` 自动收起，固定（`MiniWindowPinned`）后常驻。设置 → 常规提供四个开关。
+- **图标与任务栏**：`windows/tools/make_icons.py` 生成全部图标（纯标准库，可复现）：
+  `AppIcon.ico` 为圆角矩形品牌底 + 白色下载箭头（16/20/24/32/40/48/64/96/128/256 共 10 档，
+  四角透明），托盘浅/深色两版（深色版多一圈浅色描边），任务栏缩略图工具栏按钮三枚。
+  窗口图标由 `Interop/WindowIcon` 统一设置（`AppWindow.SetIcon` + `WM_SETICON` 兜底）——
+  WinUI 3 窗口类默认无图标，不设时任务栏显示 Windows 通用占位图形。
+  任务栏按 AppUserModelID 取图标，`JumpList.EnsureStartMenuShortcut` 因此**每次启动都重写**
+  开始菜单快捷方式（旧快捷方式指向已不存在的 Debug 构建时，任务栏会退回占位图标）。
+- **任务栏深度集成**：进度条（`ITaskbarList3::SetProgressState/Value`）+ 缩略图工具栏
+  （`ThumbBarAddButtons`：继续全部 / 暂停全部 / 下载小窗，按钮可用性随队列状态刷新，
+  点击经 `WindowSubclass` 接收 `WM_COMMAND`）+ Jump List（显示主窗口 / 显示下载小窗 /
+  暂停全部 / 继续全部）。
 - **A14 拖放与剪贴板**：主窗口接受拖入的 `.torrent/.metalink` 与文本链接；
   菜单「从剪贴板添加」与 Link Grabber 提取 http/https/ftp/sftp/magnet，按中英文标点切分。
 - **A15 Quick Look**：应用内预览图片与文本（最多 512 KB），其他类型引导用默认应用打开。

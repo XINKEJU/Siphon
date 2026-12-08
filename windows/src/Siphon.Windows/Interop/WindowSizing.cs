@@ -64,6 +64,10 @@ internal static class WindowSizing
     /// <param name="owner">参照窗口：居中于它，并用它所在的显示器工作区；为空则居中于工作区。</param>
     public static void Apply(Window window, int widthDips, int heightDips, Window? owner = null)
     {
+        // 顺带把图标挂上：所有走这条路径的窗口（设置 / 预览 / 任务进度 / 小窗）都需要，
+        // 否则任务栏与 Alt+Tab 里显示的是 Windows 的通用占位图标。
+        WindowIcon.Apply(window);
+
         Place(window, owner, widthDips, heightDips, CurrentScale(window), center: true);
 
         if (window.Content is not FrameworkElement anchor)

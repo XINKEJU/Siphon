@@ -14,6 +14,7 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="ToggleNavPaneAccelerator_Invoked" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="B" Invoked="ToggleDetailPaneAccelerator_Invoked" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="D" Invoked="MiniWindowAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -164,6 +165,8 @@
                             <KeyboardAccelerator Modifiers="Control" Key="D" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="下载小窗" Click="MiniWindowMenu_Click"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+D" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutSubItem Text="主题">
                         <MenuFlyoutItem Text="跟随系统" Tag="Default" Click="ThemeItem_Click" />
@@ -378,6 +381,12 @@
                             </StackPanel>
                         </Button>
                         <Border Style="{StaticResource SiphonToolbarSeparatorStyle}" />
+                        <Button x:Name="MiniWindowButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="下载小窗" ToolTipService.ToolTip="下载小窗：悬浮小窗显示实时速度、总进度与分段进度（Ctrl+Shift+D）" Click="MiniWindowButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8A7;" FontSize="14" />
+                                <TextBlock Text="小窗" FontSize="12" />
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="QueueToggleButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="队列调度" ToolTipService.ToolTip="停止队列：暂停队列调度，已在下载的任务不受影响" Click="QueueToggle_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="QueueToggleIcon" Glyph="&#xE769;" FontSize="14" />

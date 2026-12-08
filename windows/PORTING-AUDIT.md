@@ -98,8 +98,9 @@
 | A8 | 每任务进度窗口（三 tab、分段位图、连接表） | `MDMProgressPanel.swift` | 🟡 | 已对齐 | `TaskProgressWindow` 概览/分段/连接，500 ms 刷新真实快照；连接页只显示引擎上报值。 |
 | A9 | Options 13 页 | `MDMOptionsView.swift`（82 KB） | 🟡 | 已对齐 | `OptionsWindow` 14 页（多出独立的文件类型页）；真实设置可落盘，未实现项在页面内逐条列出。 |
 | A10 | 10 类对话框 | SwiftUI `.sheet` + `fileImporter` | 🟡 | 已对齐 | Add URL/Add Torrent/Options/Properties/Verify/Columns/Recent/Shortcuts/Find/Link Grabber 均可用；Scheduler 在 Options 调度器页实现（C10）并可由工具栏直达。 |
-| A11 | 下载浮窗（无焦点、速度曲线、4 秒收起） | `DownloadPopupView.swift` | 🔴 | 已对齐 | `WS_EX_NOACTIVATE`+`SWP_NOACTIVATE`、40 次采样曲线、4 秒自动收起；实测不抢焦点。 |
-| A12 | 菜单栏常驻图标 + 面板 | `SystemPresence.swift` | 🔴 | 已对齐 | P0 已完成 `Shell_NotifyIcon`、托盘菜单与下载面板。 |
+| A11 | 下载小窗（无焦点、速度曲线、4 秒收起） | `DownloadPopupView.swift` | 🔴 | 已对齐 | 2026-12-09 由「托盘简易面板」升级为完整小窗 `MiniWindow`：实时速度 + 曲线、总进度与 ETA、焦点任务卡（含 `SegmentTelemetry` 分段格子）、最近任务切换、底部五项动作、Esc/空格、标题栏拖动、位置尺寸持久化、Win11 圆角与最小尺寸；入口为工具栏/查看菜单/Ctrl+Shift+D/托盘速览/缩略图工具栏/`siphon://popup`；新任务自动弹出 + 空闲自动收起 + 固定开关，设置页四项开关。实测自动弹出与下载中界面（695.8 KB/s、8 段分段图）正常。 |
+| A12 | 菜单栏常驻图标 + 面板 | `SystemPresence.swift` | 🔴 | 已对齐 | P0 已完成 `Shell_NotifyIcon`、托盘菜单与下载面板；2026-12-09 托盘图标改为圆角矩形品牌图标（深色任务栏版带浅色描边），左键打开小窗速览。 |
+| A13 | Dock / 任务栏集成 | `NSProgressIndicator`、Dock 菜单 | 🔴 | 已对齐 | 任务栏进度条 + 缩略图工具栏（继续全部 / 暂停全部 / 下载小窗）+ Jump List；窗口图标由 `Interop/WindowIcon` 统一设置，修复任务栏按钮显示 Windows 通用占位图标（根因：带 AppUserModelID 的开始菜单快捷方式指向已不存在的 Debug 构建，现每次启动重写）。 |
 | A13 | Dock 进度条 / 右键菜单 | `DockPresence.swift` | 🔴 | 已对齐 | P0 已完成 `ITaskbarList3` 进度与 Jump List。 |
 | A14 | 拖出文件、拖入 URL/种子、剪贴板导入 | `NSItemProvider` / `NSPasteboard` | 🟡 | 已对齐 | 主窗口拖入 `.torrent/.metalink`/文本链接；剪贴板添加与 Link Grabber（中英文标点）。 |
 | A15 | 空格 Quick Look / ⌘Y | `QuickLookController.swift` | 🔴 | 已对齐 | `PreviewWindow` 应用内预览图片/文本，其他类型交默认应用；Ctrl+Y。 |

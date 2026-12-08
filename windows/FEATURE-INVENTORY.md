@@ -53,9 +53,9 @@ macOS 版由「MDM 产品契约层 + Siphon 下载内核 + macOS 系统集成层
 | A8 | 每任务独立进度窗口：Status / Limiter / Completion 三 tab、分段位图、连接表 | AppKit `NSWindow` + `Views/MDM/MDMProgressPanel.swift` | 第二个 WinUI `Window` + `TabView` + 自绘分段条 | 🟡 |
 | A9 | Options 13 页（General / File types / Save to / Downloads / Connection / Proxy / Sites / Accounts / Sounds / Regional / Archives / Remote / Extensions） | `Views/MDM/MDMOptionsView.swift`（82 KB） | `NavigationView` + `SettingsCard` 风格页面，或独立 Options 窗口 | 🟡 |
 | A10 | Add URL / Add Torrent / Link Grabber / Find / Scheduler / Properties / Verify / Columns / Recent / Shortcuts 对话框 | SwiftUI `.sheet` + `fileImporter` | `ContentDialog` / 独立 `Window` + `FileOpenPicker` | 🟡 |
-| A11 | 下载浮窗：右下角无焦点浮层、速度曲线、分段进度、4 秒自动收起 | `NSPanel`（nonactivating）+ `Views/DownloadPopupView.swift` | 无边框 WinUI 窗口，设置 `WS_EX_NOACTIVATE`（Win32 互操作） | 🔴 |
+| A11 | 下载浮窗：右下角无焦点浮层、速度曲线、分段进度、4 秒自动收起 | `NSPanel`（nonactivating）+ `Views/DownloadPopupView.swift` | 无边框 WinUI 窗口 `MiniWindow`：工具窗 + `SWP_NOACTIVATE` 显示、速度曲线、总进度/ETA、焦点任务分段格子、最近任务切换、拖动与位置记忆、自动弹出/空闲收起/固定 | 🟢 |
 | A12 | 菜单栏常驻图标、左键下载面板、右键菜单、速度/百分比文字 | `NSStatusBar` / `NSStatusItem` / `NSPopover`；`Managers/SystemPresence.swift` | `Shell_NotifyIcon` + 自绘 WinUI 弹窗（可用 H.NotifyIcon 或 Win32 互操作） | 🔴 |
-| A13 | Dock 进度条、Dock 右键菜单 | `NSDockTile` + `applicationDockMenu`；`Managers/DockPresence.swift`、`AppDelegate.swift:166-214` | `ITaskbarList3.SetProgressValue/SetProgressState` + Jump List（`ICustomDestinationList`） | 🔴 |
+| A13 | Dock 进度条、Dock 右键菜单 | `NSDockTile` + `applicationDockMenu`；`Managers/DockPresence.swift`、`AppDelegate.swift:166-214` | `ITaskbarList3.SetProgressValue/SetProgressState` + 缩略图工具栏（`ThumbBarAddButtons`）+ Jump List（`ICustomDestinationList`） | 🟢 |
 | A14 | 行级拖出文件、拖入 URL/种子、剪贴板多行导入 | `NSItemProvider` / `NSPasteboard` | WinUI `DragDrop` + `Clipboard` API（WinRT） | 🟡 |
 | A15 | 空格 Quick Look、⌘Y | `QLPreviewPanel`；`Managers/QuickLookController.swift` | 无系统 Quick Look；用应用内预览窗（图片/文本/WebView2）或 Shell 预览处理程序 | 🔴 |
 | A16 | 删除进废纸篓、可恢复 | `NSWorkspace.recycle` | `SHFileOperation` / `IFileOperation` 送入回收站 | 🔴 |

@@ -273,6 +273,48 @@ public sealed partial class OptionsWindow : Window
             InfoLine($"当前下载目录：{_manager.Config.DownloadDirectory}")));
 
         BuildCustomCategoriesCard();
+        BuildMiniWindowCard();
+    }
+
+    // ------------------------------------------------------------------
+    // A11：下载小窗（对齐 macOS 的 popupOnDownload / popupActivate / popupAutoHide）
+    // ------------------------------------------------------------------
+
+    private void BuildMiniWindowCard()
+    {
+        ToggleSwitch Switch(bool value, Action<bool> apply)
+        {
+            var toggle = new ToggleSwitch { IsOn = value };
+            toggle.Toggled += (_, _) =>
+            {
+                apply(toggle.IsOn);
+                SaveConfig();
+            };
+            return toggle;
+        }
+
+        var onDownload = Switch(_manager.Config.MiniWindowOnDownload,
+            value => _manager.Config.MiniWindowOnDownload = value);
+        var activate = Switch(_manager.Config.MiniWindowActivate,
+            value => _manager.Config.MiniWindowActivate = value);
+        var autoHide = Switch(_manager.Config.MiniWindowAutoHide,
+            value => _manager.Config.MiniWindowAutoHide = value);
+        var pinned = Switch(_manager.Config.MiniWindowPinned,
+            value => _manager.Config.MiniWindowPinned = value);
+
+        PagePanel.Children.Add(Card(
+            new TextBlock
+            {
+                Text = "下载小窗",
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            },
+            InfoLine("悬浮小窗显示实时速度、总进度与分段进度。入口：工具栏「小窗」、Ctrl+Shift+D、"
+                     + "托盘左键速览、任务栏缩略图工具栏按钮、siphon://popup。"),
+            Field("新任务出现时自动弹出", onDownload),
+            Field("弹出时把主窗口带到前台", activate, "关闭时不会打断正在输入的浏览器。"),
+            Field("全部任务结束后自动收起", autoHide, "小窗被固定时不生效。"),
+            Field("固定小窗（不自动收起）", pinned)));
     }
 
     // ------------------------------------------------------------------

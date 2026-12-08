@@ -68,6 +68,7 @@ internal static class JumpList
             var tasks = new (string Name, string Arguments)[]
             {
                 ("显示主窗口", "siphon://show"),
+                ("显示下载小窗", "siphon://popup"),
                 ("暂停全部", "siphon://pause"),
                 ("继续全部", "siphon://resume")
             };
@@ -102,29 +103,32 @@ internal static class JumpList
                ?? throw new InvalidOperationException($"无法创建 COM 实例 {clsid}");
     }
 
-    /// <summary>开始菜单快捷方式承担 AppID 注册；已存在时不重复写入，避免与资源管理器争用。</summary>
+    /// <summary>
+    /// 开始菜单快捷方式承担 AppID 注册（任务栏按 AppUserModelID 归组并取图标）。
+    ///
+    /// 必须每次启动都重写：任务栏解析 AppID 图标时读的是这份快捷方式，
+    /// 旧快捷方式一旦指向已不存在的构建（例如早期 Debug 输出的 exe），
+    /// 任务栏按钮就会退回 Windows 的通用占位图标——窗口图标设对了也没用。
+    /// </summary>
     private static void EnsureStartMenuShortcut(string exe)
     {
         try
         {
             var path = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Siphon.lnk");
-            if (File.Exists(path))
-            {
-                return;
-            }
 
             var link = (IShellLinkW)CreateComObject(ShellLinkClsid);
             link.SetPath(exe);
             link.SetDescription("Siphon");
             link.SetIconLocation(exe, 0);
+            link.SetWorkingDirectory(Path.GetDirectoryName(exe) ?? string.Empty);
             SetStringProperty(link, AppUserModelFmtid, 5, AppUserModelId);
             ((IPersistFile)link).Save(path, true);
             SHChangeNotify(ShcneAssocChanged, ShcnfFlush, IntPtr.Zero, IntPtr.Zero);
         }
         catch
         {
-            // 开始菜单不可写时跳过。
+            // 开始菜单不可写时跳过：任务栏图标会退回默认，但不影响功能。
         }
     }
 
