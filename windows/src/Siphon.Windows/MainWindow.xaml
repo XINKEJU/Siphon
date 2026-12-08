@@ -296,40 +296,40 @@
                                     Background="Transparent" Height="46" VerticalAlignment="Center"
                                     HorizontalAlignment="Left">
                             <CommandBar.PrimaryCommands>
-                                <AppBarButton x:Name="AddUrlButton" Label="添加 URL" AutomationProperties.Name="添加 URL" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
+                                <AppBarButton x:Name="AddUrlButton" Label="添加 URL" AutomationProperties.Name="添加 URL" ToolTipService.ToolTip="添加 URL：输入下载地址或 magnet 链接" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="AddTorrentButton" Label="添加种子" AutomationProperties.Name="添加种子" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddTorrent_Click">
+                                <AppBarButton x:Name="AddTorrentButton" Label="添加种子" AutomationProperties.Name="添加种子" ToolTipService.ToolTip="添加种子：打开 .torrent / .metalink 文件" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddTorrent_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="ResumeButton" Label="继续" AutomationProperties.Name="继续" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Resume_Click">
+                                <AppBarButton x:Name="ResumeButton" Label="继续" AutomationProperties.Name="继续" ToolTipService.ToolTip="继续：恢复选中的任务" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Resume_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopButton" Label="停止" AutomationProperties.Name="停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Stop_Click">
-                                    <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                                <AppBarButton x:Name="StopButton" Label="停止" AutomationProperties.Name="停止" ToolTipService.ToolTip="停止：暂停选中的任务（之后可继续）" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Stop_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE769;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopAllButton" Label="全部停止" AutomationProperties.Name="全部停止" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopAll_Click">
-                                    <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                                <AppBarButton x:Name="StopAllButton" Label="全部停止" AutomationProperties.Name="全部停止" ToolTipService.ToolTip="全部停止：暂停所有正在下载与排队中的任务" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopAll_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xEE95;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="RemoveButton" Label="删除" AutomationProperties.Name="删除" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Remove_Click">
+                                <AppBarButton x:Name="RemoveButton" Label="删除" AutomationProperties.Name="删除" ToolTipService.ToolTip="删除：把选中任务从列表移除（已下载的文件保留）" Style="{StaticResource SiphonToolbarButtonStyle}" Click="Remove_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" AutomationProperties.Name="删除已完成" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
+                                <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" AutomationProperties.Name="删除已完成" ToolTipService.ToolTip="删除已完成：清理列表里所有已完成的任务" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE73E;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton Label="设置" AutomationProperties.Name="设置" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
+                                <AppBarButton Label="设置" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置：打开选项窗口" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE713;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="SchedulerButton" Label="调度器" AutomationProperties.Name="调度器" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">
+                                <AppBarButton x:Name="SchedulerButton" Label="调度器" AutomationProperties.Name="调度器" ToolTipService.ToolTip="调度器：设置定时开始/停止与时段窗口" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE787;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator />
-                                <AppBarButton x:Name="StartQueueButton" Label="启动队列" AutomationProperties.Name="启动队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StartQueue_Click">
+                                <AppBarButton x:Name="StartQueueButton" Label="启动队列" AutomationProperties.Name="启动队列" ToolTipService.ToolTip="启动队列：恢复队列调度，让排队中的任务开始下载" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StartQueue_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE768;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton x:Name="StopQueueButton" Label="停止队列" AutomationProperties.Name="停止队列" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopQueue_Click">
+                                <AppBarButton x:Name="StopQueueButton" Label="停止队列" AutomationProperties.Name="停止队列" ToolTipService.ToolTip="停止队列：暂停队列调度，已在下载的任务不受影响" Style="{StaticResource SiphonToolbarButtonStyle}" Click="StopQueue_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
                                 </AppBarButton>
                             </CommandBar.PrimaryCommands>

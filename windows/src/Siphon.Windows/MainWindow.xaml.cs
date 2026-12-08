@@ -296,6 +296,7 @@ public sealed partial class MainWindow : Window
         UpdateTaskbar(snapshots);
         UpdateTrayStatus(snapshots);
         NotifyCompletions(snapshots);
+        UpdateCommandState();
     }
 
     /// <summary>托盘悬停提示与下载面板的实时内容。</summary>
@@ -1648,6 +1649,37 @@ public sealed partial class MainWindow : Window
     {
         _selected = TaskList.SelectedItem as TaskRow;
         UpdateDetail();
+        UpdateCommandState();
+    }
+
+    /// <summary>
+    /// 按当前选中项与任务集合刷新工具栏按钮的可用状态。
+    /// 之前这些按钮永远是启用的，点了只会往底部状态栏写一行 11px 灰字，
+    /// 看起来就是「点了没反应」；把不可用的按钮直接置灰，用户一眼能看出为什么。
+    /// </summary>
+    private void UpdateCommandState()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var selected = _selected;
+        var rows = _rowMap.Values;
+
+        ResumeButton.IsEnabled = selected is not null
+            && selected.Status is DownloadState.Stopped or DownloadState.Error;
+        StopButton.IsEnabled = selected is not null
+            && selected.Status is DownloadState.Downloading or DownloadState.Queued;
+        RemoveButton.IsEnabled = selected is not null;
+
+        StopAllButton.IsEnabled = rows.Any(row =>
+            row.Status is DownloadState.Downloading or DownloadState.Queued);
+        RemoveCompletedButton.IsEnabled = rows.Any(row => row.Status == DownloadState.Complete);
+
+        var queueRunning = _manager.Config.QueueRunning;
+        StartQueueButton.IsEnabled = !queueRunning;
+        StopQueueButton.IsEnabled = queueRunning;
     }
 
     private async void AddUrl_Click(object sender, RoutedEventArgs e)

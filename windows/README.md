@@ -691,6 +691,14 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   再处理参数、`MainWindow` 暴露 `BringToFront()`（内部走 `ShowFromTray`）。
   实测：`taskkill /PID`（不带 `/F`）让窗口收起到托盘后，再启动一次，窗口标题从 `SiphonTrayWindow`
   变回 `Siphon`、主窗口句柄恢复，进程仍是原来那一个。
+- **工具栏三个一模一样的方框、部分按钮点了没反应**：`停止`/`全部停止`/`停止队列` 都用了 `E71A`，
+  而这个码点在 Segoe Fluent Icons 里是**空心方框**（glyf 里只有内外两个轮廓），三个并排等于三个占位符。
+  已改：`停止` → `E769`（暂停双竖条）、`全部停止` → `EE95`（实心方块）、`停止队列` 保留 `E71A`（空心），
+  并给 11 个按钮全部补了 `ToolTipService.ToolTip`（写明动作与副作用，例如「停止队列：暂停队列调度，
+  已在下载的任务不受影响」）。「点了没反应」是另一回事：按钮从来没有 `IsEnabled` 管理，
+  无选中项时点继续/停止只往底部状态栏写一行 11px 灰字。新增 `UpdateCommandState()`，
+  按选中项状态与任务集合置灰不可用的按钮（继续仅停止/出错可用、全部停止仅在有活动任务时可用、
+  启动/停止队列按 `Config.QueueRunning` 互斥）。
 - **安装版界面全是 `category.all` 这类资源键名**：`Localization` 靠从 exe 目录向上回溯找
   `Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
   打包脚本新增第 4 步，把 `windows/Resources/i18n`（93 个文件）复制进安装目录的
