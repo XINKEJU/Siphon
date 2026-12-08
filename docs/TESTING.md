@@ -32,7 +32,7 @@ GitHub Actions 在每次 push / PR 上执行 `swift build` 与完整 34 步套�
 
 ## 端口卫生
 
-套件用固定端口（18765–18791）跑真实网络用例。启动时会先清理上一轮中断遗留的 python `http.server` 与 aria2c 测试 daemon：遗留的监听者会让就绪探测（纯 TCP connect）连到错误对端，套件于是把守护进程的行为报成引擎缺陷——曾因此出现「预分配 `.part` 被当作全零发布」的假失败。`NativeHTTPResumeTests` 另在启动 fixture 前预检端口占用，占用时直接以可执行提示退出，不再静默测量陌生进程。
+套件用固定端口（18765–18791）跑真实网络用例。启动时会先清理上一轮中断遗留的 python `http.server` 与 aria2c 测试 daemon：遗留的监听者会让就绪探测（纯 TCP connect）连到错误对端，套件于是把守护进程的行为报成引擎缺陷——曾因此出现第 14 步「预分配 `.part` 被当作全零发布」与第 17 步 RSS「seed run recorded both guids: got []」这两类假失败——两者都被误判为既有回归，实际是残留进程占着 18790 / 18791。`NativeHTTPResumeTests` 另在启动 fixture 前预检端口占用，占用时直接以可执行提示退出，不再静默测量陌生进程。
 
 ## 给改动补一条断言
 

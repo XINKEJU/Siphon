@@ -17,6 +17,10 @@
 - README 由 587 行的单文件总文档瘦身为导览（定位、能力摘要、构建三步、目录索引、文档索引），技术细节迁入 `docs/` 对应专题。
 - `NativeHTTP/` 实际文件数由 14 增至 17（新增 `ProgressTracker`、`MirrorSelector`、`HostHealthStore`、`NetworkInterfaces`），文档同步修正。
 
+### Fixed
+
+- 套件不再因残留 fixture 进程产生假失败：启动时清理上一轮中断遗留的 `http.server` / aria2c，第 14 步（原生 HTTP 续传）与第 17 步（RSS guid 差分）此前被误判为既有回归的两处失败随之消失；固定端口 fixture 增加占用预检。
+
 ### Refactor
 
 - 拆分三个越线文件，恢复「单文件不超过 500 行」的单一职责约定，语句等价性校验零差异：
