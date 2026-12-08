@@ -250,7 +250,11 @@ struct MDMRegionalPage: View {
     }
 
     private var languages: [Language] {
-        MDMI18n.availableLanguages.map { Language(code: $0.code, name: $0.name) }
+        MDMI18n.availableLanguages.map {
+            Language(code: $0.code,
+                     name: MDMI18n.shared.isReviewed($0.code)
+                        ? $0.name : $0.name + MDMI18n.machineTranslatedSuffix)
+        }
     }
 
     @State private var selected = MDMI18n.shared.language
@@ -295,7 +299,7 @@ struct MDMRegionalPage: View {
                     Slider(value: $theme.scale, in: 1.0...2.0, step: 0.05)
                 }
 
-                Text("共 \(MDMI18n.availableLanguages.count) 种语言，常用的 12 种已人工校对。")
+                Text("共 \(MDMI18n.availableLanguages.count) 种语言，其中 \(MDMI18n.reviewedCount) 种已人工校对，带「机器翻译」标记的是自动翻译，专有名词可能不准。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -437,7 +441,7 @@ struct MDMArchivesPage: View {
                     get: { autoExtract },
                     set: { autoExtract = $0
                           UserDefaults.standard.set($0, forKey: ArchiveManager.autoExtractKey) }))
-                Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z（需安装 p7zip）。解压到同名文件夹，原文件保留；rar 暂不支持。")
+                Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             MDMSection("完成后处理命令") {

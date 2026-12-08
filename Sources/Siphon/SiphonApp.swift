@@ -281,12 +281,14 @@ struct SiphonCommands: Commands {
             }
             Menu("语言") {
                 ForEach(MDMI18n.availableLanguages, id: \.code) { language in
+                    let label = MDMI18n.shared.isReviewed(language.code)
+                        ? language.name : language.name + MDMI18n.machineTranslatedSuffix
                     Button {
                         MDMI18n.shared.language = language.code
                     } label: {
                         if MDMI18n.shared.language == language.code {
-                            Label(language.name, systemImage: "checkmark")
-                        } else { Text(language.name) }
+                            Label(label, systemImage: "checkmark")
+                        } else { Text(label) }
                     }
                 }
             }
