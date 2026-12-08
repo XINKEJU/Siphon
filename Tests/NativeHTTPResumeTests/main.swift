@@ -74,7 +74,11 @@ let fixtureSHA512 = SHA512.hash(data: fixture)
 
 // MARK: test servers
 
-func startServer(port: UInt16, honorRange: Bool, etag: String, sendLength: Bool = true) -> Process {
+func startServer(port: UInt16, honorRange: Bool, advertiseRange: Bool? = nil,
+                 etag: String, sendLength: Bool = true) -> Process {
+    // `advertiseRange` lets a test lie on HEAD while ignoring Range on GET —
+    // the unknown-size + 200 downgrade path that used to complete an empty file.
+    let advertises = advertiseRange ?? honorRange
     let script = """
     import http.server, socketserver, os, re
     ROOT = '\(tmp.path)'
@@ -82,7 +86,7 @@ func startServer(port: UInt16, honorRange: Bool, etag: String, sendLength: Bool 
         def do_HEAD(self):
             p = os.path.join(ROOT, self.path.lstrip('/'))
             self.send_response(200)
-            self.send_header('Accept-Ranges', 'bytes' if \(honorRange ? "True" : "False") else 'none')
+            self.send_header('Accept-Ranges', 'bytes' if \(advertises ? "True" : "False") else 'none')
             if \(sendLength ? "True" : "False"):
                 self.send_header('Content-Length', str(os.path.getsize(p)))
             self.send_header('ETag', '\(etag)')
@@ -349,6 +353,55 @@ do {
     check(got == fixture, "unknown-size bytes exact")
     check(engine.lastSegmentCount <= 1, "sentinel part never split (single connection)",
           "peak=\(engine.lastSegmentCount)")
+}
+
+// MARK: - 5b. advertises ranges, ignores them, no Content-Length
+// Regression: passing end = -1 to convertToSingleStream() put `end` before
+// `cursor`; approveWrite() then rejected every byte and the pool reported a
+// successful zero-byte download.
+
+do {
+    let srv = startServer(port: 18789, honorRange: false, advertiseRange: true,
+                          etag: "etag-liar", sendLength: false)
+    defer { killServer(srv) }
+    let engine = HTTPDownloadEngine()
+    let dest = tmp.appendingPathComponent("unknown-size-liar.bin")
+    let task = DownloadTask(source: URL(string: "http://127.0.0.1:18789/fixture-source.bin")!,
+                            destination: dest)
+    let box = StateBox(taskID: task.id)
+    engine.delegate = box
+    try await engine.submit(task)
+    check(await waitState(box, states: [.completed], timeout: 30),
+          "range-lying unknown-size download completed",
+          "state=\(box.state) err=\(String(describing: box.error))")
+    let got = (try? Data(contentsOf: dest)) ?? Data()
+    check(got == fixture, "range-lying unknown-size bytes exact (not an empty file)",
+          "count=\(got.count)/\(fixture.count)")
+}
+
+// MARK: - 5c. full-size .part without a sidecar = interrupted preallocation
+// Regression: size == total with no sidecar used to short-circuit as completed,
+// publishing an all-zero file after a crash in the preallocation window.
+
+do {
+    let srv = startServer(port: 18790, honorRange: true, etag: "etag-prealloc")
+    defer { killServer(srv) }
+    let engine = HTTPDownloadEngine()
+    let dest = tmp.appendingPathComponent("prealloc.bin")
+    let part = URL(fileURLWithPath: dest.path + ".part")
+    try Data(repeating: 0, count: size).write(to: part)
+    check(Sidecar.load(for: part) == nil, "fixture .part has no sidecar")
+    let task = DownloadTask(source: URL(string: "http://127.0.0.1:18790/fixture-source.bin")!,
+                            destination: dest)
+    let box = StateBox(taskID: task.id)
+    engine.delegate = box
+    try await engine.submit(task)
+    check(await waitState(box, states: [.completed], timeout: 30),
+          "preallocated .part without sidecar re-downloads",
+          "state=\(box.state) err=\(String(describing: box.error))")
+    let got = (try? Data(contentsOf: dest)) ?? Data()
+    check(got == fixture, "preallocated .part is not published as zeros",
+          "count=\(got.count)/\(fixture.count)")
 }
 
 // MARK: - 6. poisoned sidecar (cursor beyond bytes on disk) is discarded

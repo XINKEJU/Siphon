@@ -9,6 +9,7 @@ struct TaskDetailView: View {
     @ObservedObject private var theme = MDMThemeStore.shared
     let task: DownloadTask
     @State private var previewTask: DownloadTask?
+    @State private var plannedStart = Date().addingTimeInterval(3600)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -75,6 +76,25 @@ struct TaskDetailView: View {
                             .font(.caption).foregroundStyle(.orange)
                     }
                     Text("连接数与画质修改会在下一次开始或续传时生效。")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+
+                Section("定时开始") {
+                    HStack {
+                        DatePicker("", selection: $plannedStart,
+                                   in: Date()...Date().addingTimeInterval(365 * 24 * 3600),
+                                   displayedComponents: [.date, .hourAndMinute])
+                            .labelsHidden()
+                        Button("设为开始时间") {
+                            store.setTaskStartAt(task.id, plannedStart)
+                        }
+                    }
+                    if let startAt = task.startAt {
+                        LabeledContent("当前定时",
+                                       value: startAt.formatted(date: .abbreviated, time: .shortened))
+                        Button("取消定时") { store.setTaskStartAt(task.id, nil) }
+                    }
+                    Text("到点前任务保持待下载，不占用连接；应用需保持运行。")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
 

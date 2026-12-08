@@ -168,6 +168,45 @@ check(PluginHost.shared.pluginInfos.first { $0.name == "PrioHigh" }?.enabled == 
       "disable state reflected in pluginInfos")
 PluginHost.shared.setEnabled(name: "PrioHigh", on: true)
 
+// MARK: - capability: storage + network whitelist
+
+makePlugin("capable", manifest: """
+{"name":"Capable","version":"2.1","apiVersion":2,"priority":30,
+ "match":["capable.test/*"],
+ "permissions":["network:api.test","network:*.cdn.test"],
+ "script":"main.js"}
+""", script: """
+storage.set("seen", "yes");
+function resolve(url, headers) {
+  var blocked = fetchSync("https://evil.test/x");
+  return { url: "https://api.test/ok.bin",
+           name: storage.get("seen"),
+           queue: String(blocked.error || "") };
+}
+""")
+makePlugin("badperm", manifest: """
+{"name":"BadPerm","version":"1.0","match":["badperm.test/*"],
+ "permissions":["filesystem:/"]}
+""", script: "function resolve(u) { return { url: u }; }")
+PluginHost.shared.reload()
+check(PluginHost.shared.pluginNames.contains("Capable"),
+      "network permission accepted")
+check(PluginHost.shared.pluginInfos.contains {
+        $0.name == "BadPerm" && $0.error?.contains("权限") == true
+      }, "non-network permission refused")
+let storageFile = dir.appendingPathComponent("capable/.storage.json")
+check(FileManager.default.fileExists(atPath: storageFile.path),
+      "storage persisted to disk")
+if let resolved = PluginHost.shared.resolve(urlString: "https://capable.test/a",
+                                            headers: [:]) {
+    check(resolved.name == "yes", "storage survives reload",
+          resolved.name ?? "nil")
+    check(resolved.queueName?.contains("白名单") == true,
+          "fetchSync blocks non-whitelisted host", resolved.queueName ?? "nil")
+} else {
+    check(false, "capable plugin resolved")
+}
+
 // MARK: - example plugin writer
 
 let example = PluginHost.shared.createExamplePlugin()

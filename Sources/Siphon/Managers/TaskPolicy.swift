@@ -40,11 +40,32 @@ public struct ScheduleWindow: Codable, Equatable {
     public var enabled: Bool
     public var start: String   // e.g. "22:00"
     public var end: String     // e.g. "07:00"
+    /// 生效的星期（`Calendar` 的 weekday：1=周日 … 7=周六）。空集 = 每天。
+    public var daysOfWeek: Set<Int>
 
-    public init(enabled: Bool = false, start: String = "", end: String = "") {
+    public init(enabled: Bool = false, start: String = "", end: String = "",
+                daysOfWeek: Set<Int> = []) {
         self.enabled = enabled
         self.start = start
         self.end = end
+        self.daysOfWeek = daysOfWeek.filter { (1...7).contains($0) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case enabled, start, end, daysOfWeek }
+
+    /// 旧版本只存 enabled/start/end；缺失的 daysOfWeek 视为“每天”。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        start = try c.decode(String.self, forKey: .start)
+        end = try c.decode(String.self, forKey: .end)
+        daysOfWeek = Set((try c.decodeIfPresent([Int].self, forKey: .daysOfWeek) ?? [])
+            .filter { (1...7).contains($0) })
+    }
+
+    /// 空集解释为每天；UI 用同一语义显示“不勾选 = 全部”。
+    public var effectiveDays: Set<Int> {
+        daysOfWeek.isEmpty ? Set(1...7) : daysOfWeek
     }
 
     private func minutes(_ s: String) -> Int? {
@@ -60,13 +81,25 @@ public struct ScheduleWindow: Codable, Equatable {
     }
 
     /// True when `date` is inside the window. Supports windows that cross midnight
-    /// (22:00–07:00): inside if now >= start || now < end.
+    /// (22:00–07:00). 星期按「窗口开始的那一天」计算：周一 22:00–07:00 的
+    /// 周二 02:00 仍算周一这一档。
     public func contains(_ date: Date = Date()) -> Bool {
         guard isValid, let s = minutes(start), let e = minutes(end) else { return false }
         let cal = Calendar.current
-        let comp = cal.dateComponents([.hour, .minute], from: date)
+        let comp = cal.dateComponents([.hour, .minute, .weekday], from: date)
         let now = (comp.hour ?? 0) * 60 + (comp.minute ?? 0)
-        return s < e ? (now >= s && now < e) : (now >= s || now < e)
+        let weekday = comp.weekday ?? 1
+        let days = effectiveDays
+        if s < e {
+            return days.contains(weekday) && now >= s && now < e
+        }
+        // 跨零点：now >= s 属于当天；now < e 属于前一天（周日的前一天是周六）。
+        if now >= s { return days.contains(weekday) }
+        if now < e {
+            let previous = weekday == 1 ? 7 : weekday - 1
+            return days.contains(previous)
+        }
+        return false
     }
 }
 

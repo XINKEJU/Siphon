@@ -152,7 +152,7 @@ public final class MCPServer {
             let rpc: [String: Any] = [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "Siphon", "version": "0.5.0"],
+                "serverInfo": ["name": "Siphon", "version": "0.5.1"],
             ]
             result = Self.jsonRPCResult(id: id, result: rpc)
         case "notifications/initialized", "ping":
@@ -181,7 +181,7 @@ public final class MCPServer {
     func processServerCard() -> Data {
         let card: [String: Any] = [
             "name": "Siphon",
-            "version": "0.5.0",
+            "version": "0.5.1",
             "protocolVersion": "2024-11-05",
             "transport": ["type": "http", "url": "http://127.0.0.1:\(Self.port)/mcp"],
             "authentication": ["type": "bearer", "tokenEndpoint": "settings://integration/token"],

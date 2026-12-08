@@ -218,7 +218,23 @@ struct GeneralSettingsView: View {
                             set: { store.scheduleWindow.end = $0 }))
                             .textFieldStyle(.roundedBorder)
                     }
-                    Text("时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。")
+                    HStack(spacing: 6) {
+                        ForEach(0..<7, id: \.self) { index in
+                            let day = index + 1
+                            Toggle(["日", "一", "二", "三", "四", "五", "六"][index], isOn: Binding(
+                                get: { store.scheduleWindow.effectiveDays.contains(day) },
+                                set: { on in
+                                    var days = store.scheduleWindow.effectiveDays
+                                    if on { days.insert(day) } else { days.remove(day) }
+                                    // 全选存空集，保持「每天」的默认语义。
+                                    store.scheduleWindow.daysOfWeek =
+                                        days.count == 7 ? [] : days
+                                }))
+                            .toggleStyle(.button)
+                            .controlSize(.mini)
+                        }
+                    }
+                    Text("只在这些星期生效（不勾选 = 每天）。时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。")
                         .font(.caption).foregroundStyle(.tertiary)
                 }
 

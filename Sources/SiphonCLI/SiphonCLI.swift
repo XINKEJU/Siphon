@@ -72,7 +72,7 @@ struct SiphonCLI {
             case "schema":
                 try await schema()
             case "--version", "-v":
-                print("Siphon CLI 0.5.0")
+                print("Siphon CLI 0.5.1")
             default:
                 print("Unknown command: \(command)")
                 printUsage()

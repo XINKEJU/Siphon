@@ -1,0 +1,40 @@
+import Foundation
+
+// MARK: - BT 文件选择与快照
+
+extension DownloadStore {
+    /// Files of a multi-file torrent (empty when the task is not on aria2 or the
+    /// magnet's metadata has not been resolved yet).
+    public func btFiles(for id: UUID) async -> [Aria2Engine.BTFile] {
+        await aria2?.listFiles(taskID: id) ?? []
+    }
+
+    /// Unified torrent backend for the five-tab progress window.
+    public var torrentBackend: (any TorrentBackend)? { aria2?.torrentBackend }
+
+    /// Fetch a point-in-time BitTorrent snapshot. Non-BT tasks return an empty
+    /// snapshot; the progress window only shows torrent tabs for BT/magnet tasks.
+    public func torrentSnapshot(for id: UUID) async -> TorrentSnapshot {
+        guard let backend = torrentBackend else { return TorrentSnapshot() }
+        return await backend.snapshot(taskID: id)
+    }
+
+    public func setTorrentSequential(_ id: UUID, enabled: Bool) async throws {
+        try await torrentBackend?.setSequential(taskID: id, enabled: enabled)
+    }
+
+    public func recheckTorrent(_ id: UUID) async throws {
+        try await torrentBackend?.recheck(taskID: id)
+    }
+
+    public func setTorrentUploadLimit(_ id: UUID, bytesPerSec: Int64?) async throws {
+        try await torrentBackend?.setUploadLimit(taskID: id, bytesPerSec: bytesPerSec)
+    }
+
+    /// Apply the checked file set via aria2's `select-file`. Returns false when
+    /// the selection is empty or aria2 rejected it (metadata not loaded yet).
+    public func applyBTFileSelection(_ id: UUID, indexes: [Int]) async -> Bool {
+        guard let aria2 else { return false }
+        return await aria2.selectFiles(taskID: id, indexes: indexes)
+    }
+}

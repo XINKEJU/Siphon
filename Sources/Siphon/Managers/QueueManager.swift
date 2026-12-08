@@ -12,6 +12,8 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
     /// Optional schedule, e.g. 00:00–07:00. `nil` means always active.
     public var startHour: Int?
     public var endHour: Int?
+    /// 生效星期（`Calendar` weekday：1=周日 … 7=周六）。空集 = 每天。
+    public var daysOfWeek: Set<Int>
     /// Higher-priority queues win pending slots before lower ones.
     public var priority: Int
     /// Aggregate cap for this queue in bytes/s; `0` means unlimited. The
@@ -20,15 +22,17 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
 
     public init(id: UUID = UUID(), name: String, maxConcurrent: Int = 3,
                 isSequential: Bool = false, startHour: Int? = nil, endHour: Int? = nil,
-                priority: Int = 0, speedLimit: Int64 = 0) {
+                daysOfWeek: Set<Int> = [], priority: Int = 0, speedLimit: Int64 = 0) {
         self.id = id; self.name = name; self.maxConcurrent = maxConcurrent
         self.isSequential = isSequential; self.startHour = startHour; self.endHour = endHour
+        self.daysOfWeek = daysOfWeek.filter { (1...7).contains($0) }
         self.priority = priority
         self.speedLimit = speedLimit
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, maxConcurrent, isSequential, startHour, endHour, priority, speedLimit
+        case id, name, maxConcurrent, isSequential, startHour, endHour, daysOfWeek,
+             priority, speedLimit
     }
 
     /// Custom decode so queues persisted before priority/speed existed still
@@ -41,6 +45,8 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
         isSequential = (try? c.decode(Bool.self, forKey: .isSequential)) ?? false
         startHour = try? c.decodeIfPresent(Int.self, forKey: .startHour)
         endHour = try? c.decodeIfPresent(Int.self, forKey: .endHour)
+        daysOfWeek = Set(((try? c.decodeIfPresent([Int].self, forKey: .daysOfWeek)) ?? [])
+            .filter { (1...7).contains($0) })
         priority = (try? c.decode(Int.self, forKey: .priority)) ?? 0
         speedLimit = (try? c.decode(Int64.self, forKey: .speedLimit)) ?? 0
     }
@@ -55,6 +61,7 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
         q.speedLimit = max(0, speedLimit)
         if let s = startHour { q.startHour = min(23, max(0, s)) }
         if let e = endHour { q.endHour = min(23, max(0, e)) }
+        q.daysOfWeek = daysOfWeek.filter { (1...7).contains($0) }
         return q
     }
 
@@ -67,10 +74,18 @@ public struct DownloadQueue: Identifiable, Codable, Sendable, Equatable {
         // Equal endpoints are not a zero-length window; treating them as
         // "always active" stops a typo from freezing every pending task.
         if s == e { return true }
-        let hour = Calendar.current.component(.hour, from: date)
-        // Window may wrap midnight (e.g. 23:00–07:00).
-        if s <= e { return hour >= s && hour < e }
-        return hour >= s || hour < e
+        let comp = Calendar.current.dateComponents([.hour, .weekday], from: date)
+        let hour = comp.hour ?? 0
+        let weekday = comp.weekday ?? 1
+        let days = daysOfWeek.isEmpty ? Set(1...7) : daysOfWeek
+        if s <= e { return days.contains(weekday) && hour >= s && hour < e }
+        // 跨零点：hour >= s 属于当天；hour < e 属于前一天。
+        if hour >= s { return days.contains(weekday) }
+        if hour < e {
+            let previous = weekday == 1 ? 7 : weekday - 1
+            return days.contains(previous)
+        }
+        return false
     }
 }
 

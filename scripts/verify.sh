@@ -34,7 +34,7 @@ fi
 
 MODELS=(Sources/Siphon/Models/*.swift)
 # DownloadState.displayName now resolves through the shared i18n catalog.
-MODELS+=(Sources/Siphon/MDM/I18n.swift)
+MODELS+=(Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift)
 ED2K=(Sources/Siphon/Engines/ED2K/MD4.swift
       Sources/Siphon/Engines/ED2K/ED2KHash.swift
       Sources/Siphon/Engines/ED2K/ED2KURI.swift)
@@ -68,7 +68,14 @@ HTTP_EXTRA=(Sources/Siphon/Engines/Shared/NetFailure.swift
             Sources/Siphon/Engines/Shared/ExternalRunner.swift
             Sources/Siphon/Engines/Shared/ChecksumVerifier.swift
             Sources/Siphon/Engines/Shared/DiskSpaceGuard.swift
-            Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift)
+            Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift
+            Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift
+            Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift
+            Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift
+            Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift
+            Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift
+            Sources/Siphon/Engines/NativeHTTP/SizePlan.swift
+            Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift)
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"; kill "${SERVER_PID:-}" "${SERVER2_PID:-}" "${SERVER3_PID:-}" \
@@ -209,7 +216,7 @@ swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCo
 echo "== [8/34] ED2K engine (resume destination regression) =="
 swiftc -o "$TMP/ed2kengine" Tests/ED2KTests/main.swift \
     Sources/Siphon/Models/*.swift \
-    Sources/Siphon/MDM/I18n.swift \
+    Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift \
     Sources/Siphon/Engines/Engine.swift \
     Sources/Siphon/Managers/SpeedLimitController.swift \
     Sources/Siphon/Engines/Shared/NetFailure.swift \
@@ -220,11 +227,12 @@ swiftc -o "$TMP/ed2kengine" Tests/ED2KTests/main.swift \
 echo "== [9/34] NativeMessagingServer (split-request regression) =="
 swiftc -framework Network -o "$TMP/nativemsg" \
     Tests/NativeMessagingTests/main.swift \
-    Sources/Siphon/BrowserExtension/NativeMessagingServer.swift \
-    Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift \
+    Sources/Siphon/BrowserExtension/NativeMessagingServer.swift Sources/Siphon/BrowserExtension/NativeMessagingServer+*.swift \
+    Sources/Siphon/BrowserExtension/AutomationIdempotency.swift \
+    Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift \
     Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift \
     Sources/Siphon/MDM/ProductIdentity.swift \
-    Sources/Siphon/MDM/I18n.swift \
+    Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift \
     "${KEYCHAIN[@]}"
 "$TMP/nativemsg"
 
@@ -329,7 +337,7 @@ for _ in $(seq 1 50); do
 done
 swiftc -o "$TMP/ed2knative" Tests/ED2KNativeTests/main.swift \
     Sources/Siphon/Models/*.swift \
-    Sources/Siphon/MDM/I18n.swift \
+    Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift \
     Sources/Siphon/Engines/Engine.swift \
     Sources/Siphon/Managers/SpeedLimitController.swift \
     Sources/Siphon/Engines/Shared/NetFailure.swift \
@@ -402,7 +410,7 @@ swiftc -framework SystemConfiguration -framework JavaScriptCore \
 
 echo "== [16/34] JavaScriptCore plugin host (sandbox + CRLF guard) =="
 swiftc -framework JavaScriptCore -o "$TMP/plugins" \
-    Tests/PluginHostTests/main.swift Sources/Siphon/Plugins/PluginHost.swift
+    Tests/PluginHostTests/main.swift Sources/Siphon/Plugins/PluginHost*.swift
 "$TMP/plugins"
 
 echo "== [17/34] RSS/Atom feed parsing + guid diffing (loopback) =="
@@ -414,7 +422,7 @@ echo "== [18/34] FTP directory listing (MLSD/LIST/NLST parser) =="
 swiftc -framework SystemConfiguration -framework JavaScriptCore \
     -o "$TMP/ftplist" Tests/FTPListerTests/main.swift \
     Sources/Siphon/Models/*.swift \
-    Sources/Siphon/MDM/I18n.swift \
+    Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift \
     Sources/Siphon/Protocols/FTPDirectoryLister.swift \
     Sources/Siphon/Protocols/ProtocolSettings.swift \
     Sources/Siphon/Protocols/ProxyRouter.swift \
@@ -453,11 +461,12 @@ swiftc -framework Network -o "$TMP/mcp" \
 echo "== [23/34] loopback API token (REST + MCP auth, no CORS) =="
 swiftc -framework Network -o "$TMP/localauth" \
     Tests/LocalAuthTests/main.swift \
-    Sources/Siphon/BrowserExtension/NativeMessagingServer.swift \
-    Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift \
+    Sources/Siphon/BrowserExtension/NativeMessagingServer.swift Sources/Siphon/BrowserExtension/NativeMessagingServer+*.swift \
+    Sources/Siphon/BrowserExtension/AutomationIdempotency.swift \
+    Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift \
     Sources/Siphon/BrowserExtension/MCPServer.swift \
     Sources/Siphon/MDM/ProductIdentity.swift \
-    Sources/Siphon/MDM/I18n.swift \
+    Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift \
     "${KEYCHAIN[@]}"
 "$TMP/localauth"
 
@@ -565,47 +574,47 @@ grep -q "showFailureNotification" Resources/BrowserExtension/background.js
 grep -q 'type: "diagnose"' Resources/BrowserExtension/background.js
 grep -q "chrome.runtime.id" Resources/BrowserExtension/background.js
 grep -q "browser_specific_settings" Resources/BrowserExtension/manifest.json
-grep -q "installedManifestSummary" Sources/Siphon/Views/SettingsIntegrationView.swift
-! grep -q "自动绑定扩展 ID，无需手动填写" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "installedManifestSummary" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+! grep -q "自动绑定扩展 ID，无需手动填写" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 # Download popup: every new task must surface the compact NDM-style panel
 # (speed / overall / per-segment), it must float without activating the app,
 # and a new download must no longer raise the full main window.
-grep -q "DownloadPopupController.shared.present" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "DownloadPopupController.shared.present" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "nonactivatingPanel" Sources/Siphon/Managers/DownloadPopupController.swift
-grep -q "segmentSnapshot(for: taskID)" Sources/Siphon/Views/DownloadPopupView.swift
+grep -q "segmentSnapshot(for: taskID)" Sources/Siphon/Views/DownloadPopupView*.swift
 grep -q "DownloadPopupController.PrefKey.onDownload" Sources/Siphon/Views/SettingsGeneralView.swift
 ! sed -n '/case "add":/,/case "pause":/p' Sources/Siphon/AppDelegate.swift | grep -q "showMainWindow"
 # The panel content must stay fully opaque: a transparent底板 lets the desktop
 # bleed through and makes the compact window look like floating frosted glass.
-grep -q "PopupSurface()" Sources/Siphon/Views/DownloadPopupView.swift
-! grep -q "background(.bar" Sources/Siphon/Views/DownloadPopupView.swift
-! grep -q "NSVisualEffectView" Sources/Siphon/Views/DownloadPopupView.swift
+grep -q "PopupSurface()" Sources/Siphon/Views/DownloadPopupView*.swift
+! grep -q "background(.bar" Sources/Siphon/Views/DownloadPopupView*.swift
+! grep -q "NSVisualEffectView" Sources/Siphon/Views/DownloadPopupView*.swift
 # Batch operations: selection is a set (⌘/⇧-click), the list exposes a bulk bar,
 # the context menu acts on the whole selection, deletes are confirmed once for
 # the group, and the 「任务」menu reuses the same store methods.
-grep -q "public var selectedTaskIDs" Sources/Siphon/Managers/DownloadStore.swift
-grep -q "func deleteTasks" Sources/Siphon/Managers/DownloadStore.swift
-grep -q "func pauseTasks" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "public var selectedTaskIDs" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
+grep -q "func deleteTasks" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
+grep -q "func pauseTasks" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "TaskTableRepresentable(" Sources/Siphon/Views/TaskListView.swift
 grep -q "private var batchBar" Sources/Siphon/Views/TaskListView.swift
-grep -q "private func batchContextMenu(store:" Sources/Siphon/Views/TaskTableView.swift
-grep -q "BatchSelectionPanel" Sources/Siphon/Views/ContentView.swift
+grep -q "func batchContextMenu(store:" Sources/Siphon/Views/TaskTableView*.swift
+grep -q "BatchSelectionPanel" Sources/Siphon/Views/ContentView*.swift
 # Main window must fill the window: HSplitView lays out at its subviews' ideal
 # height (~135pt) on this toolchain and centres a thin strip, so the three-pane
 # body uses an HStack inside a GeometryReader frame instead.
-grep -q "GeometryReader { geo in" Sources/Siphon/Views/ContentView.swift
-grep -q "private var mainLayout: some View" Sources/Siphon/Views/ContentView.swift
-grep -q "HStack(spacing: 0)" Sources/Siphon/Views/ContentView.swift
-! grep -q "HSplitView {" Sources/Siphon/Views/ContentView.swift
+grep -q "GeometryReader { geo in" Sources/Siphon/Views/ContentView*.swift
+grep -q "var mainLayout: some View" Sources/Siphon/Views/ContentView*.swift
+grep -q "HStack(spacing: 0)" Sources/Siphon/Views/ContentView*.swift
+! grep -q "HSplitView {" Sources/Siphon/Views/ContentView*.swift
 grep -q "frame(minWidth: 700, maxWidth: .infinity, minHeight: 450, maxHeight: .infinity)" Sources/Siphon/SiphonApp.swift
 grep -q "windowResizability(.contentMinSize)" Sources/Siphon/SiphonApp.swift
 grep -q "MDMI18n.t(\"menu.pauseSelected\")" Sources/Siphon/SiphonApp.swift
-grep -q '"menu.pauseSelected": "暂停所选"' Sources/Siphon/MDM/I18n.swift
+grep -q '"menu.pauseSelected": "暂停所选"' Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift
 ! grep -q "deleteCandidate" Sources/Siphon/Views/TaskListView.swift
 # Probe fail-fast: a TCP-level failure (dead manual proxy, refused connection)
 # must surface as a task error instead of looping forever at "active 0 B".
-grep -q "gotHTTPResponse" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
-grep -q "代理不可用" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -q "gotHTTPResponse" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
+grep -q "代理不可用" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
 # Single-instance lock must use flock: NSDistributedLock represents the lock as a
 # directory, so a SIGKILLed instance left behind a "bad lock" that bricked every
 # later launch — and deleting that directory would release a *live* peer's lock.
@@ -622,21 +631,21 @@ grep -q 'LocalAuthBootstrap.read(fileName: fileName)' Sources/Siphon/Engines/Ari
 ! grep -q "Keychain.secret" Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
 # ---- Regression guards for the settings/state-machine audit (P0..P2) ----
 # P0-1: a fatal worker must stop the whole pool, or the TaskGroup spins forever.
-grep -q "var isStopped: Bool" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
-grep -q "if coordinator.isStopped { return }" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+grep -q "var isStopped: Bool" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
+grep -q "if coordinator.isStopped { return }" Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
 # P0-2: "all done" actions must require *completed*, not merely "no active/pending".
-grep -q 'tasks.allSatisfy({ $0.state == .completed })' Sources/Siphon/Managers/DownloadStore.swift
+grep -q 'tasks.allSatisfy({ $0.state == .completed })' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # P0-3: the properties dialog edits in place instead of remove()+add().
-grep -q "public func updateTask(id:" Sources/Siphon/Managers/DownloadStore.swift
-! grep -q "store.remove(task.id)" Sources/Siphon/Views/MDM/MDMDialogs.swift
+grep -q "public func updateTask(id:" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
+! grep -q "store.remove(task.id)" Sources/Siphon/Views/MDM/MDMDialogs*.swift
 # P0-4/5: DASH parse failure must throw, and scheduling writes through a fresh index.
 grep -q "throw URLError(.cannotParseResponse)" Sources/Siphon/Engines/DASH/DASHEngine.swift
-grep -q "private func markTaskError" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "func markTaskError" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # P0-6: popup shortcuts only apply while the popup itself is key and has no sheet.
 grep -q "private func shouldHandleKey" Sources/Siphon/Managers/DownloadPopupController.swift
 # P1: daemon-death detection, persisted caps, real BT listen port, UDP mapping.
 grep -q "exitedUnexpectedly" Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
-grep -q "static let speedLimitText" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "static let speedLimitText" Sources/Siphon/Managers/PreferenceKey.swift
 grep -Fq -- '--listen-port=\(Self.btListenPort)' Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
 grep -q 'uniquingKeysWith' Sources/Siphon/Engines/NativeHTTP/MirrorSelector.swift
 grep -q "proxyPasswordAccount" Sources/Siphon/Protocols/ProxyRouter.swift
@@ -648,12 +657,12 @@ grep -q "natPMPExternalAddress" Sources/Siphon/Managers/PortMapper.swift
 grep -q "public var isIndeterminate: Bool { totalBytes <= 0 }" Sources/Siphon/Models/DownloadProgress.swift
 grep -q "private func nextID()" Sources/Siphon/Engines/Aria2/Aria2RPC.swift
 grep -q 'MDMI18n.t("status.removed")' Sources/Siphon/Models/DownloadState.swift
-grep -q "schedulerTimer?.cancel()" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "schedulerTimer?.cancel()" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # ---- Regression guards for the UI→backend / defensive audit ----
 # A1: Kad nodes are a stored-only preference. An editable "Apply" switch was a
 # dead control, and its didChange post rebuilt the eD2K backend mid-transfer.
-grep -Fq -- 'Kad 引导节点（暂未实现，仅供留存）' Sources/Siphon/Views/SettingsIntegrationView.swift
-grep -Fq -- 'setKadBootstrap([])' Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -Fq -- 'Kad 引导节点（暂未实现，仅供留存）' Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+grep -Fq -- 'setKadBootstrap([])' Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 python3 - <<'PY'
 import re, sys
 s = open("Sources/Siphon/Engines/ED2K/ED2KServerList.swift", encoding="utf-8").read()
@@ -667,27 +676,27 @@ grep -q "pendingServers" Sources/Siphon/Engines/ED2K/ED2KEngine.swift
 grep -Fq -- 'defer { finish(task.id) }' Sources/Siphon/Engines/ED2K/ED2KEngine.swift
 # D1: a malformed .siphon-meta must never reach row[0..2] indexing.
 grep -Fq -- 'sc.parts = sc.parts.filter { $0.count >= 3 }' \
-    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
 grep -Fq -- 'let resumedParts: [SegmentCoordinator.Part] = {' \
-    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
 grep -Fq -- 'compactMap { $0.count >= 3 ? $0[1] : nil }' \
-    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine.swift
+    Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine*.swift Sources/Siphon/Engines/NativeHTTP/TaskThrottler.swift Sources/Siphon/Engines/NativeHTTP/DomainConnPolicy.swift Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift Sources/Siphon/Engines/NativeHTTP/SidecarSaver.swift Sources/Siphon/Engines/NativeHTTP/SizePlan.swift Sources/Siphon/Engines/NativeHTTP/LowSpeedPolicy.swift
 grep -q "siphon-sidecar-robustness" Tests/NativeHTTPResumeTests/main.swift
 # D6: no force-unwrap of the Quartz "any event" sentinel.
-! grep -Fq -- 'CGEventType(rawValue: ~0)!' Sources/Siphon/Managers/DownloadStore.swift
-grep -Fq -- 'CGEventType(rawValue: ~0) ?? .null' Sources/Siphon/Managers/DownloadStore.swift
+! grep -Fq -- 'CGEventType(rawValue: ~0)!' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
+grep -Fq -- 'CGEventType(rawValue: ~0) ?? .null' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # D3: a non-numeric global cap is rejected with visible feedback, not silently
 # persisted as "unlimited".
-grep -Fq -- 'public var speedLimitError: String?' Sources/Siphon/Managers/DownloadStore.swift
-grep -Fq -- 'speedLimitError = "请输入' Sources/Siphon/Managers/DownloadStore.swift
+grep -Fq -- 'public var speedLimitError: String?' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
+grep -Fq -- 'speedLimitError = "请输入' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "store.speedLimitError == nil" Sources/Siphon/Views/SettingsSpeedView.swift
-grep -q "store.speedLimitError" Sources/Siphon/Views/MDM/MDMProgressPanel.swift
+grep -q "store.speedLimitError" Sources/Siphon/Views/MDM/MDMProgress*.swift Sources/Siphon/Views/MDM/MDMProgressView*.swift
 # D2/D5: hours are clamped everywhere and a wholesale queue replace migrates
 # tasks out of removed queues instead of stranding them as pending forever.
 grep -Fq -- 'public func normalized() -> DownloadQueue' Sources/Siphon/Managers/QueueManager.swift
 grep -Fq -- 'if s == e { return true }' Sources/Siphon/Managers/QueueManager.swift
 grep -Fq -- 'min(23, max(0, n))' Sources/Siphon/Views/SettingsQueuesView.swift
-grep -q "removedNames" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "removedNames" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # Low-speed cutoff copy must match the capability matrix (native HTTP only).
 grep -q "lowSpeedCutoff" Sources/Siphon/Engines/Engine.swift
 grep -q "EngineCapabilities.summary(.lowSpeedCutoff)" Sources/Siphon/Views/SettingsSpeedView.swift
@@ -697,25 +706,25 @@ grep -q "EngineCapabilities.summary(.lowSpeedCutoff)" Sources/Siphon/Views/Setti
 # documented rather than deleted.
 grep -Fq -- '"videoLookup": videoLookup' Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift
 grep -q "videoLookupKey" Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift
-grep -q "BrowserCaptureRules.videoLookup" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "BrowserCaptureRules.videoLookup" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -Fq -- 'videoLookup === false' Resources/BrowserExtension/page.js
 grep -q "setVideoLookup" Resources/BrowserExtension/page.js
-grep -q "lastInstalledExtensionID" Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller.swift
-grep -q "lastInstalledExtensionID" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "lastInstalledExtensionID" Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift
+grep -q "lastInstalledExtensionID" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -q "Migration-only read" Sources/Siphon/Managers/TaskPolicy.swift
 # P2-24: the new key must be registered in all embedded catalogs and every
 # shipped TSV, else non-Chinese UIs fall back to English or a raw key.
-[[ $(grep -c '"status.removed"' Sources/Siphon/MDM/I18n.swift) -eq 3 ]]
+[[ $(grep -h '"status.removed"' Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift | wc -l) -eq 3 ]]
 [[ $(grep -l '^status.removed' Resources/i18n/*.tsv | wc -l) -eq 92 ]]
 # P1-11: the settings page maps the port aria2 actually listens on, and the
 # onChange guard must ignore the onAppear replay (no spurious NAT overwrite).
-grep -q "port != Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView.swift
-grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q "port != Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 # A stale `captureAll: false` in extension storage silently disables capture;
 # keep the one-time upgrade repair and the version bump that triggers it.
 grep -q "CAPTURE_MIGRATION_KEY" Resources/BrowserExtension/background.js
-grep -q '"version": "0.5.0"' Resources/BrowserExtension/manifest.json
-grep -q '"version": "0.5.0"' Resources/BrowserExtension/manifest-firefox.json
+grep -q '"version": "0.5.1"' Resources/BrowserExtension/manifest.json
+grep -q '"version": "0.5.1"' Resources/BrowserExtension/manifest-firefox.json
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest.json"))'
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest-firefox.json"))'
 if command -v node >/dev/null 2>&1; then
@@ -745,13 +754,13 @@ grep -q 'addEventListener("encrypted"' Resources/BrowserExtension/page.js
 # Finder「来自何处」、Services 菜单、网络感知。这些能力都是“静默失效”型，
 # 删掉不会让编译失败，所以必须由回归脚本盯着。
 grep -q "NSApp.dockTile.contentView" Sources/Siphon/Managers/DockPresence.swift
-grep -q "DockPresence.shared.update" Sources/Siphon/Managers/SystemPresence.swift
+grep -q "DockPresence.shared.update" Sources/Siphon/Managers/SystemPresence*.swift
 grep -q "applicationDockMenu" Sources/Siphon/AppDelegate.swift
 grep -q "QLPreviewPanel" Sources/Siphon/Managers/QuickLookController.swift
-grep -q "trashItem" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "trashItem" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "com.apple.metadata:kMDItemWhereFroms" Sources/Siphon/Managers/MacIntegrationModel.swift
 grep -q "NWPathMonitor" Sources/Siphon/Managers/NetworkMonitor.swift
-grep -q "handleNetworkChange" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "handleNetworkChange" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "servicesProvider" Sources/Siphon/AppDelegate.swift
 ! grep -q "永久删除磁盘上的文件" Sources/Siphon/Views/TaskListView.swift
 python3 -c 'import plistlib; p=plistlib.load(open("Resources/Info.plist","rb")); s=p["NSServices"][0]; assert s["NSMessage"]=="downloadFromService" and s["NSPortName"]=="Siphon"'
@@ -763,12 +772,12 @@ grep -q "enum MDMStatus" Sources/Siphon/MDM/ProductStatus.swift
 grep -q "case queued" Sources/Siphon/MDM/ProductStatus.swift
 grep -q "enum MDMCategory" Sources/Siphon/MDM/ProductStatus.swift
 grep -q "143" Sources/Siphon/Views/MDM/CategoryTreeView.swift
-grep -q 'case fileName, queue, size, status, timeLeft, transferRate, lastTry' Sources/Siphon/Views/TaskTableView.swift
-grep -q "case description, added, source, peers, shareRatio, uploadSpeed, saveTo" Sources/Siphon/Views/TaskTableView.swift
-grep -q "case proxySocks" Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -q "case status, limiter, completion" Sources/Siphon/Views/MDM/MDMProgressPanel.swift
+grep -q 'case fileName, queue, size, status, timeLeft, transferRate, lastTry' Sources/Siphon/Views/TaskTableView*.swift
+grep -q "case description, added, source, peers, shareRatio, uploadSpeed, saveTo" Sources/Siphon/Views/TaskTableView*.swift
+grep -q "case proxySocks" Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -q "case status, limiter, completion" Sources/Siphon/Views/MDM/MDMProgress*.swift Sources/Siphon/Views/MDM/MDMProgressView*.swift
 grep -q "func mdmRecentAnswer" Sources/Siphon/MDM/StoreMDMBridge.swift
-grep -q 'case ("GET", "/recent")' Sources/Siphon/Managers/DownloadStore.swift
+grep -q 'case ("GET", "/recent")' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q 'case "recent"' Sources/SiphonNM/main.swift
 # The three popup tabs are localised at build time; assert on the structural
 # markers, not on any particular language's label ("下载" / "Downloads").
@@ -809,8 +818,8 @@ PY
 grep -q "protocol TorrentBackend" Sources/Siphon/Engines/Torrent/TorrentBackend.swift
 grep -q "struct TorrentSnapshot" Sources/Siphon/Engines/Torrent/TorrentBackend.swift
 grep -q "class Aria2TorrentBackend" Sources/Siphon/Engines/Torrent/Aria2TorrentBackend.swift
-grep -q "case files, peers, trackers, pieces, general" Sources/Siphon/Views/MDM/MDMProgressPanel.swift
-grep -q "func torrentSnapshot" Sources/Siphon/Managers/DownloadStore.swift
+grep -q "case files, peers, trackers, pieces, general" Sources/Siphon/Views/MDM/MDMProgress*.swift Sources/Siphon/Views/MDM/MDMProgressView*.swift
+grep -q "func torrentSnapshot" Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
 # Stage 4: automation service, CLI, MCP 7 tools and server card, remote server.
 grep -q "class AutomationService" Sources/Siphon/Automation/AutomationService.swift
 grep -q "enum AutomationSchema" Sources/Siphon/Automation/AutomationSchema.swift
@@ -821,9 +830,9 @@ grep -q "struct SiphonCLI" Sources/SiphonCLI/SiphonCLI.swift
 grep -q "class RemoteControlServer" Sources/Siphon/Remote/RemoteControlServer.swift
 grep -q "SiphonCLI" Package.swift
 # Stage 5: 87 languages, RTL, real scaling.
-grep -q "availableLanguages" Sources/Siphon/MDM/I18n.swift
-grep -q "rtlLanguages" Sources/Siphon/MDM/I18n.swift
-grep -q "languageCode" Sources/Siphon/MDM/I18n.swift
+grep -q "availableLanguages" Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift
+grep -q "rtlLanguages" Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift
+grep -q "languageCode" Sources/Siphon/MDM/I18n.swift Sources/Siphon/MDM/MDMI18n+*.swift
 grep -q "struct MDMMetrics" Sources/Siphon/MDM/ThemeSystem.swift
 [[ -f Resources/i18n/zh-Hans.tsv ]] || { echo "i18n catalog missing" >&2; exit 1; }
 [[ $(ls Resources/i18n/*.tsv | wc -l) -ge 87 ]] || { echo "fewer than 87 language files" >&2; exit 1; }
@@ -856,8 +865,8 @@ grep -q "enum ArchiveTestRepairService" Sources/Siphon/Managers/ArchiveTestRepai
 grep -q "class CnLService" Sources/Siphon/Protocols/CnLService.swift
 grep -q "enum CnLCrypto" Sources/Siphon/Protocols/CnLPayload.swift
 grep -q "protocol DebridProvider" Sources/Siphon/Managers/DebridService.swift
-grep -q "PackageRow" Sources/Siphon/Views/MDM/MDMDialogs.swift
-grep -q "MDMAccountsPage" Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -q "PackageRow" Sources/Siphon/Views/MDM/MDMDialogs*.swift
+grep -q "MDMAccountsPage" Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 
 # The suite hand-lists swiftc inputs. Report coverage and fail on stale paths:
 # a newly added source that is referenced must be added to the right list, or a
@@ -907,19 +916,19 @@ grep -q 'static let defaultsKey = "Siphon.settingsAdvancedMode"' Sources/Siphon/
 grep -q 'advanced = UserDefaults.standard.bool(forKey: Self.defaultsKey)' Sources/Siphon/Views/MDM/SettingsExperience.swift
 grep -q 'static let defaultValue = false' Sources/Siphon/Views/MDM/SettingsExperience.swift
 # Both settings windows inject the mode and expose the switch.
-grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/SettingsView.swift
-grep -q 'Text("简洁").tag(false)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -q 'Text("高级").tag(true)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -q 'Text("简洁").tag(false)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -q 'Text("高级").tag(true)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # 简洁 collapses the tab set and hides the two developer-only panes.
 grep -q 'if experience.advanced {' Sources/Siphon/Views/SettingsView.swift
-grep -q 'visiblePages' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -q 'visiblePages' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # Extension IDs / manifests / paths live behind a disclosure, not on the surface.
-grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/SettingsIntegrationView.swift
+grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -q 'if advanced { developerBody } else { friendlyBody }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 grep -q '"开始连接"' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
-grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # browserCaptureEnabled defaults to false and gates the loopback server and the
 # bootstrap token. Hiding its switch in simple mode would make "开始连接" a
 # no-op, so the plain-language toggle must stay on the surface and the primary
@@ -937,37 +946,37 @@ echo "== settings visual consistency guards =="
 # Every Options page uses one skeleton: MDMPageIntro + MDMSection cards.
 # A second visual system (Form, glassCard, or an ad-hoc rounded card) must not
 # creep back in, or switching tabs changes the whole look again.
-grep -Fq 'private struct MDMPageIntro' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'init(_ text: String) { self.text = text }' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("连接状态")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("通知")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("事件提示音")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("语言与外观")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("连接方式")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'MDMSection("网盘加速解析")' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-! grep -q '        Form {' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-! grep -q 'formStyle(.grouped)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-! grep -q 'glassCard' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-! grep -q 'RoundedRectangle(cornerRadius: 10)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'struct MDMPageIntro' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'init(_ text: String) { self.text = text }' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("连接状态")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("通知")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("事件提示音")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("语言与外观")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("连接方式")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection("网盘加速解析")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -q '        Form {' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -q 'formStyle(.grouped)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -q 'glassCard' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -q 'RoundedRectangle(cornerRadius: 10)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # The ⌘, window is uniformly Form + grouped; no glass controls in any tab.
 grep -Fq '.formStyle(.grouped)' Sources/Siphon/Views/SettingsAboutView.swift
 ! grep -q 'glassCard' Sources/Siphon/Views/SettingsAboutView.swift
 ! grep -q 'GlassGroup' Sources/Siphon/Views/SettingsSpeedView.swift
 ! grep -q 'glassButton' Sources/Siphon/Views/SettingsGatewayView.swift
-! grep -q 'glassCard' Sources/Siphon/Views/SettingsIntegrationView.swift
+! grep -q 'glassCard' Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 echo "PASS  settings visual consistency guards"
 
 echo
 echo "== settings behaviour guards =="
 # A hidden page reached via an in-page shortcut must still appear in the tab
 # strip, otherwise its content is on screen while no tab is selected.
-grep -Fq 'private var tabPages: [MDMOptionsPage]' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-grep -Fq 'ForEach(tabPages)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'private var tabPages: [MDMOptionsPage]' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'ForEach(tabPages)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # The tab strip must stay at a fixed 7 columns so the 13 advanced pages wrap
 # into a second row. Deriving the count from tabPages.count produces 13 columns
 # in one row, which overflows the 620pt window and clips the outer tabs.
-grep -Fq 'count: 7)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
-! grep -Fq 'max(experience.advanced ? 7 : 6, tabPages.count)' Sources/Siphon/Views/MDM/MDMOptionsView.swift
+grep -Fq 'count: 7)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -Fq 'max(experience.advanced ? 7 : 6, tabPages.count)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # The primary action must still auto-enable capture (first-run reachability).
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 echo "PASS  settings behaviour guards"

@@ -99,9 +99,23 @@ private struct QueueEditorRow: View {
                 TextField("结束小时（0–23）", text: hourBinding(\.endHour))
                     .textFieldStyle(.roundedBorder)
             }
+            HStack(spacing: 6) {
+                ForEach(0..<7, id: \.self) { index in
+                    let day = index + 1
+                    Toggle(["日", "一", "二", "三", "四", "五", "六"][index], isOn: Binding(
+                        get: { queue.daysOfWeek.isEmpty || queue.daysOfWeek.contains(day) },
+                        set: { on in
+                            var days = queue.daysOfWeek.isEmpty ? Set(1...7) : queue.daysOfWeek
+                            if on { days.insert(day) } else { days.remove(day) }
+                            queue.daysOfWeek = days.count == 7 ? [] : days
+                        }))
+                    .toggleStyle(.button)
+                    .controlSize(.mini)
+                }
+            }
             Text("当前时段：\(queue.startHour.map(String.init) ?? "不限") – \(queue.endHour.map(String.init) ?? "不限")；填 0–23 之间的小时，开始与结束相同视为全天。")
                 .font(.caption2).foregroundStyle(.tertiary)
-            Text("时段外队列内的待下载任务不会启动；支持跨零点（如 23–7）。")
+            Text("星期不勾选 = 每天；跨零点按开始那天计算。时段/星期外队列内的待下载任务不会启动。")
                 .font(.caption2).foregroundStyle(.tertiary)
         } label: {
             HStack {

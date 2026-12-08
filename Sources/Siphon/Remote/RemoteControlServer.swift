@@ -148,7 +148,7 @@ public final class RemoteControlServer {
         case ("GET", "/"):
             return http("200 OK", Self.webPage, contentType: "text/html; charset=utf-8")
         case ("GET", "/api/status"):
-            return json(["ok": true, "name": "Siphon", "version": "0.5.0"])
+            return json(["ok": true, "name": "Siphon", "version": "0.5.1"])
         case ("GET", "/api/tasks"):
             return handleTasks()
         case ("POST", "/api/add"):

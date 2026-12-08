@@ -104,6 +104,9 @@ public final class SegmentAssembler {
             get { stateLock.lock(); defer { stateLock.unlock() }; return _completed }
             set { stateLock.lock(); _completed = newValue; stateLock.unlock() }
         }
+        /// 最近一次非取消错误；辅助音轨（`waitForCompletion`）需要把失败原因
+        /// 带回给合并流程，而不是只看到 completed == false。
+        var failure: Error?
 
         private let appendLock = NSLock()
         private var pendingAppends: [[SegmentRequest]] = []
@@ -227,11 +230,23 @@ public final class SegmentAssembler {
             h = try FileHandle(forWritingTo: s.outURL)
             try h.seekToEnd()
         } catch {
+            s.failure = error
             await delegate?.engineDidChangeState(taskID: taskID, state: .error, error: error)
             return
         }
         s.handle = h
         await run(s, taskID: taskID)
+    }
+
+    /// 等待某个 taskID 的组装任务结束。辅助音轨（HLS/DASH 分离音频）用它在
+    /// 合并前确认音频已完整落盘；这类下载不挂 delegate，不会提前上报状态。
+    public func waitForCompletion(_ id: UUID) async -> Result<Void, Error> {
+        guard let s = active[id], let task = s.task else {
+            return .failure(URLError(.cannotLoadFromNetwork))
+        }
+        await task.value
+        if s.completed { return .success(()) }
+        return .failure(s.failure ?? CancellationError())
     }
 
     public func remove(_ id: UUID) {
@@ -343,6 +358,7 @@ public final class SegmentAssembler {
             try? s.handle.close()
             await delegate?.engineDidChangeState(taskID: taskID, state: .paused, error: nil)
         } catch {
+            s.failure = error
             persistSidecar(s, force: true)
             try? s.handle.close()
             await delegate?.engineDidChangeState(taskID: taskID, state: .error, error: error)

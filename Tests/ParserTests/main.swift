@@ -43,6 +43,23 @@ check("HLS byte range", p.segments.first?.byteRange?.length == 1000
       && p.segments.first?.byteRange?.offset == 200)
 check("HLS second segment has nil range", p.segments.last?.byteRange == nil)
 
+// 分离音轨：EXT-X-MEDIA 的默认音频 rendition 与变体的 AUDIO 关联。
+let masterWithAudio = """
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio/en.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="French",DEFAULT=NO,URI="audio/fr.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="aud"
+high/index.m3u8
+"""
+let ma = HLSParser.parse(masterWithAudio,
+                         baseURL: URL(string: "https://cdn.example.com/master.m3u8")!)
+check("HLS audio rendition count", ma.audioRenditions.count == 2)
+check("HLS default audio rendition",
+      ma.audioRenditions.first?.isDefault == true
+      && ma.audioRenditions.first?.groupId == "aud"
+      && ma.audioRenditions.first?.url.absoluteString == "https://cdn.example.com/audio/en.m3u8")
+check("HLS variant audio group", ma.variantAudioGroup[ma.variants[0].url] == "aud")
+
 // Regression: EXT-X-BYTERANGE without an explicit '@offset' must continue from
 // the end of the previous segment's range (RFC 8216). Previously the offset was
 // always treated as 0, corrupting every segment after the first in such playlists.
@@ -94,8 +111,34 @@ check("DASH $Number$ + $RepresentationID$ in media", s[0].segments.first?.url.la
 check("DASH duration-based segment count", s[0].segments.count == 3)
 check("DASH SegmentTimeline segment count (r=2)", s[1].segments.count == 3)
 check("DASH timeline first media", s[1].segments.first?.url.lastPathComponent == "seg_1.m4s")
+check("DASH video adaptation kind", s.allSatisfy { $0.kind == .video })
 check("ISO8601 PT30S", DASHMPDParser.parseDuration("PT30S") == 30)
 check("ISO8601 PT1H2M3S", DASHMPDParser.parseDuration("PT1H2M3S") == 3723)
+
+// 分离音轨：AdaptationSet contentType 与 ContentComponent 都要能识别。
+let avMPD = """
+<MPD mediaPresentationDuration="PT10S" xmlns="urn:mpeg:dash:schema:mpd:2011">
+ <Period>
+  <AdaptationSet contentType="video">
+   <Representation id="v" bandwidth="900000">
+    <SegmentList duration="4"><SegmentURL media="v1.m4s"/></SegmentList>
+   </Representation>
+  </AdaptationSet>
+  <AdaptationSet>
+   <ContentComponent contentType="audio"/>
+   <Representation id="a" bandwidth="96000">
+    <SegmentList duration="4"><SegmentURL media="a1.m4s"/></SegmentList>
+   </Representation>
+  </AdaptationSet>
+ </Period>
+</MPD>
+"""
+let av = DASHMPDParser.parse(avMPD,
+                             baseURL: URL(string: "https://cdn.example.com/av.mpd")!)
+check("DASH av stream count", av.count == 2)
+check("DASH audio adaptation kind",
+      av[0].kind == .video && av[1].kind == .audio,
+      "kinds=\(av.map(\.kind.rawValue))")
 
 print(failures == 0 ? "ParserTests: ALL PASS" : "ParserTests: \(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

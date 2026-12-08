@@ -154,18 +154,21 @@ cd Siphon
 # 1) 验证：编译 + 官方向量 + 解析 + 分段装配 + 真实 aria2 RPC + 全协议矩阵端到端
 ./scripts/verify.sh
 
-# 2) 仅编译
+# 2) 快速编译检查：约 35 秒，只做类型检查、不留产物（改代码时用这个循环）
+./scripts/typecheck.sh
+
+# 3) 仅编译
 swift build
 
-# 3) 生成可双击运行的 .app（自动捆绑图标、aria2c / ffmpeg 及其依赖库）
+# 4) 生成可双击运行的 .app（自动捆绑图标、aria2c / ffmpeg 及其依赖库）
 brew install aria2            # 若尚未安装
 ./scripts/build-app.sh
 open build/Siphon.app
 
-# 4) 从矢量源重新生成应用图标（改了 scripts/MakeIcon.swift 后执行）
+# 5) 从矢量源重新生成应用图标（改了 scripts/MakeIcon.swift 后执行）
 ./scripts/make-icon.sh
 
-# 5) 生成可拖拽安装的 DMG（自动挂载校验签名后卸载）
+# 6) 生成可拖拽安装的 DMG（自动挂载校验签名后卸载）
 ./scripts/make-dmg.sh
 ```
 
@@ -210,6 +213,16 @@ Sources/Siphon/
     Aria2/                       进程引导、JSON-RPC 客户端、GID 映射与轮询
     Shared/SegmentAssembler.swift  HLS/DASH 共用的并发分段装配器
     Shared/ExternalRunner.swift    外部进程执行器（stdout/stderr 重定向到文件，避免管道死锁）
+    NativeHTTP/                  原生 HTTP(S)/FTP 分段引擎（按职责拆分为 14 个文件）
+      HTTPDownloadEngine.swift     类型声明 + 存储属性 + 协议入口方法
+      HTTPDownloadEngine+*.swift   扩展：CoreFlow 入口 / Transfer 传输主流程 / Workers 工作池 / Streaming 流式下载 / ChecksumProbe 校验探测
+      SegmentCoordinator.swift     动态分段 + work stealing 协调器
+      TaskThrottler.swift          单任务令牌桶限速
+      DomainConnPolicy.swift       域名连接数策略缓存（24h TTL）
+      DownloadSidecar.swift        断点续传 sidecar 模型 + 读写
+      SidecarSaver.swift           节流的 sidecar 落盘器
+      SizePlan.swift               服务端扩大 total 时的原地扩容计划
+      LowSpeedPolicy.swift         低速熔断阈值
     HLS/                         m3u8 解析 + AES-128 解密 + TS/fMP4 输出
     DASH/                        MPD 解析 + 初始化段/媒体段
     ED2K/                        MD4、eD2K 哈希、链接解析、传输后端抽象
@@ -225,26 +238,51 @@ Sources/Siphon/
     PACResolver.swift             PAC 脚本解析 + JavaScriptCore 执行 FindProxyForURL
     ProxyRouter.swift             读系统代理/PAC，按主机选代理（回环直连，默认关闭）
   Managers/
-    DownloadStore.swift          任务路由、状态聚合、持久化（主数据源）
+    DownloadStore/                任务路由、状态聚合、持久化（主数据源）
+      DownloadStore.swift         类型声明 + 全部存储属性 + init
+      DownloadStore+*.swift       按职责拆分的扩展：生命周期 / 调度 / 新增 / 持久化 / REST / MCP …
     QueueManager.swift           命名队列、并发/顺序模式、下载时段窗口
     SpeedLimitController.swift   令牌桶（原生引擎）+ aria2 全局限速转发
     ClipboardMonitor.swift       剪贴板链接捕获
     WebhookManager.swift         任务终态事件 Webhook（JSON POST + HMAC-SHA256 签名）
+    SystemPresence.swift         菜单栏图标 + 通知（主类、存储属性、通知枚举）
+    SystemPresence+*.swift       MenuBar / NotificationPrefs / Notifications
   BrowserExtension/
-    NativeMessagingServer.swift  本地 HTTP 控制接口（NWListener, 127.0.0.1:17801）
+    NativeMessagingServer.swift  本地 HTTP 控制接口（NWListener, 127.0.0.1:17801；生命周期 / 配置）
+    NativeMessagingServer+*.swift  HTTPProtocol 请求路由 / Helpers 鉴权与响应
+    AutomationIdempotency.swift  自动化请求的幂等缓存（线程安全，与 HTTP 服务解耦）
+    NativeMessagingHostInstaller.swift  Native Messaging host 清单安装 + 各浏览器厂商路径
+      NativeMessagingHostInstaller+*.swift  清单生成 / 路径解析 / 目录同步
     MCPServer.swift              MCP 服务（JSON-RPC 2.0, 127.0.0.1:17802，AI 客户端管理下载）
+  Plugins/
+    PluginHost.swift             JavaScript 插件宿主（类型声明 + 加载/管理）
+    PluginHost+*.swift           扩展：Resolution 匹配 / Capabilities 权限能力 / Example 示例 / URL 辅助
   MDM/                            MDM 对齐的产品层（状态机 / 分类 / Command 契约 / 主题 / i18n）
     ProductIdentity.swift          应用身份、.mdm.part/.mdm.json 命名契约、数据目录
     ProductStatus.swift            MDMStatus 五态 + MDMCategory 分类树
     ProductContract.swift          MDMCommand / ListAnswer / RecentAnswer / Snapshot
     StoreMDMBridge.swift           统一命令到 DownloadStore 的适配器
     ThemeSystem.swift              角色色板、10 套主题、明暗、100–200% 缩放
-    I18n.swift                     中英目录、键回退、提取器可读的 TSV 结构
+    I18n.swift                     语言状态、键回退、目录加载（主类）
+    MDMI18n+*.swift                内嵌语言目录：English / ChineseSimplified / ChineseTraditional
   Views/
     Glass.swift                   浮层控件的玻璃自适应组件（26+ 玻璃 / 14–15 材质回退）
-    ContentView.swift              MDM 四区布局（分类树 / 10 列列表 / 状态栏 / 预览列）
-    TaskListView.swift             10 槽任务表 + 多选、批量、拖放、右键
-    MDM/                           MDM 分类树 / 进度窗口 / Options 13 页 / 核心对话框
+    ContentView.swift              MDM 四区布局（主视图 + 基础布局链）
+    ContentView+*.swift            子视图：Dialogs / Panels / StatusBar / Toolbar / BatchPanel / PreviewPane / Formatters
+    TaskTableView.swift            任务表主视图 + 列/布局模型
+    TaskTableView+*.swift          Views / Coordinator（生命周期 / Appearance / DataSource / ContextMenus）
+    DownloadPopupView.swift       下载小窗主视图
+    DownloadPopupView+*.swift     Components 控件 / Progress 进度条
+    SettingsIntegrationView.swift 集成设置（主视图 + 18 个 Section 计算属性调度）
+    SettingsIntegrationView+*.swift  Basics / Integrations / Advanced / Helpers
+    BrowserExtensionSettingsView.swift  浏览器扩展设置（独立标签页）
+    MDM/
+      MDMOptionsView.swift        Options 窗口主视图 + 页面枚举
+      MDMOptionsView+*.swift      FileTypes / Browser / General / Downloads / Advanced / Components
+      MDMDialogs.swift            地址 / 链接抓取对话框
+      MDMDialogs+*.swift          Tasks 任务类 / Info 信息类对话框
+      MDMProgressPanel.swift      进度窗口控制器 + 主视图
+      MDMProgressView+Torrent.swift  BT 五标签页
     ...                          检查器 / 设置 / 表单
 Resources/
   UI-Preview.png                 真实窗口截图：新版红绿灯 + 顶部玻璃工具栏（macOS 27.2，深色模式）
@@ -264,6 +302,19 @@ scripts/
 Tests/                           向量、解析、协议矩阵与端到端测试
   ProtocolTests/                 协议适配与 file/data/libcurl 真实落盘
 ```
+
+### 文件组织规范（可维护性约定）
+
+单个源文件只承载一个职责。当一个类型超过约 500 行、或一个类里出现彼此独立的顶层类型时，按以下约定拆分——所有拆分都是纯物理搬运，不改变行为、接口或界面：
+
+- **主文件**（`Type.swift`）只保留类型声明、全部存储属性、`init` 与协议入口方法；
+- **扩展文件**（`Type+Aspect.swift`）按职责分组该类型的方法（如 `+CoreFlow`、`+Persistence`、`+Torrent`）；
+- **独立顶层类型**各自成文件（如 `SegmentCoordinator.swift`、`AutomationIdempotency.swift`）；
+- **SwiftUI 子视图**按功能分组到 `MainView+Group.swift`（如 `MDMOptionsView+General.swift`）。
+
+可见性约定：Swift 的 `private` 只在**同一文件**内可见，扩展分散到多文件后，被跨文件访问的属性与方法改为 `internal`（默认访问级别）。约定这些成员只在类型自身的扩展内使用，外部读写仍统一走公开方法。类型内部的局部状态（锁保护的私有字段、辅助方法）保持 `private` 不变。
+
+每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
 ---
 
@@ -466,7 +517,7 @@ open -a Siphon --args /startup                           # 后台隐藏启动
 6. ✅ 持久化已改为 `tasks.json` 原子写 + `.bak` 回滚 + 崩溃恢复；⚠️ 段级续传记录仍是 sidecar JSON，可评估迁到 SQLite/WAL
 7. ✅ 签名基础设施（entitlements、Hardened Runtime 可选签名、`notarize.sh`、更新包签名身份校验）已就位；⚠️ **实际 Developer ID 签名与公证仍需账号凭据**，见 §11
 8. ✅ BT 文件选择（Tracker 管理、RSS 订阅、下载完成脚本亦已实现）
-9. ⬜ 进程级插件沙箱：当前 JavaScriptCore 与 App 同进程、无执行超时，见设置页说明
+9. ⬜ 进程级插件沙箱：插件能力已收窄为 manifest 声明的 `network:host` 白名单（`fetchSync` 8 秒超时、2 MiB 上限、不跟随重定向）+ 每插件独立的 `storage`（≤256 KiB），解析在工作线程串行执行；但 JavaScriptCore 仍与 App 同进程、纯 JS 死循环无法中断，见设置页说明
 10. ⚠️ 关键路径的 XCTest / UI 测试与覆盖率门槛：当前是手写 `swiftc` 回归套件（34 步）+ GitHub Actions CI；套件已自带源码清单一致性检查，但尚无行覆盖率门槛
 11. ✅ 本轮 P0/P1 加固已落地：本地令牌带外分发、更新链来源与签名校验、文件名/归档/后处理加固、MainActor 隔离、签名与公证基础设施、校验和全引擎覆盖、Webhook SSRF 防护、UI 侧栏死开关与文档一致性
 12. ⬜ 剩余 P2：Keychain ACL 收紧、S3 Access Key 移出 UserDefaults、resume sidecar HMAC、Strict Concurrency complete、`@unchecked Sendable` 逐个复核、ExternalRunner 超时、URL scheme 白名单、本地化 / 无障碍 / 通用二进制
