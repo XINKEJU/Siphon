@@ -1546,11 +1546,70 @@ public sealed partial class OptionsWindow : Window
             }
         };
 
+        var nmStatus = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            Text = NativeMessagingRegistrar.Describe() + Environment.NewLine + Environment.NewLine +
+                   BrowserExtensionInstaller.Describe()
+        };
+
+        var reregister = new Button { Content = "重新注册浏览器接管" };
+        reregister.Click += (_, _) =>
+        {
+            NativeMessagingRegistrar.EnsureRegistered();
+            var changed = BrowserExtensionInstaller.Prepare();
+            nmStatus.Text = NativeMessagingRegistrar.Describe() + Environment.NewLine + Environment.NewLine +
+                            BrowserExtensionInstaller.Describe();
+            StatusText.Text = changed.Count > 0
+                ? "已重新注册；扩展目录有更新，请在浏览器扩展页点一次「重新加载」"
+                : "已重新注册浏览器接管";
+        };
+
+        var openExtensionFolder = new Button { Content = "打开扩展目录" };
+        openExtensionFolder.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(BrowserExtensionInstaller.ChromiumDirectory);
+                Process.Start(new ProcessStartInfo("explorer.exe",
+                    $"\"{BrowserExtensionInstaller.ChromiumDirectory}\""));
+                StatusText.Text = "已打开扩展目录";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"打开扩展目录失败：{ex.Message}";
+            }
+        };
+
+        var copyExtensionPath = new Button { Content = "复制扩展目录路径" };
+        copyExtensionPath.Click += (_, _) =>
+        {
+            try
+            {
+                var package = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+                package.SetText(BrowserExtensionInstaller.ChromiumDirectory);
+                global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+                StatusText.Text = "已复制扩展目录路径";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"复制失败：{ex.Message}";
+            }
+        };
+
         PagePanel.Children.Add(Card(
             InfoLine("网关端口：127.0.0.1:17801（Bearer 令牌）"),
             InfoLine($"令牌文件：{SiphonPaths.TokenFile}"),
             InfoLine($"Native Messaging 目录：{SiphonPaths.NativeMessagingDir}"),
-            InfoLine("注册脚本：windows/scripts/register-native-messaging.ps1")));
+            nmStatus,
+            InfoLine("安装扩展：Chrome / Edge 打开扩展页 → 开启「开发者模式」→「加载已解压的扩展程序」→ 选上面的扩展目录；" +
+                     "Firefox 打开 about:debugging → 临时载入附加组件 → 选 Firefox 目录或 .xpi。"),
+            reregister,
+            openExtensionFolder,
+            copyExtensionPath));
+
 
         PagePanel.Children.Add(Card(
             cnlToggle,
@@ -1558,12 +1617,10 @@ public sealed partial class OptionsWindow : Window
                 "AES-128-CBC；密钥 = SHA256(口令) 前 16 字节，IV = 密钥。兼容旧实现时会再尝试 MD5(口令)。"),
             applyCnl,
             cnlStatus,
-            InfoLine("扩展侧：windows/browser-extension（Manifest V3，支持右键链接/页面链接发送与 CNL 2）。"),
+            InfoLine("扩展侧：与 macOS 共用 macos/Resources/BrowserExtension（Manifest V3，含 downloads 接管、Native Messaging、媒体嗅探）。"),
             InfoLine("未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。")));
 
         AddNotImplemented(
-            "51 个扩展 locale（D8）",
-            "Brave/Chromium/Vivaldi/Opera/Firefox/Zen/LibreWolf/Waterfox 注册（D4，当前仅 Chrome/Edge）",
             "远程 HTTPS 控制与配对（D11）");
     }
 

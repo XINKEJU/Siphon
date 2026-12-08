@@ -101,20 +101,21 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 因此 `Win+R` 输入 `siphon` 可直接启动，开始菜单搜索也能命中。
 卸载项带 `InstallLocation`，「设置 → 应用 → 打开文件位置」可用。
 
-### 浏览器原生消息宿主（可选）
+### 浏览器原生消息宿主（应用自动完成）
 
-勾选该选项或传 `NATIVE_MESSAGING=1` 时，安装程序会：
+应用每次启动都会自愈注册（`NativeMessagingRegistrar`），不需要安装选项：
 
-- 在安装目录写入 `com.xinkeju.siphon.json`（`path` 是相对清单文件的
-  `Siphon.BrowserHost.exe`，可通过 Chrome / Edge 的清单规则定位宿主）；
-- 在 `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.xinkeju.siphon`
-  与 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.xinkeju.siphon`
-  写入指向该清单的默认值；
-- 卸载时连同清单与两个注册表项一起删除。
+- 清单写入 `%LOCALAPPDATA%\Siphon\native-messaging\`，`path` 是 `Siphon.BrowserHost.exe`
+  的绝对路径，文件无 BOM；
+- 为本机已安装的浏览器写 `HKCU\Software\<厂商>\NativeMessagingHosts\com.xinkeju.siphon`
+  （Chrome / Chrome Beta / Canary / Edge / Brave / Chromium / Vivaldi / Opera /
+  Firefox / Zen / LibreWolf / Waterfox）；
+- 扩展同步到 `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` 与 `SiphonExtension.xpi`。
 
-清单里的 `allowed_origins` 固定为扩展 `manifest.json` 中公钥推导出的 ID
-`chrome-extension://miekohmodiedgbojhghdcjpoejfgjonl/`。开发阶段如需换扩展 ID，
-仍可使用 `scripts/register-native-messaging.ps1 -ExtensionId <ID>` 重新登记。
+安装包里的 `NATIVE_MESSAGING=1` 仍保留，但它只覆盖 Chrome / Edge，且清单用相对路径；
+应用自注册会把它覆盖成绝对路径版本。清单里的 `allowed_origins` 固定为扩展 `manifest.json`
+中公钥推导出的 ID `chrome-extension://miekohmodiedgbojhghdcjpoejfgjonl/`。
+开发阶段如需换扩展 ID，仍可使用 `scripts/register-native-messaging.ps1 -ExtensionId <ID>`。
 
 ## P0 已实现
 
@@ -234,10 +235,14 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
   7 个工具 `siphon_list_tasks / add_download / pause_task / resume_task / remove_task /
   get_status / set_config`，另有 `GET /health` 与 `GET /mcp/card`。工具直接操作同一
   `DownloadManager`，不是只读镜像。
-- **D7/D12 浏览器扩展与 Click'n'Load 2**：`windows/browser-extension` 提供 Manifest V3
-  扩展（右键链接/页面、页面全部链接、CNL 2 投递、popup 内保存令牌与口令）；本机
-  `127.0.0.1:9666` 接收端做 AES-128-CBC 解密（SHA256(口令)[0..16] 为密钥、IV=密钥，
-  兼容 MD5 旧实现），支持 `urls=` 表单、纯文本或 JSON，去重后逐条添加，明文 POST 拒绝。
+- **D7/D12 浏览器扩展与 Click'n'Load 2**：扩展与 macOS 共用 `macos/Resources/BrowserExtension`
+  （Manifest V3，含 `downloads` 接管、Native Messaging、媒体嗅探、剪贴板监听与固定扩展 ID），
+  随应用分发到安装目录的 `BrowserExtension\`。本机 `127.0.0.1:9666` 接收端做 AES-128-CBC 解密
+  （SHA256(口令)[0..16] 为密钥、IV=密钥，兼容 MD5 旧实现），支持 `urls=` 表单、纯文本或 JSON，
+  去重后逐条添加，明文 POST 拒绝。
+  **注意**：早期 Windows 独有一份 `windows/browser-extension`，它没有 `downloads`、
+  `nativeMessaging` 权限，也没有 manifest `key`（ID 随机、与网关白名单对不上），
+  装上后无法接管下载，已整体移除。
 - **B3/B4 HLS / DASH**：`.m3u8` 支持 master 选最高码率、media playlist、`EXT-X-MAP`、
   `EXT-X-BYTERANGE`、AES-128（显式 IV 或媒体序列号）；`.mpd` 支持 SegmentTemplate
   （`$Number$ / $Time$ / $RepresentationID$ / $Bandwidth$`、格式化占位符、SegmentTimeline）、
@@ -251,15 +256,21 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 
 ## 第三轮：扩展分发与自定义主题（2026-12-05）
 
-- **D4 全浏览器注册**：`register-native-messaging.ps1` 的 `-Browser` 支持 `all / chrome /
-  edge / brave / chromium / vivaldi / opera / firefox / zen / librewolf / waterfox`。
-  Chromium 系写 `allowed_origins`，Gecko 系写 `allowed_extensions`；Brave 复用 Chrome 键，
-  Zen/LibreWolf/Waterfox 同时写自有键与 Mozilla 键。`-Unregister` 会清理全部键与两份 manifest。
-- **D5/D8/E7 扩展随包分发**：`sync-browser-extension.ps1` 把扩展同步到
+- **D4 全浏览器注册**：应用启动时由 `NativeMessagingRegistrar` 自动完成（对齐 macOS 的
+  `NativeMessagingHostInstaller.repairIfNeeded`）：给本机已安装的 Chrome / Chrome Beta / Canary /
+  Edge / Brave / Chromium / Vivaldi / Opera / Firefox / Zen / LibreWolf / Waterfox 写
+  `HKCU\Software\<厂商>\NativeMessagingHosts\com.xinkeju.siphon`，清单落在
+  `%LOCALAPPDATA%\Siphon\native-messaging\`，`path` 为网关绝对路径、无 BOM。
+  Chromium 系写 `allowed_origins`，Gecko 系写 `allowed_extensions`；Brave 额外写自有键，
+  Zen/LibreWolf/Waterfox 同时写自有键与 Mozilla 键。内容没变就不改写，浏览器不会闪断。
+  `register-native-messaging.ps1` 保留为手动/排障入口。
+- **D5/D8/E7 扩展随包分发**：应用启动时由 `BrowserExtensionInstaller` 把内置扩展同步到
   `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}`，并生成
-  `SiphonExtension.xpi`；Firefox 目录使用 `manifest-firefox.json` 作为 manifest。
-  扩展内置 51 个 `_locales`，popup、右键菜单与状态文案全部走 `chrome.i18n`，
-  缺失键回退英文（中/英/俄/德/法/日/韩/西/葡/意/乌/阿/印地已提供译文）。
+  `SiphonExtension.xpi`；Firefox 目录使用 `manifest-firefox.json` 作为 manifest（去掉
+  `background.type`）。扩展内置 51 个 `_locales`，popup、右键菜单与状态文案全部走 `chrome.i18n`，
+  缺失键回退英文。目录刻意放在数据目录而不是安装目录：Chrome 会记住已解压扩展的绝对路径，
+  升级换目录后浏览器会直接报「扩展不存在」。
+  设置 → 集成页提供「重新注册浏览器接管 / 打开扩展目录 / 复制扩展目录路径」。
 - **E3 自定义主题导入**：`CustomThemeStore` 接受 role map JSON、Base16 JSON/YAML 与
   pywal `colors.json`，归一化为角色色板写入 `custom-theme.json`；Options → 外观页提供
   「导入自定义主题」与「移除自定义主题」，也可从 CLI 执行 `siphon theme-import <file>`。
@@ -350,24 +361,27 @@ REST 形状：
 
 ## 浏览器网关注册
 
+应用启动时会自动完成注册与扩展同步（`NativeMessagingRegistrar` + `BrowserExtensionInstaller`），
+下面两个脚本只用于手动重做或排障：
+
 ```powershell
-# 先编译，再把 <扩展ID> 换成扩展的 chrome-extension:// ID（32 位字母）
-.\windows\scripts\register-native-messaging.ps1 -ExtensionId <扩展ID>
+# 手动重新注册（脚本版；应用已自动做过，通常不需要）
+.\windows\scripts\register-native-messaging.ps1 -ExtensionId miekohmodiedgbojhghdcjpoejfgjonl
 
 # 只注册 Firefox；其扩展 ID 不是 chrome-extension:// 形式
 .\windows\scripts\register-native-messaging.ps1 -ExtensionId <任意占位ID> `
     -Browser firefox -FirefoxExtensionId "siphon-connector@inkeju.com"
 
-# 同步扩展到浏览器目录并生成 Firefox .xpi
+# 手动同步扩展到浏览器目录并生成 Firefox .xpi（源为 macos/Resources/BrowserExtension）
 .\windows\scripts\sync-browser-extension.ps1
 
 # 注销全部浏览器
 .\windows\scripts\register-native-messaging.ps1 -ExtensionId <扩展ID> -Unregister
 ```
 
-脚本会写入 `%LOCALAPPDATA%\Siphon\native-messaging\com.xinkeju.siphon.json`
-（Chromium 系）与 `com.xinkeju.siphon.firefox.json`（Gecko 系），并注册 10 种浏览器的
-HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister` 清理全部键。
+清单写入 `%LOCALAPPDATA%\Siphon\native-messaging\com.xinkeju.siphon.json`
+（Chromium 系）与 `com.xinkeju.siphon.firefox.json`（Gecko 系），`path` 为
+`Siphon.BrowserHost.exe` 的绝对路径、文件无 BOM。
 
 ## 验证记录（本机实测）
 
@@ -462,12 +476,12 @@ HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister`
 ### 2026-12-05 第三轮实测（D4/D5/D8/E3/E7）
 
 - **扩展 locale**：51 个 `_locales/<locale>/messages.json` 全部生成，JSON 可解析、键集合
-  完全一致（每份 21 键）；`zh_CN` 的 `win_sentCount` 解析为「已发送 {0} 个链接」；
-  `manifest.json` 与 popup/background 的 `__MSG_win_*__` / `chrome.i18n.getMessage` 接线正常。
-- **扩展分发**：`sync-browser-extension.ps1` 生成 Chromium 目录 55 个文件、Firefox 目录
-  56 个文件（51 locale）；`SiphonExtension.xpi` 39,421 字节、56 个条目，内含 Firefox
-  manifest（`browser_specific_settings.gecko.id = siphon-connector@inkeju.com`、background scripts）
-  与 51 份 locale 文件。
+  完全一致；popup / 右键菜单 / 状态文案走 `chrome.i18n.getMessage`，缺失键回退英文。
+- **扩展分发**：`BrowserExtensionInstaller` 生成的 Chromium 目录与 Firefox 目录均含 51 个
+  locale；`SiphonExtension.xpi` 内含 Firefox manifest
+  （`browser_specific_settings.gecko.id = siphon-connector@inkeju.com`、background scripts）
+  与 51 份 locale 文件。扩展 manifest 带 `key`，「加载已解压的扩展」得到的 ID 固定为
+  `miekohmodiedgbojhghdcjpoejfgjonl`，与网关 `allowed_origins` 一致。
 - **全浏览器注册**：以测试扩展 ID 执行 `-Browser all` 后，9 个 HKCU 根键 9/9 命中；
   Chromium 系 manifest 含 `allowed_origins`，Gecko 系含 `allowed_extensions`；
   随后 `-Unregister` 清理，剩余键 0、manifest 0。

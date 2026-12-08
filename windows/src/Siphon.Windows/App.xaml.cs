@@ -61,6 +61,15 @@ public partial class App : Application
         // 注册 siphon:// 控制链接（幂等，失败不影响启动）。
         UrlSchemeRegistrar.EnsureRegistered();
 
+        // 浏览器接管：注册原生网关注册表项 + 同步可加载的扩展目录（幂等，失败不影响启动）。
+        // 与 macOS 的 NativeMessagingHostInstaller.repairIfNeeded 对齐：装完桌面端即可接管，
+        // 不再依赖 MSI 的 NATIVE_MESSAGING 开关或手动跑 register-native-messaging.ps1。
+        _ = Task.Run(() =>
+        {
+            NativeMessagingRegistrar.EnsureRegistered();
+            BrowserExtensionInstaller.Prepare();
+        });
+
         // 任务栏 Jump List 需要显式的 AppUserModelID，必须在窗口创建前设置。
         JumpList.SetAppId();
 

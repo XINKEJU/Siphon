@@ -44,4 +44,12 @@
     <None Include="..\..\tools\aria2\COPYING" Link="tools\aria2\COPYING" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 浏览器扩展：与 macOS 共用同一份源码（macos/Resources/BrowserExtension）。必须带 manifest.json 的
+         key，否则「加载已解压的扩展」会被 Chrome 随机分配 ID，与原生网关白名单对不上。 -->
+    <None Include="..\..\..\macos\Resources\BrowserExtension\**\*"
+          Link="BrowserExtension\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

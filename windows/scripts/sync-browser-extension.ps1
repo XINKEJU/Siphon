@@ -1,8 +1,13 @@
 param(
-    [string]$ExtensionDir = (Join-Path $PSScriptRoot '..\browser-extension'),
+    # 扩展源码与 macOS 共用同一份（macos/Resources/BrowserExtension）：它带 manifest.json 的 key
+    # （固定 Chromium 扩展 ID）、downloads 接管与 nativeMessaging 权限。
+    # 旧的 windows/browser-extension 分支缺这三样，装上也无法接管下载，已移除。
+    [string]$ExtensionDir = (Join-Path $PSScriptRoot '..\..\macos\Resources\BrowserExtension'),
     [string]$OutputDir = (Join-Path $env:LOCALAPPDATA 'Siphon\BrowserExtensions'),
     [switch]$NoXpi
 )
+
+# 应用启动时会自动做同样的同步（BrowserExtensionInstaller.Prepare），本脚本用于手动重做。
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

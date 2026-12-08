@@ -135,10 +135,10 @@ HTTP/HTTPS、FTP、SFTP、BitTorrent、Magnet、Metalink、HLS、DASH、eD2K、F
 | D1 | 本地控制接口 `127.0.0.1:17801`：`/add`、`/browser/add`、`/rules`、`/act`、`/recent`、`/ping`、`/schema` | `NWListener` TCP；`BrowserExtension/NativeMessagingServer.swift:72-149` | `HttpListener` 或 Kestrel 绑定回环；端点与契约不变 | 🟡 |
 | D2 | MCP Server `127.0.0.1:17802/mcp`，JSON-RPC 2.0，7 个工具 + server card | `NWListener`；`MCPServer.swift` | 同上；逻辑平移 | 🟡 |
 | D3 | Native Messaging 网关（stdio 帧协议转发到本地 HTTP） | `macos/Sources/SiphonNM` + `SiphonBridge/NativeMessagingFraming.swift` | 同一 stdio 帧协议；控制台程序 `Siphon.NativeMessaging.exe` | 🟢 |
-| D4 | 网关安装/修复：Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox | 写 macOS `~/Library/Application Support/.../NativeMessagingHosts`；`NativeMessagingHostInstaller.swift:137-411` | 写 `HKCU\Software\Google\Chrome\NativeMessagingHosts\<name>`（及 Edge/Brave/Chromium/Vivaldi 键）与 `HKCU\Software\Mozilla\NativeMessagingHosts\<name>`；manifest 指向 exe | 🔴 |
-| D5 | 扩展目录同步：Chromium / Firefox 两套目录 + `SiphonExtension.xpi` | `~/Library/Application Support/Siphon/BrowserExtensions/` | `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` | 🔴 |
+| D4 | 网关安装/修复：Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox | 写 macOS `~/Library/Application Support/.../NativeMessagingHosts`；`NativeMessagingHostInstaller.swift:137-411` | `NativeMessagingRegistrar`：启动时按实际安装情况写 `HKCU\Software\<厂商>\NativeMessagingHosts\com.xinkeju.siphon`（含 Edge/Brave/Chromium/Vivaldi/Opera 与 Mozilla 键），manifest 指向网关 exe 的绝对路径 | 🔴 |
+| D5 | 扩展目录同步：Chromium / Firefox 两套目录 + `SiphonExtension.xpi` | `~/Library/Application Support/Siphon/BrowserExtensions/` | `BrowserExtensionInstaller`：启动时写 `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` + `.xpi`，源为 `macos/Resources/BrowserExtension` | 🔴 |
 | D6 | 扩展规则握手 hello / rules：文件类型、排除站点/地址、最小体积、种子、按浏览器接管 | `BrowserCaptureRules.swift` | 逻辑平移；扩展 JS 无需改动 | 🟢 |
-| D7 | 扩展 popup 三页、视频浮钮、页面早期拦截、右键六类、批量 4 路 | Manifest V3 JS 资源 | 原样复用；仅安装路径与 ID 注册不同 | 🟢 |
+| D7 | 扩展 popup 三页、视频浮钮、页面早期拦截、右键六类、批量 4 路 | Manifest V3 JS 资源 | 直接复用 `macos/Resources/BrowserExtension`（含 `downloads` 接管、Native Messaging 与固定 `key`）；旧 `windows/browser-extension` 分支无法接管，已移除 | 🟢 |
 | D8 | 扩展 51 个 locale | `_locales/**` | 原样复用 | 🟢 |
 | D9 | Automation API：Bearer、`Idempotency-Key`、错误码、`/schema`、SSE | `Automation/`；`NWListener` | HTTP 服务平移 | 🟡 |
 | D10 | CLI 30 个子命令、退出码 0/1/2/3/4 | `macos/Sources/SiphonCLI` | 控制台项目平移 | 🟢 |
