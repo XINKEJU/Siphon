@@ -173,6 +173,9 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), "调用方显式指定段数")
             : SegmentAdvisor.Advise(total, rangeSupported, bandwidth);
         var effectiveSegments = advice.Segments;
+        var adaptive = segments <= 0;
+        // 界面分段图从这里起就能显示"计划段数 + 决策依据"，不必等第一个字节落盘。
+        SegmentTelemetry.Start(url, destination, total, effectiveSegments, adaptive, advice.Reason);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
         if (!string.IsNullOrEmpty(directory))
@@ -194,20 +197,24 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         {
             if (!rangeSupported || total <= 0 || total < 2 * MinStealBytes)
             {
+                SegmentTelemetry.Report(url, destination, total, 1, adaptive, advice.Reason,
+                    new[] { new SegmentSlice(0, Math.Max(total - 1, 0), 0) });
                 await CopyWholeAsync(url, partPath, total, headers, progress, cancellationToken)
                     .ConfigureAwait(false);
                 usedSegments = 1;
             }
             else
             {
-                usedSegments = await RunSegmentedAsync(url, partPath, total,
+                usedSegments = await RunSegmentedAsync(url, partPath, destination, total,
                     Math.Clamp(effectiveSegments, 1, MaxSegments),
+                    effectiveSegments, adaptive, advice.Reason,
                     Math.Clamp(concurrency <= 0 ? 4 : concurrency, 1, MaxConnections),
                     headers, slowSegmentSeconds, progress, cancellationToken).ConfigureAwait(false);
             }
         }
         catch
         {
+            SegmentTelemetry.Clear(url, destination);
             TryDelete(partPath);
             throw;
         }
@@ -217,6 +224,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             ? destination
             : TaskNaming.UniquePath(directory!, Path.GetFileName(destination));
         File.Move(partPath, finalPath, overwrite);
+        SegmentTelemetry.Complete(url, destination, total, usedSegments, adaptive, advice.Reason);
         return new SegmentHttpResult(
             new FileInfo(finalPath).Length, usedSegments, sha256, rangeSupported, finalPath);
     }
@@ -228,6 +236,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     private sealed class SegmentState
     {
         public int Id;
+        public long Start;       // 归属区间起点；work-stealing 拆分后用于界面还原每段的范围
         public long Cursor;      // 已持久化写入到的偏移（含起点推进），发布于写入成功之后
         public long End;         // 当前归属区间的包含端
         public bool Claimed;
@@ -235,7 +244,8 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         public CancellationTokenSource? Cts;
     }
 
-    private async Task<int> RunSegmentedAsync(string url, string partPath, long total, int segments,
+    private async Task<int> RunSegmentedAsync(string url, string partPath, string destination,
+        long total, int segments, int plannedSegments, bool adaptive, string reason,
         int concurrency, IReadOnlyDictionary<string, string>? headers, int slowSegmentSeconds,
         IProgress<TransferProgress>? progress, CancellationToken ct)
     {
@@ -252,7 +262,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 break;
             }
 
-            states.Add(new SegmentState { Id = i, Cursor = cursor, End = end });
+            states.Add(new SegmentState { Id = i, Start = cursor, Cursor = cursor, End = end });
             cursor = end + 1;
         }
 
@@ -266,11 +276,6 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 
         void Report(long current)
         {
-            if (progress is null)
-            {
-                return;
-            }
-
             double speed;
             lock (progressGate)
             {
@@ -285,7 +290,22 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 progressWatch.Restart();
             }
 
-            progress.Report(new TransferProgress(current, total, speed, 0));
+            progress?.Report(new TransferProgress(current, total, speed, 0));
+            PublishSegments();
+        }
+
+        // 把 work-stealing 之后的真实分段边界发布给界面：段数会随抢占动态增长，
+        // 每格宽度按字节区间长度分配，填充比例按已落盘 cursor 计算。
+        void PublishSegments()
+        {
+            List<SegmentSlice> slices;
+            lock (gate)
+            {
+                slices = states.Select(s => new SegmentSlice(
+                    s.Start, s.End, Math.Clamp(s.Cursor, s.Start, s.End + 1))).ToList();
+            }
+
+            SegmentTelemetry.Report(url, destination, total, plannedSegments, adaptive, reason, slices);
         }
 
         try
@@ -471,6 +491,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                                     var tail = new SegmentState
                                     {
                                         Id = victim.Id,
+                                        Start = mid + 1,
                                         Cursor = mid + 1,
                                         End = victim.End,
                                         Claimed = true,
@@ -530,6 +551,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             }
 
             RandomAccess.FlushToDisk(fileHandle);
+            PublishSegments();
         }
         finally
         {

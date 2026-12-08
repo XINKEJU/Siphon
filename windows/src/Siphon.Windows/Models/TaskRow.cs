@@ -236,12 +236,16 @@ public sealed class TaskRow : INotifyPropertyChanged
 
     private static string RemainingText(DownloadTask task)
     {
-        if (task.State != DownloadState.Downloading || task.Speed <= 0 || task.Total <= task.Downloaded)
+        if (task.State != DownloadState.Downloading || task.Total <= task.Downloaded)
         {
             return "—";
         }
 
-        var seconds = (long)((task.Total - task.Downloaded) / task.Speed);
+        // 优先采用 Core 的 EWMA 速度估计（2 秒半衰期平滑）算出的 ETA：瞬时速度抖动时
+        // 列表里的"剩余时间"不会来回跳。引擎刚启动还没产生估计时回退到瞬时值。
+        var seconds = task.EtaSeconds is > 0
+            ? (long)Math.Ceiling(task.EtaSeconds.Value)
+            : task.Speed > 0 ? (long)((task.Total - task.Downloaded) / task.Speed) : 0;
         if (seconds <= 0)
         {
             return "—";

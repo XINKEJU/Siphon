@@ -158,9 +158,13 @@ public sealed class SegmentAssembler
         }
 
         // 0 = 自动分段（FluxDown 口径）；正数仍允许调用方手工指定。
-        var count = segments > 0
-            ? Math.Clamp(segments, 1, MaxSegments)
-            : SegmentAdvisor.Advise(total, true).Segments;
+        // 把决策依据一并保留，供界面解释"为什么开这么多段"。
+        var advice = segments > 0
+            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), "调用方显式指定段数")
+            : SegmentAdvisor.Advise(total, true);
+        var count = advice.Segments;
+        var adaptive = segments <= 0;
+        SegmentTelemetry.Start(url, destination, total, count, adaptive, advice.Reason);
         var ranges = BuildRanges(total, count);
         var sidecarPath = destination + ".siphon-parts";
         var sidecar = LoadSidecar(sidecarPath, url, total, ranges, probe.Validator);
@@ -173,6 +177,24 @@ public sealed class SegmentAssembler
         var handle = file.SafeFileHandle;
         long downloaded = completed.Sum(i => ranges[i].End - ranges[i].Start + 1);
         var sidecarGate = new object();
+
+        // AB Download Manager 的分块视图：把每段的归属区间与完成情况发布给界面，
+        // 续传恢复时已完成的段会立刻显示为整格，不用等它重新下载。
+        void PublishSlices()
+        {
+            List<SegmentSlice> slices;
+            lock (sidecarGate)
+            {
+                slices = ranges.Select((range, index) => new SegmentSlice(
+                    range.Start, range.End,
+                    completed.Contains(index) ? range.End + 1 : range.Start)).ToList();
+            }
+
+            SegmentTelemetry.Report(url, destination, total, ranges.Count,
+                adaptive, advice.Reason, slices);
+        }
+
+        PublishSlices();
 
         using var gate = new SemaphoreSlim(_concurrency, _concurrency);
         var workers = pending.Select(index => Task.Run(async () =>
@@ -191,6 +213,8 @@ public sealed class SegmentAssembler
                     completed.Add(index);
                     SaveSidecar(sidecarPath, url, total, ranges, completed, probe.Validator);
                 }
+
+                PublishSlices();
             }
             finally
             {
@@ -198,7 +222,16 @@ public sealed class SegmentAssembler
             }
         }, cancellationToken)).ToArray();
 
-        await Task.WhenAll(workers).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(workers).ConfigureAwait(false);
+        }
+        catch
+        {
+            SegmentTelemetry.Clear(url, destination);
+            throw;
+        }
+
         file.Flush();
 
         var (sha256, md5) = ComputeHashes(destination, expectedMd5 is not null);
@@ -211,6 +244,7 @@ public sealed class SegmentAssembler
         // 校验通过才保留续传记录；完成后清理 sidecar，避免下次无用恢复。
         TryDelete(sidecarPath);
         ReportProgress(progress, total, total, watch);
+        SegmentTelemetry.Complete(url, destination, total, ranges.Count, adaptive, advice.Reason);
         return new SegmentDownloadResult(total, ranges.Count, sha256, md5);
     }
 

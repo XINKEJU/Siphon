@@ -1455,19 +1455,173 @@ public sealed partial class MainWindow : Window
             ? $"{TaskNaming.FormatBytes(task.Downloaded)} / {TaskNaming.FormatBytes(task.Total)}"
             : TaskNaming.FormatBytes(task.Downloaded);
         DetailRate.Text = task.Speed > 0 ? TaskNaming.FormatBytes((long)task.Speed) + "/s" : "—";
+        // Speed 与 EtaSeconds 都来自 Core 的 EWMA 估计器：这里直接展示，不再用瞬时速度重算。
+        DetailEta.Text = FormatEta(task.EtaSeconds);
+        DetailAverage.Text = task.Speed > 0
+            ? TaskNaming.FormatBytes((long)task.Speed) + "/s · 平滑" : "—";
         DetailQueue.Text = task.Queue;
         DetailAdded.Text = task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         DetailSaveTo.Text = Path.GetDirectoryName(task.Destination) ?? "—";
+        RenderSegmentMap(task);
 
+        var segmentNote = SegmentCard.Visibility == Visibility.Visible
+            ? $" · {SegmentCountText.Text}" : "";
         DetailHint.Text = task.State == DownloadState.Error && !string.IsNullOrWhiteSpace(task.Error)
             ? $"错误：{task.Error}"
-            : $"引擎：{task.Engine ?? "待启动"} · {TaskNaming.FormatBytes(task.Downloaded)}";
+            : $"引擎：{task.Engine ?? "待启动"}{segmentNote} · {TaskNaming.FormatBytes(task.Downloaded)}";
 
         // A6：详情页加载本地文件缩略图（失败时保留扩展名图标）；先复位避免显示上一任务的旧图。
         DetailThumb.Source = null;
         DetailThumb.Visibility = Visibility.Collapsed;
         DetailGlyph.Visibility = Visibility.Visible;
         _ = LoadDetailThumbnailAsync(task.Destination);
+    }
+
+    private static string FormatEta(double? seconds)
+    {
+        if (seconds is null or <= 0 || double.IsNaN(seconds.Value) || double.IsInfinity(seconds.Value))
+        {
+            return "—";
+        }
+
+        var span = TimeSpan.FromSeconds(Math.Ceiling(seconds.Value));
+        if (span.TotalHours >= 1)
+        {
+            return $"{(int)span.TotalHours}h {span.Minutes}m";
+        }
+
+        return span.TotalMinutes >= 1 ? $"{span.Minutes}m {span.Seconds}s" : $"{span.Seconds}s";
+    }
+
+    /// <summary>
+    /// 分段图（借鉴 AB Download Manager 的分块进度视图）：每格宽度按该段字节区间长度比例
+    /// 分配，填充比例按已落盘 cursor 计算。work-stealing 抢占后会多出格子，因此这里每次
+    /// 都按 Core 发布的最新切片重建，能直接看到"慢段被拆分"的过程。
+    /// </summary>
+    private void RenderSegmentMap(DownloadTask task)
+    {
+        SegmentMap.ColumnDefinitions.Clear();
+        SegmentMap.Children.Clear();
+
+        var snapshot = SegmentTelemetry.Find(task.Source, task.Destination);
+        var estimated = false;
+        if (snapshot is null && task.Total > 0 && task.State == DownloadState.Complete
+            && string.Equals(task.Engine, "segment-http", StringComparison.OrdinalIgnoreCase))
+        {
+            // 重启后实时分段数据不在内存里了，用同一套 SegmentAdvisor 策略补一份估算视图。
+            snapshot = SegmentTelemetry.Estimate(task.Source, task.Destination, task.Total);
+            estimated = true;
+        }
+
+        if (snapshot is null || snapshot.Total <= 0)
+        {
+            SegmentCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SegmentCard.Visibility = Visibility.Visible;
+        var slices = snapshot.Slices.Count > 0
+            ? snapshot.Slices
+            : EmptySlices(snapshot.Total, snapshot.PlannedSegments);
+
+        var trackBrush = (Brush)Application.Current.Resources["SiphonDividerBrush"];
+        var activeBrush = (Brush)Application.Current.Resources["SiphonAccentBrush"];
+        var doneBrush = (Brush)Application.Current.Resources["SiphonSuccessBrush"];
+
+        var completed = 0;
+        var running = 0;
+        var index = 0;
+        foreach (var slice in slices)
+        {
+            var length = Math.Max(1d, slice.End - slice.Start + 1d);
+            var ratio = Math.Clamp((slice.Cursor - slice.Start) / length, 0d, 1d);
+            if (ratio >= 1d)
+            {
+                completed++;
+            }
+            else if (ratio > 0d)
+            {
+                running++;
+            }
+
+            SegmentMap.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(length, GridUnitType.Star)
+            });
+
+            var inner = new Grid();
+            inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+            inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1d - ratio, GridUnitType.Star) });
+            var fill = new Border
+            {
+                Background = ratio >= 1d ? doneBrush : activeBrush,
+                CornerRadius = new CornerRadius(2)
+            };
+            Grid.SetColumn(fill, 0);
+            inner.Children.Add(fill);
+
+            var track = new Border
+            {
+                Margin = new Thickness(1, 0, 1, 0),
+                CornerRadius = new CornerRadius(3),
+                Background = trackBrush,
+                Child = inner
+            };
+            ToolTipService.SetToolTip(track,
+                $"段 {index + 1}：{TaskNaming.FormatBytes(slice.Start)}–{TaskNaming.FormatBytes(slice.End)} · {ratio:P0}");
+            Grid.SetColumn(track, index++);
+            SegmentMap.Children.Add(track);
+        }
+
+        var mode = snapshot.Adaptive ? "自适应" : "手动";
+        var parts = new List<string> { $"{slices.Count} 段", mode + "分段" };
+        if (snapshot.Completed)
+        {
+            parts.Add("已完成");
+        }
+        else
+        {
+            parts.Add($"{completed} 段完成");
+            if (running > 0)
+            {
+                parts.Add($"{running} 段传输中");
+            }
+        }
+
+        if (estimated)
+        {
+            parts.Add("策略估算");
+        }
+
+        SegmentCountText.Text = string.Join(" · ", parts);
+        var reason = string.IsNullOrWhiteSpace(snapshot.Reason)
+            ? "按文件大小、CPU 核数与历史吞吐自动决定段数。"
+            : $"分段依据：{snapshot.Reason}";
+        SegmentReason.Text = estimated
+            ? $"{reason}（重启后实时分段数据已清空，此处按当前策略估算）"
+            : reason;
+    }
+
+    /// <summary>引擎刚下发计划、还没有切片时，用均匀空段占位，避免卡片闪一下空白。</summary>
+    private static IReadOnlyList<SegmentSlice> EmptySlices(long total, int count)
+    {
+        var n = Math.Clamp(count, 1, 64);
+        var chunk = total / n;
+        var slices = new List<SegmentSlice>(n);
+        long cursor = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var end = i == n - 1 ? total - 1 : Math.Min(cursor + chunk - 1, total - 1);
+            if (end < cursor)
+            {
+                break;
+            }
+
+            slices.Add(new SegmentSlice(cursor, end, cursor));
+            cursor = end + 1;
+        }
+
+        return slices;
     }
 
     private async Task LoadDetailThumbnailAsync(string path)
@@ -1544,6 +1698,70 @@ public sealed partial class MainWindow : Window
 
         // C11：有活动下载时阻止系统自动休眠。
         SystemIntegration.KeepAwake(active > 0);
+        UpdateSpeedLimitButton();
+    }
+
+    /// <summary>状态栏限速档位显示：直接读 Core 的生效值，与设置窗口保持一致。</summary>
+    private void UpdateSpeedLimitButton()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var limit = _manager.Config.SpeedLimit;
+        var bytes = SiphonConfig.ParseSpeedLimit(limit);
+        SpeedLimitButton.Content = bytes > 0
+            ? $"限速 {TaskNaming.FormatBytes(bytes)}/s" : "不限速";
+        ToolTipService.SetToolTip(SpeedLimitButton, bytes > 0
+            ? $"当前全局限速 {TaskNaming.FormatBytes(bytes)}/s，点击切换档位"
+            : "当前不限速，点击设置全局限速");
+    }
+
+    private void SpeedLimitPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null || sender is not MenuFlyoutItem item)
+        {
+            return;
+        }
+
+        var value = item.Tag as string ?? "";
+        _manager.SetSpeedLimit(value);
+        UpdateSpeedLimitButton();
+        CommandHint.Text = value.Length == 0 ? "已取消全局限速" : $"全局限速已设为 {value}/s";
+    }
+
+    private async void SpeedLimitCustom_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var box = new TextBox
+        {
+            Text = _manager.Config.SpeedLimit,
+            PlaceholderText = "例如 2M、512K；留空表示不限速"
+        };
+        var dialog = new ContentDialog
+        {
+            Title = "自定义全局限速",
+            Content = box,
+            PrimaryButtonText = "应用",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var value = box.Text.Trim();
+        _manager.SetSpeedLimit(value);
+        UpdateSpeedLimitButton();
+        CommandHint.Text = value.Length == 0 ? "已取消全局限速" : $"全局限速已设为 {value}/s";
     }
 
     /// <summary>
@@ -1819,10 +2037,107 @@ public sealed partial class MainWindow : Window
         _selected = TaskList.SelectedItem as TaskRow;
         UpdateDetail();
         UpdateCommandState();
+        UpdateBatchBar();
     }
 
     /// <summary>
-    /// 按当前选中项与任务集合刷新工具栏按钮的可用状态。
+    /// 当前选中的任务行。改成多选后，工具栏、右键菜单与批量条都走这一份选中集合，
+    /// 不会出现「列表高亮了三行、动作只作用于一行」的错位。
+    /// </summary>
+    private IReadOnlyList<TaskRow> SelectedRows()
+    {
+        var rows = TaskList.SelectedItems.OfType<TaskRow>().ToList();
+        if (rows.Count == 0 && _selected is not null)
+        {
+            rows.Add(_selected);
+        }
+
+        return rows;
+    }
+
+    /// <summary>借鉴 gopeed 的批量选择构建器：选中 2 项以上才浮出批量条，不占常驻高度。</summary>
+    private void UpdateBatchBar()
+    {
+        var count = TaskList.SelectedItems.Count;
+        BatchBar.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        BatchCount.Text = $"已选 {count} 项";
+    }
+
+    /// <summary>
+    /// 行右键菜单（借鉴 AB Download Manager / Motrix 的上下文操作）：右键未选中的行时
+    /// 先把它切成唯一选中项，避免「右键 A、动作却落在 B」的多选陷阱；
+    /// 已经多选时保留整个集合，菜单动作批量生效。
+    /// </summary>
+    private void TaskList_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var node = e.OriginalSource as DependencyObject;
+        while (node is not null && node is not ListViewItem)
+        {
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        if (node is ListViewItem { Content: TaskRow row } && !TaskList.SelectedItems.Contains(row))
+        {
+            TaskList.SelectedItem = row;
+        }
+
+        var menu = new MenuFlyout();
+        menu.Items.Add(ActionItem("继续", "\uE768", ResumeSelected));
+        menu.Items.Add(ActionItem("停止", "\uE769", StopSelected));
+        menu.Items.Add(ActionItem("删除", "\uE74D", RemoveSelected));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(ActionItem("复制下载地址", "\uE8C8", CopySelectedLink));
+        menu.Items.Add(ActionItem("打开所在文件夹", "\uE838", OpenSelectedFolder));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(ActionItem("全选", "\uE8B3", () => TaskList.SelectAll()));
+        menu.Items.Add(ActionItem("取消选择", "\uE8E6", ClearSelection));
+
+        menu.ShowAt(TaskList, e.GetPosition(TaskList));
+        e.Handled = true;
+    }
+
+    private static MenuFlyoutItem ActionItem(string text, string glyph, Action action)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = glyph, FontSize = 14 }
+        };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void ClearSelection()
+    {
+        TaskList.SelectedItem = null;
+        _selected = null;
+        UpdateDetail();
+        UpdateCommandState();
+        UpdateBatchBar();
+    }
+
+    private void CopySelectedLink()
+    {
+        var row = _selected;
+        if (row is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        var package = new DataPackage();
+        package.SetText(row.Snapshot.Source);
+        Clipboard.SetContent(package);
+        CommandHint.Text = $"已复制：{row.Snapshot.Source}";
+    }
+
+    /// <summary>
+    /// 按当前选中集合与任务集合刷新工具栏按钮的可用状态。
     /// 之前这些按钮永远是启用的，点了只会往底部状态栏写一行 11px 灰字，
     /// 看起来就是「点了没反应」；把不可用的按钮直接置灰，用户一眼能看出为什么。
     /// </summary>
@@ -1833,14 +2148,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var selected = _selected;
+        var selected = SelectedRows();
         var rows = _rowMap.Values;
 
-        ResumeButton.IsEnabled = selected is not null
-            && selected.Status is DownloadState.Stopped or DownloadState.Error;
-        StopButton.IsEnabled = selected is not null
-            && selected.Status is DownloadState.Downloading or DownloadState.Queued;
-        RemoveButton.IsEnabled = selected is not null;
+        ResumeButton.IsEnabled = selected.Any(row =>
+            row.Status is DownloadState.Stopped or DownloadState.Error);
+        StopButton.IsEnabled = selected.Any(row =>
+            row.Status is DownloadState.Downloading or DownloadState.Queued);
+        RemoveButton.IsEnabled = selected.Count > 0;
 
         StopAllButton.IsEnabled = rows.Any(row =>
             row.Status is DownloadState.Downloading or DownloadState.Queued);
@@ -2039,28 +2354,69 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Resume_Click(object sender, RoutedEventArgs e)
+    private void Resume_Click(object sender, RoutedEventArgs e) => ResumeSelected();
+
+    private void Stop_Click(object sender, RoutedEventArgs e) => StopSelected();
+
+    private void Remove_Click(object sender, RoutedEventArgs e) => RemoveSelected();
+
+    private void BatchResume_Click(object sender, RoutedEventArgs e) => ResumeSelected();
+
+    private void BatchStop_Click(object sender, RoutedEventArgs e) => StopSelected();
+
+    private void BatchRemove_Click(object sender, RoutedEventArgs e) => RemoveSelected();
+
+    private void BatchSelectAll_Click(object sender, RoutedEventArgs e) => TaskList.SelectAll();
+
+    private void BatchClear_Click(object sender, RoutedEventArgs e) => ClearSelection();
+
+    /// <summary>工具栏与批量条共用：只作用于选中集合里「确实需要继续」的任务。</summary>
+    private void ResumeSelected()
     {
-        if (_manager is null || _selected is null)
+        if (_manager is null)
         {
-            CommandHint.Text = "请先选择一个任务";
             return;
         }
 
-        _manager.Resume(_selected.Id);
-        CommandHint.Text = $"继续：{_selected.FileName}";
+        var rows = SelectedRows()
+            .Where(row => row.Status is DownloadState.Stopped or DownloadState.Error).ToList();
+        if (rows.Count == 0)
+        {
+            CommandHint.Text = "没有可继续的任务";
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            _manager.Resume(row.Id);
+        }
+
+        CommandHint.Text = rows.Count == 1
+            ? $"继续：{rows[0].FileName}" : $"已继续 {rows.Count} 个任务";
     }
 
-    private void Stop_Click(object sender, RoutedEventArgs e)
+    private void StopSelected()
     {
-        if (_manager is null || _selected is null)
+        if (_manager is null)
         {
-            CommandHint.Text = "请先选择一个任务";
             return;
         }
 
-        _manager.Pause(_selected.Id);
-        CommandHint.Text = $"已停止：{_selected.FileName}";
+        var rows = SelectedRows()
+            .Where(row => row.Status is DownloadState.Downloading or DownloadState.Queued).ToList();
+        if (rows.Count == 0)
+        {
+            CommandHint.Text = "没有正在下载或排队的任务";
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            _manager.Pause(row.Id);
+        }
+
+        CommandHint.Text = rows.Count == 1
+            ? $"已停止：{rows[0].FileName}" : $"已停止 {rows.Count} 个任务";
     }
 
     private void StopAll_Click(object sender, RoutedEventArgs e)
@@ -2074,23 +2430,32 @@ public sealed partial class MainWindow : Window
         CommandHint.Text = "已停止全部任务";
     }
 
-    private void Remove_Click(object sender, RoutedEventArgs e)
+    private void RemoveSelected()
     {
-        if (IsTextInputFocused())
+        if (IsTextInputFocused() || _manager is null)
         {
             return;
         }
 
-        if (_manager is null || _selected is null)
+        var rows = SelectedRows();
+        if (rows.Count == 0)
         {
             CommandHint.Text = "请先选择一个任务";
             return;
         }
 
-        var name = _selected.FileName;
-        _manager.Remove(_selected.Id);
+        var ids = rows.Select(row => row.Id).ToList();
+        var firstName = rows[0].FileName;
+        foreach (var id in ids)
+        {
+            _manager.Remove(id);
+        }
+
         _selected = null;
-        CommandHint.Text = $"已从列表移除：{name}（已下载文件保留）";
+        TaskList.SelectedItem = null;
+        CommandHint.Text = ids.Count == 1
+            ? $"已从列表移除：{firstName}（已下载文件保留）"
+            : $"已从列表移除 {ids.Count} 个任务（已下载文件保留）";
     }
 
     private void RemoveCompleted_Click(object sender, RoutedEventArgs e)
@@ -2179,7 +2544,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    private void OpenFolder_Click(object sender, RoutedEventArgs e) => OpenSelectedFolder();
+
+    private void OpenSelectedFolder()
     {
         if (_selected is null)
         {
@@ -2396,6 +2763,12 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
+    private void RootLayout_DragEnter(object sender, DragEventArgs e)
+        => ShowDropOverlay(e.DataView);
+
+    private void RootLayout_DragLeave(object sender, DragEventArgs e)
+        => DropOverlay.Visibility = Visibility.Collapsed;
+
     private void RootLayout_DragOver(object sender, DragEventArgs e)
     {
         if (_manager is null)
@@ -2410,11 +2783,42 @@ public sealed partial class MainWindow : Window
             e.DragUIOverride.Caption = "添加到 Siphon";
             e.DragUIOverride.IsCaptionVisible = true;
             e.DragUIOverride.IsGlyphVisible = true;
+            ShowDropOverlay(e.DataView);
+        }
+    }
+
+    /// <summary>
+    /// 拖放高亮层（借鉴 Motrix 的 DropZone）：按拖入内容给出不同的落点文案，
+    /// 让用户知道松开后会发生什么，而不是只看到系统自带的拖拽小图标。
+    /// </summary>
+    private void ShowDropOverlay(DataPackageView view)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        DropOverlay.Visibility = Visibility.Visible;
+        if (view.Contains(StandardDataFormats.StorageItems))
+        {
+            DropTitle.Text = "松开以添加种子文件";
+            DropSubtitle.Text = "支持 .torrent / .metalink / .meta4，可一次拖入多个文件。";
+        }
+        else if (view.Contains(StandardDataFormats.Text))
+        {
+            DropTitle.Text = "松开以添加链接";
+            DropSubtitle.Text = "自动识别文本里的 HTTP/HTTPS、FTP、magnet 与 ed2k 链接。";
+        }
+        else
+        {
+            DropTitle.Text = "松开以添加下载";
+            DropSubtitle.Text = "支持链接、magnet 与 .torrent / .metalink 文件。";
         }
     }
 
     private async void RootLayout_Drop(object sender, DragEventArgs e)
     {
+        DropOverlay.Visibility = Visibility.Collapsed;
         if (_manager is null)
         {
             CommandHint.Text = "引擎尚未就绪";

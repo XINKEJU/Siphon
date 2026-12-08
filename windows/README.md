@@ -798,6 +798,37 @@ HyperDM、AB Download Manager、Motrix、Persepolis。本轮**只搬引擎算法
   返回 `exploratory=true` 与自适应后的 `lowestSpeedLimit`。
 - 全解决方案构建 0 警告 0 错误。
 
+## 2026-12-09 借鉴同类开源项目的前端交互设计（第二批）
+
+延续上一轮的引擎算法借鉴，本轮把**已经落地的算法能力接到界面上**，并补齐同类产品里
+验证过的交互范式。功能与算法仍是主线，界面只是把它们变得可见、可操作。
+
+| 借鉴点 | 来源 | 落地 | 作用 |
+| --- | --- | --- | --- |
+| 分块 / 分段进度视图 | AB Download Manager 分块进度、aria2 分段状态展示 | 新增 `SegmentTelemetry`（Core 发布、UI 只读）：`SegmentHttpEngine` / `SegmentAssembler` 上报每段 `Start/End/Cursor`；详情面板按字节区间比例画分段格子，绿=完成、蓝=传输中、灰=等待，work-stealing 拆分后格子自动变多 | 把 `SegmentAdvisor` 的自适应段数、决策依据与 work-stealing 实时拆分直接呈现，而不是只有抽象百分比 |
+| EWMA 平滑速率 / ETA 展示 | HyperDM 速率平滑；gopeed `speed_monitor_card.dart` 详情指标 | 列表「剩余时间」与详情「剩余时间 / 平滑速率」改用 `DownloadTask.EtaSeconds`（`SpeedEstimator` 0.75/0.25 EWMA）；详情底部显示引擎与段数 | 瞬时速度抖动时剩余时间不再来回跳 |
+| 批量选择 + 行右键菜单 | gopeed `task_batch_selection_controller.dart`、AB Download Manager 多选、Motrix 上下文菜单 | `ListView` 改 `Extended`；选中 2 项以上浮出批量条（继续 / 停止 / 删除 / 全选 / 取消选择）；右键未选中行先切成唯一选中项，菜单含继续、停止、删除、复制地址、打开文件夹、全选 | 工具栏、批量条、右键菜单共用同一份选中集合，批量动作不会只作用于主选中项 |
+| 拖放落点高亮 | Motrix `drop-zone.tsx` | 拖入链接或 `.torrent` / `.metalink` 时显示全窗口落点层并按内容给出不同文案；原有拖放添加逻辑保留 | 之前只有系统拖拽小图标，没有明确「松开落在哪里」 |
+| 状态栏限速档位 | Motrix `speed-limited` / `speed-auto` 状态图标 | 状态栏新增可点击的「不限速 / 限速 N MB/s」，菜单给 512K / 2M / 5M / 10M / 自定义，直连 `DownloadManager.SetSpeedLimit` | 改一个限速值不必打开整个设置窗口 |
+| 重启后的分段视图兜底 | — | 运行时快照不持久化；对已完成的 `segment-http` 任务用同一套 `SegmentAdvisor` 估算并明确标注「策略估算」 | 重启应用后详情面板不会突然少一块 |
+
+**验证**：
+
+- `.workbuddy/tmp/algocheck` 从 38 项扩到 **44 项断言全通过**（新增分段遥测 Start / Report /
+  Complete / Clear、真实分段下载后满格、重启估算兜底）。
+- 全解决方案 `dotnet build Siphon.sln -c Release -p:Platform=x64` 0 警告 0 错误。
+- 安装版 UI Automation + 截图实测：批量条位于窗口底部（`y=1421`，不遮列标题）；选中 8 MB
+  分段任务显示「8 段 · 自适应分段 · 已完成」与
+  `分段依据：file=8388608 B, bySize=8, cores=32, ioCap=64 → 8`；限速菜单 6 个档位可枚举；
+  拖放高亮层 `IsHitTestVisible=False`，不拦截原有操作。
+- 修复打包脚本一处真实缺陷：`Siphon.pri` 原先取 `Get-ChildItem | Select -First 1`，
+  可能命中普通 build 的旧资源，导致 **XAML 改了但安装包里仍是旧界面**；现按
+  `LastWriteTime` 降序取最新的一份（与 win-x64 publish 产物配套）。
+
+**MSI**：`build/installer/output/Siphon-0.6.2-x64.msi`，75.2 MB，
+SHA256 `377A618EDD9D2CCF228778E012763FA1B5B1079E39CBCDCDE96274DE567F587B`
+（同版本重装实测覆盖 `Siphon.dll` 与 `Siphon.pri`）。
+
 ## 尚未实现（后续阶段）
 
 全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：

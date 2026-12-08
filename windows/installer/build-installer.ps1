@@ -87,7 +87,10 @@ if (-not $SkipPublish) {
     )
 
     # dotnet publish -o 不会复制 WinUI 的 PRI 资源；缺了它主程序启动即崩溃。
+    # bin 下同时存在普通 build 与 win-x64 publish 两份 PRI，必须取最新的那份：
+    # 否则 XAML 改了，安装包里仍是旧的 xbf，界面看起来没有任何变化。
     $pri = Get-ChildItem (Join-Path $windowsDir "src\Siphon.Windows\bin\$Arch\Release") -Recurse -Filter 'Siphon.pri' |
+        Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
     if ($null -eq $pri) {
         throw '未找到 Siphon.pri，WinUI 资源生成失败。'

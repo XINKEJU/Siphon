@@ -7,7 +7,8 @@
     mc:Ignorable="d">
 
     <Grid x:Name="RootLayout" Background="{ThemeResource SiphonWindowBackgroundBrush}"
-          AllowDrop="True" DragOver="RootLayout_DragOver" Drop="RootLayout_Drop">
+          AllowDrop="True" DragOver="RootLayout_DragOver" Drop="RootLayout_Drop"
+          DragEnter="RootLayout_DragEnter" DragLeave="RootLayout_DragLeave">
         <!-- 面板折叠快捷键挂在根布局上：菜单里的 KeyboardAcceleratorTextOverride 只显示文字，
              真正的注册在这里，菜单没展开时也能用。 -->
         <Grid.KeyboardAccelerators>
@@ -390,8 +391,9 @@
                      右键表头可切换列的显示。 -->
                 <Grid x:Name="TaskListHost" Grid.Row="1" Grid.Column="0" SizeChanged="TaskListHost_SizeChanged">
                 <ListView x:Name="TaskList"
-                          SelectionMode="Single"
+                          SelectionMode="Extended"
                           IsItemClickEnabled="False"
+                          RightTapped="TaskList_RightTapped"
                           Background="{ThemeResource SiphonSurfaceBrush}"
                           BorderThickness="0"
                           Padding="0"
@@ -707,6 +709,30 @@
                                 Visibility="Collapsed" Click="ClearFilter_Click" />
                     </StackPanel>
                 </Grid>
+
+                <!-- 多选浮动条：借鉴 gopeed 的批量选择构建器，只在选中多行时浮在列表上方，
+                     不额外占一行常驻工具栏（之前专门为「顶部三行」做过收紧）。 -->
+                <Border x:Name="BatchBar" Visibility="Collapsed"
+                        HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                        Margin="0,0,0,10" Padding="12,7" CornerRadius="9"
+                        Background="{ThemeResource SiphonSurfaceAltBrush}"
+                        BorderBrush="{ThemeResource SiphonAccentBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock x:Name="BatchCount" Text="已选 0 项" FontSize="12" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Border Width="1" Height="18" Background="{ThemeResource SiphonDividerBrush}" />
+                        <Button Content="继续" Height="28" Padding="10,0" FontSize="12"
+                                AutomationProperties.Name="批量继续" Click="BatchResume_Click" />
+                        <Button Content="停止" Height="28" Padding="10,0" FontSize="12"
+                                AutomationProperties.Name="批量停止" Click="BatchStop_Click" />
+                        <Button Content="删除" Height="28" Padding="10,0" FontSize="12"
+                                AutomationProperties.Name="批量删除" Click="BatchRemove_Click" />
+                        <Button Content="全选" Height="28" Padding="10,0" FontSize="12"
+                                AutomationProperties.Name="全选任务" Click="BatchSelectAll_Click" />
+                        <Button Content="取消选择" Height="28" Padding="10,0" FontSize="12"
+                                AutomationProperties.Name="取消选择" Click="BatchClear_Click" />
+                    </StackPanel>
+                </Border>
                 </Grid>
 
                 <!-- 右侧检查器：展开显示详情，折叠后收成 44 DIP 竖条（点竖条顶部按钮重新展开）。 -->
@@ -816,6 +842,22 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
+                                                <TextBlock Text="剩余时间" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailEta" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="平滑速率" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="DetailAverage" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Text="队列" Style="{StaticResource SiphonDetailLabelStyle}" />
                                                 <TextBlock x:Name="DetailQueue" Grid.Column="1" Style="{StaticResource SiphonDetailValueStyle}" />
                                             </Grid>
@@ -837,6 +879,26 @@
                                                            Style="{StaticResource SiphonDetailValueStyle}"
                                                            ToolTipService.ToolTip="{Binding SaveTo}" />
                                             </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 分段图：借鉴 AB Download Manager 的分块进度视图。每格宽度按该段字节区间
+                                         比例分配，填充按已落盘进度；work-stealing 拆分后格子会自动变多。 -->
+                                    <Border x:Name="SegmentCard" Style="{StaticResource SiphonCardBorderStyle}"
+                                            Visibility="Collapsed">
+                                        <StackPanel Spacing="9">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="分段传输" Style="{StaticResource SiphonDetailLabelStyle}" />
+                                                <TextBlock x:Name="SegmentCountText" Grid.Column="1" Text="—"
+                                                           Style="{StaticResource SiphonDetailValueStyle}" />
+                                            </Grid>
+                                            <Grid x:Name="SegmentMap" Height="12" MinWidth="240" />
+                                            <TextBlock x:Name="SegmentReason" TextWrapping="Wrap"
+                                                       Style="{StaticResource SiphonCaptionTextStyle}" />
                                         </StackPanel>
                                     </Border>
 
@@ -908,6 +970,25 @@
 
                         <!-- 右侧：最近 60 秒总速率走势 + 引擎标识（原来是「P0 · 原生 HTTP + aria2…」这类内部术语）。 -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <!-- 全局限速快捷入口：借鉴 Motrix 在状态栏直接显示/切换限速档位，
+                                 不用为了改一个数字打开整个设置窗口。 -->
+                            <Button x:Name="SpeedLimitButton" Content="不限速" FontSize="11"
+                                    Padding="8,2" MinHeight="22" CornerRadius="5"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="全局限速：点击切换预设或自定义"
+                                    AutomationProperties.Name="全局限速">
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="不限速" Tag="" Click="SpeedLimitPreset_Click" />
+                                        <MenuFlyoutItem Text="512 KB/s" Tag="512K" Click="SpeedLimitPreset_Click" />
+                                        <MenuFlyoutItem Text="2 MB/s" Tag="2M" Click="SpeedLimitPreset_Click" />
+                                        <MenuFlyoutItem Text="5 MB/s" Tag="5M" Click="SpeedLimitPreset_Click" />
+                                        <MenuFlyoutItem Text="10 MB/s" Tag="10M" Click="SpeedLimitPreset_Click" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="自定义…" Click="SpeedLimitCustom_Click" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
                             <Canvas x:Name="SpeedGraph" Width="72" Height="16" VerticalAlignment="Center"
                                     ToolTipService.ToolTip="最近 60 秒总下载速率">
                                 <Polyline x:Name="SpeedGraphLine" Stroke="{ThemeResource SiphonAccentBrush}"
@@ -922,5 +1003,29 @@
                 </Border>
             </Grid>
         </NavigationView>
+
+        <!-- 拖放高亮层：借鉴 Motrix 的 DropZone。原来只有系统自带的拖拽图标，
+             没有明确的「松开落在哪里」，这里给一个全窗口的落点与内容提示。
+             IsHitTestVisible=False 保证它不拦截 DragOver/Drop，也不影响下层控件。 -->
+        <Grid x:Name="DropOverlay" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Background="{ThemeResource SiphonWindowBackgroundBrush}" Opacity="0.88" />
+            <Border Margin="24" MinWidth="360" Padding="30,24" CornerRadius="14"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{ThemeResource SiphonSurfaceBrush}"
+                    BorderBrush="{ThemeResource SiphonAccentBrush}" BorderThickness="2">
+                <StackPanel Spacing="10" HorizontalAlignment="Center">
+                    <FontIcon Glyph="&#xE896;" FontSize="34" HorizontalAlignment="Center"
+                              Foreground="{ThemeResource SiphonAccentBrush}" />
+                    <TextBlock x:Name="DropTitle" Text="松开以添加下载" FontSize="16"
+                               FontWeight="SemiBold" HorizontalAlignment="Center"
+                               Foreground="{ThemeResource SiphonTextPrimaryBrush}" />
+                    <TextBlock x:Name="DropSubtitle"
+                               Text="支持 HTTP/HTTPS、magnet、ed2k 链接与 .torrent / .metalink 文件"
+                               TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320"
+                               HorizontalAlignment="Center"
+                               Style="{StaticResource SiphonCaptionTextStyle}" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>
