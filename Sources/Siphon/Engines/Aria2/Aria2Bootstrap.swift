@@ -24,13 +24,27 @@ public enum Aria2Error: Error, LocalizedError {
 /// Launches and supervises the bundled `aria2c` subprocess and exposes its JSON-RPC endpoint.
 /// Running aria2 as a separate process (rather than linking libaria2) keeps the app clear of
 /// GPLv2 linking obligations and lets aria2 handle its own protocol maturity.
-public final class Aria2Bootstrap {
+public final class Aria2Bootstrap: @unchecked Sendable {
     public static let shared = Aria2Bootstrap()
 
     /// Overridable so tests / secondary instances never collide with a running app.
     public var port: UInt16 = 6800
+    /// Inbound BitTorrent/uTP/DHT port. The settings page used to map this port
+    /// in NAT but never pass it to aria2, so changing it had no effect.
+    public static let btPortKey = "Siphon.btListenPort"
+    public static var btListenPort: UInt16 {
+        get {
+            let raw = UserDefaults.standard.integer(forKey: btPortKey)
+            return raw > 0 ? UInt16(truncatingIfNeeded: raw) : 6881
+        }
+        set { UserDefaults.standard.set(Int(newValue), forKey: btPortKey) }
+    }
     private var process: Process?
     public private(set) var isRunning = false
+    /// Set by the process termination handler when aria2 dies on its own (as
+    /// opposed to `stop()`). The engine poll reads it to fail bound tasks
+    /// instead of leaving them at "downloading" forever after an RPC timeout.
+    public private(set) var exitedUnexpectedly = false
 
     /// Secret passed as `--rpc-secret` and prepended as `token:` by `Aria2RPC`.
     /// Generated once per install; aria2 binds loopback only, but without the
@@ -85,6 +99,7 @@ public final class Aria2Bootstrap {
     /// that only suspends the async task until aria2 binds the RPC port (or fails).
     public func start() async throws {
         guard !isRunning else { return }
+        exitedUnexpectedly = false
         let binary = try locateBinary()
         let secret = loadOrCreateSecret()
         rpcSecret = secret
@@ -94,6 +109,10 @@ public final class Aria2Bootstrap {
             "--enable-rpc",
             "--rpc-listen-all=false",
             "--rpc-listen-port=\(port)",
+            // aria2 1.37 has no --enable-utp option; TCP peers use --listen-port
+            // and UDP DHT/UDP trackers need their own --dht-listen-port.
+            "--listen-port=\(Self.btListenPort)",
+            "--dht-listen-port=\(Self.btListenPort)",
             "--rpc-secret=\(secret)",
             // Motrix hardening: RPC bodies with huge magnet links need headroom.
             "--rpc-max-request-size=50M",
@@ -116,9 +135,10 @@ public final class Aria2Bootstrap {
             "--remote-time=true",
             "--conditional-get=true",
             // Bounded retries with a pause between attempts instead of the
-            // default immediate-retry storm.
-            "--max-tries=5",
-            "--retry-wait=5",
+            // default immediate-retry storm. Both come from Options → 连接 so
+            // the user can trade patience against responsiveness.
+            "--max-tries=\(DownloadDefaults.maxTries)",
+            "--retry-wait=\(DownloadDefaults.retryWait)",
             "--async-dns=true",
             // Don't pre-allocate the full file for small files (less space churn),
             // keep preallocation only where it helps contiguous writes.
@@ -153,6 +173,14 @@ public final class Aria2Bootstrap {
         ]
         // Custom resolver IPs are the only DNS mode aria2 itself understands.
         args.append(contentsOf: DNSConfig.current.aria2Arguments)
+        // aria2 ignores URLSession/system proxy configuration; pass the same
+        // manual/static proxy explicitly so BT/HTTP aria2 transfers are not
+        // silently direct while the native engine uses the proxy.
+        if let proxy = ProxyRouter.shared.aria2ProxyURL {
+            args.append(contentsOf: ["--http-proxy=\(proxy)",
+                                     "--https-proxy=\(proxy)",
+                                     "--all-proxy=\(proxy)"])
+        }
         // Reload the previous session's incomplete downloads. They would auto-start,
         // so `Aria2Engine.adoptPersistedSessions` force-pauses everything right after
         // startup and re-binds the GIDs to the restored Siphon tasks.
@@ -168,6 +196,16 @@ public final class Aria2Bootstrap {
         proc.standardOutput = Pipe()
         try proc.run()
         process = proc
+        proc.terminationHandler = { [weak self] exited in
+            Task { @MainActor [weak self] in
+                guard let self, self.process === exited else { return }
+                // Intentional stop() clears `process` before terminating, so
+                // only an unexpected daemon death reaches this branch.
+                self.process = nil
+                self.isRunning = false
+                self.exitedUnexpectedly = true
+            }
+        }
         // Poll the real loopback port until it answers, or give up on crash/timeout.
         // `await` keeps the caller thread free instead of blocking it like the old probe.
         guard await waitUntilReady(process: proc, port: port, timeout: 5) else {
@@ -242,13 +280,15 @@ public final class Aria2Bootstrap {
     }
 
     public func stop() {
-        if let p = process, p.isRunning {
+        let p = process
+        process = nil   // mark the exit as intentional before terminating
+        if let p, p.isRunning {
             // SIGTERM → aria2 shuts down gracefully and writes the session file;
             // wait so callers that inspect the file right after stop() see it.
             p.terminate()
             p.waitUntilExit()
         }
-        process = nil
         isRunning = false
+        exitedUnexpectedly = false
     }
 }

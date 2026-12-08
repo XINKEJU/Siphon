@@ -94,7 +94,7 @@ Siphon Connector is the browser extension for Siphon Download Manager, enabling 
 ### Firefox Add-ons
 - 图标： PNG，至少 32x32，推荐 64x64 或更大
 - 截图： PNG/JPG，推荐 1280x800，至少 1 张
-- 版本：已设置为 0.4.0
+- 版本：已设置为 0.6.0（`Resources/BrowserExtension/manifest.json` 与 `manifest-firefox.json` 的 `version` 字段，提交前请确认与桌面端一致）
 
 ## 提交步骤
 

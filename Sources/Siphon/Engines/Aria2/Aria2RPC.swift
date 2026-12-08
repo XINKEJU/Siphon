@@ -6,11 +6,20 @@ import Foundation
 /// `secret` must match aria2's `--rpc-secret`; it is prepended to every call as
 /// aria2's `token:<secret>` first parameter. Without it, any local process (or,
 /// with `--rpc-allow-origin-all`, any web page) could drive aria2.
-public final class Aria2RPC {
+public final class Aria2RPC: @unchecked Sendable {
     private let endpoint: URL
     private let secret: String
     private let session: URLSession
+    /// Polling, WebSocket notifications and user actions all issue calls at
+    /// once; the id must be unique even when they race.
+    private let idLock = NSLock()
     private var idCounter = 0
+
+    private func nextID() -> Int {
+        idLock.lock(); defer { idLock.unlock() }
+        idCounter += 1
+        return idCounter
+    }
 
     public init(endpoint: URL, secret: String = "", session: URLSession = .shared) {
         self.endpoint = endpoint
@@ -19,12 +28,12 @@ public final class Aria2RPC {
     }
 
     private func call(method: String, params: [Any]) async throws -> Any? {
-        idCounter += 1
+        let requestID = nextID()
         // aria2 requires `token:<secret>` as the FIRST parameter of every method.
         let fullParams = secret.isEmpty ? params : ["token:" + secret] + params
         let payload: [String: Any] = [
             "jsonrpc": "2.0",
-            "id": idCounter,
+            "id": requestID,
             "method": method,
             "params": fullParams
         ]
@@ -99,6 +108,10 @@ public final class Aria2RPC {
     public func setMaxOverallDownloadLimit(_ bytesPerSec: Int64) async throws {
         _ = try await call(method: "aria2.changeGlobalOption",
                            params: [["max-overall-download-limit": String(bytesPerSec)]])
+    }
+
+    public func changeGlobalOption(_ options: [String: String]) async throws {
+        _ = try await call(method: "aria2.changeGlobalOption", params: [options])
     }
 
     /// Per-GID speed limit via `aria2.changeOption` (`max-download-limit`). `0`

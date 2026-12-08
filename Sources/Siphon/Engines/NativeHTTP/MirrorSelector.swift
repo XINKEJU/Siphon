@@ -26,8 +26,10 @@ final class MirrorSelector: @unchecked Sendable {
     func ranked(_ candidates: [URL]) -> [URL] {
         lock.lock()
         let now = Date()
-        let scores = Dictionary(uniqueKeysWithValues:
-            candidates.map { ($0, score($0, now: now)) })
+        // Mirrors are user-supplied and are NOT deduplicated before ranking;
+        // uniqueKeysWithValues traps on a repeated URL. First score wins.
+        let scores = Dictionary(candidates.map { ($0, score($0, now: now)) },
+                                uniquingKeysWith: { first, _ in first })
         lock.unlock()
         return candidates.enumerated()
             .sorted { a, b in

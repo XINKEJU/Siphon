@@ -3,12 +3,29 @@ import Foundation
 /// A DASH media segment URL.
 public struct DASHSegment: Sendable { public let url: URL }
 
+/// 轨道的媒体类型。DASH 常见布局会把视频与音频拆成两个 AdaptationSet，
+/// 只有识别类型才能分别下载并合并，而不是把低带宽的音轨直接丢掉。
+public enum MediaTrackKind: String, Sendable {
+    case video
+    case audio
+    case unknown
+}
+
 /// Everything needed to download one Representation: the initialization data URL plus
 /// the ordered list of media segment URLs.
 public struct DASHStream: Sendable {
     public let bandwidth: Int
     public let initURL: URL?
     public let segments: [DASHSegment]
+    public let kind: MediaTrackKind
+
+    public init(bandwidth: Int, initURL: URL?, segments: [DASHSegment],
+                kind: MediaTrackKind = .unknown) {
+        self.bandwidth = bandwidth
+        self.initURL = initURL
+        self.segments = segments
+        self.kind = kind
+    }
 }
 
 /// Parses MPEG-DASH MPD documents into a list of `DASHStream`s.
@@ -63,6 +80,10 @@ public enum DASHMPDParser {
         var timeline: [(d: Int, r: Int)] = []
         var segmentListURLs: [String] = []
         var mpdDuration: Double?
+        /// AdaptationSet 级别的轨道类型；Representation 自己的 mimeType 优先。
+        var inAdaptationSet = false
+        var adaptationKind: MediaTrackKind = .unknown
+        var representationKind: MediaTrackKind = .unknown
 
         init(xml: String, baseURL: URL) { self.xml = xml; self.baseURL = baseURL }
 
@@ -85,8 +106,19 @@ public enum DASHMPDParser {
             switch element {
             case "MPD":
                 if let d = attributes["mediaPresentationDuration"] { mpdDuration = DASHMPDParser.parseDuration(d) }
+            case "AdaptationSet":
+                inAdaptationSet = true
+                adaptationKind = Self.kind(contentType: attributes["contentType"])
+                if adaptationKind == .unknown {
+                    adaptationKind = Self.kind(mime: attributes["mimeType"])
+                }
+            case "ContentComponent":
+                if inAdaptationSet, adaptationKind == .unknown {
+                    adaptationKind = Self.kind(contentType: attributes["contentType"])
+                }
             case "Representation":
                 inRepresentation = true
+                representationKind = Self.kind(mime: attributes["mimeType"])
                 currentBandwidth = attributes["bandwidth"].flatMap(Int.init) ?? 0
                 currentRepID = attributes["id"] ?? ""
                 currentBaseURL = nil; currentInit = nil
@@ -127,8 +159,14 @@ public enum DASHMPDParser {
 
         func parser(_ parser: XMLParser, didEndElement element: String,
                     namespaceURI: String?, qualifiedName: String?) {
+            if element == "AdaptationSet" {
+                inAdaptationSet = false
+                adaptationKind = .unknown
+                return
+            }
             if element == "Representation" {
                 inRepresentation = false
+                let kind = representationKind != .unknown ? representationKind : adaptationKind
                 let base = currentBaseURL.map { resolve($0) } ?? baseURL
                 let initTemplate = (currentInit ?? currentTemplateInit)?
                     .replacingOccurrences(of: "$RepresentationID$", with: currentRepID)
@@ -141,8 +179,25 @@ public enum DASHMPDParser {
                     segs = buildTemplate(media: media, base: base)
                 }
 
-                streams.append(DASHStream(bandwidth: currentBandwidth, initURL: initURL, segments: segs))
+                streams.append(DASHStream(bandwidth: currentBandwidth, initURL: initURL,
+                                          segments: segs, kind: kind))
             }
+        }
+
+        /// `<AdaptationSet contentType="audio">` 或 mimeType="audio/mp4"。
+        static func kind(contentType: String?) -> MediaTrackKind {
+            switch contentType?.lowercased() {
+            case "audio": return .audio
+            case "video": return .video
+            default: return .unknown
+            }
+        }
+
+        static func kind(mime: String?) -> MediaTrackKind {
+            guard let mime = mime?.lowercased() else { return .unknown }
+            if mime.hasPrefix("audio/") { return .audio }
+            if mime.hasPrefix("video/") { return .video }
+            return .unknown
         }
 
         func buildTemplate(media: String, base: URL) -> [DASHSegment] {

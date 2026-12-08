@@ -13,7 +13,7 @@ public final class SpeedLimitController: @unchecked Sendable {
     private var tokens: Double = 0
     private var lastRefill = Date()
 
-    private init() {}
+    public init() {}
 
     /// Set the global cap. `nil` clears it.
     public func setLimit(_ bytesPerSec: Int64?) {
@@ -66,5 +66,46 @@ public final class SpeedLimitController: @unchecked Sendable {
             return nil
         }
         return (need - tokens) / Double(limitBytesPerSec)
+    }
+}
+
+/// Per-task token buckets for the segment engines (HLS / DASH). Before this,
+/// the per-task and queue speed limits were silently ignored by those engines:
+/// they only consulted the global bucket. Each task gets its own instance of
+/// the same tested bucket logic; the store folds queue/global caps before it
+/// calls `setLimit`.
+public final class PerTaskSpeedLimitController: @unchecked Sendable {
+    public static let shared = PerTaskSpeedLimitController()
+
+    private let lock = NSLock()
+    private var buckets: [UUID: SpeedLimitController] = [:]
+
+    public func setLimit(_ id: UUID, _ bytesPerSec: Int64?) {
+        lock.lock()
+        if let bytesPerSec, bytesPerSec > 0 {
+            if let bucket = buckets[id] {
+                bucket.setLimit(bytesPerSec)
+            } else {
+                let bucket = SpeedLimitController()
+                bucket.setLimit(bytesPerSec)
+                buckets[id] = bucket
+            }
+        } else {
+            buckets.removeValue(forKey: id)
+        }
+        lock.unlock()
+    }
+
+    private func bucket(for id: UUID) -> SpeedLimitController? {
+        lock.lock(); defer { lock.unlock() }
+        return buckets[id]
+    }
+
+    public func consume(_ id: UUID, _ bytes: Int) async {
+        await bucket(for: id)?.consume(bytes)
+    }
+
+    public func remove(_ id: UUID) {
+        lock.lock(); buckets.removeValue(forKey: id); lock.unlock()
     }
 }

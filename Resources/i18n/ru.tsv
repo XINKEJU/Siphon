@@ -43,6 +43,7 @@ status.downloading	Загрузка
 status.stopped	Остановлено
 status.complete	Завершено
 status.error	Ошибка
+status.removed	Удалено
 column.fileName	Имя файла
 column.queue	Очередь
 column.size	Размер

@@ -2,7 +2,6 @@
 
 action.cancel	Cancel
 action.close	Close
-app.name	Siphon
 category.all	All Downloads
 category.compressed	Compressed
 category.documents	Documents
@@ -49,7 +48,6 @@ menu.downloads	Downloads
 menu.file	File
 menu.find	Find…
 menu.linkGrabber	Link grabber…
-menu.options	Options…
 menu.pauseAll	Pause all
 menu.pauseSelected	Pause selected
 menu.properties	Properties…
@@ -58,23 +56,10 @@ menu.resumeSelected	Resume selected
 menu.scheduler	Scheduler…
 menu.showInspector	Preview pane
 menu.showPopup	Download popup
+menu.speedLimiter	Speed limit
 menu.tasks	Tasks
 menu.verifyChecksum	Verify checksum…
-menu.view	View
-options.accounts	Accounts
-options.archives	Archives
-options.browserExtension	Extensions
-options.connection	Connection
-options.downloads	Downloads
 options.fileTypes	File types
-options.general	General
-options.proxy	Proxy
-options.regional	Regional
-options.remote	Remote
-options.saveTo	Save to
-options.sitesLogins	Sites Logins
-options.socks	Socks
-options.sounds	Sounds
 progress.completion	Completion
 progress.connections	Connections
 progress.limiter	Limiter
@@ -89,8 +74,9 @@ status.complete	Complete
 status.downloading	Downloading
 status.error	Error
 status.queued	Queued
+status.removed	Removed
 status.stopped	Stopped
-theme.highContrast	High contrast
+torrent.applySeeding	Apply seeding settings
 torrent.connected	%@ connected
 torrent.downSpeed	Down speed
 torrent.downloaded	Downloaded
@@ -104,10 +90,14 @@ torrent.noPieces	No piece data.
 torrent.noTrackers	No trackers.
 torrent.options	Options
 torrent.peers	Peers
-torrent.perTaskUploadNote	Per-task upload limit requires the librqbit helper.
 torrent.pieces	Pieces
 torrent.recheck	Recheck
+torrent.seedRatioTarget	Target share ratio
+torrent.seedTimeTarget	Seed time (minutes)
 torrent.seeders	Seeders / Leechers
+torrent.seeding	Seeding
+torrent.seedingFailed	Seeding settings were not applied: %@
+torrent.seedingHint	0 means unlimited; seeding stops once the target is reached. aria2 rejects changes after a download finishes, so pause the task first.
 torrent.selectedCount	%1$@/%2$@ selected
 torrent.sequential	Sequential download
 torrent.shareRatio	Share ratio
@@ -115,4 +105,5 @@ torrent.size	Size
 torrent.trackers	Trackers
 torrent.transfer	Transfer
 torrent.upSpeed	Up speed
+torrent.uploadLimit	Upload limit (bytes/s)
 torrent.uploaded	Uploaded

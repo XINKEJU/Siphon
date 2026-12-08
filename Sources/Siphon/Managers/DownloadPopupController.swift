@@ -8,6 +8,12 @@ final class DownloadPopupPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// 单击即响应：面板通常不是当前 key window，AppKit 默认会把第一次点击
+/// 用于「激活窗口」而不交给控件，表现为按钮要点两下。托管视图直接接受首击。
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// 承载 `DownloadPopupView` 的窗口生命周期管理。
 ///
 /// 设计约束（与「新任务弹一次主窗口」的旧行为区分开）：
@@ -28,6 +34,8 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         public static let autoHide = "Siphon.popupAutoHide"
         /// 用户拖动后的位置，形如 "x,y"。
         static let origin = "Siphon.popupOrigin"
+        /// 用户拉伸后的尺寸，形如 "w,h"。
+        static let size = "Siphon.popupSize"
     }
 
     private var panel: DownloadPopupPanel?
@@ -119,22 +127,11 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
     private func observeSheetDismissal(_ sheet: NSWindow) {
         guard sheetObservers.isEmpty else { return }
         let center = NotificationCenter.default
-        let finish: (Notification) -> Void = { [weak self] note in
-            guard let closed = note.object as? NSWindow, closed === sheet else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.clearSheetObservers()
-                guard self.pendingShow else { return }
-                self.pendingShow = false
-                // 让 SwiftUI 先把 sheet 拆干净、主窗口重新成为 key，
-                // 再把面板浮上来，避免又被窗口重排压回去。
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard self.store != nil else { return }
-                        self.presentNow(activating: self.pendingActivate)
-                    }
-                }
-            }
+        // 两次注册都绑定在 sheet 上（NotificationCenter 按对象同一性过滤），
+        // 回调又固定在主队列，所以闭包只捕获 @MainActor 的 self，不把非 Sendable
+        // 的 NSWindow 带进跨线程闭包。
+        let finish: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.sheetDidDismiss() }
         }
         sheetObservers.append(center.addObserver(forName: NSWindow.didEndSheetNotification,
                                                  object: sheet, queue: .main, using: finish))
@@ -156,6 +153,21 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
     private func clearSheetObservers() {
         for token in sheetObservers { NotificationCenter.default.removeObserver(token) }
         sheetObservers.removeAll()
+    }
+
+    /// 两个 sheet 通知共用的收尾：先拆观察器，再把攒下的弹窗请求补上。
+    private func sheetDidDismiss() {
+        clearSheetObservers()
+        guard pendingShow else { return }
+        pendingShow = false
+        // 让 SwiftUI 先把 sheet 拆干净、主窗口重新成为 key，
+        // 再把面板浮上来，避免又被窗口重排压回去。
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.store != nil else { return }
+                self.presentNow(activating: self.pendingActivate)
+            }
+        }
     }
 
     public func hide() {
@@ -186,6 +198,8 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
         } else {
             var frame = panel.frame
+            if let saved = Self.savedSize() { frame.size = saved }
+            panel.setContentSize(frame.size)
             let target = targetOrigin(for: frame.size)
             frame.origin = NSPoint(x: target.x, y: target.y - 12)
             panel.setFrame(frame, display: false)
@@ -201,9 +215,11 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
             }
         }
 
+        // 无论是否把应用切到前台，面板都要先成为 key window：
+        // 否则第一次点击会被系统拿去做窗口激活，按钮看起来「点了没反应」。
+        panel.makeKeyAndOrderFront(nil)
         if activating {
             NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
         }
         installKeyMonitor()
         // 刚收完 sheet / 刚切回本应用时，窗口服务器还会再排一次序；
@@ -219,9 +235,11 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
                           width: DownloadPopupView.width,
                           height: DownloadPopupView.height)
         let panel = DownloadPopupPanel(contentRect: rect,
-                                       styleMask: [.borderless, .nonactivatingPanel],
+                                       styleMask: [.borderless, .nonactivatingPanel, .resizable],
                                        backing: .buffered,
                                        defer: false)
+        panel.minSize = NSSize(width: DownloadPopupView.minWidth,
+                               height: DownloadPopupView.minHeight)
         panel.isFloatingPanel = true
         panel.level = .floating
         // 全屏浏览器里也要浮得出来：canJoinAllSpaces + fullScreenAuxiliary。
@@ -232,7 +250,9 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
+        // 背景拖动会让内容区的点击和拖拽和窗口移动抢事件；
+        // 只保留标题栏上的专用拖拽区（DownloadPopupView 的 header）。
+        panel.isMovableByWindowBackground = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.isExcludedFromWindowsMenu = true
@@ -244,8 +264,9 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
                                      onOpenMain: { [weak self] in self?.openMainWindow() })
             .environment(store)
             .environmentObject(MDMThemeStore.shared)
-        let host = NSHostingView(rootView: root)
+        let host = FirstMouseHostingView(rootView: root)
         host.frame = rect
+        host.autoresizingMask = [.width, .height]
         panel.contentView = host
         return panel
     }
@@ -276,24 +297,119 @@ public final class DownloadPopupController: NSObject, NSWindowDelegate {
 
     public func windowDidMove(_ notification: Notification) {
         guard let panel, panel.isVisible else { return }
-        let origin = panel.frame.origin
+        var origin = panel.frame.origin
+        // 贴边吸附：离屏幕可视边缘 24pt 以内就对齐，避免半悬空。
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            let threshold: CGFloat = 24
+            if abs(origin.x - visible.minX) < threshold { origin.x = visible.minX }
+            if abs(origin.x + panel.frame.width - visible.maxX) < threshold {
+                origin.x = visible.maxX - panel.frame.width
+            }
+            if abs(origin.y - visible.minY) < threshold { origin.y = visible.minY }
+            if abs(origin.y + panel.frame.height - visible.maxY) < threshold {
+                origin.y = visible.maxY - panel.frame.height
+            }
+        }
+        if abs(origin.x - panel.frame.origin.x) > 0.5 || abs(origin.y - panel.frame.origin.y) > 0.5 {
+            panel.setFrameOrigin(origin)
+        }
         UserDefaults.standard.set("\(origin.x),\(origin.y)", forKey: PrefKey.origin)
+    }
+
+    public func windowDidResize(_ notification: Notification) {
+        guard let panel, panel.isVisible else { return }
+        let size = panel.frame.size
+        UserDefaults.standard.set("\(size.width),\(size.height)", forKey: PrefKey.size)
+    }
+
+    static func savedSize() -> NSSize? {
+        guard let raw = UserDefaults.standard.string(forKey: PrefKey.size) else { return nil }
+        let parts = raw.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2 else { return nil }
+        return NSSize(width: parts[0], height: parts[1])
+    }
+
+    /// 空格键：暂停 / 继续小窗当前展示的任务。
+    private func toggleFocusedTask() {
+        guard let store else { return }
+        // Only the task this panel is showing (or an active one it owns) may be
+        // toggled. Never fall back to "the last task in the list": typing a
+        // space while the main window's search field has focus must not pause
+        // an unrelated download.
+        guard let task = focusedTask(in: store) else { return }
+        switch task.state {
+        case .active, .pending: store.pause(task.id)
+        case .paused, .error:   store.resume(task.id)
+        case .completed, .removed: break
+        }
+    }
+
+    /// The task this panel is showing. When the panel was opened for a specific
+    /// task that has since been deleted, report nil instead of silently acting
+    /// on an unrelated download; only an unset focus falls back to the first
+    /// active task.
+    private func focusedTask(in store: DownloadStore) -> DownloadTask? {
+        if let id = focus.taskID {
+            return store.tasks.first { $0.id == id }
+        }
+        return store.tasks.first { $0.state == .active }
     }
 
     // MARK: - 主窗口
 
     private func openMainWindow() {
-        (NSApp.delegate as? AppDelegate)?.showMainWindow()
+        // 只收起小窗还不够：主窗口被用户关掉后 SwiftUI 可能已经把它释放，
+        // 这时小窗再一收，应用就成了「没有窗口」的状态并直接退出。
+        // AppDelegate.showMainWindow 会按固定 id 查找窗口，找不到时用
+        // 捕获的 openWindow 动作真正重建它，因此这里不再预先 beep 放弃。
+        hide()
+        guard let delegate = NSApp.delegate as? AppDelegate else {
+            NSSound.beep()
+            return
+        }
+        delegate.showMainWindow()
     }
 
     // MARK: - Esc 收起
 
+    /// The popup's shortcuts are local to the popup itself. Being merely visible
+    /// is not enough: with the panel floating over the main window, swallowing
+    /// Space/Return/⌘W globally broke text fields, sheets and window controls.
+    private func shouldHandleKey(_ event: NSEvent) -> Bool {
+        guard let panel, panel.isVisible, panel.isKeyWindow,
+              NSApp.keyWindow === panel, event.window === panel else { return false }
+        guard NSApp.mainWindow?.attachedSheet == nil,
+              !NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) else { return false }
+        // Let text fields inside the popup keep Space and Return (and let the
+        // input method consume Esc while composing).
+        if let responder = panel.firstResponder,
+           responder is NSTextInputClient || responder is NSTextField || responder is NSTextView {
+            return false
+        }
+        return true
+    }
+
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53 else { return event }   // Esc
-            MainActor.assumeIsolated { self?.hide() }
-            return nil
+            guard let self, self.shouldHandleKey(event) else { return event }
+            let cmd = event.modifierFlags.contains(.command)
+            switch event.keyCode {
+            case 53:                                    // Esc
+                MainActor.assumeIsolated { self.hide() }
+                return nil
+            case 49 where !cmd:                         // Space：暂停/继续当前任务
+                MainActor.assumeIsolated { self.toggleFocusedTask() }
+                return nil
+            case 36 where !cmd:                         // Return：打开主窗口
+                MainActor.assumeIsolated { self.openMainWindow() }
+                return nil
+            case 13 where cmd:                          // ⌘W：收起小窗
+                MainActor.assumeIsolated { self.hide() }
+                return nil
+            default:
+                return event
+            }
         }
     }
 

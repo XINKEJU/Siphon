@@ -47,21 +47,31 @@ public final class PortMapper: @unchecked Sendable {
 
     // MARK: - public API
 
-    /// Map `internalPort` → `externalPort` (defaults to the same) for TCP. Tries
-    /// NAT-PMP, then UPnP. Returns true if either succeeded.
+    /// Map `internalPort` → `externalPort` (defaults to the same) for both TCP
+    /// and UDP. BitTorrent needs UDP/uTP + DHT inbound as well as TCP peers, so
+    /// mapping only TCP left the "BT listening port" setting half-functional.
+    /// Tries NAT-PMP, then UPnP. Returns true if either protocol succeeded.
     @discardableResult
     public func mapPort(internalPort: UInt16, externalPort: UInt16? = nil,
                         description: String = "Siphon") -> Bool {
         let ext = externalPort ?? internalPort
         setError(nil)
         var ok = false
-        if let ip = tryNATPMPIGD(internalPort: internalPort, externalPort: ext, desc: description) {
-            setNat(.natPMP); externalIP = ip; ok = true
-        } else if let ip = tryUPnP(internalPort: internalPort, externalPort: ext, desc: description) {
-            setNat(.upnp); externalIP = ip; ok = true
-        }
-        if ok {
-            lock.lock(); mapped.append((proto: "TCP", external: ext, internal: internalPort)); lock.unlock()
+        for proto in ["TCP", "UDP"] {
+            if tryNATPMPMap(internalPort: internalPort, externalPort: ext, proto: proto) {
+                setNat(.natPMP)
+                // A mapping reply carries ports, not the public address; RFC 6886
+                // §3.2 requires a separate OP=0 request to learn the external IP.
+                if let ip = natPMPExternalAddress() { externalIP = ip }
+                ok = true
+                lock.lock(); mapped.append((proto: proto, external: ext,
+                                            internal: internalPort)); lock.unlock()
+            } else if let ip = tryUPnP(internalPort: internalPort, externalPort: ext,
+                                       proto: proto, desc: description) {
+                setNat(.upnp); externalIP = ip; ok = true
+                lock.lock(); mapped.append((proto: proto, external: ext,
+                                            internal: internalPort)); lock.unlock()
+            }
         }
         return ok
     }
@@ -81,8 +91,8 @@ public final class PortMapper: @unchecked Sendable {
     public func unmapAll() {
         let snapshot = mappings
         for m in snapshot {
-            _ = tryUPnPUnmap(externalPort: m.external)
-            _ = tryNATPMPUnmap(externalPort: m.external)
+            _ = tryUPnPUnmap(externalPort: m.external, proto: m.proto)
+            _ = tryNATPMPUnmap(internalPort: m.internal, proto: m.proto)
         }
         lock.lock(); mapped.removeAll(); lock.unlock()
     }
@@ -119,22 +129,29 @@ public final class PortMapper: @unchecked Sendable {
 
     // MARK: - NAT-PMP (RFC 6886)
 
+    /// RFC 6886 §3.2: a 2-byte `vers=0, op=0` request returns the gateway's
+    /// public IPv4 address in bytes 8..11 of a 12-byte response (`op=128`).
     private func natPMPExternalAddress() -> String? {
         guard let gw = defaultGateway() else { return nil }
-        // A zero-ports request asks the gateway for its public address.
-        let req: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let req: [UInt8] = [0, 0]
         let resp = udpExchange(host: gw, port: 5351, payload: req, timeout: 2)
-        guard resp.count >= 12, resp[0] == 0, resp[1] == 128 else { return nil }
-        let ip = "\(resp[8]).\(resp[9]).\(resp[10]).\(resp[11])"
-        return ip
+        // result code (bytes 2..3) must be zero; version must be zero.
+        guard resp.count >= 12, resp[0] == 0, resp[1] == 128,
+              resp[2] == 0, resp[3] == 0 else { return nil }
+        return "\(resp[8]).\(resp[9]).\(resp[10]).\(resp[11])"
     }
 
-    private func tryNATPMPIGD(internalPort: UInt16, externalPort: UInt16,
-                              desc: String) -> String? {
-        guard let gw = defaultGateway() else { setError("找不到默认网关"); return nil }
-        // version(0) opcode(1) reserved(0) private(2) public(2) ttl(4)
+    /// RFC 6886 §3.3. Opcodes: **1 = Map UDP, 2 = Map TCP**; the reply's op is
+    /// `128 + opcode` (129 UDP / 130 TCP), NOT 128 (that is the §3.2 address
+    /// reply). Bytes 8..11 of a mapping reply are the internal/mapped ports —
+    /// there is no IP in this response. The result code (bytes 2..3) must be 0.
+    private func tryNATPMPMap(internalPort: UInt16, externalPort: UInt16,
+                              proto: String) -> Bool {
+        guard let gw = defaultGateway() else { setError("找不到默认网关"); return false }
+        let opcode: UInt8 = proto == "UDP" ? 1 : 2
+        // vers(1) op(1) reserved(2) internal(2) suggested-external(2) lifetime(4)
         var req = [UInt8](repeating: 0, count: 12)
-        req[1] = 1
+        req[1] = opcode
         req[4] = UInt8((internalPort >> 8) & 0xFF); req[5] = UInt8(internalPort & 0xFF)
         req[6] = UInt8((externalPort >> 8) & 0xFF); req[7] = UInt8(externalPort & 0xFF)
         let ttl: UInt32 = 7200
@@ -143,22 +160,27 @@ public final class PortMapper: @unchecked Sendable {
         req[10] = UInt8((ttl >> 8) & 0xFF)
         req[11] = UInt8(ttl & 0xFF)
         let resp = udpExchange(host: gw, port: 5351, payload: req, timeout: 2)
-        guard resp.count >= 16, resp[0] == 0, resp[1] == 128 else {
+        guard resp.count >= 16, resp[0] == 0, resp[1] == 128 + opcode,
+              resp[2] == 0, resp[3] == 0 else {
             setError("NAT-PMP 网关无响应或拒绝")
-            return nil
+            return false
         }
-        let ip = "\(resp[8]).\(resp[9]).\(resp[10]).\(resp[11])"
-        return ip
+        return true
     }
 
-    private func tryNATPMPUnmap(externalPort: UInt16) -> Bool {
+    /// RFC 6886 §3.4: re-send the mapping request with lifetime 0 and the
+    /// suggested external port forced to 0. The gateway identifies the mapping
+    /// by the internal port + opcode; the reply op is `128 + opcode`.
+    private func tryNATPMPUnmap(internalPort: UInt16, proto: String) -> Bool {
         guard let gw = defaultGateway() else { return false }
+        let opcode: UInt8 = proto == "UDP" ? 1 : 2
         var req = [UInt8](repeating: 0, count: 12)
-        req[1] = 1
-        req[4] = UInt8((externalPort >> 8) & 0xFF); req[5] = UInt8(externalPort & 0xFF)
-        // public port 0 + ttl 0 requests deletion
+        req[1] = opcode
+        req[4] = UInt8((internalPort >> 8) & 0xFF); req[5] = UInt8(internalPort & 0xFF)
+        // suggested external port = 0, lifetime = 0 → deletion
         let resp = udpExchange(host: gw, port: 5351, payload: req, timeout: 2)
-        return resp.count >= 16 && resp[1] == 128
+        return resp.count >= 16 && resp[0] == 0 && resp[1] == 128 + opcode &&
+               resp[2] == 0 && resp[3] == 0
     }
 
     private func udpExchange(host: String, port: UInt16, payload: [UInt8], timeout: Int) -> [UInt8] {
@@ -184,7 +206,7 @@ public final class PortMapper: @unchecked Sendable {
     // MARK: - UPnP IGD (SSDP + SOAP)
 
     private func tryUPnP(internalPort: UInt16, externalPort: UInt16,
-                         desc: String) -> String? {
+                         proto: String, desc: String) -> String? {
         guard let ctrl = upnpControlURL() else { setError("未找到 UPnP IGD 设备"); return nil }
         let body = upnpEnvelope(
             service: "urn:schemas-upnp-org:service:WANIPConnection:1",
@@ -192,7 +214,7 @@ public final class PortMapper: @unchecked Sendable {
             args: [
                 ("NewRemoteHost", ""),
                 ("NewExternalPort", "\(externalPort)"),
-                ("NewProtocol", "TCP"),
+                ("NewProtocol", proto),
                 ("NewInternalPort", "\(internalPort)"),
                 ("NewInternalClient", localIP() ?? ""),
                 ("NewEnabled", "1"),
@@ -207,13 +229,13 @@ public final class PortMapper: @unchecked Sendable {
         return upnpExternalAddress()
     }
 
-    private func tryUPnPUnmap(externalPort: UInt16) -> Bool {
+    private func tryUPnPUnmap(externalPort: UInt16, proto: String) -> Bool {
         guard let ctrl = upnpControlURL() else { return false }
         let body = upnpEnvelope(
             service: "urn:schemas-upnp-org:service:WANIPConnection:1",
             action: "DeletePortMapping",
             args: [("NewRemoteHost", ""), ("NewExternalPort", "\(externalPort)"),
-                   ("NewProtocol", "TCP")])
+                   ("NewProtocol", proto)])
         return soapPost(url: ctrl, body: body) != nil
     }
 

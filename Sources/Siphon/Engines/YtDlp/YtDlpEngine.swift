@@ -16,6 +16,9 @@ public final class YtDlpEngine: DownloadEngine {
     private var runners: [UUID: ExternalRunner] = [:]
     private var tasks: [UUID: DownloadTask] = [:]
     private var lastEmit: [UUID: Date] = [:]
+    /// yt-dlp's `--limit-rate` is a launch-time option, so a changed cap needs
+    /// a restart of that task's process (resume keeps already fetched parts).
+    private var taskLimits: [UUID: Int64] = [:]
 
     private static let progressPrefix = "SIPHONPROG:"
 
@@ -23,8 +26,14 @@ public final class YtDlpEngine: DownloadEngine {
 
     public func canHandle(_ p: DownloadProtocol) -> Bool { false }
     public func segmentSnapshot(for id: UUID) -> [SegmentSnapshot] { [] }
-    /// yt-dlp 自带的限速参数需要重启进程，暂不参与全局限速。
+    /// yt-dlp's own cap is per-process; the global cap is already folded into
+    /// the per-task value by DownloadStore before it calls setTaskSpeedLimit.
     public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {}
+    public func setTaskSpeedLimit(_ id: UUID, bytesPerSec: Int64?) async {
+        guard taskLimits[id] != bytesPerSec else { return }
+        taskLimits[id] = bytesPerSec
+        if runners[id] != nil { await resume(id) }
+    }
 
     public func submit(_ task: DownloadTask) async throws {
         guard YtDlpResolver.binaryPath() != nil else {
@@ -57,6 +66,7 @@ public final class YtDlpEngine: DownloadEngine {
             try? fm.removeItem(atPath: task.destination.path + ".part")
         }
         lastEmit.removeValue(forKey: id)
+        taskLimits.removeValue(forKey: id)
     }
 
     // MARK: - process
@@ -92,6 +102,9 @@ public final class YtDlpEngine: DownloadEngine {
         ]
         if resume || fm.fileExists(atPath: task.destination.path) {
             args.append("--continue")
+        }
+        if let limit = taskLimits[task.id], limit > 0 {
+            args += ["--limit-rate", String(limit)]
         }
         if let ffmpeg = Self.ffmpegPath() {
             args += ["--ffmpeg-location", ffmpeg]

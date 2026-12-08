@@ -49,15 +49,15 @@ struct StreamingPreviewView: View {
             }
         }
         .frame(minWidth: 560, minHeight: 360)
-        .task { open() }
+        .task { await open() }
         .onDisappear {
             player?.pause()
             player = nil
         }
     }
 
-    private func open() {
-        guard let url = store.previewURL(for: task) else {
+    private func open() async {
+        guard let url = await store.previewURL(for: task) else {
             error = store.lastError ?? "无法创建预览地址"
             return
         }

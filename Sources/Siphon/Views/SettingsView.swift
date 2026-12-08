@@ -1,27 +1,106 @@
 import SwiftUI
 
-/// Settings scene (⌘,). macOS convention: tabs/panes, no "Save" button — changes
-/// apply immediately, destructive actions are clearly separated. Each tab lives
-/// in its own file; this struct only assembles the TabView.
+/// The one settings window (⌘,).
+///
+/// macOS convention: a sidebar of groups, panes apply immediately, no "Save"
+/// button. Every preference Siphon has lives here — the MDM-style 「选项」
+/// sheet that used to run in parallel with this window has been retired, so a
+/// setting can no longer exist in one place while being missing from the other.
+///
+/// Panes come in two flavours: macOS-native `Form`s (they scroll themselves)
+/// and MDM card pages (`MDMSection`, wrapped in a ScrollView by `card(_:)`).
 struct SettingsView: View {
-    @State private var selectedTab = 0
+    @State private var selection: SettingsSection? = .general
     @ObservedObject private var theme = MDMThemeStore.shared
+    @ObservedObject private var experience = SettingsExperience.shared
+
+    private var active: SettingsSection { selection ?? .general }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            GeneralSettingsView().tabItem { Label("通用", systemImage: "gear") }.tag(0)
-            BrowserExtensionSettingsView()
-                .tabItem { Label("浏览器扩展", systemImage: "puzzlepiece.extension") }.tag(1)
-            SpeedSettingsView().tabItem { Label("速度", systemImage: "speedometer") }.tag(2)
-            SettingsQueuesView().tabItem { Label("队列", systemImage: "list.bullet.rectangle") }.tag(3)
-            IntegrationSettingsView().tabItem { Label("集成", systemImage: "link") }.tag(4)
-            GatewaySettingsView().tabItem { Label("协议网关", systemImage: "network") }.tag(5)
-            AboutSettingsView().tabItem { Label("关于", systemImage: "info.circle") }.tag(6)
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(spacing: 0) {
+                content
+                Divider()
+                footer
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 560, height: 440)
+        .frame(width: 860, height: 720)
         .dynamicTypeSize(theme.dynamicTypeSize)
-        .padding()
-        .background(theme.color(.surface))
-        .foregroundStyle(theme.color(.text))
+        .environment(\.settingsAdvanced, experience.advanced)
+        .onChange(of: experience.advanced) { _, advanced in
+            if !advanced && !active.isEveryday { selection = .general }
+        }
+    }
+
+    private var sidebar: some View {
+        List(selection: $selection) {
+            ForEach(SettingsGroup.allCases) { group in
+                let items = SettingsSection.sections(in: group,
+                                                    everydayOnly: !experience.advanced)
+                if !items.isEmpty {
+                    Section(group.title) {
+                        ForEach(items) { item in
+                            Label(item.title, systemImage: item.symbol)
+                                .tag(item)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .frame(width: 200)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch active {
+        case .general: GeneralSettingsPage()
+        case .browserExtension: BrowserExtensionSettingsView()
+        case .speed: SpeedSettingsView()
+        case .queues: SettingsQueuesView()
+        case .integration: IntegrationSettingsView()
+        case .gateway: GatewaySettingsView()
+        case .about: AboutSettingsView()
+        case .saveTo: card(MDMSaveToPage())
+        case .fileTypes: card(MDMFileTypesPage())
+        case .downloads: card(MDMDownloadsPage())
+        case .sounds: card(MDMSoundsPage())
+        case .regional: card(MDMRegionalPage())
+        case .sitesLogins: card(MDMSitesLoginsPage(onOpenExtension: { selection = .browserExtension }))
+        case .connection: card(MDMConnectionPage(onOpenSiteRules: { selection = .sitesLogins }))
+        case .proxySocks: card(MDMProxySocksPage())
+        case .remote: card(MDMRemotePage())
+        case .accounts: card(MDMAccountsPage())
+        case .archives: card(MDMArchivesPage())
+        }
+    }
+
+    private func card<Content: View>(_ page: Content) -> some View {
+        ScrollView {
+            page
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Text(experience.advanced ? "已显示完整技术参数" : "简洁模式：隐藏技术参数")
+                .font(.caption2).foregroundStyle(.tertiary)
+            Spacer()
+            Picker("设置详略", selection: $experience.advanced) {
+                Text("简洁").tag(false)
+                Text("高级").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 132)
+            .help("简洁：只显示常用说明；高级：显示完整技术参数与排障信息")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }

@@ -20,16 +20,25 @@ PATTERN = re.compile(r'MDMI18n\.t\(\s*"([^"\\]+)"')
 
 
 def english_catalog() -> dict[str, str]:
-    path = SOURCE / "Siphon" / "MDM" / "I18n.swift"
-    text = path.read_text(encoding="utf-8")
-    marker = "private let English: [String: String] = ["
-    start = text.find(marker)
-    if start < 0:
-        return {}
-    end = text.find("\n]", start)
-    block = text[start:end if end > 0 else len(text)]
-    pairs = re.findall(r'"([^"\\]+)"\s*:\s*"([^"\\]*)"', block)
-    return dict(pairs)
+    # The English dictionary may live in I18n.swift (single-file layout) or in
+    # a dedicated MDMI18n+English.swift after the catalog was split for
+    # maintainability. Scan both, and tolerate an internal (`let`) or
+    # file-scoped (`private let`) declaration.
+    mdm = SOURCE / "Siphon" / "MDM"
+    marker = re.compile(r'(?:private )?let English: \[String: String\] = \[')
+    pairs: dict[str, str] = {}
+    for path in sorted(mdm.glob("*.swift")):
+        text = path.read_text(encoding="utf-8")
+        match = marker.search(text)
+        if not match:
+            continue
+        start = match.end()
+        end = text.find("\n]", start)
+        block = text[start:end if end > 0 else len(text)]
+        found = re.findall(r'"([^"\\]+)"\s*:\s*"([^"\\]*)"', block)
+        if found:
+            pairs.update(found)
+    return pairs
 
 
 def main() -> int:

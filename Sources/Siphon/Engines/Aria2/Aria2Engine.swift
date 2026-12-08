@@ -1,26 +1,32 @@
 import Foundation
 import OSLog
 
-private let aria2Log = Logger(subsystem: "com.xinkeju.siphon.macos", category: "aria2")
+let aria2Log = Logger(subsystem: "com.xinkeju.siphon.macos", category: "aria2")
 
 /// Drives aria2 for HTTP/HTTPS/FTP/SFTP/BitTorrent/Metalink/magnet and for every
 /// URI front-end that `URINormalizer` rewrites onto those protocols (thunder,
 /// WebDAV, IPFS, S3…). Tasks are mapped to aria2 GIDs; progress and state are
 /// polled every second and forwarded to the main-actor delegate.
+///
+/// This file owns the engine's identity, bindings and `DownloadEngine` entry
+/// points. Event delivery is split out: the WebSocket listener lives in
+/// `Aria2Engine+WebSocket.swift`, the poll loop in `Aria2Engine+Polling.swift`,
+/// option translation in `Aria2Engine+Options.swift` and the BitTorrent facade
+/// in `Aria2Engine+Torrent.swift`.
 public final class Aria2Engine: DownloadEngine {
     public let name = "aria2"
     public let supportedProtocols: Set<DownloadProtocol> =
         Set(DownloadProtocol.allCases.filter { $0.transport == .aria2 })
     public weak var delegate: (any EngineDelegate)?
 
-    private let rpc: Aria2RPC
+    let rpc: Aria2RPC
     /// BitTorrent facade used by the five-tab progress window and automation.
     public lazy var torrentBackend: Aria2TorrentBackend = Aria2TorrentBackend(engine: self, rpc: rpc)
     /// GID ↔ task bindings. Touched from submit/adopt (caller context), the
     /// WebSocket notification handler and the poll loop — all different
     /// concurrency domains — so access is serialized by a lock instead of
     /// racing bare dictionaries across actors.
-    private final class GidMap: @unchecked Sendable {
+    final class GidMap: @unchecked Sendable {
         private let lock = NSLock()
         private var byTask: [UUID: String] = [:]
         private var byGid: [String: UUID] = [:]
@@ -47,15 +53,22 @@ public final class Aria2Engine: DownloadEngine {
             lock.lock(); defer { lock.unlock() }
             return byGid
         }
+        func allTasks() -> Set<UUID> {
+            lock.lock(); defer { lock.unlock() }
+            return Set(byTask.keys)
+        }
+        func clear() {
+            lock.lock(); byTask.removeAll(); byGid.removeAll(); lock.unlock()
+        }
     }
 
-    private let gidMap = GidMap()
+    let gidMap = GidMap()
     private var pollTask: Task<Void, Never>?
     /// WebSocket event listener (aria2.onDownloadComplete / …). Best-effort: the
     /// 1s poll remains the source of truth, this just shortens the latency between a
     /// real event and the UI reflecting it.
-    private var wsTask: URLSessionWebSocketTask?
-    private var wsLoop: Task<Void, Never>?
+    var wsTask: URLSessionWebSocketTask?
+    var wsLoop: Task<Void, Never>?
 
     public init(endpoint: URL, secret: String = "") {
         self.rpc = Aria2RPC(endpoint: endpoint, secret: secret)
@@ -65,6 +78,11 @@ public final class Aria2Engine: DownloadEngine {
 
     /// GID currently bound to a task, if any. Used by the torrent backend.
     public func gid(for taskID: UUID) -> String? { gidMap.gid(forTask: taskID) }
+
+    /// Whether this engine instance still has a live GID for the task. After a
+    /// restart the new instance only knows the GIDs it adopted from aria2's
+    /// session file; calling `resume` without one would silently do nothing.
+    public func hasSession(for taskID: UUID) -> Bool { gidMap.gid(forTask: taskID) != nil }
 
     /// Begin the polling loop and the WebSocket event listener. Call once after
     /// aria2 is bootstrapped. Polling is adaptive: 1s while any tracked download is
@@ -85,61 +103,6 @@ public final class Aria2Engine: DownloadEngine {
         pollTask?.cancel()
         pollTask = nil
         stopWebSocket()
-    }
-
-    // MARK: - WebSocket event notifications (aria2 1.34+)
-
-    /// Open a WebSocket to aria2 and stream event notifications. The loop
-    /// auto-reconnects (with a 1s backoff) until `suspendPolling()` cancels it.
-    private func startWebSocket() {
-        wsLoop?.cancel()
-        wsTask?.cancel(with: .goingAway, reason: nil)
-        let url = Aria2Bootstrap.shared.wsURL
-        wsLoop = Task { [weak self] in
-            while !Task.isCancelled {
-                let task = URLSession.shared.webSocketTask(with: url)
-                self?.wsTask = task
-                task.resume()
-                var alive = true
-                while !Task.isCancelled, alive {
-                    do {
-                        let msg = try await task.receive()
-                        switch msg {
-                        case .string(let s): self?.handleNotification(s)
-                        case .data(let d):
-                            if let s = String(data: d, encoding: .utf8) { self?.handleNotification(s) }
-                        @unknown default: break
-                        }
-                    } catch {
-                        alive = false
-                    }
-                }
-                task.cancel(with: .goingAway, reason: nil)
-                if Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-        }
-    }
-
-    private func stopWebSocket() {
-        wsLoop?.cancel()
-        wsLoop = nil
-        wsTask?.cancel(with: .goingAway, reason: nil)
-        wsTask = nil
-    }
-
-    /// aria2 pushes `{"method":"aria2.onDownloadComplete","params":[gid,…]}` style
-    /// notifications. We only use them as a trigger to refresh immediately so the
-    /// state change is visible without waiting for the next poll.
-    private func handleNotification(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let method = obj["method"] as? String,
-              method.hasPrefix("aria2.on"),
-              let params = obj["params"] as? [Any],
-              let gid = params.first as? String,
-              gidMap.task(forGid: gid) != nil else { return }
-        Task { _ = await self.poll() }
     }
 
     public func submit(_ task: DownloadTask) async throws {
@@ -220,58 +183,6 @@ public final class Aria2Engine: DownloadEngine {
         return hex.count == 40 ? hex : nil
     }
 
-    /// Translate UI-style header keys into aria2's documented option names.
-    /// Pure function so the mapping is unit-testable without a running daemon.
-    public static func makeOptions(_ task: DownloadTask) -> [String: String] {
-        var opts = task.options
-        for (k, v) in task.options {
-            let lower = k.lowercased()
-            if ["user-agent", "referer", "cookie"].contains(lower) {
-                opts.removeValue(forKey: k)
-                opts[lower] = v
-            }
-        }
-        // BitTorrent streaming: `geom` picks the piece closest to the previously
-        // completed one, so the beginning of a video arrives first and the
-        // preview server can start playback while the swarm is still working.
-        if [.bittorrent, .magnet, .metalink].contains(task.protocol),
-           opts["stream-piece-selector"] == nil {
-            opts["stream-piece-selector"] = "geom"
-        }
-        // Whole-file integrity: aria2 verifies HTTP/FTP payloads itself as bytes
-        // arrive, so a mismatch fails the task before Siphon ever sees a file.
-        // Metalink/BT keep their native per-piece verification instead.
-        if let spec = task.checksum, !spec.isEmpty,
-           let aria2Spec = ChecksumVerifier.aria2Spec(spec) {
-            opts["checksum"] = aria2Spec
-        }
-        // The store already made the name unique; in overwrite mode it also
-        // removed the stale file, so tell aria2 not to append " (1)" and to
-        // accept the reused path.
-        if ConflictPolicy.current == .overwrite {
-            opts["auto-file-renaming"] = "false"
-            opts["allow-overwrite"] = "true"
-        }
-        // CRLF injection guard: option values land inside aria2's config surface
-        // (and header values are echoed into requests). Control characters must
-        // never travel with them (Motrix aria2-config-builder lesson).
-        for (k, v) in opts { opts[k] = sanitize(v) }
-        opts["dir"] = task.destination.deletingLastPathComponent().path
-        if !task.destination.lastPathComponent.isEmpty {
-            opts["out"] = sanitize(task.destination.lastPathComponent)
-        }
-        // Dynamic split: match aria2's connection count to the task's setting.
-        let conns = task.connections
-        opts["split"] = String(conns)
-        opts["max-connection-per-server"] = String(conns)
-        return opts
-    }
-
-    /// Strip control characters (everything below U+0020 except space).
-    public static func sanitize(_ s: String) -> String {
-        String(s.unicodeScalars.filter { $0.value > 0x1F || $0 == " " })
-    }
-
     public func pause(_ id: UUID) async {
         guard let gid = gidMap.gid(forTask: id) else { return }
         try? await rpc.pause(gid)
@@ -291,6 +202,13 @@ public final class Aria2Engine: DownloadEngine {
     public func setGlobalSpeedLimit(_ bytesPerSec: Int64?) async {
         // aria2 uses 0 to mean "unlimited".
         try? await rpc.setMaxOverallDownloadLimit(bytesPerSec ?? 0)
+    }
+
+    /// The settings page allows a global concurrency up to 20, but aria2 used
+    /// to stay at its bootstrap value of 8. Push the live value over RPC.
+    public func setGlobalConcurrent(_ n: Int) async {
+        try? await rpc.changeGlobalOption(
+            ["max-concurrent-downloads": String(max(1, n))])
     }
 
     /// Per-task cap via `aria2.changeOption` (`max-download-limit`), keyed off the
@@ -313,109 +231,6 @@ public final class Aria2Engine: DownloadEngine {
         /// Torrent-relative name (last path component of aria2's full path).
         public var displayName: String {
             path.split(separator: "/").last.map(String.init) ?? path
-        }
-    }
-
-    /// Files of a BT task. Empty when the task is not on aria2 or its metadata
-    /// has not been resolved yet (magnet still fetching the torrent).
-    public func listFiles(taskID: UUID) async -> [BTFile] {
-        guard let gid = gidMap.gid(forTask: taskID) else { return [] }
-        guard let files = try? await rpc.getFiles(gid) else { return [] }
-        return files.compactMap { f in
-            guard let index = (f["index"] as? String).flatMap(Int.init) else { return nil }
-            return BTFile(index: index,
-                          path: f["path"] as? String ?? "",
-                          length: Int64(f["length"] as? String ?? "0") ?? 0,
-                          selected: f["selected"] as? String == "true")
-        }
-    }
-
-    /// Apply a file selection via `aria2.changeOption select-file`. Fails (false)
-    /// when metadata is not loaded yet or every file is deselected — aria2
-    /// rejects an empty selection.
-    @discardableResult
-    public func selectFiles(taskID: UUID, indexes: [Int]) async -> Bool {
-        guard let gid = gidMap.gid(forTask: taskID), !indexes.isEmpty else { return false }
-        do {
-            try await rpc.changeOption(gid,
-                ["select-file": indexes.sorted().map(String.init).joined(separator: ",")])
-            return true
-        } catch {
-            aria2Log.error("select-file RPC failed: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-    }
-
-    // MARK: - BitTorrent enhancements (Motrix / Gopeed model)
-
-    /// Apply the auto-subscribed public tracker list to this aria2 session.
-    public func applyBtTracker(_ trackers: [String]) async {
-        try? await rpc.setBtTracker(trackers)
-    }
-
-    /// Set the global seeding ratio (0 = unlimited).
-    public func applySeedRatio(_ ratio: Double) async {
-        try? await rpc.setSeedRatio(ratio)
-    }
-
-    /// Set the global seeding duration in minutes (0 = unlimited).
-    public func applySeedTime(_ minutes: Int) async {
-        try? await rpc.setSeedTime(minutes)
-    }
-
-    /// Poll aria2 once and forward updates to the delegate. Returns whether any
-    /// tracked download is currently active (drives the adaptive poll cadence).
-    @discardableResult
-    private func poll() async -> Bool {
-        let statuses: [[String: Any]]
-        do {
-            statuses = try await rpc.tellActive()
-                + rpc.tellWaiting()
-                + rpc.tellStopped()
-        } catch {
-            // Routine while the optional aria2 daemon is stopped; debug, not error.
-            aria2Log.debug("aria2 poll failed: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-
-        // `submit`/`remove` mutate `gidToTask` on the main actor; this loop runs on a
-        // background Task. Snapshot the value-type map so this tick reads a consistent
-        // view instead of racing the writer (and never tears mid-iteration).
-        let gidToTask = gidMap.snapshot()
-        var hasActive = false
-        for s in statuses {
-            guard let gid = s["gid"] as? String, let taskID = gidToTask[gid] else { continue }
-            if s["status"] as? String == "active" { hasActive = true }
-            let progress = Self.progress(from: s)
-            let state = Self.state(from: s)
-            let err = (s["errorMessage"] as? String).flatMap { $0.isEmpty ? nil : Aria2Error.rpcFailure($0) }
-            await delegate?.engineDidUpdate(taskID: taskID, progress: progress)
-            await delegate?.engineDidChangeState(taskID: taskID, state: state, error: err)
-        }
-        return hasActive
-    }
-
-    private static func progress(from s: [String: Any]) -> DownloadProgress {
-        var p = DownloadProgress()
-        p.totalBytes = Int64(s["totalLength"] as? String ?? "0") ?? 0
-        p.downloadedBytes = Int64(s["completedLength"] as? String ?? "0") ?? 0
-        p.speedBytesPerSec = Int64(s["downloadSpeed"] as? String ?? "0") ?? 0
-        p.connectedPeers = (s["connections"] as? String).flatMap(Int.init)
-            ?? (s["numSeeders"] as? String).flatMap(Int.init) ?? 0
-        p.uploadedBytes = (s["uploadLength"] as? String).flatMap(Int64.init)
-        p.uploadSpeedBytesPerSec = (s["uploadSpeed"] as? String).flatMap(Int64.init)
-        return p
-    }
-
-    private static func state(from s: [String: Any]) -> DownloadState {
-        switch s["status"] as? String {
-        case "active":   return .active
-        case "waiting":  return .pending
-        case "paused":   return .paused
-        case "complete": return .completed
-        case "error":    return .error
-        case "removed":  return .removed
-        default:         return .active
         }
     }
 }

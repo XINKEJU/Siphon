@@ -2,7 +2,7 @@
 
 > 目标技术路线：**C# + .NET + WinUI 3（Windows App SDK）**
 > 阅读范围：`Package.swift`、`Sources/Siphon/**`、`Sources/SiphonNM`、`Sources/SiphonCLI`、`Sources/SiphonBridge`、`Resources/Info.plist`、`README.md`、`MDM-GAP.md`、`scripts/*`
-> 基准版本：Siphon `0.5.0`（Swift 6.4 / SwiftUI + AppKit / macOS 14+，26+ Liquid Glass）
+> 基准版本：Siphon `0.6.0`（Swift 6.4 / SwiftUI + AppKit / macOS 14+，26+ Liquid Glass）
 > 图例：🟢 纯逻辑可平移　🟡 需替换平台 API　🔴 macOS 专有能力，Windows 必须重写　⛔ 平台不适用 / 建议不做
 
 ---

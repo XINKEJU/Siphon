@@ -117,12 +117,114 @@ extension DownloadStore {
     /// browser download and a remote add take one code path.
     ///
     /// Returns immediately: the browser cancels its own copy once we answer ok,
-    /// exactly as the legacy `/add` path has always behaved.
+    /// exactly as the legacy `/add` path has always behaved. The async variant
+    /// (`mdmBrowserAddAsync`) is preferred for real hand-offs: it waits for the
+    /// enqueue result so a normalisation/conflict failure is still reported as
+    /// `ok:false` and the browser keeps its download.
     public func mdmBrowserAdd(_ json: [String: Any]) -> [String: Any] {
+        guard let command = mdmBrowserCommand(json) else {
+            return ["ok": false, "error": "missing or unsupported url"]
+        }
+        Task { _ = await self.addMDMCommand(command) }
+        return ["ok": true]
+    }
+
+    /// Await the real enqueue result before answering the hand-off.
+    public func mdmBrowserAddAsync(_ json: [String: Any]) async -> [String: Any] {
+        guard let command = mdmBrowserCommand(json) else {
+            return ["ok": false, "error": "missing or unsupported url", "code": "unsupported"]
+        }
+        let answer = await addMDMCommand(command)
+        guard answer.ok else {
+            return ["ok": false, "error": answer.note ?? "not enqueued", "code": "not_enqueued"]
+        }
+        return ["ok": true, "id": answer.id ?? ""]
+    }
+
+    /// A hand-off from the floating button over a video (`POST /browser/video`).
+    ///
+    /// The button cannot always name a stream: a player that plays from a
+    /// `blob:` leaves nothing but segments on the wire, and many sites serve
+    /// manifests from addresses with no extension. So it sends what it does
+    /// know — the video's own page, the page's cookies and the element's `src`
+    /// when it has a plain one — and resolution is yt-dlp's job, the same
+    /// resolver the paste-a-link path uses. This is deliberate: `knownHosts`
+    /// only shortcuts pasted links and must not gate an explicit request.
+    ///
+    /// The reply carries `why` so the button can name the problem rather than
+    /// say "未找到媒体" for every failure: `no-ytdlp`, `unresolved`, `drm`.
+    public func mdmBrowserVideoAsync(_ json: [String: Any]) async -> [String: Any] {
         guard let raw = (json["url"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return ["ok": false, "error": "missing url"]
+            return ["ok": false, "why": "refused", "error": "missing url"]
         }
+        let src = (json["src"] as? String) ?? ""
+        let referrer = (json["referrer"] as? String) ?? (json["pageUrl"] as? String) ?? ""
+        var options: [String: String] = [:]
+        if let ua = json["userAgent"] as? String, !ua.isEmpty { options["User-Agent"] = ua }
+        if !referrer.isEmpty { options["Referer"] = referrer }
+        if let jar = Self.cookieDictionary(from: json), !jar.isEmpty {
+            options["Cookie"] = jar.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        }
+
+        let before = tasks.count
+        var failure = ""
+        if YtDlpResolver.available() {
+            do {
+                let medias = try await YtDlpResolver.resolveForDownload(raw, quality: .auto)
+                let pages = Set(medias.compactMap { URL(string: $0.pageURL ?? $0.url)?.absoluteString })
+                enqueueMedias(medias, queueName: "Default", options: options,
+                              checksum: nil, customName: nil, priority: 1,
+                              note: "浏览器视频按钮")
+                // A second click on the same video resolves to the same page and
+                // the store dedupes it: an existing task still counts as "sent",
+                // otherwise the button would claim nothing was found.
+                if tasks.count > before || tasks.contains(where: { pages.contains($0.source.absoluteString) }) {
+                    return ["ok": true, "via": "yt-dlp", "count": max(tasks.count - before, 1)]
+                }
+                failure = "视频页中没有可入队的媒体"
+            } catch {
+                failure = error.localizedDescription
+            }
+        } else {
+            failure = "未安装 yt-dlp（brew install yt-dlp）"
+        }
+
+        // A page yt-dlp cannot read may still be a direct file: the element's
+        // own source is a byte-for-byte address the native engine can fetch.
+        if let srcURL = URL(string: src),
+           srcURL.scheme?.lowercased().hasPrefix("http") == true {
+            await addNormalized(urlString: src, options: options, priority: 1,
+                                note: "浏览器视频按钮（直链）")
+            if tasks.contains(where: { $0.source.absoluteString == src }) {
+                return ["ok": true, "via": "src", "count": 1]
+            }
+        }
+
+        if !YtDlpResolver.available() {
+            return ["ok": false, "why": "no-ytdlp", "error": failure]
+        }
+        // Copy-protected media: no downloader can save it, and retrying with a
+        // different quality will not help.
+        if failure.range(of: "drm", options: .caseInsensitive) != nil {
+            return ["ok": false, "why": "drm", "error": failure]
+        }
+        return ["ok": false, "why": "unresolved",
+                "error": failure.isEmpty ? "视频页中没有可下载的媒体" : failure]
+    }
+
+    /// Validate and map the flat browser payload onto the shared command model.
+    /// Returns nil when the URL is missing or no engine can route it right now.
+    public func mdmBrowserCommand(_ json: [String: Any]) -> MDMCommand? {
+        guard let raw = (json["url"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        // Answer before the task is actually created, so the browser cancels its
+        // own copy once we say ok. Refuse URLs this app cannot route *now*
+        // (unknown scheme, missing engine) so the browser keeps its download
+        // instead of dropping it on a promise we cannot keep.
+        guard canAcceptBrowserURL(raw) else { return nil }
         var command = MDMCommand(url: raw)
         command.referer = (json["referrer"] as? String) ?? (json["pageUrl"] as? String)
         command.pageUrl = json["pageUrl"] as? String
@@ -142,9 +244,7 @@ extension DownloadStore {
             command.name = json["filename"] as? String
         }
         command.cookies = Self.cookieDictionary(from: json)
-
-        Task { _ = await self.addMDMCommand(command) }
-        return ["ok": true]
+        return command
     }
 
     /// `cookieJar` (domains and flags) wins over the flat `cookies` header

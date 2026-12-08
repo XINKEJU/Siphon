@@ -445,5 +445,29 @@
   },
   "page_btnDrmTitle": {
     "message": "DRM-protected videos cannot be downloaded"
+  },
+  "page_btnNoYtdlp": {
+    "message": "yt-dlp not installed"
+  },
+  "page_btnUnnamed": {
+    "message": "Can't name this video"
+  },
+  "page_btnNotRunning": {
+    "message": "Siphon is not responding"
+  },
+  "page_btnToken": {
+    "message": "Invalid token"
+  },
+  "page_btnReload": {
+    "message": "Reload the page"
+  },
+  "bg_errAppUnreachable": {
+    "message": "Siphon is not reachable; check that the app is installed and its local API is on"
+  },
+  "page_btnAppOutdated": {
+    "message": "Update Siphon first"
+  },
+  "bg_errAppOutdated": {
+    "message": "Siphon must be updated before it can resolve a video page"
   }
 }

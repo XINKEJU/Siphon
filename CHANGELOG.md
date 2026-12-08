@@ -1,0 +1,108 @@
+# 变更记录
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，版本号用 `vMAJOR.MINOR.PATCH`，`.app` 内另带单调递增的 build 号。
+
+格式约定：**Added** 新增能力 · **Changed** 行为或契约变化 · **Fixed** 缺陷修复 · **Removed** 删除 · **Security** 安全加固。0.2.0 及更早的条目按提交历史归并，粒度为里程碑而非单条提交。
+
+## [Unreleased]
+
+## [0.6.2] - 2026-12-08
+
+### Added
+
+- `docs/` 文档体系：`ARCHITECTURE.md`（分层、并发模型、状态机、持久化）、`PROTOCOLS.md`（协议矩阵与边界）、`API.md`（REST / MCP / CLI / 扩展握手）、`UI.md`（窗口代际与系统集成）、`DESIGN.md`（技术选型与 MDM 契约）、`TESTING.md`（34 步套件与回归断言）。
+- `CONTRIBUTING.md`：环境要求、构建打包、验证循环、代码组织规范、签名与公证、提交与发布流程。
+- `CHANGELOG.md`：本文件，补齐 v0.2.0 以来的版本变更。
+- **浏览器视频检测按响应分类（应用 0.6.1 build 8，扩展 0.6.2）**：媒体判定由「地址扩展名」改为「`Content-Type` 为准」（对齐 MDM 的 `mediaKind`）——HLS / DASH / 视频 / 音频按响应头识别，分片（`m4s` / `ts` / `cmf*`、`video/mp2t`、`iso.segment`）与 byte-range 片段不入列表，无类型响应才回退到扩展名；疑似清单的文本响应按 4 KB 读取确认真身后再列。
+- **浮钮在无清单时改用 yt-dlp 解析视频页**：blob:/MSE 播放器（YouTube、B 站等）线上只有分片，任何地址都命名不了媒体；扩展改为把视频自己的页面地址、标题、Cookie 与（若有）直链交给 App 解析。`page.js` 推导 `youtu.be` / `watch` / `shorts` / `live` / `embed` 地址，信息流里的播放器由页面 MAIN world 的播放器 API 取 video id。
+- `POST /browser/video` 端点与网关 `{video:true}` 消息；该消息族在网关内异步处理，一次慢解析不再阻塞其他浏览器消息。
+
+### Changed
+
+- 浮钮的失败提示按应用返回的 `why` 区分：`no-ytdlp` →「未安装 yt-dlp」、`app-outdated` →「请更新 Siphon」、`not-running` →「Siphon 未响应」、`unnamed` →「无法识别此视频」、HTTP 401 →「令牌无效」，其余带原因的失败 →「发送失败」并在悬停提示里给出应用/网关的原文，只有确实没有可下载媒体时才说「未找到媒体」。更新扩展后仍停留在旧脚本上的标签页 →「请刷新页面」。弹窗媒体列表按 `kind` 标注 HLS / DASH / 视频 / 音频。
+
+- README 由 587 行的单文件总文档瘦身为导览（定位、能力摘要、构建三步、目录索引、文档索引），技术细节迁入 `docs/` 对应专题。
+- `NativeHTTP/` 实际文件数由 14 增至 17（新增 `ProgressTracker`、`MirrorSelector`、`HostHealthStore`、`NetworkInterfaces`），文档同步修正。
+- **设置界面合并为一套**：此前同时存在两个互不相干的偏好界面——macOS `Settings` 场景（7 个 tab，`SettingsView.swift`）与 MDM 风格「选项」sheet（13 页，`MDMOptionsView.swift`）。二者读写同一批 `UserDefaults`，可见页面却完全不重叠：速度 / 队列 / 集成 / 协议网关 / 关于只在设置里，文件类型 / 保存到 / 下载 / 连接 / 代理 / 远程 / 账户 / 声音 / 区域 / 压缩包只在选项里，任何一个窗口都配不全。同一个 ⌘, 还被应用菜单「设置…」、工具栏「选项…」按钮、菜单栏「设置…」三处重复绑定。现合并为唯一设置窗口：侧栏 5 组 18 页（`SettingsSection.swift` 描述页面清单与简洁/高级可见性，`SettingsView.swift` 承载侧栏与详情），卡片式页面沿用原「选项」的 `MDMPageIntro` + `MDMSection` 骨架，`Form` 页面保持系统原生风格。
+- 「通用」与「浏览器扩展」两个页此前在两处各手写过一遍，现各自合并为单一实现：旧选项页独有的托盘点击行为、删除前确认并入通用页，浮钮大小并入浏览器扩展页。
+
+### Removed
+
+- 独立的「选项」窗口：`MDMOptionsView.swift`（外壳 + `MDMOptionsPage` 枚举）、主窗口 sheet、工具栏「选项…」按钮（原 11 项工具栏回到 10 项）、任务菜单「选项…」项、`mdmOpenOptions` 通知。⌘, 只由标准「设置…」菜单项持有，四种入口不再指向两个不同界面。
+
+### Fixed
+
+- **`siphon://settings` 与菜单栏面板打不开设置**：`NSApp.sendAction("showSettingsWindow:")` 在本应用（同时拥有主 `Window` 场景）上会返回 `true` 却不抬起 Settings 场景，原有的提前返回把后面的兜底路径整个吞掉。改为直接激活 SwiftUI 注册的「设置…」菜单项（唯一真正绑定到场景的入口），仅在该项缺失时才回退到两个 selector；菜单项被禁用时视为窗口已在最前。
+- **浮钮报「发送失败」却没有线索**：`pageMedia` 处理体抛错时整条消息不予应答，而「没有应答」只能被渲染成通用失败。改为把处理体抽成返回值的 `pageMediaHandoff`，外层统一兜底应答 `why: "failed"` 并带上异常原文；批量交接 `sendBatch` 也把第一个失败的原因（`error` / `why` / `status`）向上传递。
+- **连不上应用与「应用过旧」被混为一谈**：`/rules` 取不到（网关或应用不可达）现在回 `not-running`，只有应用确实作答且没有 `videoIntent` 才回 `app-outdated`。
+- 套件不再因残留 fixture 进程产生假失败：启动时清理上一轮中断遗留的 `http.server` / aria2c，第 14 步（原生 HTTP 续传）与第 17 步（RSS guid 差分）此前被误判为既有回归的两处失败随之消失；固定端口 fixture 增加占用预检。
+- **`TextEditor` 上的描边覆盖层拦掉点击**：`MDMOptionsView+Browser.swift`、`MDMOptionsView+FileTypes.swift`（2 处）、`MDMDialogs.swift` 用 `.overlay(RoundedRectangle().strokeBorder(.quaternary))` 给无边框 `TextEditor` 画描边，覆盖层未声明 `.allowsHitTesting(false)`，整块文本框因此无法聚焦、无法选中，表现为「按钮/输入框点不动」。四处均改为不参与命中测试。
+- **空动作按钮**：「下载 → 病毒检查」里的「编辑…」是 `Button("编辑…") {}`（悬空动作，仅靠 `.disabled(true)` 掩盖），已移除并改为指向「压缩与归档」页的说明文字。
+- 键盘快捷键说明页把 ⌘, 标注为「选项」，与实际打开的窗口不符；菜单栏项「偏好设置…」改为 macOS 13+ 的标准叫法「设置…」。
+
+### Refactor
+
+- 拆分三个越线文件，恢复「单文件不超过 500 行」的单一职责约定，语句等价性校验零差异：
+  - `PreviewServer.swift`（523 行）→ `PreviewServer.swift` + `+Request` / `+Streaming`，`PreviewRegistry` 独立成文件。
+  - `UpdateChecker.swift`（511 行）→ `UpdateChecker.swift` + `+VersionRules` / `+BundleTrust` / `+Install`。
+  - `Aria2Engine.swift`（501 行）→ `Aria2Engine.swift` + `+WebSocket` / `+Options` / `+Polling` / `+Torrent`。
+- 当前 `Sources/` 共 239 个文件，最大 `AppDelegate.swift` 490 行。
+
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- **启动更新检查**：`UpdateChecker.checkOnLaunch()` 默认开启，6 小时内不重复探测，失败静默；无更新源时完全惰性。
+- **更新包 Ed25519 签名校验**：更新源须对 `version\nsha256\nurl` 签名，公钥烧进 app（`SiphonUpdatePublicKey`），被篡改的 feed 无法自证其包；私钥离线，由 `scripts/update-sign.swift` 使用。
+- **可配置重试**：任务重试次数与间隔可在设置里调整，替代固定值。
+- **按任务代理**：任务级 `Siphon.Proxy` 支持 `direct` / `system` / 直连 URL / `host:port`，原生引擎与 aria2 都生效（此前 aria2 会静默丢弃未知选项，导致 BT / Magnet 的按任务代理形同虚设）。
+- **BT 做种面板**：做种率、做种时长、Tracker 管理入口。
+
+### Changed
+
+- 更新包校验从「仅校验 feed 提供的哈希」升级为「哈希 + 签名身份 + `codesign --verify` + bundle ID / 可执行文件一致性」，任一环节失败即中止，不替换正在运行的应用。
+
+### Security
+
+- 更新源仅接受 HTTPS、拒绝内嵌凭据与回环 / 私网 / 链路本地地址；缺失 SHA-256 的 feed 在检查阶段即被拒绝。
+
+## [0.5.1] - 2026-12-08
+
+### Changed
+
+- 按「单文件单职责」规范拆分全部超过 500 行的源文件；主文件保留类型声明、存储属性与协议入口，逻辑按职责落到 `Type+Aspect.swift` 扩展。全部拆分经语句等价性校验（规范化后语句计数比对，零差异）。
+- 可见性约定：跨文件访问的成员由 `private` 降级为 `internal`，类型内部局部状态仍为 `private`。
+- `scripts/verify.sh` 的硬编码源文件列表与文本断言同步改为文件组 glob；`tools/i18n/extract.py` 改为扫描整个 `MDM/*.swift` 提取语言目录。
+
+### Fixed
+
+- 收紧持久化、下载、浏览器交接与自更新链路的边界条件（P1/P2 审计项）。
+- 修复 `verify.sh` 第 34 步因拆分导致的源码清单与断言不一致。
+
+## [0.2.0] - 2026-11-26
+
+### Added
+
+- 全协议覆盖：HTTP(S) / FTP / SFTP / BT / Magnet / Metalink 由 aria2 承担，HLS / DASH / eD2K 由 Swift 原生引擎承担，FTPS / SMB / TFTP 等走系统 `curl`，SCP / rsync / NFS / AFP 走系统工具桥接。
+- URI 前端层 `URINormalizer`：迅雷 / 快车 / QQ旋风专用链、WebDAV、IPFS 网关、S3 SigV4 预签名、M3U / PLS / ASX / WPL / JSON 批量展开。
+- 原生 HTTP 引擎：`URLSession` + Range 分段 + 动态分段 work-stealing、多 CDN 故障转移、就地扩容（TrueSize 修正）、低速熔断、域名连接数策略。
+- 任务层：命名队列、并发 / 顺序模式、下载时段窗口、令牌桶限速、剪贴板监听、终态事件 Webhook（HMAC-SHA256）。
+- 本地控制接口：回环 HTTP + Bearer 令牌（`0600` 引导文件）、MCP 服务（JSON-RPC 2.0）、`SiphonCLI` 30 子命令、`siphon://` URL scheme 与 IDM 式启动开关。
+- 浏览器扩展（Manifest V3）：接管判定、页面早期拦截、视频浮钮、右键与批量、51 个 locale。
+- macOS 深度集成：Dock 进度与右键菜单、菜单栏实时状态、通知动作、Quick Look、拖出文件、废纸篓语义、下载来源、服务菜单、网络感知。
+- 安全加固：本地令牌不再经 `/ping` 下发、归档条目净化（Zip Slip / 符号链接 / 解压炸弹）、`Content-Length` 分片解析、校验和全引擎覆盖、完成尺寸策略、Webhook SSRF 防护。
+
+### Changed
+
+- 交互层按 Mister Download Manager 的产品契约重写：五态状态机、分类树 + 14 槽列表、11 项工具栏、13 页 Options、独立进度窗口（Status / Limiter / Completion + BT 五标签页）、10 套主题与 100–200% 缩放。
+- 构建链路：`LC_BUILD_VERSION.sdk` 固定 ≥ 26 并在打包时提升到本机 SDK，解决 macOS 26+ 窗口 chrome 被降级为旧式标题栏的问题。
+
+### Fixed
+
+- 进度轮询改用合规的 `tellActive(keys:)` 参数（早期误传 offset/num 会被 RPC 拒绝并被吞掉，导致进度整体失效）。
+- `ipfs://CID` 规范化不再多带尾斜杠（否则网关 404）；HLS / DASH 按字节而非段数上报进度。
+- 单实例锁改用 `flock`（`NSDistributedLock` 以目录表示锁，进程被 SIGKILL 后残留会让后续启动全部失败）。
+
+## 0.1.0 及更早
+
+初始可用版本：原生 Swift 下载核心（HTTP 分段 + 续传 + sidecar）、SwiftUI 窗口与 macOS 26 液态玻璃适配、`file://` / `data:` / 播放列表导入、DMG 打包与可复现构建脚本。

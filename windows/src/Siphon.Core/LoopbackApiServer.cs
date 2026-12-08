@@ -177,7 +177,7 @@ public sealed class LoopbackApiServer : IDisposable
 
         if (request.Method == "GET" && request.Path == "/ping")
         {
-            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.5.0", port = Port }));
+            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.6.0", port = Port }));
         }
 
         if (!request.Headers.TryGetValue("Authorization", out var authorization) || !LocalAuthToken.Verify(authorization))
@@ -755,7 +755,7 @@ public sealed class LoopbackApiServer : IDisposable
                 excludedSites = _manager.Config.ExcludedSites,
                 captureExtensions = _manager.Config.CaptureExtensions,
                 captureMinSize = _manager.Config.CaptureMinSize,
-                version = "0.6.0"
+                version = "0.6.2"
             });
         }
 

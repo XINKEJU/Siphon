@@ -43,6 +43,7 @@ status.downloading	Wird heruntergeladen
 status.stopped	Gestoppt
 status.complete	Fertig
 status.error	Fehler
+status.removed	Entfernt
 column.fileName	Dateiname
 column.queue	Warteschlange
 column.size	Größe

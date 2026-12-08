@@ -15,7 +15,11 @@ public final class Aria2TorrentBackend: TorrentBackend {
         self.rpc = rpc
     }
 
-    public var supportsPerTaskUploadLimit: Bool { false }
+    /// aria2 exposes `max-upload-limit` per download, so a per-task upload cap
+    /// is available without the librqbit helper. Static so tests can assert the
+    /// advertised capability without constructing an engine + RPC pair.
+    public static let supportsPerTaskUploadLimitCapability = true
+    public var supportsPerTaskUploadLimit: Bool { Self.supportsPerTaskUploadLimitCapability }
     public var supportsBlocklist: Bool { false }
     public var supportsFileRename: Bool { false }
 
@@ -87,7 +91,10 @@ public final class Aria2TorrentBackend: TorrentBackend {
                                downloadSpeed: downSpeed, uploadSpeed: upSpeed,
                                seeders: seeders, leechers: max(0, connections - seeders),
                                shareRatio: ratio, seedingTime: 0,
-                               isSequential: sequential, pieceLength: pieceLen, numPieces: numPieces)
+                               isSequential: sequential, pieceLength: pieceLen, numPieces: numPieces,
+                               seedRatioTarget: Double(o["seed-ratio"] as? String ?? "") ?? 0,
+                               seedTimeTarget: Int(o["seed-time"] as? String ?? "") ?? 0,
+                               uploadLimit: Int64(o["max-upload-limit"] as? String ?? "") ?? 0)
     }
 
     public func selectFiles(taskID: UUID, indexes: [Int]) async throws {
@@ -117,17 +124,22 @@ public final class Aria2TorrentBackend: TorrentBackend {
     }
 
     public func setSeedRatio(taskID: UUID, ratio: Double?) async throws {
-        // aria2 only exposes seed-ratio globally.
-        try await rpc.setSeedRatio(ratio ?? 0)
+        // aria2 accepts `seed-ratio` as a per-download option (verified against
+        // 1.37). The previous implementation pushed it globally, which silently
+        // retargeted every other torrent. `nil`/0 means "seed forever".
+        guard let gid = engine.gid(for: taskID) else { throw TorrentBackendError.notAvailable }
+        try await rpc.changeOption(gid, ["seed-ratio": String(format: "%g", ratio ?? 0)])
     }
 
     public func setSeedTime(taskID: UUID, minutes: Int?) async throws {
-        try await rpc.setSeedTime(minutes ?? 0)
+        guard let gid = engine.gid(for: taskID) else { throw TorrentBackendError.notAvailable }
+        try await rpc.changeOption(gid, ["seed-time": String(minutes ?? 0)])
     }
 
     public func setUploadLimit(taskID: UUID, bytesPerSec: Int64?) async throws {
-        // aria2 does not support per-task upload limits; only global.
-        throw TorrentBackendError.unsupported("per-task upload limit requires librqbit helper")
+        // aria2 exposes `max-upload-limit` per download; 0 removes the cap.
+        guard let gid = engine.gid(for: taskID) else { throw TorrentBackendError.notAvailable }
+        try await rpc.changeOption(gid, ["max-upload-limit": String(bytesPerSec ?? 0)])
     }
 
     public func setGlobalUploadLimit(_ bytesPerSec: Int64?) async throws {

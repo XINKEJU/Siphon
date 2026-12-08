@@ -5,10 +5,11 @@ struct SpeedSettingsView: View {
     @Environment(DownloadStore.self) private var store
     @State private var limitText = ""
     @State private var lowSpeedText = ""
+    @State private var lowSpeedError: String?
 
     var body: some View {
         Form {
-            Section("乌龟模式（三档限速）") {
+            Section("临时减速（看网页、开会时用）") {
                 Picker("模式", selection: Binding(
                     get: { store.turtleConfig.mode },
                     set: { store.turtleConfig.mode = $0 })) {
@@ -43,24 +44,32 @@ struct SpeedSettingsView: View {
                             format: .number)
                             .textFieldStyle(.roundedBorder)
                     }
-                    Text("开始/结束为当日分钟数（如 1320=22:00，420=07:00），支持跨零点。仅此时段内限速。")
+                    Text("填的是从 0 点算起的分钟数（例如 22:00 填 1320），可以跨午夜；只在这个时段减速。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("乌龟模式与全局限速叠加，取二者较小值。")
+                Text("临时减速和全局限速同时设置时，以更慢的那个为准。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("全局限速") {
                 HStack {
                     TextField("字节/秒", text: $limitText, prompt: Text("留空为不限速"))
                         .textFieldStyle(.roundedBorder)
-                    Button("应用") { store.applySpeedLimit(limitText) }
+                    Button("应用") {
+                        store.applySpeedLimit(limitText)
+                        if store.speedLimitError == nil { limitText = store.speedLimitText }
+                    }
                 }
-                Text("同时作用于 aria2（--max-overall-download-limit）与原生 HLS/DASH 引擎（令牌桶）。")
+                if let err = store.speedLimitError {
+                    Text(err).font(.caption).foregroundStyle(.red)
+                }
+                Text("对所有下载方式都生效。")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(EngineCapabilities.summary(.perTaskLimit))
+                    .font(.caption).foregroundStyle(.tertiary)
                 Toggle("仅在我使用电脑时应用全局限速", isOn: Binding(
                     get: { store.limitOnlyWhenActive },
                     set: { store.limitOnlyWhenActive = $0 }))
-                Text("键盘/鼠标空闲超过 1 分钟后自动解除限速，回来操作时恢复；与 MDM 的同名选项一致。")
+                Text("你离开电脑 1 分钟后自动解除限速，回来操作时恢复。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("下载限额") {
@@ -82,28 +91,41 @@ struct SpeedSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("低速熔断") {
+            Section("下载太慢时") {
                 HStack {
                     TextField("字节/秒", text: $lowSpeedText, prompt: Text("0 = 关闭"))
                         .textFieldStyle(.roundedBorder)
                     Text("B/s").foregroundStyle(.secondary)
                     Button("应用") {
-                        LowSpeedPolicy.limit = Int64(lowSpeedText.trimmingCharacters(in: .whitespaces)) ?? 0
+                        let trimmed = lowSpeedText.trimmingCharacters(in: .whitespaces)
+                        if trimmed.isEmpty {
+                            LowSpeedPolicy.limit = 0
+                            lowSpeedError = nil
+                        } else if let v = Int64(trimmed), v >= 0 {
+                            LowSpeedPolicy.limit = v
+                            lowSpeedError = nil
+                        } else {
+                            lowSpeedError = "请输入 0 或正整数（字节/秒）；0 表示关闭。"
+                        }
                         lowSpeedText = "\(LowSpeedPolicy.limit)"
                     }
                 }
-                Text("连接持续 10 秒低于该速度时，自动断开并尝试下一来源（aria2 lowest-speed-limit 模型）。")
+                if let err = lowSpeedError {
+                    Text(err).font(.caption).foregroundStyle(.red)
+                }
+                Text("如果速度连续 10 秒低于这个值，普通网页下载会自动重连或换一个来源重试。")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(EngineCapabilities.summary(.lowSpeedCutoff))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("快速设置") {
-                GlassGroup(spacing: 8) {
+            Section("一键限速") {
+                HStack(spacing: 8) {
                     ForEach(["", "524288", "1048576", "5242880"], id: \.self) { v in
                         Button(v.isEmpty ? "不限速" : Formatting.speed(Int64(v) ?? 0)) {
                             limitText = v
                             store.applySpeedLimit(v)
                         }
                         .controlSize(.small)
-                        .glassButton()
                     }
                 }
             }

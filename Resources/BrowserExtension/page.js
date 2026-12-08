@@ -178,16 +178,85 @@
   const IDLE_LABEL = t("page_btnIdle", "发送到 Siphon");
 
   const entries = new Map();   // video → { host, button, state, timer }
-  const marked = new WeakSet();
+  // A Set (not a WeakSet) so the button can be removed and re-added when the
+  // user flips the app's "videoLookup" rule without reloading the page.
+  const marked = new Set();
   let positionFrame = 0;
   let scanFrame = 0;
   let ticker = 0;
+  // BrowserCaptureRules.videoLookup, delivered in the cached `rules` reply.
+  // Defaults to true so the button works before the first rules refresh.
+  let videoLookupEnabled = true;
+  let lookupStarted = false;
 
   function videoSource(video) {
     const direct = video.currentSrc || video.src
       || (video.querySelector && video.querySelector("source")
         ? video.querySelector("source").src : "");
     return /^https?:/i.test(direct || "") ? direct.split("#")[0] : "";
+  }
+
+  // The address the app looks the video up by — the video's own page, not the
+  // page it happens to be played on. A player that plays from a blob: has no
+  // source address at all, so the page is the only thing yt-dlp can read; and a
+  // YouTube home, search, channel or playlist page carries a list in its
+  // address, which yt-dlp would take as "download the whole feed" instead of
+  // the one video the button is over. The player itself is asked in the
+  // background (its API lives in the page's own world) and this is the
+  // fallback for what the DOM names.
+  function videoPage(video) {
+    const watch = id =>
+      /^[\w-]+$/.test(id || "") ? `https://www.youtube.com/watch?v=${id}` : null;
+    try {
+      const url = new URL(location.href);
+      const name = url.hostname.replace(/^(www|m|music)\./, "");
+      if (name === "youtu.be") {
+        const id = url.pathname.split("/")[1];
+        if (watch(id)) return `https://youtu.be/${id}`;
+      }
+      if (name === "youtube.com" || name === "youtube-nocookie.com") {
+        if (url.pathname.startsWith("/embed/")) {
+          const id = watch(url.pathname.split("/")[2]);
+          if (id) return id;
+        }
+        const [, kind, pathId] = url.pathname.split("/");
+        if (kind === "shorts" || kind === "live") {
+          const id = watch(pathId);
+          if (id) return id;
+        }
+        if (url.pathname.startsWith("/watch")) {
+          const own = watch(url.searchParams.get("v"))
+            || watch(document.querySelector("ytd-watch-flexy")?.getAttribute("video-id"))
+            || watch(document.querySelector("#movie_player")?.getAttribute("video-id"));
+          if (own) return own;
+        }
+        // A player inside the card it belongs to (a feed, a search, a
+        // playlist): the card links to the video. Only a container that names
+        // exactly one video counts — walking on would find another card's link.
+        for (let node = video, i = 0; node && i < 12; i += 1, node = node.parentElement) {
+          const ids = new Set();
+          for (const a of node.querySelectorAll?.('a[href*="/watch?"], a[href*="youtu.be/"]') || []) {
+            const link = new URL(a.href, location.href);
+            const id = link.hostname.endsWith("youtu.be")
+              ? link.pathname.split("/")[1]
+              : link.searchParams.get("v");
+            if (watch(id)) ids.add(id);
+          }
+          if (ids.size === 1) return watch([...ids][0]);
+          if (ids.size > 1) break;
+        }
+        // A page that plays a video and names none: not the video's page.
+        return "";
+      }
+    } catch (_) {
+      // Not an address this page can reason about: its own follows.
+    }
+    return location.href;
+  }
+
+  function videoTitle() {
+    const og = document.querySelector('meta[property="og:title"]')?.content || "";
+    return (og || document.title || "").trim().slice(0, 300);
   }
 
   function isCandidate(video) {
@@ -281,20 +350,47 @@
       event.stopPropagation();
       if (entry.state === "sending") return;
       setState(entry, "sending", t("page_btnSending", "发送中…"));
+      // The middle of the video: where the background asks the page's own
+      // player what it plays (a feed's previews share one <video>).
+      const box = video.getBoundingClientRect();
       let reply = null;
+      let sendError = "";
       try {
         reply = await api.runtime.sendMessage({
           type: "pageMedia",
           pageUrl: location.href,
+          url: videoPage(video),
           src: videoSource(video),
+          title: videoTitle(),
+          at: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
         });
-      } catch (_) {}
+      } catch (error) {
+        sendError = String((error && error.message) || error || "");
+      }
       if (reply && reply.ok) {
         setState(entry, "sent", t("page_btnSent", "已发送"));
       } else {
-        setState(entry, "failed", reply && reply.error
-          ? t("page_btnNoMedia", "未找到媒体")
-          : t("page_btnFailed", "发送失败"));
+        // The reason decides the message: "nothing to download here", "yt-dlp is
+        // missing", "the app is unreachable" and "the app is outdated" are four
+        // problems with four different fixes. A tab that was open before an
+        // extension update still runs the old script and throws instead of
+        // getting an answer — that one needs a reload, not a retry.
+        const why = (reply && reply.why) || "";
+        const detail = (reply && reply.error) || sendError;
+        const stale = /context invalidated|extension context|message port closed/i
+          .test(sendError);
+        const label = stale ? t("page_btnReload", "请刷新页面")
+          : why === "no-ytdlp" ? t("page_btnNoYtdlp", "未安装 yt-dlp")
+          : why === "app-outdated" ? t("page_btnAppOutdated", "请更新 Siphon")
+          : why === "not-running" ? t("page_btnNotRunning", "Siphon 未响应")
+          : why === "unnamed" ? t("page_btnUnnamed", "无法识别此视频")
+          : (reply && reply.status === 401) ? t("page_btnToken", "令牌无效")
+          : (detail || reply) ? t("page_btnFailed", "发送失败")
+          : t("page_btnNoMedia", "未找到媒体");
+        setState(entry, "failed", label);
+        // Hovering says what the app or the gateway actually answered.
+        entry.button.title = detail
+          || t("page_btnTitle", "把此视频的媒体流发送到 Siphon");
       }
     });
 
@@ -306,13 +402,14 @@
   }
 
   function attach(video) {
-    if (!isCandidate(video) || marked.has(video)) return;
+    if (!videoLookupEnabled || !isCandidate(video) || marked.has(video)) return;
     createEntry(video);
     if (video.mediaKeys) markDrm(entries.get(video));
     schedulePosition();
   }
 
   function scan() {
+    if (!videoLookupEnabled) return;
     for (const video of document.querySelectorAll("video")) attach(video);
   }
 
@@ -338,6 +435,7 @@
       if (!video.isConnected) {
         entry.host.remove();
         entries.delete(video);
+        marked.delete(video);
         continue;
       }
       const rect = video.getBoundingClientRect();
@@ -381,27 +479,78 @@
     }, 800);
   }
 
-  if (document.documentElement) {
-    new MutationObserver(scheduleScan).observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-  }
-  document.addEventListener("play", event => {
-    if (event.target instanceof HTMLVideoElement) {
-      attach(event.target);
-      schedulePosition();
+  /// Turn the floating button on/off at runtime. Removing the hosts and
+  /// clearing `marked` lets the very same videos be re-attached when the rule
+  /// is switched back on, without a page reload.
+  function setVideoLookup(enabled) {
+    if (enabled === videoLookupEnabled) return;
+    videoLookupEnabled = enabled;
+    if (!enabled) {
+      for (const [, entry] of entries) entry.host.remove();
+      entries.clear();
+      marked.clear();
+      if (ticker) { clearInterval(ticker); ticker = 0; }
+      if (scanFrame) { cancelAnimationFrame(scanFrame); scanFrame = 0; }
+      if (positionFrame) { cancelAnimationFrame(positionFrame); positionFrame = 0; }
+    } else {
+      scan();
     }
-  }, true);
-  document.addEventListener("encrypted", event => {
-    const video = event.target;
-    if (!(video instanceof HTMLVideoElement)) return;
-    attach(video);
-    markDrm(entries.get(video));
-  }, true);
-  document.addEventListener("fullscreenchange", rehost);
-  window.addEventListener("scroll", schedulePosition, true);
-  window.addEventListener("resize", schedulePosition, true);
-  scan();
-  document.addEventListener("DOMContentLoaded", scan);
+  }
+
+  function startVideoLookup() {
+    if (lookupStarted) return;
+    lookupStarted = true;
+    if (document.documentElement) {
+      new MutationObserver(scheduleScan).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+      });
+    }
+    document.addEventListener("play", event => {
+      if (event.target instanceof HTMLVideoElement) {
+        attach(event.target);
+        schedulePosition();
+      }
+    }, true);
+    document.addEventListener("encrypted", event => {
+      const video = event.target;
+      if (!(video instanceof HTMLVideoElement)) return;
+      attach(video);
+      markDrm(entries.get(video));
+    }, true);
+    document.addEventListener("fullscreenchange", rehost);
+    window.addEventListener("scroll", schedulePosition, true);
+    window.addEventListener("resize", schedulePosition, true);
+    scan();
+    document.addEventListener("DOMContentLoaded", scan);
+  }
+
+  // Read the app's rule before injecting anything, so a disabled button never
+  // flashes on page load. The worker caches the hello/rules reply in storage.
+  function initVideoLookup() {
+    try {
+      const stored = api.storage && api.storage.local;
+      if (stored) {
+        stored.get("rules").then(result => {
+          const r = result && result.rules;
+          videoLookupEnabled = !(r && r.videoLookup === false);
+          startVideoLookup();
+        }).catch(() => startVideoLookup());
+      } else {
+        startVideoLookup();
+      }
+    } catch (_) {
+      startVideoLookup();
+    }
+  }
+  initVideoLookup();
+
+  // Live toggle: the app pushes new rules via refreshRules.
+  try {
+    api.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.rules) return;
+      const r = changes.rules.newValue;
+      setVideoLookup(!(r && r.videoLookup === false));
+    });
+  } catch (_) {}
 })();

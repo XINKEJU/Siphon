@@ -36,7 +36,7 @@ public final class CurlEngine: DownloadEngine {
                 old.cancel()
                 _ = await old.wait()
             }
-            launch(task, resume: true)
+            await launch(task, resume: true)
         }
     }
 
@@ -53,7 +53,7 @@ public final class CurlEngine: DownloadEngine {
 
     public func submit(_ task: DownloadTask) async throws {
         tasks[task.id] = task
-        launch(task, resume: false)
+        await launch(task, resume: false)
     }
 
     public func pause(_ id: UUID) async { runners[id]?.cancel() }
@@ -66,7 +66,7 @@ public final class CurlEngine: DownloadEngine {
             old.cancel()
             _ = await old.wait()
         }
-        launch(task, resume: true)
+        await launch(task, resume: true)
     }
 
     public func remove(_ id: UUID) async {
@@ -75,7 +75,7 @@ public final class CurlEngine: DownloadEngine {
         perTaskLimit.removeValue(forKey: id)
     }
 
-    private func launch(_ task: DownloadTask, resume: Bool) {
+    private func launch(_ task: DownloadTask, resume: Bool) async {
         runners[task.id]?.cancel()
         let fm = FileManager.default
         try? fm.createDirectory(at: task.destination.deletingLastPathComponent(),
@@ -108,7 +108,7 @@ public final class CurlEngine: DownloadEngine {
            FileManager.default.fileExists(atPath: NetRC.filePath) {
             args.append("--netrc")
         }
-        args += DNSConfig.current.curlArguments
+        args += await DNSConfig.current.resolvedCurlArguments(for: task.source)
         for (k, v) in task.options where !["dir", "out"].contains(k.lowercased()) {
             args += ["--header", "\(k): \(v)"]
         }

@@ -1,0 +1,483 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+struct MDMRemotePage: View {
+    @Environment(DownloadStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("让 Siphon 接收来自浏览器或自动化工具的任务。")
+
+            MDMSection("连接方式") {
+                Toggle("浏览器接管（原生消息）", isOn: Binding(
+                    get: { store.browserCaptureEnabled },
+                    set: { store.setBrowserCaptureEnabled($0) }
+                ))
+                Toggle("自动化 API / MCP", isOn: Binding(
+                    get: { store.mcpEnabled },
+                    set: { store.setMCPEnabled($0) }
+                ))
+                Toggle("远程设备配对（MDXP）", isOn: Binding(
+                    get: { store.mdxpEnabled },
+                    set: { store.setMDXPEnabled($0) }
+                ))
+                AdvancedDetails("高级：接口与令牌") {
+                    Text("本机接口 127.0.0.1:17801 使用 0600 令牌文件；远程配对使用设备码。")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+
+struct MDMAccountsPage: View {
+    @ObservedObject private var theme = MDMThemeStore.shared
+    @State private var debrid = DebridService.shared
+    @State private var cnl = CnLService.shared
+    @State private var tokens: [String: String] = [:]
+    @State private var messages: [String: String] = [:]
+    @State private var testing: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("账号与令牌只保存在系统钥匙串，不会出现在列表或日志里。")
+
+            MDMSection("网盘加速解析") {
+                Toggle("启用网盘加速解析", isOn: Binding(
+                    get: { debrid.enabled },
+                    set: { debrid.enabled = $0 }
+                ))
+
+                ForEach(debrid.providers, id: \.id) { provider in
+                    providerRow(provider)
+                }
+
+            }
+
+            MDMSection("Click'n'Load 2") {
+                Toggle("启用本地接收（127.0.0.1:\(String(cnl.port)))", isOn: Binding(
+                    get: { cnl.enabled },
+                    set: { cnl.enabled = $0 }
+                ))
+                Toggle("收到链接后自动加入队列", isOn: Binding(
+                    get: { cnl.autoAdd },
+                    set: { cnl.autoAdd = $0 }
+                ))
+                .disabled(!cnl.enabled)
+                if let error = cnl.lastError {
+                    Text(error).font(.caption).foregroundStyle(theme.color(.error))
+                }
+                if !cnl.pending.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("待确认的链接（\(cnl.pending.count)）").font(.subheadline)
+                            Spacer()
+                            Button("全部加入") { cnl.confirmAll() }.controlSize(.small)
+                            Button("全部忽略") { cnl.rejectAll() }.controlSize(.small)
+                        }
+                        ForEach(cnl.pending) { request in
+                            VStack(alignment: .leading, spacing: 2) {
+                                if let comment = request.comment {
+                                    Text(comment).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Text(request.sources.map(\.absoluteString).joined(separator: "\n"))
+                                    .font(theme.monoFont(size: 11))
+                                    .lineLimit(4)
+                                    .textSelection(.enabled)
+                                HStack {
+                                    Button("加入") { cnl.confirm(request.id) }.controlSize(.mini)
+                                    Button("忽略") { cnl.reject(request.id) }.controlSize(.mini)
+                                }
+                            }
+                            .padding(6)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 5))
+                        }
+                    }
+                }
+
+            }
+        }
+        .onAppear(perform: loadTokens)
+    }
+
+    private func providerRow(_ provider: any DebridProvider) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(provider.displayName).font(.subheadline.weight(.semibold))
+                Link("注册", destination: provider.signupURL)
+                    .font(.caption)
+                Spacer()
+                if testing == provider.id {
+                    ProgressView().controlSize(.small)
+                }
+                Button("测试") { test(provider) }
+                    .controlSize(.small)
+                    .disabled(tokens[provider.id, default: ""].isEmpty)
+            }
+            HStack {
+                SecureField("API 令牌", text: Binding(
+                    get: { tokens[provider.id] ?? "" },
+                    set: { tokens[provider.id] = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                Button("保存") {
+                    let ok = debrid.setToken(tokens[provider.id] ?? "", for: provider.id)
+                    messages[provider.id] = ok ? "已保存到钥匙串" : "保存失败"
+                }
+                .controlSize(.small)
+            }
+            if let message = messages[provider.id] {
+                Text(message).font(.caption)
+                    .foregroundStyle(message.contains("失败") ? .red : .secondary)
+            }
+        }
+    }
+
+    private func loadTokens() {
+        for provider in debrid.providers {
+            tokens[provider.id] = debrid.token(for: provider.id)
+        }
+    }
+
+    private func test(_ provider: any DebridProvider) {
+        testing = provider.id
+        messages[provider.id] = nil
+        Task {
+            defer { testing = nil }
+            do {
+                let account = try await debrid.testAccount(providerID: provider.id)
+                messages[provider.id] = "\(account.username) · \(account.isPremium ? "高级" : "免费")"
+            } catch {
+                messages[provider.id] = "失败：\(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+
+struct MDMSoundsPage: View {
+    @State private var notifyEnabled = true
+    @State private var enabled: [SoundEvent: Bool] = [:]
+    @State private var names: [SoundEvent: String] = [:]
+    @State private var files: [SoundEvent: String] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("下载完成或失败时，可以用系统通知或提示音提醒你。")
+
+            MDMSection("通知") {
+                Toggle("下载完成 / 失败时推送系统通知", isOn: $notifyEnabled)
+                    .onChange(of: notifyEnabled) { _, new in
+                        UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
+                    }
+                Text("第一次使用需要允许通知；关闭后不再弹出横幅。提示音与通知互不影响。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            MDMSection("事件提示音") {
+                ForEach(SoundEvent.allCases) { event in
+                    HStack(spacing: 8) {
+                        Toggle(event.title, isOn: enabledBinding(event))
+                            .frame(width: 132, alignment: .leading)
+                        Picker("", selection: nameBinding(event)) {
+                            ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 110)
+                        .disabled(!(enabled[event] ?? false) || !(files[event] ?? "").isEmpty)
+                        Button("试听") { event.play() }
+                            .disabled(!(enabled[event] ?? false))
+                        Button(files[event].map { ($0 as NSString).lastPathComponent } ?? "选择文件…") {
+                            chooseFile(for: event)
+                        }
+                        .font(.caption)
+                        if !(files[event] ?? "").isEmpty {
+                            Button("用系统声音") {
+                                event.customFile = nil
+                                files[event] = ""
+                            }
+                            .font(.caption)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                Text("可为下载完成、失败、队列开始 / 结束分别设置提示音，不需要通知权限。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            notifyEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
+                || UserDefaults.standard.bool(forKey: "Siphon.notificationsEnabled")
+            for event in SoundEvent.allCases {
+                enabled[event] = event.isEnabled
+                names[event] = event.soundName
+                files[event] = event.customFile ?? ""
+            }
+        }
+    }
+
+    private func enabledBinding(_ event: SoundEvent) -> Binding<Bool> {
+        Binding(get: { enabled[event] ?? false },
+                set: { enabled[event] = $0; event.isEnabled = $0 })
+    }
+
+    private func nameBinding(_ event: SoundEvent) -> Binding<String> {
+        Binding(get: { names[event] ?? event.defaultSound },
+                set: { names[event] = $0; event.soundName = $0 })
+    }
+
+    private func chooseFile(for event: SoundEvent) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.audio]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        event.customFile = url.path
+        files[event] = url.path
+    }
+}
+
+
+struct MDMRegionalPage: View {
+    private struct Language: Identifiable {
+        let code: String
+        let name: String
+        var id: String { code }
+    }
+
+    private var languages: [Language] {
+        MDMI18n.availableLanguages.map { Language(code: $0.code, name: $0.name) }
+    }
+
+    @State private var selected = MDMI18n.shared.language
+    @ObservedObject private var theme = MDMThemeStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("选择界面语言、配色主题和显示大小。")
+
+            MDMSection("语言与外观") {
+                Picker("界面语言", selection: $selected) {
+                    ForEach(languages) { Text($0.name).tag($0.code) }
+                }
+                .onChange(of: selected) { _, newValue in MDMI18n.shared.language = newValue }
+
+                if MDMI18n.rtlLanguages.contains(selected) {
+                    Label("该语言使用从右到左布局（RTL），界面将自动镜像。", systemImage: "arrow.left.arrow.right")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Picker("主题", selection: $theme.theme) {
+                    ForEach(MDMTheme.allCases) { Text($0.displayName).tag($0) }
+                }
+                HStack(spacing: 8) {
+                    Button("导入主题…") { importTheme() }
+                    if let custom = theme.customTheme {
+                        Text(custom.name).font(.caption).foregroundStyle(.secondary)
+                        Button("移除") { theme.clearCustomTheme() }.font(.caption)
+                    }
+                }
+                Text("可以从文件导入自己配好的配色方案。")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                Picker("外观", selection: $theme.appearance) {
+                    Text("跟随系统").tag(MDMAppearance.system)
+                    Text("浅色").tag(MDMAppearance.light)
+                    Text("深色").tag(MDMAppearance.dark)
+                }
+
+                VStack(alignment: .leading) {
+                    Text("界面缩放：\(Int(theme.scale * 100))%")
+                    Slider(value: $theme.scale, in: 1.0...2.0, step: 0.05)
+                }
+
+                Text("共 \(MDMI18n.availableLanguages.count) 种语言，常用的 12 种已人工校对。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func importTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.json, .plainText]
+        if let toml = UTType(filenameExtension: "toml") { types.append(toml) }
+        panel.allowedContentTypes = types
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try theme.importCustomTheme(from: url)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法导入主题"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.runModal()
+        }
+    }
+}
+
+// MARK: - Proxy / SOCKS page (independent of the protocol-gateway page)
+
+
+struct MDMProxySocksPage: View {
+    @State private var proxyType: ManualProxy.ProxyType = .http
+    @State private var host = ""
+    @State private var port = ""
+    @State private var username = ""
+    @State private var password = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("设置下载时使用的网络代理。")
+
+            MDMSection("系统代理 / PAC") {
+                Toggle("自动使用系统代理 / PAC 脚本", isOn: Binding(
+                    get: { ProxyRouter.shared.enabled },
+                    set: { ProxyRouter.shared.enabled = $0 }))
+                Text("开启后下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(EngineCapabilities.summary(.pacProxy))
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            MDMSection("手动代理") {
+                Toggle("启用手动代理", isOn: Binding(
+                    get: { ProxyRouter.shared.manualEnabled },
+                    set: { ProxyRouter.shared.manualEnabled = $0 }))
+                if ProxyRouter.shared.manualEnabled {
+                    Picker("类型", selection: $proxyType) {
+                        Text("HTTP").tag(ManualProxy.ProxyType.http)
+                        Text("SOCKS5").tag(ManualProxy.ProxyType.socks5)
+                    }
+                    .pickerStyle(.segmented)
+                    HStack {
+                        TextField("地址", text: $host).textFieldStyle(.roundedBorder)
+                        TextField("端口", text: $port).textFieldStyle(.roundedBorder).frame(width: 80)
+                    }
+                    HStack {
+                        TextField("用户名（可选）", text: $username).textFieldStyle(.roundedBorder)
+                        SecureField("密码（可选）", text: $password).textFieldStyle(.roundedBorder)
+                    }
+                    Button("保存") { save() }
+                        .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty
+                                  || Int(port) == nil)
+                    Text("手动代理优先于系统 PAC；留空用户名即无认证，密码保存在系统钥匙串。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(EngineCapabilities.summary(.manualProxy))
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+            MDMSection("当前状态") {
+                HStack(spacing: 8) {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
+                    Text(statusText).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear { load() }
+    }
+
+    private var statusColor: Color {
+        if ProxyRouter.shared.manualEnabled, ProxyRouter.shared.manualProxy.isValid { return .green }
+        if ProxyRouter.shared.enabled { return .blue }
+        return .secondary
+    }
+    private var statusText: String {
+        if ProxyRouter.shared.manualEnabled, ProxyRouter.shared.manualProxy.isValid {
+            let m = ProxyRouter.shared.manualProxy
+            return "手动 \(m.type.rawValue.uppercased()) \(m.host):\(m.port)"
+        }
+        if ProxyRouter.shared.enabled {
+            if let pac = ProxyRouter.shared.systemPACURL { return "系统 PAC：\(pac.host ?? pac.absoluteString)" }
+            if let sp = ProxyRouter.shared.systemProxy { return "系统代理 \(sp.host):\(sp.port)" }
+            return "系统代理（未配置）"
+        }
+        return "直连"
+    }
+    private func load() {
+        let m = ProxyRouter.shared.manualProxy
+        proxyType = m.type
+        host = m.host
+        port = m.port > 0 ? String(m.port) : ""
+        username = m.username
+        password = m.password
+    }
+    private func save() {
+        var m = ManualProxy()
+        m.type = proxyType
+        m.host = host.trimmingCharacters(in: .whitespaces)
+        m.port = Int(port) ?? 0
+        m.username = username
+        m.password = password
+        ProxyRouter.shared.manualProxy = m
+    }
+}
+
+// MARK: - Archives page (auto-extract + post-process, independent slice)
+
+
+struct MDMArchivesPage: View {
+    @State private var autoExtract = false
+    @State private var postProcessEnabled = false
+    @State private var postProcessCommand = ""
+    @State private var postProcessStatus = ""
+    @State private var archiveStatus = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MDMPageIntro("下载完成后自动解压，或运行你确认过的命令。")
+
+            MDMSection("归档自动解压") {
+                Toggle("下载完成后自动解压归档文件", isOn: Binding(
+                    get: { autoExtract },
+                    set: { autoExtract = $0
+                          UserDefaults.standard.set($0, forKey: ArchiveManager.autoExtractKey) }))
+                Text("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z（需安装 p7zip）。解压到同名文件夹，原文件保留；rar 暂不支持。")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            MDMSection("完成后处理命令") {
+                Toggle("启用后处理命令", isOn: Binding(
+                    get: { postProcessEnabled },
+                    set: { postProcessEnabled = $0
+                          UserDefaults.standard.set($0, forKey: ArchiveManager.postProcessKey) }))
+                TextField("Shell 命令（/bin/sh -c 执行）", text: $postProcessCommand,
+                          prompt: Text("例如：mv \"$SIPHON_DIR\"/* ~/Movies/"))
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(!postProcessEnabled)
+                    .onChange(of: postProcessCommand) { _, v in
+                        UserDefaults.standard.set(v, forKey: ArchiveManager.postProcessCommandKey)
+                        postProcessStatus = "命令已修改，需重新确认后才会执行"
+                    }
+                Button("确认并启用命令") {
+                    UserDefaults.standard.set(postProcessCommand,
+                                              forKey: ArchiveManager.postProcessCommandKey)
+                    ArchiveManager.shared.confirmPostProcessCommand(postProcessCommand)
+                    postProcessStatus = "已确认：命令将在下载完成后执行"
+                }
+                .disabled(!postProcessEnabled
+                          || postProcessCommand.trimmingCharacters(in: .whitespaces).isEmpty)
+                Text(postProcessStatus).font(.caption).foregroundStyle(.secondary)
+                Text("可用环境变量：$SIPHON_FILE / $SIPHON_NAME / $SIPHON_DIR。解压前校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                if !archiveStatus.isEmpty {
+                    Text(archiveStatus).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+                }
+            }
+        }
+        .onAppear {
+            autoExtract = UserDefaults.standard.bool(forKey: ArchiveManager.autoExtractKey)
+            postProcessEnabled = UserDefaults.standard.bool(forKey: ArchiveManager.postProcessKey)
+            postProcessCommand = UserDefaults.standard.string(forKey: ArchiveManager.postProcessCommandKey) ?? ""
+            postProcessStatus = ArchiveManager.shared.isPostProcessConfirmed
+                ? "已确认：命令将在下载完成后执行" : "尚未确认命令"
+            archiveStatus = ArchiveManager.shared.lastError ?? ""
+        }
+    }
+}
+
+// MARK: - Sites / Logins page (browser capture, tokens, site rules, cookies)

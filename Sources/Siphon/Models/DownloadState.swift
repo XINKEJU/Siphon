@@ -5,14 +5,17 @@ public enum DownloadState: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// Localized label. The detail/popup views used to call this while the
+    /// table used `MDMStatus.displayName`, producing mixed Chinese/English in
+    /// a non-Chinese UI. Both now resolve through the same i18n catalog.
     public var displayName: String {
         switch self {
-        case .pending:   return "等待中"
-        case .active:    return "下载中"
-        case .paused:    return "已暂停"
-        case .completed: return "已完成"
-        case .error:     return "出错"
-        case .removed:   return "已移除"
+        case .pending:   return MDMI18n.t("status.queued")
+        case .active:    return MDMI18n.t("status.downloading")
+        case .paused:    return MDMI18n.t("status.stopped")
+        case .completed: return MDMI18n.t("status.complete")
+        case .error:     return MDMI18n.t("status.error")
+        case .removed:   return MDMI18n.t("status.removed")
         }
     }
 

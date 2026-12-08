@@ -74,7 +74,43 @@ let fixtureSHA512 = SHA512.hash(data: fixture)
 
 // MARK: test servers
 
-func startServer(port: UInt16, honorRange: Bool, etag: String, sendLength: Bool = true) -> Process {
+/// A fixed-port fixture must actually own its port.
+///
+/// The readiness probe below is a plain TCP connect, so any listener on that
+/// port satisfies it: the suite then talks to a stranger instead of its own
+/// fixture, and the result reads as an engine bug (an orphaned aria2c once made
+/// a fully preallocated `.part` look "published as zeros"). Bind first —
+/// `SO_REUSEADDR` lets a lingering TIME_WAIT through but still refuses a live
+/// listener — and stop with an actionable message instead of measuring garbage.
+func requireFreePort(_ port: UInt16, label: String) {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return }
+    var yes: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let rc = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    close(fd)
+    if rc != 0 {
+        print("FAIL  \(label): port \(port) is already in use — "
+              + "reap the stale listener (lsof -nP -iTCP:\(port)) and rerun")
+        failCount += 1
+        exit(2)
+    }
+}
+
+func startServer(port: UInt16, honorRange: Bool, advertiseRange: Bool? = nil,
+                 etag: String, sendLength: Bool = true) -> Process {
+    requireFreePort(port, label: "fixture port for etag \(etag)")
+    // `advertiseRange` lets a test lie on HEAD while ignoring Range on GET —
+    // the unknown-size + 200 downgrade path that used to complete an empty file.
+    let advertises = advertiseRange ?? honorRange
     let script = """
     import http.server, socketserver, os, re
     ROOT = '\(tmp.path)'
@@ -82,7 +118,7 @@ func startServer(port: UInt16, honorRange: Bool, etag: String, sendLength: Bool 
         def do_HEAD(self):
             p = os.path.join(ROOT, self.path.lstrip('/'))
             self.send_response(200)
-            self.send_header('Accept-Ranges', 'bytes' if \(honorRange ? "True" : "False") else 'none')
+            self.send_header('Accept-Ranges', 'bytes' if \(advertises ? "True" : "False") else 'none')
             if \(sendLength ? "True" : "False"):
                 self.send_header('Content-Length', str(os.path.getsize(p)))
             self.send_header('ETag', '\(etag)')
@@ -351,6 +387,55 @@ do {
           "peak=\(engine.lastSegmentCount)")
 }
 
+// MARK: - 5b. advertises ranges, ignores them, no Content-Length
+// Regression: passing end = -1 to convertToSingleStream() put `end` before
+// `cursor`; approveWrite() then rejected every byte and the pool reported a
+// successful zero-byte download.
+
+do {
+    let srv = startServer(port: 18789, honorRange: false, advertiseRange: true,
+                          etag: "etag-liar", sendLength: false)
+    defer { killServer(srv) }
+    let engine = HTTPDownloadEngine()
+    let dest = tmp.appendingPathComponent("unknown-size-liar.bin")
+    let task = DownloadTask(source: URL(string: "http://127.0.0.1:18789/fixture-source.bin")!,
+                            destination: dest)
+    let box = StateBox(taskID: task.id)
+    engine.delegate = box
+    try await engine.submit(task)
+    check(await waitState(box, states: [.completed], timeout: 30),
+          "range-lying unknown-size download completed",
+          "state=\(box.state) err=\(String(describing: box.error))")
+    let got = (try? Data(contentsOf: dest)) ?? Data()
+    check(got == fixture, "range-lying unknown-size bytes exact (not an empty file)",
+          "count=\(got.count)/\(fixture.count)")
+}
+
+// MARK: - 5c. full-size .part without a sidecar = interrupted preallocation
+// Regression: size == total with no sidecar used to short-circuit as completed,
+// publishing an all-zero file after a crash in the preallocation window.
+
+do {
+    let srv = startServer(port: 18790, honorRange: true, etag: "etag-prealloc")
+    defer { killServer(srv) }
+    let engine = HTTPDownloadEngine()
+    let dest = tmp.appendingPathComponent("prealloc.bin")
+    let part = URL(fileURLWithPath: dest.path + ".part")
+    try Data(repeating: 0, count: size).write(to: part)
+    check(Sidecar.load(for: part) == nil, "fixture .part has no sidecar")
+    let task = DownloadTask(source: URL(string: "http://127.0.0.1:18790/fixture-source.bin")!,
+                            destination: dest)
+    let box = StateBox(taskID: task.id)
+    engine.delegate = box
+    try await engine.submit(task)
+    check(await waitState(box, states: [.completed], timeout: 30),
+          "preallocated .part without sidecar re-downloads",
+          "state=\(box.state) err=\(String(describing: box.error))")
+    let got = (try? Data(contentsOf: dest)) ?? Data()
+    check(got == fixture, "preallocated .part is not published as zeros",
+          "count=\(got.count)/\(fixture.count)")
+}
+
 // MARK: - 6. poisoned sidecar (cursor beyond bytes on disk) is discarded
 
 do {
@@ -385,6 +470,30 @@ do {
           "state=\(box.state) err=\(String(describing: box.error))")
     let got = (try? Data(contentsOf: dest)) ?? Data()
     check(got == fixture, "restarted download is byte-exact (poison ignored)")
+}
+
+// MARK: - malformed sidecar rows must never crash the decoder
+// A truncated / hand-edited .siphon-meta used to be decoded and then indexed
+// as row[0..2], crashing the whole engine on resume.
+do {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory() + "siphon-sidecar-robustness.bin.part")
+    let meta = Sidecar.path(for: url)
+    // Mirror the exact key set JSONEncoder emits (including resumeAttempts):
+    // synthesized Decodable still requires non-optional keys with defaults.
+    let json = #"{"version":1,"total":100,"etag":null,"lastModified":null,"resumeAttempts":0,"parts":[[0,10],[0,5,99],[0,120,99],[0,0,99],[0,0,101]]}"#
+    guard let data = json.data(using: .utf8) else {
+        check(false, "malformed sidecar fixture encoding")
+        exit(1)
+    }
+    try data.write(to: meta)
+    let sc = Sidecar.load(for: url)
+    check(sc != nil, "malformed sidecar still decodes")
+    check(sc?.parts.allSatisfy { $0.count >= 3 } == true,
+          "short rows dropped: every surviving row is indexable")
+    check((sc?.parts.count ?? 0) > 0, "valid rows survive validation")
+    try? FileManager.default.removeItem(at: meta)
+} catch {
+    check(false, "malformed sidecar fixture: \(error)")
 }
 
 if failCount == 0 {

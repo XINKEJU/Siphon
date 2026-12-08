@@ -29,6 +29,7 @@ struct SiphonApp: App {
                 // (~135pt) and centre it once the window grows. The max:infinity
                 // proposal lets the three-pane layout fill the whole window.
                 .frame(minWidth: 700, maxWidth: .infinity, minHeight: 450, maxHeight: .infinity)
+                .background(MainWindowOpenerHook(appDelegate: appDelegate))
                 .onAppear {
                     appDelegate.store = store
                     SystemPresence.shared.configure(store: store)
@@ -58,11 +59,28 @@ struct SiphonApp: App {
     }
 }
 
+/// Zero-size accessory view: the only place the SwiftUI `openWindow` action is
+/// available. Handing it to AppDelegate lets the popup reopen the main window
+/// after the user closed it (the NSWindow no longer exists at that point).
+private struct MainWindowOpenerHook: View {
+    @Environment(\.openWindow) private var openWindow
+    let appDelegate: AppDelegate
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                appDelegate.registerMainWindowOpener {
+                    openWindow(id: "main-window")
+                }
+            }
+    }
+}
+
 extension Notification.Name {
     static let mdmOpenAddURL = Notification.Name("mdm.openAddURL")
     static let mdmOpenAddTorrent = Notification.Name("mdm.openAddTorrent")
     static let mdmOpenLinkGrabber = Notification.Name("mdm.openLinkGrabber")
-    static let mdmOpenOptions = Notification.Name("mdm.openOptions")
     static let mdmOpenFind = Notification.Name("mdm.openFind")
     static let mdmOpenScheduler = Notification.Name("mdm.openScheduler")
     static let mdmOpenProperties = Notification.Name("mdm.openProperties")
@@ -129,11 +147,6 @@ struct SiphonCommands: Commands {
             Button(MDMI18n.t("menu.verifyChecksum")) {
                 NotificationCenter.default.post(name: .mdmOpenVerify, object: nil)
             }
-            Divider()
-            Button(MDMI18n.t("menu.options")) {
-                NotificationCenter.default.post(name: .mdmOpenOptions, object: nil)
-            }
-            .keyboardShortcut(",", modifiers: .command)
         }
 
         CommandMenu(MDMI18n.t("menu.file")) {

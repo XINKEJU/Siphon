@@ -2,6 +2,10 @@ import Foundation
 import JavaScriptCore
 import OSLog
 
+import Foundation
+import JavaScriptCore
+import OSLog
+
 /// JavaScript plugin system (ABD's app.js plugins, minimal viable shape).
 ///
 /// A plugin is a directory under `Application Support/Siphon/plugins/<name>/`
@@ -18,14 +22,22 @@ import OSLog
 /// When a submitted URL matches a plugin's `match` wildcard, the plugin's
 /// `resolve` function may rewrite it into a direct download URL (rename it,
 /// attach headers, add mirrors / checksum / queue). Plugins run in a
-/// `JSContext` whose obvious network/filesystem globals are removed and whose
-/// manifest may not request extra permissions.
+/// `JSContext` whose obvious network/filesystem globals are removed and that
+/// can only touch what the manifest explicitly allows:
+///
+/// - `ctx.storage` — per-plugin persistent key/value store
+///   (`.storage.json` inside the plugin directory, 256 KiB cap).
+/// - `ctx.fetchSync(url, {…})` — blocking HTTP(S) GET/POST, restricted to the
+///   hosts listed in `manifest.permissions` as `"network:host"` /
+///   `"network:*.example.com"`, 8 s timeout, 2 MiB response cap, redirects
+///   refused (the plugin must re-request an allowed target itself).
 ///
 /// **This is defence in depth, not a process sandbox.** JavaScriptCore runs
-/// in-process, with no execution timeout or memory cap: a deliberately hostile
-/// script can still hang the calling thread or exploit a JSC bug with the app's
-/// full privileges. Only install plugins you trust; the Settings page states
-/// the same. A future process-isolated plugin host would remove that caveat.
+/// in-process, with no memory cap and no way to interrupt a pure-JS infinite
+/// loop: `fetchSync` has a timeout, but a hostile script can still block the
+/// plugin worker queue or exploit a JSC bug with the app's full privileges.
+/// Downloads never run plugin code on the main thread, and the Settings page
+/// states the same caveat. A future process-isolated plugin host would remove it.
 ///
 /// API v2 additions are all optional, so v1 plugins keep working unchanged:
 /// `apiVersion` (default 1, values > 2 are refused), `priority` (higher runs
@@ -35,7 +47,7 @@ import OSLog
 /// `SIPHON_PLUGINS_DIR` overrides the directory (tests inject fixtures).
 public final class PluginHost: @unchecked Sendable {
 
-    public struct Resolved: Equatable {
+    public struct Resolved: Equatable, Sendable {
         public let url: URL
         public let headers: [String: String]
         public let name: String?
@@ -56,17 +68,21 @@ public final class PluginHost: @unchecked Sendable {
         public let priority: Int
         public let matches: [String]
         public let enabled: Bool
+        /// `network:` 白名单主机（只展示，便于用户在设置里核对）。
+        public let networkHosts: [String]
         /// Non-nil when the directory was skipped; shown in Settings.
         public let error: String?
 
         public init(name: String, version: String, apiVersion: Int, priority: Int,
-                    matches: [String], enabled: Bool, error: String? = nil) {
+                    matches: [String], enabled: Bool, networkHosts: [String] = [],
+                    error: String? = nil) {
             self.name = name
             self.version = version
             self.apiVersion = apiVersion
             self.priority = priority
             self.matches = matches
             self.enabled = enabled
+            self.networkHosts = networkHosts
             self.error = error
         }
     }
@@ -82,14 +98,29 @@ public final class PluginHost: @unchecked Sendable {
 
     public static let shared = PluginHost()
 
-    private let lock = NSLock()
-    private var plugins: [Plugin] = []
-    private var infos: [PluginInfo] = []
-    private var loaded = false
+    let lock = NSLock()
+    var plugins: [Plugin] = []
+    var infos: [PluginInfo] = []
+    var loaded = false
+
+    /// JSContext 不是线程安全的，而解析现在会在下载管线的工作线程上执行。
+    /// 所有脚本执行（reload 编译 + resolve）都串行到这一条队列。
+    static let executionQueue = DispatchQueue(
+        label: "com.xinkeju.siphon.plugins.execution", qos: .userInitiated)
+    static let executionKey = DispatchSpecificKey<UInt8>()
 
     public static let maxAPIVersion = 2
 
-    private init() {}
+    init() {
+        Self.executionQueue.setSpecific(key: Self.executionKey, value: 1)
+    }
+
+    /// 在插件执行队列上运行；已经在该队列里时直接内联，避免 reload/resolve
+    /// 嵌套调用时死锁。
+    func runExclusive<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: Self.executionKey) != nil { return body() }
+        return Self.executionQueue.sync(execute: body)
+    }
 
     public static func pluginsDirectory() -> URL {
         if let p = ProcessInfo.processInfo.environment["SIPHON_PLUGINS_DIR"],
@@ -113,6 +144,10 @@ public final class PluginHost: @unchecked Sendable {
     /// with a broken manifest or script is skipped (never fatal to the app),
     /// but still appears in `pluginInfos` with an `error` so the user can fix it.
     public func reload() {
+        runExclusive { reloadNow() }
+    }
+
+    func reloadNow() {
         let dir = Self.pluginsDirectory()
         var found: [Plugin] = []
         var foundInfos: [PluginInfo] = []
@@ -147,10 +182,13 @@ public final class PluginHost: @unchecked Sendable {
                                                  error: "不支持的 apiVersion \(manifest.apiVersion)"))
                     continue
                 }
-                // Least-privilege gate: the sandbox can only honour pure URL
-                // rewriting, so any plugin that asks for more is refused up front.
-                if !manifest.permissions.isEmpty {
-                    let msg = "请求了沙箱不支持的权限 \(manifest.permissions.joined(separator: ", "))"
+                // Least-privilege gate: only explicit network host grants are
+                // honoured. Anything else (filesystem, clipboard, …) is refused
+                // up front instead of silently ignored.
+                let networkHosts = manifest.permissions.compactMap(Self.networkHost)
+                if networkHosts.count != manifest.permissions.count {
+                    let bad = manifest.permissions.filter { Self.networkHost($0) == nil }
+                    let msg = "请求了不支持的权限 \(bad.joined(separator: ", "))"
                     Self.log("插件 \"\(manifest.name)\" \(msg)，已拒绝加载")
                     foundInfos.append(PluginInfo(name: manifest.name, version: manifest.version,
                                                  apiVersion: manifest.apiVersion,
@@ -183,6 +221,9 @@ public final class PluginHost: @unchecked Sendable {
                 }
                 guard let ctx = JSContext() else { continue }
                 Self.harden(ctx)
+                // 在编译脚本之前注入能力，插件可以在顶层初始化自己的状态。
+                Self.installStorage(for: entry, into: ctx)
+                Self.installFetch(allowedHosts: networkHosts, into: ctx)
                 let source = (try? String(contentsOf: scriptURL, encoding: .utf8)) ?? ""
                 ctx.evaluateScript(source)
                 if let exception = ctx.exception {
@@ -211,7 +252,8 @@ public final class PluginHost: @unchecked Sendable {
                 foundInfos.append(PluginInfo(name: manifest.name, version: manifest.version,
                                              apiVersion: manifest.apiVersion,
                                              priority: manifest.priority,
-                                             matches: manifest.match, enabled: enabled))
+                                             matches: manifest.match, enabled: enabled,
+                                             networkHosts: networkHosts))
             }
         }
         // Higher priority first; ties fall back to name for deterministic order.
@@ -229,7 +271,7 @@ public final class PluginHost: @unchecked Sendable {
     /// normally expose anyway — useful as defence in depth, **not** a security
     /// boundary (see the class documentation). JS exceptions are logged in both
     /// debug and release builds so a broken plugin is diagnosable.
-    private static func harden(_ ctx: JSContext) {
+    static func harden(_ ctx: JSContext) {
         let dangerous = ["XMLHttpRequest", "fetch", "WebSocket", "importScripts",
                          "import", "require", "process", "Worker", "EventSource",
                          "Notification", "indexedDB", "open", "location"]
@@ -241,10 +283,10 @@ public final class PluginHost: @unchecked Sendable {
         }
     }
 
-    private static let logger = Logger(subsystem: "com.xinkeju.siphon.macos",
+    static let logger = Logger(subsystem: "com.xinkeju.siphon.macos",
                                        category: "plugins")
 
-    private static func log(_ message: String) {
+    static func log(_ message: String) {
         logger.error("\(message, privacy: .public)")
     }
 
@@ -264,7 +306,7 @@ public final class PluginHost: @unchecked Sendable {
         return lock.withLock { infos }
     }
 
-    private static func enabledKey(_ name: String) -> String { "Siphon.pluginEnabled.\(name)" }
+    static func enabledKey(_ name: String) -> String { "Siphon.pluginEnabled.\(name)" }
 
     static func isEnabled(_ name: String) -> Bool {
         let d = UserDefaults.standard
@@ -284,128 +326,11 @@ public final class PluginHost: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func ensureLoaded() {
+    func ensureLoaded() {
         lock.lock()
         let wasLoaded = loaded
         lock.unlock()
         if !wasLoaded { reload() }
-    }
-
-    // MARK: - matching & resolution
-
-    /// Wildcard matcher: patterns match against `host + "/" + path`, e.g.
-    /// `"example.com/*"`, `"*.example.com/*"`. `*` and `?` are the only wildcards.
-    static func patternMatches(_ pattern: String, url: URL) -> Bool {
-        let host = (url.host ?? "").lowercased()
-        let path = url.path.isEmpty ? "/" : url.path
-        let subject = host + path
-        return Self.fnmatch(pattern.lowercased(), subject)
-    }
-
-    /// POSIX-style glob → regex translation. Small and side-effect free.
-    static func fnmatch(_ pattern: String, _ subject: String) -> Bool {
-        var regex = "^"
-        for ch in pattern {
-            switch ch {
-            case "*": regex += "[^/]*"
-            case "?": regex += "."
-            case ".", "(", ")", "[", "]", "{", "}", "^", "$", "+", "|", "\\":
-                regex += "\\" + String(ch)
-            default: regex += String(ch)
-            }
-        }
-        regex += "$"
-        return subject.range(of: regex, options: .regularExpression) != nil
-    }
-
-    /// Run the highest-priority matching, enabled plugin's `resolve`. Returns nil
-    /// when no plugin matches or the script returns nothing usable — the caller
-    /// then proceeds with the original URL.
-    public func resolve(urlString: String, headers: [String: String]) -> Resolved? {
-        guard let url = URL(string: urlString), url.scheme != nil else { return nil }
-        ensureLoaded()
-        let current = lock.withLock { plugins }
-        guard let plugin = current.first(where: { p in
-            Self.isEnabled(p.name) && p.matches.contains { Self.patternMatches($0, url: url) }
-        }) else { return nil }
-
-        let resolveFn = plugin.context.objectForKeyedSubscript("resolve")
-        let args: [Any] = [urlString, NSDictionary(dictionary: headers)]
-        let out = resolveFn?.call(withArguments: args)
-        guard let dict = out?.toDictionary() as? [String: Any],
-              let newURL = dict["url"] as? String, !newURL.isEmpty,
-              URL(string: newURL)?.scheme != nil else { return nil }
-        // Sanitize BEFORE parsing: the CRLF guard keeps spaces, and URL(string:)
-        // rejects them — checking the raw string then unwrapping the cleaned one
-        // could force-unwrap nil and crash on a space-bearing plugin URL.
-        let cleanedURLString = Self.sanitize(newURL)
-        guard let resolved = URL(string: cleanedURLString), resolved.scheme != nil else { return nil }
-        let newHeaders = (dict["headers"] as? [String: String]) ?? headers
-        // CRLF injection guard on everything a plugin produced.
-        let cleanHeaders = newHeaders.mapValues { Self.sanitize($0) }
-        let name = (dict["name"] as? String).map { Self.sanitize($0) }
-        let mirrorStrings = (dict["mirrors"] as? [String]) ?? []
-        let mirrors = mirrorStrings
-            .map { Self.sanitize($0) }
-            .filter { URL(string: $0)?.scheme != nil }
-            .compactMap { URL(string: $0) }
-        let checksum = (dict["checksum"] as? String).map { Self.sanitize($0) }
-            .flatMap { $0.isEmpty ? nil : $0 }
-        let queueRaw = (dict["queue"] as? String) ?? (dict["queueName"] as? String)
-        let queueName = queueRaw.map { Self.sanitize($0) }.flatMap { $0.isEmpty ? nil : $0 }
-        return Resolved(url: resolved, headers: cleanHeaders,
-                        name: (name?.isEmpty == false) ? name : nil,
-                        mirrors: mirrors, checksum: checksum, queueName: queueName)
-    }
-
-    static func sanitize(_ s: String) -> String {
-        String(s.unicodeScalars.filter { $0.value > 0x1F || $0 == " " })
-    }
-
-    // MARK: - example plugin
-
-    /// Write a commented example plugin (API v2) into the plugin directory and
-    /// reload. Existing files are left untouched. Returns the directory URL.
-    @discardableResult
-    public func createExamplePlugin() -> URL? {
-        let dir = ensurePluginsDirectory().appendingPathComponent("example-rewriter",
-                                                                  isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let manifest = """
-        {
-          "name": "示例：直链改写",
-          "version": "1.0",
-          "apiVersion": 2,
-          "priority": 10,
-          "match": ["example.com/download/*"],
-          "script": "main.js"
-        }
-        """
-        let script = """
-        // 示例插件（API v2）：把页面链接改写成 CDN 直链，并附带请求头、
-        // 备用镜像、校验和与目标队列。返回值里的所有字段都是可选的。
-        function resolve(url, headers) {
-          var direct = url.replace("/download/", "/cdn/");
-          return {
-            url: direct,
-            headers: Object.assign({}, headers, { Referer: "https://example.com/" }),
-            name: "example.bin",
-            mirrors: [direct + "?mirror=1", direct + "?mirror=2"],
-            checksum: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            queue: "Default"
-          };
-        }
-        """
-        let manifestURL = dir.appendingPathComponent("manifest.json")
-        let scriptURL = dir.appendingPathComponent("main.js")
-        if !FileManager.default.fileExists(atPath: manifestURL.path) {
-            try? manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
-        }
-        if !FileManager.default.fileExists(atPath: scriptURL.path) {
-            try? script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        }
-        reload()
-        return dir
     }
 
     // MARK: - manifest
@@ -440,14 +365,5 @@ public final class PluginHost: @unchecked Sendable {
         return Manifest(name: name, version: version, apiVersion: apiVersion,
                         priority: priority, match: match, script: script,
                         permissions: permissions)
-    }
-}
-
-private extension URL {
-    var isDirectoryFallback: Bool {
-        (try? resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-    }
-    var existsAsFile: URL? {
-        FileManager.default.fileExists(atPath: path) ? self : nil
     }
 }

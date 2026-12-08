@@ -20,6 +20,9 @@ struct MDMCategoryTreeView: View {
     }
 
     var body: some View {
+        // One pass over the task list; the rows used to run ~10 separate filters
+        // on every 1 Hz progress update.
+        let counts = sidebarCounts
         List(selection: Binding(
             get: { selection },
             set: { newValue in
@@ -30,8 +33,8 @@ struct MDMCategoryTreeView: View {
         )) {
             Section {
                 row(.all, count: store.tasks.count)
-                row(.unfinished, count: store.tasks.filter { MDMCategory.unfinished.contains($0) }.count)
-                row(.finished, count: store.tasks.filter { MDMCategory.finished.contains($0) }.count)
+                row(.unfinished, count: counts.unfinished)
+                row(.finished, count: counts.finished)
                 row(.queues, count: store.tasks.count)
             } header: {
                 Text(MDMI18n.t("category.all")).font(.caption2)
@@ -39,7 +42,7 @@ struct MDMCategoryTreeView: View {
 
             Section {
                 ForEach(fileTypes, id: \.self) { category in
-                    row(category, count: store.tasks.filter { category.contains($0) }.count)
+                    row(category, count: counts.categories[category] ?? 0)
                 }
             } header: {
                 Text(MDMI18n.t("options.fileTypes")).font(.caption2)
@@ -48,9 +51,7 @@ struct MDMCategoryTreeView: View {
             if !customCategories.isEmpty {
                 Section {
                     ForEach(customCategories) { cat in
-                        customRow(cat, count: store.tasks.filter {
-                            CategoryStore.shared.resolvedKey(for: $0) == cat.key
-                        }.count)
+                        customRow(cat, count: counts.custom[cat.key] ?? 0)
                     }
                 } header: {
                     Text("自定义分类").font(.caption2)
@@ -65,7 +66,7 @@ struct MDMCategoryTreeView: View {
                                 .font(theme.font(size: 10))
                             Text(queue.name).lineLimit(1)
                             Spacer(minLength: 2)
-                            Text("\(store.tasks.filter { $0.queueName == queue.name }.count)")
+                            Text("\(counts.queues[queue.name, default: 0])")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
@@ -78,10 +79,33 @@ struct MDMCategoryTreeView: View {
             }
         }
         .listStyle(.sidebar)
+        .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(theme.color(.listBackground))
         .frame(width: theme.scaled(143))
         .font(theme.font(size: 12))
+    }
+
+    private struct SidebarCounts {
+        var unfinished = 0
+        var finished = 0
+        var categories: [MDMCategory: Int] = [:]
+        var custom: [String: Int] = [:]
+        var queues: [String: Int] = [:]
+    }
+
+    private var sidebarCounts: SidebarCounts {
+        var c = SidebarCounts()
+        for t in store.tasks {
+            if MDMCategory.unfinished.contains(t) { c.unfinished += 1 }
+            if MDMCategory.finished.contains(t) { c.finished += 1 }
+            c.queues[t.queueName, default: 0] += 1
+            c.custom[CategoryStore.shared.resolvedKey(for: t), default: 0] += 1
+            for category in fileTypes where category.contains(t) {
+                c.categories[category, default: 0] += 1
+            }
+        }
+        return c
     }
 
     private var fileTypes: [MDMCategory] {
@@ -90,16 +114,27 @@ struct MDMCategoryTreeView: View {
 
     @ViewBuilder
     private func row(_ category: MDMCategory, count: Int) -> some View {
+        // List draws the selected row with an accent background, and SwiftUI
+        // only auto-inverts the default label colour. The icon/count use
+        // explicit colours, so they must switch to white themselves — otherwise
+        // the accent-blue icon disappears on the blue selection pill.
+        let selected = selection == category && store.selectedCategoryKey == nil
         HStack(spacing: 6) {
             Image(systemName: category.symbolName)
                 .font(theme.font(size: 12))
-                .foregroundStyle(category == .finished ? .green : .accentColor)
+                .foregroundStyle(selected
+                    ? AnyShapeStyle(Color.white)
+                    : (category == .finished
+                        ? AnyShapeStyle(Color.green)
+                        : AnyShapeStyle(Color.accentColor)))
             Text(category.displayName).lineLimit(1)
             Spacer(minLength: 2)
             if count > 0 {
                 Text("\(count)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(Color.white.opacity(0.85))
+                        : AnyShapeStyle(.tertiary))
             }
         }
         .tag(category)

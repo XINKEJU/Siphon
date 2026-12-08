@@ -58,9 +58,23 @@ public final class CategoryStore {
     }
 
     /// On-disk subfolder for a category key, or nil for root / General.
+    /// Only a single path component is ever returned: a hand-edited
+    /// `categories.json` with `../../Library` must not escape the download root.
     public func folderName(forKey key: String?) -> String? {
-        guard let folder = category(forKey: key)?.folderName, !folder.isEmpty else { return nil }
-        return folder
+        guard let folder = category(forKey: key)?.folderName else { return nil }
+        return Self.safeFolderName(folder)
+    }
+
+    /// Reduce a stored folder name to one safe path component. Returns nil for
+    /// values that resolve to nothing usable (empty, `.`, `..`).
+    public static func safeFolderName(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let name = (trimmed as NSString).lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != ".." else { return nil }
+        guard !name.contains("/"), !name.contains("\\") else { return nil }
+        return name
     }
 
     public func displayName(forKey key: String?) -> String {

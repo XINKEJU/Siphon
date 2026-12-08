@@ -17,6 +17,7 @@ struct AddTaskView: View {
     @State private var showBatch = false
     @State private var userAgent = ""
     @State private var referer = ""
+    @State private var proxy = ""
     @State private var checksumText = ""
     @State private var detected: DownloadProtocol = .https
     @State private var clipboardLink: String?
@@ -111,6 +112,12 @@ struct AddTaskView: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
 
+                    TextField("代理（可选，如 http://host:port 或 socks5://host:port）", text: $proxy)
+                        .textFieldStyle(.roundedBorder)
+                    Text("留空跟随全局代理；填 direct 则本任务直连。")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+
                     TextField("校验和（可选）", text: $checksumText)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
@@ -182,6 +189,10 @@ struct AddTaskView: View {
         var options: [String: String] = [:]
         if !userAgent.isEmpty { options["User-Agent"] = userAgent }
         if !referer.isEmpty { options["Referer"] = referer }
+        // Same key the browser hand-off uses, so both paths behave identically
+        // in the native engine and in aria2.
+        let trimmedProxy = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedProxy.isEmpty { options["Siphon.Proxy"] = trimmedProxy }
         let trimmedChecksum = checksumText.trimmingCharacters(in: .whitespacesAndNewlines)
         store.add(urlString: urlString,
                   name: name.isEmpty ? nil : name,

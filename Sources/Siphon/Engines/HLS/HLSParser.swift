@@ -6,6 +6,13 @@ public struct HLSSegment: Sendable {
     public let byteRange: (length: Int, offset: Int)?
 }
 
+/// 主播放列表里的独立音频 rendition（`#EXT-X-MEDIA:TYPE=AUDIO`）。
+public struct HLSAudioRendition: Sendable {
+    public let groupId: String
+    public let url: URL
+    public let isDefault: Bool
+}
+
 /// Parsed representation of an HLS playlist. A master playlist carries variant streams;
 /// a media playlist carries the actual segments plus an optional AES-128 key.
 public struct HLSPlaylist: Sendable {
@@ -19,6 +26,10 @@ public struct HLSPlaylist: Sendable {
     /// fMP4/CMAF fragments rather than MPEG-TS; the init segment must be written first.
     public var mapURL: URL? = nil
     public var mapByteRange: (length: Int, offset: Int)? = nil
+    /// 主播放列表里 `#EXT-X-MEDIA:TYPE=AUDIO` 声明的音频轨。
+    public var audioRenditions: [HLSAudioRendition] = []
+    /// 变体 URL → 它引用的 AUDIO group id（`#EXT-X-STREAM-INF:AUDIO="..."`）。
+    public var variantAudioGroup: [URL: String] = [:]
 
     public var isFMP4: Bool { mapURL != nil }
 }
@@ -43,7 +54,7 @@ public enum HLSParser {
         // State machine: a URI line belongs to the most recent STREAM-INF/EXTINF tag.
         // Intervening tags (e.g. #EXT-X-BYTERANGE, #EXT-X-DISCONTINUITY) are legal
         // between EXTINF and its URI, so we never assume "the next line is the URI".
-        enum Awaiting { case none, variant(bandwidth: Int), segment }
+        enum Awaiting { case none, variant(bandwidth: Int, audioGroup: String?), segment }
         var awaiting: Awaiting = .none
 
         for raw in lines {
@@ -52,7 +63,21 @@ public enum HLSParser {
 
             if line.hasPrefix("#EXT-X-STREAM-INF") {
                 let attrs = parseAttributes(attributeBody(line, prefix: "#EXT-X-STREAM-INF"))
-                awaiting = .variant(bandwidth: attrs["BANDWIDTH"].flatMap(Int.init) ?? 0)
+                awaiting = .variant(bandwidth: attrs["BANDWIDTH"].flatMap(Int.init) ?? 0,
+                                    audioGroup: attrs["AUDIO"])
+                continue
+            }
+            // 必须是 "#EXT-X-MEDIA:"（带冒号），否则会把 #EXT-X-MEDIA-SEQUENCE 也吞掉。
+            if line.hasPrefix("#EXT-X-MEDIA:") {
+                let attrs = parseAttributes(attributeBody(line, prefix: "#EXT-X-MEDIA"))
+                if attrs["TYPE"]?.uppercased() == "AUDIO",
+                   let group = attrs["GROUP-ID"],
+                   let uri = attrs["URI"] {
+                    pl.audioRenditions.append(HLSAudioRendition(
+                        groupId: group,
+                        url: resolve(uri, base: baseURL),
+                        isDefault: attrs["DEFAULT"]?.uppercased() == "YES"))
+                }
                 continue
             }
             if line.hasPrefix("#EXT-X-KEY") {
@@ -92,8 +117,10 @@ public enum HLSParser {
             if line.hasPrefix("#") { continue }   // any other tag: ignore
 
             switch awaiting {
-            case .variant(let bw):
-                pl.variants.append((resolve(line, base: baseURL), bw))
+            case .variant(let bw, let audioGroup):
+                let variantURL = resolve(line, base: baseURL)
+                pl.variants.append((variantURL, bw))
+                if let audioGroup { pl.variantAudioGroup[variantURL] = audioGroup }
                 awaiting = .none
             case .segment:
                 var br = pendingByteRange

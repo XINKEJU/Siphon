@@ -43,6 +43,7 @@ status.downloading	Downloading
 status.stopped	Stopped
 status.complete	Complete
 status.error	Error
+status.removed	Removed
 column.fileName	File Name
 column.queue	Q
 column.size	Size

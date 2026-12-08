@@ -43,6 +43,7 @@ status.downloading	Descargando
 status.stopped	Detenido
 status.complete	Completado
 status.error	Error
+status.removed	Removed
 column.fileName	Nombre de archivo
 column.queue	Cola
 column.size	Tamaño

@@ -55,6 +55,9 @@ public struct DownloadTask: Identifiable, Sendable {
     public var category: String?
     /// 用户备注（MDM Description 列）。不作为 HTTP 头发送。
     public var note: String?
+    /// 定时开始：早于该时刻调度器不会启动任务（`nil` = 立即）。
+    /// 到点后由 15 秒调度 tick 自动开始；应用需保持运行。
+    public var startAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -78,6 +81,7 @@ public struct DownloadTask: Identifiable, Sendable {
         hlsBandwidth: Int? = nil,
         category: String? = nil,
         note: String? = nil,
+        startAt: Date? = nil,
         protoOverride: DownloadProtocol? = nil
     ) {
         let proto = DownloadProtocol.detect(from: source)
@@ -108,6 +112,7 @@ public struct DownloadTask: Identifiable, Sendable {
         self.hlsBandwidth = hlsBandwidth
         self.category = category
         self.note = note
+        self.startAt = startAt
     }
 
     /// The hand-off came from a private/incognito window. Its cookies are never

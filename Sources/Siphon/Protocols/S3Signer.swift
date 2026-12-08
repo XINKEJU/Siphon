@@ -29,12 +29,16 @@ public enum S3Signer {
         public var accessKey: String
         public var secretKey: String
         public var useHTTPS: Bool
+        /// STS / temporary-credential session token. Part of the canonical query
+        /// (`X-Amz-Security-Token`), so a signed URL without it gets a 403.
+        public var sessionToken: String
 
         public init(endpoint: String = "s3.amazonaws.com", region: String = "us-east-1",
-                    accessKey: String = "", secretKey: String = "", useHTTPS: Bool = true) {
+                    accessKey: String = "", secretKey: String = "", useHTTPS: Bool = true,
+                    sessionToken: String = "") {
             self.endpoint = endpoint; self.region = region
             self.accessKey = accessKey; self.secretKey = secretKey
-            self.useHTTPS = useHTTPS
+            self.useHTTPS = useHTTPS; self.sessionToken = sessionToken
         }
     }
 
@@ -60,17 +64,32 @@ public enum S3Signer {
         let scope = "\(dateStamp)/\(config.region)/s3/aws4_request"
         let canonicalURI = "/" + uriEncodePath(bucket) + "/" + uriEncodePath(key)
 
-        let query: [String: String] = [
-            "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
-            "X-Amz-Credential": "\(config.accessKey)/\(scope)",
-            "X-Amz-Date": amzDate,
-            "X-Amz-Expires": String(min(max(expires, 1), 604800)),
-            "X-Amz-SignedHeaders": "host"
+        // Query parameters on the original `s3://` URI are part of the signed
+        // request (`versionId`, `response-content-disposition`, …). Dropping
+        // them changed both the requested object and the signature.
+        var query: [(String, String)] = [
+            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+            ("X-Amz-Credential", "\(config.accessKey)/\(scope)"),
+            ("X-Amz-Date", amzDate),
+            ("X-Amz-Expires", String(min(max(expires, 1), 604800))),
+            ("X-Amz-SignedHeaders", "host")
         ]
+        if let items = URLComponents(url: s3URI, resolvingAgainstBaseURL: false)?.queryItems {
+            for item in items where !item.name.isEmpty
+                && !item.name.lowercased().hasPrefix("x-amz-") {
+                query.append((item.name, item.value ?? ""))
+            }
+        }
         // A session token (STS / R2 API tokens) is part of the canonical query.
-        let canonicalQuery = query.keys.sorted().map { k in
-            "\(rfc3986(k))=\(rfc3986(query[k]!))"
-        }.joined(separator: "&")
+        if !config.sessionToken.isEmpty {
+            query.append(("X-Amz-Security-Token", config.sessionToken))
+        }
+        let canonicalQuery = query
+            .sorted {
+                $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0
+            }
+            .map { "\(rfc3986($0.0))=\(rfc3986($0.1))" }
+            .joined(separator: "&")
 
         let canonicalHeaders = "host:\(host)\n"
         let canonicalRequest = [

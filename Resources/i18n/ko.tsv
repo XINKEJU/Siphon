@@ -43,6 +43,7 @@ status.downloading	다운로드 중
 status.stopped	중지됨
 status.complete	완료
 status.error	오류
+status.removed	제거됨
 column.fileName	파일 이름
 column.queue	대기열
 column.size	크기

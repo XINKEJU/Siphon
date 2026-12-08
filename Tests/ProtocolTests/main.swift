@@ -230,6 +230,69 @@ eq(opts["out"], "a.bin", "output filename")
 eq(opts["dir"], "/tmp/Siphon", "output directory")
 check(opts["User-Agent"] == nil, "raw header key removed")
 
+// Per-task proxy: Siphon.* control keys must be translated for aria2, not
+// passed through. aria2 1.37 ignores unknown options silently, so an
+// untranslated Siphon.Proxy looked configured but never took effect.
+let proxyTask = DownloadTask(source: url("https://example.com/b.bin"),
+                             destination: url("/tmp/Siphon/b.bin"),
+                             options: ["Siphon.Proxy": "http://1.2.3.4:8080",
+                                       "Siphon.ExpectedSize": "4096"])
+let proxyOpts = Aria2Engine.makeOptions(proxyTask)
+eq(proxyOpts["all-proxy"], "http://1.2.3.4:8080", "per-task proxy → aria2 all-proxy")
+eq(proxyOpts["http-proxy"], "http://1.2.3.4:8080", "per-task proxy → aria2 http-proxy")
+eq(proxyOpts["https-proxy"], "http://1.2.3.4:8080", "per-task proxy → aria2 https-proxy")
+check(proxyOpts["Siphon.Proxy"] == nil, "Siphon.Proxy stripped from aria2 options")
+check(proxyOpts["Siphon.ExpectedSize"] == nil, "Siphon.ExpectedSize stripped from aria2 options")
+
+// Bare host:port is the form the native engine accepts; aria2 needs a scheme.
+let bareTask = DownloadTask(source: url("https://example.com/c.bin"),
+                            destination: url("/tmp/Siphon/c.bin"),
+                            options: ["Siphon.Proxy": "10.0.0.1:3128"])
+eq(Aria2Engine.makeOptions(bareTask)["all-proxy"], "http://10.0.0.1:3128",
+   "bare host:port gains an http:// scheme")
+
+// SOCKS and explicit DIRECT must keep their meaning.
+let socksTask = DownloadTask(source: url("https://example.com/d.bin"),
+                             destination: url("/tmp/Siphon/d.bin"),
+                             options: ["Siphon.Proxy": "socks5://127.0.0.1:1080"])
+eq(Aria2Engine.makeOptions(socksTask)["all-proxy"], "socks5://127.0.0.1:1080",
+   "socks5 proxy passed through verbatim")
+let directTask = DownloadTask(source: url("https://example.com/e.bin"),
+                              destination: url("/tmp/Siphon/e.bin"),
+                              options: ["Siphon.Proxy": "direct"])
+eq(Aria2Engine.makeOptions(directTask)["all-proxy"], "",
+   "explicit direct overrides the global proxy to empty")
+// No proxy option at all must leave aria2's global proxy untouched.
+check(Aria2Engine.makeOptions(optTask)["all-proxy"] == nil,
+      "no Siphon.Proxy leaves the global proxy alone")
+// A CRLF-laden value must never reach aria2's config surface. It fails to
+// parse as a URL and splits into more than host:port, so the helper returns
+// nil and emits no proxy option at all — assert that, not just "no CRLF".
+let injectTask = DownloadTask(source: url("https://example.com/f.bin"),
+                              destination: url("/tmp/Siphon/f.bin"),
+                              options: ["Siphon.Proxy": "http://1.2.3.4:8080\r\nX-Evil: 1"])
+let injectOpts = Aria2Engine.makeOptions(injectTask)
+check(injectOpts["all-proxy"] == nil,
+      "CRLF-laden proxy yields no aria2 proxy option")
+check(!injectOpts.values.contains { $0.contains("\r\n") },
+      "no option value carries a CRLF")
+
+// MARK: - 7b. per-task seeding surface
+// aria2 accepts seed-ratio / seed-time / max-upload-limit as per-download
+// options, so the backend must advertise the upload cap and carry the targets
+// through the snapshot for the seeding panel to display.
+check(Aria2TorrentBackend.supportsPerTaskUploadLimitCapability,
+      "aria2 backend advertises a per-task upload limit")
+let seedSnap = TorrentSnapshot(shareRatio: 1.25, seedRatioTarget: 2.0,
+                               seedTimeTarget: 30, uploadLimit: 102_400)
+eq(seedSnap.seedRatioTarget, 2.0, "snapshot carries the seed-ratio target")
+eq(seedSnap.seedTimeTarget, 30, "snapshot carries the seed-time target")
+eq(seedSnap.uploadLimit, 102_400, "snapshot carries the per-task upload limit")
+let defaultSnap = TorrentSnapshot()
+eq(defaultSnap.seedRatioTarget, 0.0, "unset seed-ratio target defaults to unlimited")
+eq(defaultSnap.seedTimeTarget, 0, "unset seed-time target defaults to unlimited")
+eq(defaultSnap.uploadLimit, 0, "unset upload limit defaults to uncapped")
+
 // MARK: - 8. async: normalization + real engine transfers
 @MainActor
 final class MockDelegate: EngineDelegate {

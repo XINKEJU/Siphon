@@ -14,7 +14,7 @@
     目标架构，默认 x64。
 
 .PARAMETER Version
-    产品版本号，默认 0.5.0，直接写进 MSI 的 ProductVersion。
+    产品版本号，默认 0.6.0，直接写进 MSI 的 ProductVersion。
 
 .PARAMETER SkipPublish
     跳过 dotnet publish，直接复用 build/installer/app 中已就绪的文件。
@@ -23,14 +23,14 @@
     .\windows\installer\build-installer.ps1
 
 .EXAMPLE
-    .\windows\installer\build-installer.ps1 -Arch x64 -Version 0.5.0
+    .\windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.0
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('x64', 'x86', 'arm64')]
     [string]$Arch = 'x64',
 
-    [string]$Version = '0.5.0',
+    [string]$Version = '0.6.0',
 
     [switch]$SkipPublish
 )

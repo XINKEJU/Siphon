@@ -15,9 +15,12 @@ public struct DownloadProgress: Sendable {
     public init() {}
 
     public var percent: Double {
-        guard totalBytes > 0 else { return downloadedBytes > 0 ? 1.0 : 0.0 }
+        // An unknown total must never render as 100%: a partially streamed
+        // file with no Content-Length would show a full progress bar in the
+        // detail/popup views while the table correctly shows "—".
+        guard totalBytes > 0 else { return 0 }
         return min(1.0, Double(downloadedBytes) / Double(totalBytes))
     }
 
-    public var isIndeterminate: Bool { totalBytes <= 0 && downloadedBytes <= 0 }
+    public var isIndeterminate: Bool { totalBytes <= 0 }
 }

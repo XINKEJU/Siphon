@@ -1,8 +1,10 @@
 import SwiftUI
 import AppKit
 
-/// 通用 tab（下载位置 / 并发 / 自动化）。
-struct GeneralSettingsView: View {
+/// 通用 page（下载位置 / 后台与菜单栏 / 启动 / 文件处理 / 并发 / 弹窗 /
+/// 系统集成 / 统计 / 自动化）。这是「设置」与旧「选项」两个通用页的并集：
+/// 旧选项页独有的托盘面板与删除确认已并入，避免同一项在两处各写一遍。
+struct GeneralSettingsPage: View {
     @Environment(DownloadStore.self) private var store
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchError: String?
@@ -39,7 +41,13 @@ struct GeneralSettingsView: View {
                         }
                         NSApp.setActivationPolicy(on ? .accessory : .regular)
                     }))
-                Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、偏好设置与退出。")
+                Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。")
+                    .font(.caption).foregroundStyle(.tertiary)
+
+                Toggle("点击菜单栏图标显示下载面板", isOn: Binding(
+                    get: { DownloadDefaults.trayShowsDownloadsPanel },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
+                Text("关闭后，点击图标改为显示 / 隐藏主窗口。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
@@ -48,15 +56,17 @@ struct GeneralSettingsView: View {
                 Text("在其他应用前台时也能用；再次按下收起主窗口。")
                     .font(.caption).foregroundStyle(.tertiary)
 
-                HStack {
-                    Text("诊断日志：\(DiagnosticLog.shared.fileURL.path)")
-                        .lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                    Button("打开") { DiagnosticLog.shared.revealInFinder() }
-                        .controlSize(.small)
+                AdvancedDetails("高级：诊断日志") {
+                    HStack {
+                        Text("诊断日志：\(DiagnosticLog.shared.fileURL.path)")
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Button("打开") { DiagnosticLog.shared.revealInFinder() }
+                            .controlSize(.small)
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
 
                 Toggle("开机自动启动", isOn: Binding(
                     get: { launchAtLogin },
@@ -92,24 +102,30 @@ struct GeneralSettingsView: View {
                 }
                 Text("该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。")
                     .font(.caption).foregroundStyle(.tertiary)
+
+                Toggle("删除下载前确认", isOn: Binding(
+                    get: { DownloadDefaults.confirmBeforeDeleting },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.confirmDeleteKey) }))
+                Text("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。")
+                    .font(.caption).foregroundStyle(.tertiary)
             }
-            Section("并发") {
+            Section("同时下载数量") {
                 Stepper(value: Binding(
                     get: { store.queues.globalConcurrent },
                     set: {
                         store.queues.setGlobalConcurrent($0)
                         store.refreshQueueLimits()
                     }), in: 1...20) {
-                    Text("全局最大同时下载：\(store.queues.globalConcurrent)")
+                    Text("最多同时下载：\(store.queues.globalConcurrent) 个")
                 }
-                Text("每个队列还可单独设置并发数与下载时段（见「队列」标签页）。")
+                Text("每个队列还能单独设置数量和时段（见「队列」页）。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section("下载弹窗") {
                 Toggle("新任务出现时弹出", isOn: Binding(
                     get: { DownloadPopupController.showsOnNewDownload },
                     set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
-                Text("检测到新下载（浏览器接管、剪贴板链接、拖放或接口提交）时，右下角浮出紧凑面板：实时速度曲线、总进度与分段进度；不再把整个主窗口翻到最前。")
+                Text("有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("弹出时切到 Siphon 前台", isOn: Binding(
@@ -154,7 +170,7 @@ struct GeneralSettingsView: View {
                 Toggle("在文件「简介」中记录下载来源", isOn: Binding(
                     get: { PresenceDefaults.bool(PresenceDefaults.recordWhereFromsKey, default: true) },
                     set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.recordWhereFromsKey) }))
-                Text("完成后写入 com.apple.metadata:kMDItemWhereFroms，访达「简介 › 更多信息 › 来自何处」可查看原始地址。")
+                Text("在访达「简介 › 更多信息 › 来自何处」里可以看到原始下载地址。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("断网时自动暂停", isOn: Binding(
@@ -178,13 +194,9 @@ struct GeneralSettingsView: View {
             }
             Section("自动化") {
                 Toggle("启动时自动恢复未完成任务", isOn: Binding(
-                    get: {
-                        let d = UserDefaults.standard
-                        return d.object(forKey: "Siphon.autoResumeInterrupted") == nil
-                            || d.bool(forKey: "Siphon.autoResumeInterrupted")
-                    },
+                    get: { UserDefaults.standard.bool(forKey: "Siphon.autoResumeInterrupted") },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.autoResumeInterrupted") }))
-                Text("退出时正在下载的任务会在下次启动后自动继续，并从已完成的进度续传（aria2 会话 / HTTP 断点 / HLS·DASH 分段）。")
+                Text("默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("按类型自动归类子文件夹", isOn: Binding(
@@ -193,16 +205,16 @@ struct GeneralSettingsView: View {
                 Text("开启后新任务按视频 / 音频 / 文档 / 压缩包 / 镜像等自动放入子目录。")
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle("下载文件标记隔离属性（macOS Gatekeeper）", isOn: Binding(
+                Toggle("第一次打开下载的文件时提示安全警告", isOn: Binding(
                     get: { UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.quarantineDownloads") }))
-                Text("开启后，下载完成的文件会写入 com.apple.quarantine 扩展属性，首次打开时被系统提示安全警告（与 Safari / Chrome 一致）。")
+                Text("开启后，第一次打开下载的文件时系统会提示安全警告（和 Safari / Chrome 下载的文件一样）。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("多网卡聚合下载", isOn: Binding(
                     get: { UserDefaults.standard.object(forKey: "Siphon.multiNic") as? Bool ?? true },
                     set: { UserDefaults.standard.set($0, forKey: "Siphon.multiNic") }))
-                Text("检测到 ≥2 个可用网络接口时，≥256 MB 的 HTTP 下载由第二接口（curl 绑定）并行拉取文件后半段，失败自动回退单路。实际分流取决于系统路由表（如有线 + Wi-Fi 双默认路由）。")
+                Text("电脑同时连了有线和 Wi-Fi 时，大文件会尝试用两个网络一起下载；不成功会自动退回普通方式。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("定时下载时段", isOn: Binding(
@@ -220,7 +232,23 @@ struct GeneralSettingsView: View {
                             set: { store.scheduleWindow.end = $0 }))
                             .textFieldStyle(.roundedBorder)
                     }
-                    Text("时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。")
+                    HStack(spacing: 6) {
+                        ForEach(0..<7, id: \.self) { index in
+                            let day = index + 1
+                            Toggle(["日", "一", "二", "三", "四", "五", "六"][index], isOn: Binding(
+                                get: { store.scheduleWindow.effectiveDays.contains(day) },
+                                set: { on in
+                                    var days = store.scheduleWindow.effectiveDays
+                                    if on { days.insert(day) } else { days.remove(day) }
+                                    // 全选存空集，保持「每天」的默认语义。
+                                    store.scheduleWindow.daysOfWeek =
+                                        days.count == 7 ? [] : days
+                                }))
+                            .toggleStyle(.button)
+                            .controlSize(.mini)
+                        }
+                    }
+                    Text("只在这些星期生效（不勾选 = 每天）。时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。")
                         .font(.caption).foregroundStyle(.tertiary)
                 }
 
@@ -231,7 +259,7 @@ struct GeneralSettingsView: View {
                         Text(action.rawValue).tag(action)
                     }
                 }
-                Text("任务全部进入终态时执行一次；仅当选「无」以外选项时生效。")
+                Text("所有下载结束后执行一次；选「无」则不执行任何操作。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section {
