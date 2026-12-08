@@ -145,7 +145,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 
     /// <summary>多段并发下载入口（service 与引擎共用）。</summary>
     public async Task<SegmentHttpResult> DownloadAsync(string url, string destination,
-        int segments = 4,
+        int segments = 0,
         int concurrency = 4,
         IReadOnlyDictionary<string, string>? headers = null,
         int slowSegmentSeconds = 0,
@@ -160,6 +160,20 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         }
 
         var (rangeSupported, total) = await ProbeAsync(url, headers, cancellationToken).ConfigureAwait(false);
+
+        // 借鉴 FluxDown segment_advisor：0 表示自动分段，按文件大小、逻辑核数与该主机的
+        // 历史 EWMA 吞吐算出一个连接上限；显式传入正数时仍可手工覆盖。
+        var bandwidth = 0d;
+        if (segments <= 0 && Uri.TryCreate(url, UriKind.Absolute, out var parsedUrl))
+        {
+            bandwidth = HostHealthStore.Shared.Get(parsedUrl.Host)?.EwmaBytesPerSecond ?? 0d;
+        }
+
+        var advice = segments > 0
+            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), "调用方显式指定段数")
+            : SegmentAdvisor.Advise(total, rangeSupported, bandwidth);
+        var effectiveSegments = advice.Segments;
+
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
         if (!string.IsNullOrEmpty(directory))
         {
@@ -187,7 +201,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             else
             {
                 usedSegments = await RunSegmentedAsync(url, partPath, total,
-                    Math.Clamp(segments <= 0 ? 4 : segments, 1, MaxSegments),
+                    Math.Clamp(effectiveSegments, 1, MaxSegments),
                     Math.Clamp(concurrency <= 0 ? 4 : concurrency, 1, MaxConnections),
                     headers, slowSegmentSeconds, progress, cancellationToken).ConfigureAwait(false);
             }
@@ -396,7 +410,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                         }
                         catch (Exception) when (attempt < MaxRetries)
                         {
-                            await Task.Delay(200 * (attempt + 1), ct).ConfigureAwait(false);
+                            await Task.Delay(RetryPolicy.DelayFor(attempt), ct).ConfigureAwait(false);
                         }
                     }
 
@@ -447,19 +461,27 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                             {
                                 var remaining = victim.End - victim.Cursor + 1;
                                 var mid = victim.Cursor + remaining / 2 - 1;
-                                var tail = new SegmentState
+                                // 借鉴 MDM planner.rs：切分点 4 KiB 对齐，并保证两半都不小于
+                                // min_split，避免切出碎片段导致连接反复重开。
+                                var alignedMid = SegmentAdvisor.AlignSplit(
+                                    mid, victim.Cursor, victim.End, SegmentAdvisor.MinSplitBytes);
+                                if (alignedMid >= 0)
                                 {
-                                    Id = victim.Id,
-                                    Cursor = mid + 1,
-                                    End = victim.End,
-                                    Claimed = true,
-                                    Preemptions = victim.Preemptions + 1
-                                };
-                                victim.End = mid;
-                                victim.Preemptions++;
-                                states.Add(tail);
-                                victimCts = victim.Cts; // 让原 worker 在下一个安全点让出
-                                mine = tail;
+                                    mid = alignedMid;
+                                    var tail = new SegmentState
+                                    {
+                                        Id = victim.Id,
+                                        Cursor = mid + 1,
+                                        End = victim.End,
+                                        Claimed = true,
+                                        Preemptions = victim.Preemptions + 1
+                                    };
+                                    victim.End = mid;
+                                    victim.Preemptions++;
+                                    states.Add(tail);
+                                    victimCts = victim.Cts; // 让原 worker 在下一个安全点让出
+                                    mine = tail;
+                                }
                             }
                         }
                     }
@@ -679,7 +701,7 @@ public sealed class SegmentHttpDownloadService : IFeatureService
             var result = await engine.DownloadAsync(
                 url,
                 dest,
-                FeatureResult.Int(args, "segments", 4),
+                FeatureResult.Int(args, "segments", 0),
                 FeatureResult.Int(args, "concurrency", 4),
                 headers,
                 FeatureResult.Int(args, "slowSegmentSeconds", 0),

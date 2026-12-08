@@ -124,7 +124,7 @@ public sealed class SegmentAssembler
     public async Task<SegmentDownloadResult> DownloadAsync(
         string url,
         string destination,
-        int segments = 4,
+        int segments = 0,
         long? rateBytesPerSecond = null,
         IReadOnlyDictionary<string, string>? headers = null,
         string? expectedMd5 = null,
@@ -142,7 +142,6 @@ public sealed class SegmentAssembler
             throw new ArgumentException("destination 不能为空", nameof(destination));
         }
 
-        var count = Math.Clamp(segments <= 0 ? 4 : segments, 1, MaxSegments);
         TokenBucket? bucket = rateBytesPerSecond is > 0 ? new TokenBucket(rateBytesPerSecond.Value) : null;
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
         if (!string.IsNullOrEmpty(directory))
@@ -151,15 +150,20 @@ public sealed class SegmentAssembler
         }
 
         var watch = Stopwatch.StartNew();
-        var total = await ProbeLengthAsync(url, headers, cancellationToken).ConfigureAwait(false);
+        var probe = await ProbeAsync(url, headers, cancellationToken).ConfigureAwait(false);
+        var total = probe.Total;
         if (total <= 0)
         {
             throw new InvalidDataException("服务器没有返回有效的文件长度");
         }
 
+        // 0 = 自动分段（FluxDown 口径）；正数仍允许调用方手工指定。
+        var count = segments > 0
+            ? Math.Clamp(segments, 1, MaxSegments)
+            : SegmentAdvisor.Advise(total, true).Segments;
         var ranges = BuildRanges(total, count);
         var sidecarPath = destination + ".siphon-parts";
-        var sidecar = LoadSidecar(sidecarPath, url, total, ranges);
+        var sidecar = LoadSidecar(sidecarPath, url, total, ranges, probe.Validator);
         var completed = new SortedSet<int>(sidecar?.Completed ?? new List<int>());
         var pending = Enumerable.Range(0, ranges.Count).Where(i => !completed.Contains(i)).ToArray();
 
@@ -176,7 +180,8 @@ public sealed class SegmentAssembler
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await DownloadSegmentAsync(url, ranges[index], handle, bucket, headers, cancellationToken)
+                await DownloadSegmentAsync(url, ranges[index], handle, bucket, headers,
+                        probe.Validator, cancellationToken)
                     .ConfigureAwait(false);
                 var length = ranges[index].End - ranges[index].Start + 1;
                 Interlocked.Add(ref downloaded, length);
@@ -184,7 +189,7 @@ public sealed class SegmentAssembler
                 lock (sidecarGate)
                 {
                     completed.Add(index);
-                    SaveSidecar(sidecarPath, url, total, ranges, completed);
+                    SaveSidecar(sidecarPath, url, total, ranges, completed, probe.Validator);
                 }
             }
             finally
@@ -209,7 +214,8 @@ public sealed class SegmentAssembler
         return new SegmentDownloadResult(total, ranges.Count, sha256, md5);
     }
 
-    private async Task<long> ProbeLengthAsync(string url, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    private async Task<(long Total, ResumeValidator? Validator)> ProbeAsync(string url,
+        IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Range = new RangeHeaderValue(0, 0);
@@ -223,10 +229,13 @@ public sealed class SegmentAssembler
                 $"服务器不支持 HTTP Range（探测响应 {(int)response.StatusCode}），无法分段下载");
         }
 
+        // 借鉴 gopeed：探测响应里的强 ETag / Last-Modified 参与续传指纹。
+        // URL 不变但服务端换了文件时，指纹变化会让所有分段重下，避免把新旧字节拼在一起。
+        var validator = ResumeValidation.Extract(response);
         var contentRange = response.Content.Headers.ContentRange;
         if (contentRange?.Length is > 0)
         {
-            return contentRange.Length.Value;
+            return (contentRange.Length.Value, validator);
         }
 
         // 有些实现只给 Content-Length（探测的是 1 字节）或自定义头，尝试兼容解析。
@@ -238,7 +247,7 @@ public sealed class SegmentAssembler
             var slash = header.LastIndexOf('/');
             if (slash >= 0 && long.TryParse(header[(slash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
             {
-                return parsed;
+                return (parsed, validator);
             }
         }
 
@@ -268,6 +277,7 @@ public sealed class SegmentAssembler
         Microsoft.Win32.SafeHandles.SafeFileHandle handle,
         TokenBucket? bucket,
         IReadOnlyDictionary<string, string>? headers,
+        ResumeValidator? validator,
         CancellationToken cancellationToken)
     {
         var expected = range.End - range.Start + 1;
@@ -279,11 +289,18 @@ public sealed class SegmentAssembler
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.Range = new RangeHeaderValue(range.Start, range.End);
                 ApplyHeaders(request, headers);
+                ResumeValidation.ApplyIfRange(request, validator);
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
                 if ((int)response.StatusCode is < 200 or >= 300)
                 {
                     throw new HttpRequestException($"分段请求返回 HTTP {(int)response.StatusCode}");
+                }
+
+                if (validator is not null && response.StatusCode != HttpStatusCode.PartialContent)
+                {
+                    // If-Range 未匹配：服务端返回了整份（新版本的）文件，不能按旧偏移写入。
+                    throw new InvalidDataException("远端资源已变化（If-Range 未匹配），需清空续传记录后重新分段");
                 }
 
                 var payload = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
@@ -307,7 +324,7 @@ public sealed class SegmentAssembler
             }
             catch (Exception) when (attempt < MaxRetries)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+                await Task.Delay(RetryPolicy.DelayFor(attempt), cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -350,7 +367,8 @@ public sealed class SegmentAssembler
         public string Fingerprint { get; set; } = "";
     }
 
-    private static string Fingerprint(string url, long total, List<(long Start, long End)> ranges)
+    private static string Fingerprint(string url, long total, List<(long Start, long End)> ranges,
+        ResumeValidator? validator)
     {
         var sb = new StringBuilder(url).Append('#').Append(total.ToString(CultureInfo.InvariantCulture));
         foreach (var range in ranges)
@@ -359,10 +377,17 @@ public sealed class SegmentAssembler
               .Append('-').Append(range.End.ToString(CultureInfo.InvariantCulture));
         }
 
+        // 资源版本参与指纹：URL 不变但 ETag/Last-Modified 变化时旧分段记录立即作废。
+        if (validator is not null)
+        {
+            sb.Append("#v=").Append(validator.Kind).Append(':').Append(validator.Value);
+        }
+
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
     }
 
-    private static PartsFile? LoadSidecar(string path, string url, long total, List<(long Start, long End)> ranges)
+    private static PartsFile? LoadSidecar(string path, string url, long total,
+        List<(long Start, long End)> ranges, ResumeValidator? validator)
     {
         try
         {
@@ -372,7 +397,7 @@ public sealed class SegmentAssembler
             }
 
             var saved = JsonSerializer.Deserialize<PartsFile>(File.ReadAllText(path, Encoding.UTF8), Json.Options);
-            var fingerprint = Fingerprint(url, total, ranges);
+            var fingerprint = Fingerprint(url, total, ranges, validator);
             if (saved is null || !string.Equals(saved.Fingerprint, fingerprint, StringComparison.Ordinal) ||
                 saved.Total != total || saved.Ranges.Count != ranges.Count)
             {
@@ -395,7 +420,8 @@ public sealed class SegmentAssembler
         }
     }
 
-    private static void SaveSidecar(string path, string url, long total, List<(long Start, long End)> ranges, SortedSet<int> completed)
+    private static void SaveSidecar(string path, string url, long total, List<(long Start, long End)> ranges,
+        SortedSet<int> completed, ResumeValidator? validator)
     {
         try
         {
@@ -405,7 +431,7 @@ public sealed class SegmentAssembler
                 Total = total,
                 Ranges = ranges.Select(r => new[] { r.Start, r.End }).ToList(),
                 Completed = completed.ToList(),
-                Fingerprint = Fingerprint(url, total, ranges)
+                Fingerprint = Fingerprint(url, total, ranges, validator)
             };
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(record, Json.Options), new UTF8Encoding(false));
@@ -413,7 +439,7 @@ public sealed class SegmentAssembler
 
             // F3：同时写出 macOS DownloadSidecar 兼容的 <目标>.siphon-meta，
             // 让两边工具能互相读取续传进度。parts = [start, cursor, end]（cursor 为已落盘偏移）。
-            WriteMacCompatSidecar(path, url, total, ranges, completed);
+            WriteMacCompatSidecar(path, url, total, ranges, completed, validator);
         }
         catch (Exception ex)
         {
@@ -423,7 +449,7 @@ public sealed class SegmentAssembler
 
     /// <summary>F3： macOS Sidecar.path = destination + ".siphon-meta" 的兼容格式。</summary>
     private static void WriteMacCompatSidecar(string partsPath, string url, long total,
-        List<(long Start, long End)> ranges, SortedSet<int> completed)
+        List<(long Start, long End)> ranges, SortedSet<int> completed, ResumeValidator? validator)
     {
         try
         {
@@ -441,8 +467,8 @@ public sealed class SegmentAssembler
             {
                 ["version"] = 1,
                 ["total"] = total,
-                ["etag"] = (string?)null,
-                ["lastModified"] = (string?)null,
+                ["etag"] = validator?.ETag,
+                ["lastModified"] = validator?.LastModified,
                 ["resumeAttempts"] = 0,
                 ["parts"] = parts,
                 ["completed"] = completed.Count == ranges.Count ? true : null
@@ -542,7 +568,7 @@ public sealed class SegmentDownloadService : IFeatureService
             var result = await assembler.DownloadAsync(
                 url,
                 dest,
-                FeatureResult.Int(args, "segments", 4),
+                FeatureResult.Int(args, "segments", 0),
                 rateLimit > 0 ? rateLimit : null,
                 headers,
                 FeatureResult.String(args, "md5"),

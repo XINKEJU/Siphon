@@ -942,6 +942,7 @@ public sealed class LoopbackApiServer : IDisposable
         downloaded = task.Downloaded,
         total = task.Total,
         speed = Math.Round(task.Speed),
+        etaSeconds = task.EtaSeconds.HasValue ? Math.Round(task.EtaSeconds.Value, 1) : (double?)null,
         queue = task.Queue
     };
 
@@ -957,6 +958,7 @@ public sealed class LoopbackApiServer : IDisposable
         downloaded = task.Downloaded,
         total = task.Total,
         speed = Math.Round(task.Speed),
+        etaSeconds = task.EtaSeconds.HasValue ? Math.Round(task.EtaSeconds.Value, 1) : (double?)null,
         peers = task.Peers,
         error = task.Error ?? "",
         engine = task.Engine ?? "",

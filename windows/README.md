@@ -772,6 +772,32 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
 实测：汉堡按钮、`›`、`Ctrl+B`、`Ctrl+Shift+B` 四条路径都能开合，配置随之改写；
 重启后按上次状态恢复；`查看` 菜单勾选与面板状态始终一致。
 
+## 2026-12-09 借鉴同类开源项目的引擎算法（功能 / 算法层）
+
+参考 `Desktop/Download Manager` 下的 aria2、gopeed、FluxDown、MisterDownloadManager、
+HyperDM、AB Download Manager、Motrix、Persepolis。本轮**只搬引擎算法，不动界面**。
+
+| 借鉴点 | 来源 | 落地 | 解决的真实问题 |
+| --- | --- | --- | --- |
+| 续传强校验（If-Range + 强 ETag / Last-Modified） | gopeed `internal/protocol/http/helper.go` 的 `extractIfRangeValidator` / `isStrongETag`、HyperDM `chunk_manager.py` 的 `matches_remote` | `ResumeValidator.cs`；`NativeHttpEngine` 续传前发 1 字节 `Range: 0-0` + `If-Range` 探测；`SegmentAssembler` 把 validator 纳入 `.siphon-parts` 指纹 | 旧实现只按 `.siphon-part` 长度发 Range：URL 不变但服务端换了文件（大小相同）时，会把新版本尾段拼到旧版本前缀上，**静默产出损坏文件**。现在 200/ETag 不一致一律丢弃 part 从头下 |
+| 自适应分段数 + 4 KiB 对齐切分 | FluxDown `native/engine/src/segment_advisor.rs`、MDM `crates/engine/src/planner.rs`（IDM 动态二分规则） | `SegmentAdvisor.cs`；`SegmentHttpEngine` / `SegmentAssembler` 默认 `segments=0` 走自动；work-stealing 抢占中点按 4 KiB 对齐且不小于 `min_split` | 原来段数写死 4：1 MB 小文件也开 4 条连接（握手/慢启动亏），大文件在 16 核机器上又吃不满带宽。现按文件大小（每段 ≥1 MB）、逻辑核数（4× cores，上限 64）、主机历史 EWMA 吞吐算上限；带宽越低并行度越保守 |
+| 指数退避重试 + EWMA 速度 / ETA | HyperDM `downloader.py`（`backoff_base * 2^(attempt-1)`、`0.75*speed + 0.25*inst`） | `RetryPolicy.cs` / `SpeedEstimator.cs`；两处引擎退避、`DownloadManager.Tick`、本地 API `etaSeconds` | 原来 `200*(attempt+1)` 线性退避会让所有分段同时重试；速度是 500 ms 窗口的瞬时值，显示跳数且没有剩余时间 |
+| 自适应 URI 选择（探索 / 利用 + 超时倍增） | aria2 `src/AdaptiveURISelector.cc` | `AdaptiveUriSelector.cs`；`mirror-select mode=adaptive`、新增 `mirror-download` 服务、`MirrorHttpEngine` 上报观测 | 原来 `MirrorSelector` 纯打分贪心：没测过的镜像永远得不到机会、所有连接一窝蜂压到当时最快的节点。现至少先探测 3 个镜像，之后在最优速度 25% 容差集合内随机选，久未复测的按 `2^counter` 天重采样，全超时后 timeout 30→60 s 重试 |
+
+**验证**（`.workbuddy/tmp/algocheck`，38 项断言全通过）：
+
+- 纯算法：强/弱 ETag 判定、Last-Modified 需 `Date − LM ≥ 1s`、四种续传决策、
+  分段数边界与带宽单调性、4 KiB 对齐、退避序列与 ±15% 抖动、EWMA = 125 B/s 时
+  ETA = 8 s、aria2 三镜像探测 / 容差随机 / timeout 倍增 / 最低速阈值下调。
+- 端到端（本地 Range+ETag 服务器，8 MB 文件，中途取消留 part）：
+  - ETag 不变 → 第二次走 206 续传，文件 8 MB 全 `A` 完整（`ranges=2, mismatch=0`）。
+  - 服务端把内容换成同大小的 `B` 并改 ETag → `If-Range` 探测返回 200，
+    丢弃 part 全量重下，文件 8 MB 全 `B`（`mismatch=1, ranges=0`），**没有拼出混合体**。
+- CLI 实测：`mirror-download` 首个镜像端口不通时自动切到第二个（`attempts=2`，8 MB 下载成功）；
+  `segment-http-download` 自动分段从固定 4 段变为 8 段；`mirror-select mode=adaptive`
+  返回 `exploratory=true` 与自适应后的 `lowestSpeedLimit`。
+- 全解决方案构建 0 警告 0 错误。
+
 ## 尚未实现（后续阶段）
 
 全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：

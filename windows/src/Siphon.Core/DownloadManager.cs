@@ -53,6 +53,10 @@ public sealed class DownloadManager : IAsyncDisposable
     private int _lastActiveCount;
     private bool _disposed;
 
+    // 借鉴 HyperDM：每个任务一份 EWMA 速度采样器，避免 500ms 窗口的瞬时速度剧烈跳数，
+    // 同时给出稳定的 ETA。任务离开下载态即回收。
+    private readonly Dictionary<Guid, SpeedEstimator> _speedEstimators = new();
+
     public DownloadManager(
         SiphonConfig? config = null,
         TaskStore? store = null,
@@ -1895,7 +1899,16 @@ public sealed class DownloadManager : IAsyncDisposable
                         var delta = task.Downloaded - previous;
                         if (delta >= 0)
                         {
-                            task.Speed = delta / seconds;
+                            if (!_speedEstimators.TryGetValue(task.Id, out var estimator))
+                            {
+                                estimator = new SpeedEstimator();
+                                _speedEstimators[task.Id] = estimator;
+                            }
+
+                            estimator.Decay(TimeSpan.FromSeconds(seconds), halfLifeSeconds: 2d);
+                            estimator.AddSample(delta / seconds);
+                            task.Speed = estimator.SpeedBytesPerSecond;
+                            task.EtaSeconds = estimator.EtaSeconds(task.Downloaded, task.Total);
                         }
 
                         _lastBytes[task.Id] = task.Downloaded;
@@ -1910,6 +1923,8 @@ public sealed class DownloadManager : IAsyncDisposable
                         task.Speed = 0;
                     }
 
+                    task.EtaSeconds = null;
+                    _speedEstimators.Remove(task.Id);
                     _lastBytes[task.Id] = task.Downloaded;
                 }
             }

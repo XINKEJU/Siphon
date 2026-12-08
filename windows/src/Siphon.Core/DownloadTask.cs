@@ -41,6 +41,9 @@ public sealed class DownloadTask
     /// <summary>由调度器定期采样得到的瞬时速度（字节/秒）。</summary>
     public double Speed { get; set; }
 
+    /// <summary>基于 EWMA 平滑速度估算的剩余秒数；速度或总量未知时为 null。</summary>
+    public double? EtaSeconds { get; set; }
+
     /// <summary>aria2 报告的连接数 / 做种数；原生引擎为 0。</summary>
     public int Peers { get; set; }
 

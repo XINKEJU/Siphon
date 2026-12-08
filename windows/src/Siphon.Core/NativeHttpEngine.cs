@@ -41,35 +41,42 @@ public sealed class NativeHttpEngine : IDownloadEngine
         }
 
         Directory.CreateDirectory(directory);
-        var partPath = task.Destination + PartSuffix;
+        // Content-Disposition 可能改写 task.Destination，续传 sidecar 始终按原始目标路径读写。
+        var originalDestination = task.Destination;
+        var partPath = originalDestination + PartSuffix;
 
         long existing = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+        // 借鉴 gopeed / HyperDM：续传前必须确认远端资源没有变。sidecar 记录上次响应的
+        // 强 ETag（或足够旧的 Last-Modified），part 长度对不上则视为状态失效。
+        // 只校验 URL：sidecar 是在收到响应头时写的，那时 part 还没有字节，
+        // 若用 Length 比对会把每次暂停后的续传都误判成「状态失效」而丢掉强校验器。
+        // 真实偏移由 Range 头给出，最终完整性由 total 检查与校验和兜底。
+        var savedValidator = ResumeStateStore.Load(originalDestination, task.Source)?.Validator;
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
-        foreach (var header in task.Headers)
-        {
-            if (string.IsNullOrWhiteSpace(header.Key))
-            {
-                continue;
-            }
-
-            if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value))
-            {
-                request.Content ??= new ByteArrayContent(Array.Empty<byte>());
-                request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-        }
-
-        if (existing > 0)
-        {
-            request.Headers.Range = new RangeHeaderValue(existing, null);
-        }
+        ApplyHeaders(request, task);
 
         var client = CreateClient(task, uri);
         HttpResponseMessage response;
         try
         {
+            if (existing > 0 && savedValidator is not null &&
+                !await ResumeStillValidAsync(client, uri, task, savedValidator, cancellationToken)
+                    .ConfigureAwait(false))
+            {
+                // If-Range 探测返回 200：资源已变，旧的 part 前缀属于另一个版本，必须丢弃。
+                existing = 0;
+                TryDelete(partPath);
+                savedValidator = null;
+                ResumeStateStore.Delete(originalDestination);
+            }
+
+            if (existing > 0)
+            {
+                request.Headers.Range = new RangeHeaderValue(existing, null);
+                ResumeValidation.ApplyIfRange(request, savedValidator);
+            }
+
             response = await client.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         }
@@ -87,18 +94,27 @@ public sealed class NativeHttpEngine : IDownloadEngine
         }
 
         var resumed = existing > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+        var currentValidator = ResumeValidation.Extract(response);
+        if (resumed && savedValidator is not null && currentValidator is not null &&
+            !string.Equals(savedValidator.Value, currentValidator.Value, StringComparison.Ordinal))
+        {
+            // 服务端忽略了 If-Range，且资源在探测之后又被替换：宁可报错重来，也不拼混合版本。
+            response.Dispose();
+            TryDelete(partPath);
+            ResumeStateStore.Delete(originalDestination);
+            throw new InvalidDataException("远端资源在续传过程中发生变化，已丢弃缓存，请重试任务");
+        }
+
         if (!resumed)
         {
             existing = 0;
-            if (File.Exists(partPath))
-            {
-                File.Delete(partPath);
-            }
+            TryDelete(partPath);
         }
 
         var total = ResolveTotal(response, existing);
         task.Total = total;
         task.Downloaded = existing;
+        ResumeStateStore.Save(originalDestination, task.Source, total, existing, currentValidator);
 
         // 下载过程中按 200ms 节流上报，避免进度回调淹没调度器。
         var stopwatch = Stopwatch.StartNew();
@@ -238,6 +254,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
                 ? TaskNaming.UniquePath(directory, Path.GetFileName(task.Destination))
                 : task.Destination;
         File.Move(partPath, finalPath, overwrite);
+        ResumeStateStore.Delete(originalDestination);
         task.Destination = finalPath;
         if (task.Total <= 0)
         {
@@ -245,6 +262,53 @@ public sealed class NativeHttpEngine : IDownloadEngine
         }
 
         task.Downloaded = task.Total;
+    }
+
+    private static void ApplyHeaders(HttpRequestMessage request, DownloadTask task)
+    {
+        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
+        foreach (var header in task.Headers)
+        {
+            if (string.IsNullOrWhiteSpace(header.Key))
+            {
+                continue;
+            }
+
+            if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value))
+            {
+                request.Content ??= new ByteArrayContent(Array.Empty<byte>());
+                request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 1 字节 If-Range 探测（RFC 7233）：只取响应头，成本约一个 RTT。
+    /// 206 表示强校验器仍匹配、可以安全续传；200 表示服务端判定资源已变（或不支持
+    /// If-Range 的完整语义），调用方必须丢弃 part 从头下载。
+    /// </summary>
+    private static async Task<bool> ResumeStillValidAsync(HttpClient client, Uri uri, DownloadTask task,
+        ResumeValidator validator, CancellationToken cancellationToken)
+    {
+        using var probe = new HttpRequestMessage(HttpMethod.Get, uri);
+        ApplyHeaders(probe, task);
+        probe.Headers.Range = new RangeHeaderValue(0, 0);
+        ResumeValidation.ApplyIfRange(probe, validator);
+        using var response = await client.SendAsync(probe,
+            HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            return true;
+        }
+
+        if (response.IsSuccessStatusCode)
+        {
+            return false;
+        }
+
+        // 探测本身失败（5xx/网络）时不武断丢弃进度，交给主请求给出准确错误。
+        return true;
     }
 
     private static HttpClient CreateClient()

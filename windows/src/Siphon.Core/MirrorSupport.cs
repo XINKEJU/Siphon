@@ -523,6 +523,8 @@ public sealed class MirrorHttpEngine : IDownloadEngine
             watch.Stop();
             var bytes = task.Total > 0 ? task.Total : SafeFileSize(task.Destination);
             _selector.RecordSuccess(url, bytes, watch.Elapsed.TotalSeconds);
+            // 借鉴 aria2：把每次真实吞吐喂给自适应选择器，供后续任务做探索/利用决策。
+            AdaptiveUriSelector.Shared.NoteSuccess(url, bytes, watch.Elapsed.TotalSeconds);
         }
         catch (OperationCanceledException)
         {
@@ -532,9 +534,15 @@ public sealed class MirrorHttpEngine : IDownloadEngine
         {
             watch.Stop();
             _selector.RecordFailure(url, ex.Message);
+            AdaptiveUriSelector.Shared.NoteFailure(url, IsTimeout(ex));
             throw;
         }
     }
+
+    private static bool IsTimeout(Exception ex)
+        => ex is TimeoutException or TaskCanceledException ||
+           ex.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase) ||
+           ex.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase);
 
     private static long SafeFileSize(string path)
     {
@@ -632,6 +640,29 @@ public sealed class MirrorSelectService : IFeatureService
                 return Task.FromResult(FeatureResult.Fail("urls 不能为空"));
             }
 
+            // mode=adaptive：aria2 的探索/利用策略（至少探测 3 个镜像、最优 25% 容差内
+            // 随机选、久未复测的镜像重新采样），并给出超时与最低速度阈值的自适应建议。
+            if (string.Equals(FeatureResult.String(args, "mode", "ranked"), "adaptive",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                var split = Math.Max(1, FeatureResult.Int(args, "split", 1));
+                var concurrent = Math.Max(1, FeatureResult.Int(args, "concurrent", split));
+                var adaptive = new AdaptiveUriSelector(split: split);
+                adaptive.Restore(AdaptiveUriSelector.Shared.Snapshot());
+                var pick = adaptive.Select(urls, concurrent);
+                var configured = FeatureResult.Int(args, "lowestSpeedLimit", 0);
+                var adjusted = adaptive.AdjustLowestSpeedLimit(configured, urls);
+                return Task.FromResult(FeatureResult.Ok(node =>
+                {
+                    node["selected"] = pick?.Url ?? "";
+                    node["exploratory"] = pick?.Exploratory ?? false;
+                    node["reason"] = pick?.Reason ?? "";
+                    node["timeoutSeconds"] = adaptive.TimeoutSeconds;
+                    node["lowestSpeedLimit"] = adjusted;
+                    node["lowestSpeedLimitAdjusted"] = configured > 0 && adjusted < configured;
+                }));
+            }
+
             var weights = ReadDoubles(args, "weights");
             var latencies = ReadDoubles(args, "latencies");
             var selector = new MirrorSelector();
@@ -654,7 +685,7 @@ public sealed class MirrorSelectService : IFeatureService
         }
     }
 
-    private static List<string> ReadStrings(JsonObject args, string key)
+    internal static List<string> ReadStrings(JsonObject args, string key)
     {
         var result = new List<string>();
         if (!args.TryGetPropertyValue(key, out var node) || node is not JsonArray array)
