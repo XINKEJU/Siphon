@@ -123,6 +123,48 @@ do {
     setenv("PATH", ProcessInfo.processInfo.environment["ORIG_PATH"] ?? ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", 1)
 }
 
+// MARK: - impersonation probe (no bundled curl-impersonate)
+//
+// The TLS fingerprint comes from yt-dlp's own curl_cffi bridge, so the contract
+// is: read `--list-impersonate-targets`, pick the newest Chrome row, and refuse
+// anything that is not `Client-1.2` shaped — a stub that only echoes JSON must
+// not end up as an `--impersonate` argument.
+
+func installProbeStub(_ name: String, output: String) throws -> String {
+    let script = "#!/bin/sh\ncat <<'STUBEOF'\n\(output)\nSTUBEOF\n"
+    let url = tmp.appendingPathComponent(name)
+    try script.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: url.path)
+    return url.path
+}
+
+do {
+    let table = try installProbeStub("probe-table", output: """
+    [info] Available impersonate targets
+    Client          OS           Source
+    -------------------------------------
+    Chrome-133      Macos-15     curl_cffi
+    Chrome-152      Macos-15     curl_cffi
+    Safari-18.4     Ios-18.4     curl_cffi
+    """)
+    check(YtDlpResolver.probeImpersonationTarget(table) == "Chrome-152",
+          "probe picks the newest Chrome fingerprint")
+
+    let none = try installProbeStub("probe-none", output:
+        "[info] No impersonate targets available")
+    check(YtDlpResolver.probeImpersonationTarget(none) == nil,
+          "probe returns nil when yt-dlp has no curl_cffi bridge")
+
+    let junk = try installProbeStub("probe-junk", output: "{\"_type\":\"video\"}")
+    check(YtDlpResolver.probeImpersonationTarget(junk) == nil,
+          "probe rejects output that is not a Client-version row")
+
+    check(YtDlpResolver.looksLikeTarget("Chrome-136") && !YtDlpResolver.looksLikeTarget("chrome")
+          && !YtDlpResolver.looksLikeTarget("{\"_type\":\"video\"}"),
+          "target shape check accepts Client-version only")
+}
+
 try? FileManager.default.removeItem(at: tmp)
 
 if failures == 0 { print("YT-DLP RESOLVER TESTS PASSED") }

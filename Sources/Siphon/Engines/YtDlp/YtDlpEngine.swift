@@ -19,6 +19,8 @@ public final class YtDlpEngine: DownloadEngine {
     /// yt-dlp's `--limit-rate` is a launch-time option, so a changed cap needs
     /// a restart of that task's process (resume keeps already fetched parts).
     private var taskLimits: [UUID: Int64] = [:]
+    /// Tasks that already got one impersonated retry (see `finish`).
+    private var impersonated: Set<UUID> = []
 
     private static let progressPrefix = "SIPHONPROG:"
 
@@ -67,6 +69,7 @@ public final class YtDlpEngine: DownloadEngine {
         }
         lastEmit.removeValue(forKey: id)
         taskLimits.removeValue(forKey: id)
+        impersonated.remove(id)
     }
 
     // MARK: - process
@@ -105,6 +108,11 @@ public final class YtDlpEngine: DownloadEngine {
         }
         if let limit = taskLimits[task.id], limit > 0 {
             args += ["--limit-rate", String(limit)]
+        }
+        // 反爬站点：第一次被拒后由 finish 标记，重跑时借 yt-dlp 的 curl_cffi
+        // 桥接换成真实浏览器指纹（不内置 curl-impersonate）。
+        if impersonated.contains(task.id), let target = YtDlpResolver.impersonationTarget() {
+            args += ["--impersonate", target]
         }
         if let ffmpeg = Self.ffmpegPath() {
             args += ["--ffmpeg-location", ffmpeg]
@@ -161,6 +169,14 @@ public final class YtDlpEngine: DownloadEngine {
             return
         }
         guard outcome.exitCode == 0 else {
+            // 403/429/挑战页 = 站点要的是浏览器指纹，不是重试间隔。给一次伪装重跑；
+            // 伪装也失败才把原始 stderr 报上去，不掩盖真正原因。
+            if !impersonated.contains(task.id), Self.looksBlocked(outcome.stderr),
+               YtDlpResolver.impersonationTarget() != nil {
+                impersonated.insert(task.id)
+                launch(task, resume: true)
+                return
+            }
             let msg = outcome.stderr.isEmpty
                 ? "yt-dlp 退出码 \(outcome.exitCode)" : String(outcome.stderr.suffix(400))
             delegate?.engineDidChangeState(taskID: task.id, state: .error,
@@ -186,6 +202,15 @@ public final class YtDlpEngine: DownloadEngine {
     }
 
     // MARK: - progress
+
+    /// 失败是否属于「站点要浏览器指纹」，而不是地址/参数不对。
+    static func looksBlocked(_ stderr: String) -> Bool {
+        let lower = stderr.lowercased()
+        return ["403", "429", "cloudflare", "captcha", "just a moment",
+                "access denied", "challenge", "bot verification"].contains {
+            lower.contains($0)
+        }
+    }
 
     @MainActor
     private func currentProgress(taskID: UUID, bytes: Int64) -> DownloadProgress? {

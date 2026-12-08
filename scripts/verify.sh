@@ -573,6 +573,42 @@ grep -Fq '# status=' Resources/i18n/*.tsv
 grep -Fq 'machineTranslatedSuffix' Sources/Siphon/MDM/I18n.swift Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 grep -Fq 'MDMI18n.reviewedCount' Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 
+# Speed limits must actually reach the engine that runs the transfer. Three
+# silent gaps are regression-guarded here: curl relaunched its process on every
+# `reapplyTaskCaps` (throwing away progress) and ignored global-cap changes;
+# mounted NFS copied with `FileManager.copyItem` (one kernel copy, no pacing at
+# all); gallery-dl was wired to nothing, not even the global cap.
+grep -Fq 'guard appliedLimit[id] != want else { return }' Sources/Siphon/Engines/External/CurlEngine.swift
+grep -Fq 'for id in Array(tasks.keys) { await applyLimitChange(id) }' Sources/Siphon/Engines/External/CurlEngine.swift
+grep -Fq 'public func setTaskSpeedLimit' Sources/Siphon/Engines/External/SystemTransferEngine.swift
+grep -Fq 'try await copyThrottled(from: source' Sources/Siphon/Engines/External/SystemTransferEngine.swift
+grep -Fq 'PerTaskSpeedLimitController.shared.consume(taskID, data.count)' Sources/Siphon/Engines/External/SystemTransferEngine.swift
+! grep -Fq 'fm.copyItem(at: source' Sources/Siphon/Engines/External/SystemTransferEngine.swift
+grep -Fq 'args += ["--limit-rate"' Sources/Siphon/Engines/Gallery/GalleryDlEngine.swift
+grep -Fq 'public func setGlobalSpeedLimit' Sources/Siphon/Engines/Gallery/GalleryDlEngine.swift
+grep -Fq '.globalLimit: ["http"' Sources/Siphon/Engines/Engine.swift
+grep -Fq '"gallery-dl", "system"]' Sources/Siphon/Engines/Engine.swift
+! grep -Fq 'gallery-dl、eD2K 与系统传输暂不支持' Sources/Siphon/Engines/Engine.swift
+
+# The store archive must keep manifest.json at the root and never ship the Firefox
+# manifest or the signing key; the store docs carry the permission justifications
+# the dashboard asks for verbatim.
+[[ -x scripts/pack-store.sh ]] || { echo "pack-store.sh missing" >&2; exit 1; }
+grep -Fq 'manifest.json must be at the archive root' scripts/pack-store.sh
+grep -Fq -- "manifest-firefox.json" scripts/pack-store.sh
+grep -Fq -- "*.pem" scripts/pack-store.sh
+[[ -f docs/EXTENSION-STORE.md && -f docs/PRIVACY.md ]] || { echo "store docs missing" >&2; exit 1; }
+grep -Fq 'https://github.com/XINKEJU/Siphon/blob/main/docs/PRIVACY.md' docs/EXTENSION-STORE.md
+grep -Fq '[docs/EXTENSION-STORE.md](docs/EXTENSION-STORE.md)' README.md
+
+# curl-impersonate is deliberately not bundled: when the installed yt-dlp has its
+# curl_cffi bridge, the TLS fingerprint comes from there (`--impersonate`), and a
+# blocked site is retried once before the real error is reported.
+grep -Fq 'public static func impersonationTarget' Sources/Siphon/Protocols/YtDlpResolver.swift
+grep -Fq -- '["--impersonate", target' Sources/Siphon/Protocols/YtDlpResolver.swift
+grep -Fq 'static func looksBlocked' Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift
+grep -Fq 'impersonated.insert(task.id)' Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift
+
 echo "== [27/34] netrc parsing + host lookup (offline) =="
 swiftc -o "$TMP/netrc" Tests/NetRCTests/main.swift Sources/Siphon/Protocols/NetRC.swift
 "$TMP/netrc"

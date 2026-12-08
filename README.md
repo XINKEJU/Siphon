@@ -78,6 +78,8 @@ open build/Siphon.app
 | [docs/UI.md](docs/UI.md) | 链接 SDK 与窗口 chrome 代际、系统 chrome 的边界、11 项工具栏契约、详情列与侧栏、macOS 深度集成、图标规范 |
 | [docs/DESIGN.md](docs/DESIGN.md) | 与七个竞品的对照取舍、MDM 产品契约对齐表、后续路线与明确不做的部分 |
 | [docs/TESTING.md](docs/TESTING.md) | `verify.sh` 34 步各自在防什么、修过的 bug 对应的回归断言、如何为新改动补断言 |
+| [docs/EXTENSION-STORE.md](docs/EXTENSION-STORE.md) | 浏览器扩展上架 Chrome Web Store：开发者账号注册、打包、条目文案、逐条权限理由、审核与更新 |
+| [docs/PRIVACY.md](docs/PRIVACY.md) | 扩展的隐私政策（中英），也是商店后台要填的隐私政策 URL |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 环境、构建打包、验证循环、单一职责与可见性规范、签名公证、提交与发布约定 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [MDM-GAP.md](MDM-GAP.md) | 与 Mister Download Manager 的功能差距清单 |
