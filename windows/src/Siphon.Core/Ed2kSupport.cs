@@ -690,6 +690,32 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
         }
     }
 
+    /// <summary>
+    /// B5 诊断：连接一个 eD2K 服务器、发登录与状态查询，确认能收到服务器握手。
+    /// 只验证「服务器协议路径」，不搜索文件也不下载（那还需要真实 peer）。
+    /// </summary>
+    public async Task<string> ProbeAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        var stream = client.GetStream();
+
+        await SendAsync(stream, BuildLogin(), cancellationToken).ConfigureAwait(false);
+        await SendAsync(stream, BuildServerStatus(), cancellationToken).ConfigureAwait(false);
+
+        for (var i = 0; i < 12; i++)
+        {
+            var frame = await Ed2kProtocol.ReadFrameAsync(stream, cancellationToken, _timeoutMs)
+                .ConfigureAwait(false);
+            if (IsServerHandshake(frame))
+            {
+                return $"握手成功：opcode=0x{frame.Opcode:X2}，载荷 {frame.Payload.Length} 字节";
+            }
+        }
+
+        throw new InvalidOperationException("已连接但 12 帧内没有收到服务器握手（可能不是 eD2K 服务器或需要更高协议版本）");
+    }
+
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(task);
@@ -1612,6 +1638,49 @@ public sealed class Ed2kServersService : IFeatureService
         catch (Exception ex)
         {
             return Task.FromResult(FeatureResult.FromException(ex));
+        }
+    }
+}
+
+/// <summary>
+/// B5 诊断入口：验证能否与 eD2K 服务器完成登录握手。
+/// 真实文件下载还需要可用的 peer，仓库内无法凭空构造，因此把「服务器协议」与「peer 传输」分开验证。
+/// </summary>
+public sealed class Ed2kProbeService : IFeatureService
+{
+    public string Name => "ed2k-probe";
+
+    public string Description => "连接 eD2K 服务器并完成登录握手（不下载文件），用于验证服务器协议路径";
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var host = FeatureResult.String(args, "host");
+        var port = FeatureResult.Int(args, "port", 4661);
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return FeatureResult.Fail("host 不能为空");
+        }
+
+        if (port is <= 0 or > 65535)
+        {
+            return FeatureResult.Fail("port 必须在 1-65535 之间");
+        }
+
+        using var engine = new Ed2kEngine();
+        try
+        {
+            var detail = await engine.ProbeAsync(host, port, cancellationToken).ConfigureAwait(false);
+            return FeatureResult.Ok(node =>
+            {
+                node["host"] = host;
+                node["port"] = port;
+                node["handshake"] = true;
+                node["detail"] = detail;
+            });
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
         }
     }
 }

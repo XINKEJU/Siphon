@@ -890,23 +890,10 @@ public sealed class UpdateChecker
             throw new InvalidOperationException($"更新包字节数不匹配：feed={asset.Size}，实际={downloadedBytes}");
         }
 
-        if (!string.IsNullOrWhiteSpace(asset.Signature))
-        {
-            var publicKey = asset.PublicKey ?? Environment.GetEnvironmentVariable(PublicKeyEnvironmentVariable);
-            if (string.IsNullOrWhiteSpace(publicKey))
-            {
-                TryDeleteDirectory(tempDir);
-                throw new InvalidOperationException("更新资产带 signature 但缺少公钥（请在 feed/资产中提供 publicKey 或设置 SIPHON_UPDATE_PUBLIC_KEY）");
-            }
-
-            var signature = DecodeSignature(asset.Signature);
-            var data = File.ReadAllBytes(staged);
-            if (!SigningSupport.VerifyDetachedSignature(data, signature, publicKey))
-            {
-                TryDeleteDirectory(tempDir);
-                throw new InvalidOperationException("更新资产 RSA-SHA256 签名验证失败，已取消安装");
-            }
-        }
+        // 资产签名已在 VerifyFeedSignature 里按 macOS 口径校验过：Ed25519 覆盖
+        // 「version\nsha256\nurl」。这里不再对同一 signature 字段重复做 RSA 分离验签——
+        // 那是另一套算法，复用同一字段会让合法的 Ed25519 feed 反而装不上。
+        // 下载后的完整性由上面的 SHA-256 与字节数共同保证。
 
         var backup = currentExe + ".bak";
         var script = Path.Combine(tempDir, "siphon-self-update.cmd");

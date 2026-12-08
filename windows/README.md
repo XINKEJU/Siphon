@@ -625,15 +625,38 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
 （本机 signtool + 自签证书）`signed:true`，随后 `sign-verify` 正确报 `verified:false`
 （自签根不受信，符合预期）；UPnP 无网关时明确返回「未发现可用的 NAT 网关」而非静默成功。
 
+### 2026-12-08 环境实测补充（DoT / 站点适配 / 更新链路）
+
+这一轮把「代码就绪但没跑过」的项逐个拉到真实环境，又修掉三个真缺陷：
+
+- **DoT 传 IP 必然失败**：`TargetHost = "1.1.1.1"` 会让 .NET 把 IP 字面量当 SNI 发出去，
+  Cloudflare 等服务器直接断开，表现为 `Received an unexpected EOF`。改为 IP 场景不发 SNI，
+  并用回调校验「证书链可信 + SAN 里确实有该 IP」。实测 `1.1.1.1` 与 `dns.alidns.com` 两种写法
+  都能解析 example.com。
+- **MediaFire 真实页面解析失败**：站点现在直接 302 到文件本体，原实现只按 HTML 找
+  `downloadButton`，于是报「未找到下载链接」。`SiteFetch` 改为先看响应类型：非 HTML 就认定
+  最终地址即直链，文件名取 `Content-Disposition`。实测拿到 `FWG Sample.pdf`（15083230 字节）
+  的真实 `download####.mediafire.com` 地址；Rapidgator 同步同样处理。
+- **更新链路检查通过、安装却报错**：`update-check` 用 `asset.publicKey ?? feed.publicKey ?? env`
+  验签，而 `update-install` 只看资产级公钥，同一个 feed 会出现「检查通过、安装说缺少公钥」；
+  更严重的是安装阶段还对同一个 `signature` 字段按 RSA 分离签名再验一遍——macOS 只用
+  Ed25519 覆盖 `version\nsha256\nurl`。已按 macOS 口径统一：签名只在 `VerifyFeedSignature` 验一次，
+  完整性由 SHA-256 + 字节数保证。
+
+验证（本地 feed 端到端，`SIPHON_UPDATE_ALLOW_LOCAL=1`）：自建 Ed25519 密钥签名 feed →
+`update-check` 返回 0.6.2 → 0.6.3、`eligible:true`；篡改 sha256 后正确拒绝（「Ed25519 签名校验失败」）；
+`update-install --dryRun` 下载并核对 SHA-256 成功，只准备替换脚本、不动当前程序。
+
 ## 尚未实现（后续阶段）
 
 全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：
 
 - **需要外部真实条件的实测**（代码已就绪，本机环境无法验证）：
-  eD2K 真实服务器下载（B5）、UPnP 真实网关（B19，本机无网关，已确认会明确失败而非静默成功）、
-  DoT 853 端口（B13，DoH 已实测通过）、Debrid 真实账号解锁（C20）、
-  站点适配真实页面（B21）、自动更新发布 feed 端到端（C16/F7/F9，签名链路已用自签证书实测）、
-  MSI 在本机的安装 / 升级 / 卸载回归（沙箱内 msiexec 无法执行）。
+  eD2K 真实服务器下载（B5，本机为透明代理，TCP 可建立但收不到握手，已提供 `ed2k-probe` 诊断）、
+  UPnP 真实网关（B19，本机无网关，已确认会明确失败而非静默成功）、
+  Debrid 真实账号解锁（C20）、OneDrive / Google Drive 真实页面（B21 其余站点）、
+  MSI 在本机的安装 / 升级 / 卸载回归（沙箱内外 `msiexec` 均超时）、
+  GUI 视觉走查（本环境禁止截屏与 UI Automation，仅验证到进程启动、窗口标题正常、响应正常）。
 - **平台深水区的部分实现（仅剩 1 项）**：
   - E9：Liquid Glass 的折射与透镜效果来自 macOS 系统合成器，Windows 无公开等价 API；
     已提供 glass 材质（亚克力 + 高光叠层）做近似，视觉接近但没有折射。

@@ -5,6 +5,7 @@ using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -357,10 +358,22 @@ public static class DnsResolver
         client.ReceiveTimeout = 10_000;
         await client.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
         using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
+
+        // RFC 8310：SNI 必须是域名。直接给 IP 时若把 IP 当 TargetHost，.NET 会把 IP 字面量
+        // 塞进 SNI，Cloudflare 等 DoT 服务会直接断开（表现为 EOF）。所以 IP 场景不发 SNI，
+        // 改为校验证书链 + 证书 SAN 里确实包含这个 IP。
+        var isIpLiteral = IPAddress.TryParse(host, out var ipAddress);
+        var validation = isIpLiteral
+            ? new RemoteCertificateValidationCallback((_, certificate, chain, errors) =>
+                ValidateIpCertificate(certificate, chain, errors, ipAddress!))
+            : null;
+
         await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
-            TargetHost = host,
-            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+            TargetHost = isIpLiteral ? "" : host,
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            RemoteCertificateValidationCallback = validation
         }, cancellationToken).ConfigureAwait(false);
 
         var framed = new byte[query.Length + 2];
@@ -380,6 +393,49 @@ public static class DnsResolver
         var payload = new byte[length];
         await ReadExactlyAsync(tls, payload, cancellationToken).ConfigureAwait(false);
         return payload;
+    }
+
+    /// <summary>
+    /// IP 直连时的证书校验：不发 SNI 就一定会有名字不匹配，所以忽略 NameMismatch，
+    /// 但仍要求证书链可信，且证书 SAN 里确实列出这个 IP（防止任意可信证书冒充）。
+    /// </summary>
+    private static bool ValidateIpCertificate(X509Certificate? certificate, X509Chain? chain,
+        SslPolicyErrors errors, IPAddress expected)
+    {
+        if (certificate is null || (errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0)
+        {
+            return false;
+        }
+
+        var chainErrors = errors & ~SslPolicyErrors.RemoteCertificateNameMismatch;
+        if (chainErrors != SslPolicyErrors.None)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var cert = new X509Certificate2(certificate);
+            foreach (var extension in cert.Extensions)
+            {
+                if (extension is X509SubjectAlternativeNameExtension san)
+                {
+                    foreach (var address in san.EnumerateIPAddresses())
+                    {
+                        if (address.Equals(expected))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static (string Host, int Port) SplitHostPort(string endpoint, int defaultPort)

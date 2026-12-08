@@ -104,6 +104,8 @@ internal static class SiteHtml
     }
 }
 
+internal sealed record SiteDocument(string? Html, Uri FinalUri, bool IsBinary, string? FileName, long? Length);
+
 internal static class SiteFetch
 {
     public const string UserAgent =
@@ -112,15 +114,43 @@ internal static class SiteFetch
 
     public static async Task<string> GetStringAsync(Uri uri, HttpClient client, CancellationToken ct)
     {
+        var document = await GetDocumentAsync(uri, client, ct).ConfigureAwait(false);
+        return document.Html ?? "";
+    }
+
+    /// <summary>
+    /// 取页面内容，同时保留「重定向后的最终地址」和「响应是否已经是文件本体」。
+    /// MediaFire 等站点现在常常直接 302 到文件，此时页面上根本没有下载按钮，
+    /// 只看 HTML 会误判成「未找到链接」。
+    /// </summary>
+    public static async Task<SiteDocument> GetDocumentAsync(Uri uri, HttpClient client, CancellationToken ct)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             throw new InvalidOperationException($"站点返回 HTTP {(int)response.StatusCode}：{uri}");
         }
 
-        return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var finalUri = response.RequestMessage?.RequestUri ?? uri;
+        var media = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
+        var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                       ?? response.Content.Headers.ContentDisposition?.FileName;
+        fileName = fileName?.Trim('"');
+        var length = response.Content.Headers.ContentLength;
+
+        var isMarkup = media.Length == 0
+                       || media is "text/html" or "application/xhtml+xml" or "text/plain";
+        if (!isMarkup)
+        {
+            return new SiteDocument(null, finalUri, true, fileName, length);
+        }
+
+        var html = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return new SiteDocument(html, finalUri, false, fileName, length);
     }
 }
 
@@ -194,8 +224,32 @@ public sealed class MediafireAdapter : ISiteAdapter
 
     public async Task<IReadOnlyList<SiteLink>> ResolveAsync(Uri uri, HttpClient client, CancellationToken ct)
     {
-        var html = await SiteFetch.GetStringAsync(uri, client, ct).ConfigureAwait(false);
-        return new[] { Parse(html, uri) };
+        var document = await SiteFetch.GetDocumentAsync(uri, client, ct).ConfigureAwait(false);
+        if (document.IsBinary)
+        {
+            // 服务端直接 302 到文件本体：最终地址就是直链，文件名取 Content-Disposition。
+            return new[]
+            {
+                new SiteLink(document.FinalUri.AbsoluteUri,
+                    string.IsNullOrWhiteSpace(document.FileName) ? null : document.FileName,
+                    document.Length, "mediafire")
+            };
+        }
+
+        try
+        {
+            return new[] { Parse(document.Html ?? "", uri) };
+        }
+        catch (InvalidOperationException) when (!Equals(document.FinalUri, uri))
+        {
+            // 页面没解析出链接但发生了重定向，退化为使用最终地址。
+            return new[]
+            {
+                new SiteLink(document.FinalUri.AbsoluteUri,
+                    string.IsNullOrWhiteSpace(document.FileName) ? null : document.FileName,
+                    document.Length, "mediafire")
+            };
+        }
     }
 
     internal static SiteLink Parse(string html, Uri uri)
@@ -224,8 +278,30 @@ public sealed class RapidgatorAdapter : ISiteAdapter
 
     public async Task<IReadOnlyList<SiteLink>> ResolveAsync(Uri uri, HttpClient client, CancellationToken ct)
     {
-        var html = await SiteFetch.GetStringAsync(uri, client, ct).ConfigureAwait(false);
-        return new[] { Parse(html, uri) };
+        var document = await SiteFetch.GetDocumentAsync(uri, client, ct).ConfigureAwait(false);
+        if (document.IsBinary)
+        {
+            return new[]
+            {
+                new SiteLink(document.FinalUri.AbsoluteUri,
+                    string.IsNullOrWhiteSpace(document.FileName) ? null : document.FileName,
+                    document.Length, "rapidgator")
+            };
+        }
+
+        try
+        {
+            return new[] { Parse(document.Html ?? "", uri) };
+        }
+        catch (InvalidOperationException) when (!Equals(document.FinalUri, uri))
+        {
+            return new[]
+            {
+                new SiteLink(document.FinalUri.AbsoluteUri,
+                    string.IsNullOrWhiteSpace(document.FileName) ? null : document.FileName,
+                    document.Length, "rapidgator")
+            };
+        }
     }
 
     internal static SiteLink Parse(string html, Uri uri)
