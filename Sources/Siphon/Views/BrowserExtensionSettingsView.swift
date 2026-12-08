@@ -14,7 +14,7 @@ struct BrowserExtensionSettingsView: View {
 
     @Environment(DownloadStore.self) private var store
 
-    @State private var seenSummary = BrowserCaptureRules.seenSummary()
+    @State private var diagnosticsNonce = 0
     @State private var captureOpened = BrowserCaptureRules.takesOpenedFiles
     @State private var captureTorrents = BrowserCaptureRules.takesTorrents
     @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
@@ -26,7 +26,6 @@ struct BrowserExtensionSettingsView: View {
             ? true : d.bool(forKey: "Siphon.keepPrivateDownloads")
     }()
 
-    private var gatewayInstalled: Bool { NativeMessagingHostInstaller.isInstalled }
     /// Count only browsers that are installed *and* have reported an extension
     /// handshake. `seen()` also remembers browsers that have since been removed
     /// (or a stale 0.5.x extension), which made this line disagree with the
@@ -51,39 +50,13 @@ struct BrowserExtensionSettingsView: View {
                         .font(.subheadline)
                     Spacer()
                     Button("重新检测") {
-                        seenSummary = BrowserCaptureRules.seenSummary()
+                        diagnosticsNonce &+= 1
                     }
                     .controlSize(.small)
                 }
                 AdvancedDetails("高级：连接状态与技术参数") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(gatewayInstalled ? Color.green : Color.orange)
-                                .frame(width: 8, height: 8)
-                            Text(gatewayInstalled ? "原生网关已安装" : "原生网关未安装")
-                        }
-                        Text("网关：\(NativeMessagingHostInstaller.gatewayPath()?.path ?? "未找到 SiphonNM")")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        Text("扩展 ID：\(NativeMessagingHostInstaller.chromiumExtensionID)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        Text("上次写入清单的扩展 ID：\(NativeMessagingHostInstaller.lastInstalledExtensionID ?? "尚未写入")")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        Text("连接记录（含旧版扩展与已移除的浏览器）：\n" + seenSummary)
-                            .font(.caption).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("当前已安装清单：\n" + NativeMessagingHostInstaller.installedManifestSummary())
-                            .font(.caption).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    BrowserExtensionDiagnosticsView()
+                        .id(diagnosticsNonce)
                 }
             }
 
@@ -147,7 +120,9 @@ struct BrowserExtensionSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear {
-            seenSummary = BrowserCaptureRules.seenSummary()
+            // The diagnostics view reads live state, so only the browser list
+            // needs refreshing here.
+            diagnosticsNonce &+= 1
             captureBrowsers = BrowserCaptureRules.enabledBrowsers
         }
     }
