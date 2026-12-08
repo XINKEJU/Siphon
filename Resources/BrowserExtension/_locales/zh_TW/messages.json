@@ -452,6 +452,18 @@
   "page_btnUnnamed": {
     "message": "無法辨識此影片"
   },
+  "page_btnNotRunning": {
+    "message": "Siphon 沒有回應"
+  },
+  "page_btnToken": {
+    "message": "權杖無效"
+  },
+  "page_btnReload": {
+    "message": "請重新整理頁面"
+  },
+  "bg_errAppUnreachable": {
+    "message": "連不上 Siphon：請確認應用程式已安裝並已開啟本機控制介面"
+  },
   "page_btnAppOutdated": {
     "message": "請更新 Siphon"
   },

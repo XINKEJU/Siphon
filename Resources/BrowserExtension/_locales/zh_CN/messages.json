@@ -452,6 +452,18 @@
   "page_btnUnnamed": {
     "message": "无法识别此视频"
   },
+  "page_btnNotRunning": {
+    "message": "Siphon 未响应"
+  },
+  "page_btnToken": {
+    "message": "令牌无效"
+  },
+  "page_btnReload": {
+    "message": "请刷新页面"
+  },
+  "bg_errAppUnreachable": {
+    "message": "连不上 Siphon：请确认应用已安装并已开启本地控制接口"
+  },
   "page_btnAppOutdated": {
     "message": "请更新 Siphon"
   },

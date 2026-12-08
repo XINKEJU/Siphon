@@ -354,6 +354,7 @@
       // player what it plays (a feed's previews share one <video>).
       const box = video.getBoundingClientRect();
       let reply = null;
+      let sendError = "";
       try {
         reply = await api.runtime.sendMessage({
           type: "pageMedia",
@@ -363,22 +364,33 @@
           title: videoTitle(),
           at: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
         });
-      } catch (_) {}
+      } catch (error) {
+        sendError = String((error && error.message) || error || "");
+      }
       if (reply && reply.ok) {
         setState(entry, "sent", t("page_btnSent", "已发送"));
       } else {
-        // The app's `why` decides the message: "no media here" and "yt-dlp is
-        // not installed" are different problems with different fixes.
+        // The reason decides the message: "nothing to download here", "yt-dlp is
+        // missing", "the app is unreachable" and "the app is outdated" are four
+        // problems with four different fixes. A tab that was open before an
+        // extension update still runs the old script and throws instead of
+        // getting an answer — that one needs a reload, not a retry.
         const why = (reply && reply.why) || "";
-        setState(entry, "failed", why === "no-ytdlp"
-          ? t("page_btnNoYtdlp", "未安装 yt-dlp")
-          : why === "app-outdated"
-            ? t("page_btnAppOutdated", "请更新 Siphon")
-            : why === "unnamed"
-              ? t("page_btnUnnamed", "无法识别此视频")
-              : why === "not-running"
-                ? t("page_btnFailed", "发送失败")
-                : t("page_btnNoMedia", "未找到媒体"));
+        const detail = (reply && reply.error) || sendError;
+        const stale = /context invalidated|extension context|message port closed/i
+          .test(sendError);
+        const label = stale ? t("page_btnReload", "请刷新页面")
+          : why === "no-ytdlp" ? t("page_btnNoYtdlp", "未安装 yt-dlp")
+          : why === "app-outdated" ? t("page_btnAppOutdated", "请更新 Siphon")
+          : why === "not-running" ? t("page_btnNotRunning", "Siphon 未响应")
+          : why === "unnamed" ? t("page_btnUnnamed", "无法识别此视频")
+          : (reply && reply.status === 401) ? t("page_btnToken", "令牌无效")
+          : (detail || reply) ? t("page_btnFailed", "发送失败")
+          : t("page_btnNoMedia", "未找到媒体");
+        setState(entry, "failed", label);
+        // Hovering says what the app or the gateway actually answered.
+        entry.button.title = detail
+          || t("page_btnTitle", "把此视频的媒体流发送到 Siphon");
       }
     });
 

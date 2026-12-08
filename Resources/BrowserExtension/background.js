@@ -552,6 +552,7 @@ async function sendBatch(urls, { referrer = "", private: isPrivate = false,
   if (!list.length) return { ok: false, sent: 0, count: 0, error: t("bg_errNoLinks", "没有可下载的链接") };
   const batch = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   let sent = 0;
+  let failure = null;
   for (let i = 0; i < list.length; i += 4) {
     const part = list.slice(i, i + 4);
     const results = await Promise.all(part.map((url, j) => handoff({
@@ -564,8 +565,17 @@ async function sendBatch(urls, { referrer = "", private: isPrivate = false,
       linksPart: { batch, index: i + j, count: list.length },
     })));
     sent += results.filter(r => r.ok).length;
+    if (!failure) failure = results.find(r => !r.ok) || null;
   }
-  return { ok: sent > 0, sent, count: list.length };
+  const answer = { ok: sent > 0, sent, count: list.length };
+  // Carry the first failure upward: the caller can then say "token missing" or
+  // "app unreachable" instead of a generic "send failed" with no lead at all.
+  if (!answer.ok && failure) {
+    answer.error = failure.error || "";
+    answer.why = failure.why || "";
+    answer.status = failure.status || 0;
+  }
+  return answer;
 }
 
 const BROWSER_VIDEO = "http://127.0.0.1:17801/browser/video";
@@ -1587,6 +1597,75 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 // MARK: - popup messages
 
+/// The floating button's answer, in three steps: a manifest the page loaded, an
+/// already-classified whole file, or the video's own page for the app to resolve
+/// with yt-dlp. A player that plays from a `blob:` (MSE) has no address of its
+/// own — everything the network saw is a segment — so only the page can name the
+/// video. That is MDM's split: sniff a manifest when there is one, resolve the
+/// page when there is not.
+async function pageMediaHandoff(msg, sender) {
+  const tab = sender?.tab;
+  const tabId = tab?.id;
+  const frameId = sender?.frameId || 0;
+  const pageUrl = msg.pageUrl || tab?.url || "";
+  const direct = /^https?:/i.test(msg.src || "")
+    ? String(msg.src).split("#")[0] : "";
+  let chosen = "";
+  if (tabId != null) {
+    chosen = await streamFor(tabId, frameId);
+    if (!chosen && (await probeManifests(tabId, frameId)) > 0) {
+      chosen = await streamFor(tabId, frameId);
+    }
+  }
+  if (chosen) {
+    const result = await sendBatch([chosen], {
+      referrer: pageUrl, private: !!tab?.incognito, explicit: true,
+    });
+    if (result.ok) bumpStat("intercepted");
+    return result;
+  }
+  // A `<video>` with a plain source whose response was classified as a whole
+  // file (not a range piece) is the file itself: send it directly, no page
+  // resolution needed.
+  if (direct && tabId != null) {
+    const whole = (await listSniff(tabId)).some(item =>
+      item.url === direct && (item.kind === "video" || item.kind === "audio"));
+    if (whole) {
+      const result = await sendBatch([direct], {
+        referrer: pageUrl, private: !!tab?.incognito, explicit: true,
+      });
+      if (result.ok) bumpStat("intercepted");
+      return result;
+    }
+  }
+  // No stream: the video's own page, which is what yt-dlp reads.
+  const own = await videoAddress(msg, pageUrl, sender);
+  if (!own) {
+    return { ok: false, why: "unnamed", error: t("bg_errNoMedia", "未嗅探到媒体流") };
+  }
+  // An app that predates `/browser/video` reads `{video:true}` as a plain
+  // download and saves the page's HTML. The capability is in the rules answer;
+  // ask once more before sending anything the app would misread. "Cannot ask at
+  // all" is a different answer from "asked, and it said no": the first one is an
+  // unreachable app, the second one is an outdated one.
+  let capability = await loadRules();
+  if (!capability || capability.videoIntent !== true) capability = await refreshRules();
+  if (!capability) {
+    return { ok: false, why: "not-running",
+             error: t("bg_errAppUnreachable", "连不上 Siphon：请确认应用已安装并已开启本地控制接口") };
+  }
+  if (capability.ok !== true || capability.videoIntent !== true) {
+    return { ok: false, why: "app-outdated",
+             error: t("bg_errAppOutdated", "Siphon 需要更新后才能解析视频页") };
+  }
+  const result = await videoHandoff({
+    url: own, src: direct, title: msg.title || "",
+    referrer: pageUrl, pageUrl, private: !!tab?.incognito,
+  });
+  if (result.ok) bumpStat("intercepted");
+  return result;
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === "ping") {
     fetch(PING).then(async r => {
@@ -1749,66 +1828,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   // is a segment — so only the page can name the video. That is MDM's split:
   // sniff a manifest when there is one, resolve the page when there is not.
   if (msg?.type === "pageMedia") {
-    (async () => {
-      const tab = _sender?.tab;
-      const tabId = tab?.id;
-      const frameId = _sender?.frameId || 0;
-      const pageUrl = msg.pageUrl || tab?.url || "";
-      const direct = /^https?:/i.test(msg.src || "")
-        ? String(msg.src).split("#")[0] : "";
-      let chosen = "";
-      if (tabId != null) {
-        chosen = await streamFor(tabId, frameId);
-        if (!chosen && (await probeManifests(tabId, frameId)) > 0) {
-          chosen = await streamFor(tabId, frameId);
-        }
-      }
-      if (chosen) {
-        const result = await sendBatch([chosen], {
-          referrer: pageUrl, private: !!tab?.incognito, explicit: true,
-        });
-        if (result.ok) bumpStat("intercepted");
-        reply(result);
-        return;
-      }
-      // A `<video>` with a plain source whose response was classified as a
-      // whole file (not a range piece) is the file itself: send it directly,
-      // no page resolution needed.
-      if (direct && tabId != null) {
-        const whole = (await listSniff(tabId)).some(item =>
-          item.url === direct && (item.kind === "video" || item.kind === "audio"));
-        if (whole) {
-          const result = await sendBatch([direct], {
-            referrer: pageUrl, private: !!tab?.incognito, explicit: true,
-          });
-          if (result.ok) bumpStat("intercepted");
-          reply(result);
-          return;
-        }
-      }
-      // No stream: the video's own page, which is what yt-dlp reads.
-      const own = await videoAddress(msg, pageUrl, _sender);
-      if (!own) {
-        reply({ ok: false, why: "unnamed", error: t("bg_errNoMedia", "未嗅探到媒体流") });
-        return;
-      }
-      // An app that predates `/browser/video` reads `{video:true}` as a plain
-      // download and saves the page's HTML. The capability is in the rules
-      // answer; ask once more before sending anything the app would misread.
-      let capability = await loadRules();
-      if (!capability || capability.videoIntent !== true) capability = await refreshRules();
-      if (!capability || capability.ok !== true || capability.videoIntent !== true) {
-        reply({ ok: false, why: "app-outdated",
-                error: t("bg_errAppOutdated", "Siphon 需要更新后才能解析视频页") });
-        return;
-      }
-      const result = await videoHandoff({
-        url: own, src: direct, title: msg.title || "",
-        referrer: pageUrl, pageUrl, private: !!tab?.incognito,
-      });
-      if (result.ok) bumpStat("intercepted");
-      reply(result);
-    })();
+    // Answering through a promise, not by replying inside the handler: a throw
+    // used to leave the message unanswered, and "no answer" can only be rendered
+    // as a generic failure. Now the button is told what actually went wrong.
+    pageMediaHandoff(msg, _sender).then(reply, error => reply({
+      ok: false, why: "failed",
+      error: String((error && error.message) || error || ""),
+    }));
     return true;
   }
   // This-page image grabber: collect `<img>` / `srcset` candidates with their

@@ -797,6 +797,26 @@ MESSAGES = {
         "zh-Hans": "无法识别此视频",
         "zh-Hant": "無法辨識此影片",
     },
+    "page_btnNotRunning": {
+        "en": "Siphon is not responding",
+        "zh-Hans": "Siphon 未响应",
+        "zh-Hant": "Siphon 沒有回應",
+    },
+    "page_btnToken": {
+        "en": "Invalid token",
+        "zh-Hans": "令牌无效",
+        "zh-Hant": "權杖無效",
+    },
+    "page_btnReload": {
+        "en": "Reload the page",
+        "zh-Hans": "请刷新页面",
+        "zh-Hant": "請重新整理頁面",
+    },
+    "bg_errAppUnreachable": {
+        "en": "Siphon is not reachable; check that the app is installed and its local API is on",
+        "zh-Hans": "连不上 Siphon：请确认应用已安装并已开启本地控制接口",
+        "zh-Hant": "連不上 Siphon：請確認應用程式已安裝並已開啟本機控制介面",
+    },
     "page_btnAppOutdated": {
         "en": "Update Siphon first",
         "zh-Hans": "请更新 Siphon",

@@ -632,6 +632,14 @@ grep -q "mdmBrowserVideoAsync" Sources/Siphon/MDM/StoreMDMBridge.swift
 grep -q '"/browser/video"' Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift
 grep -q '"/browser/video"' Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift
 grep -q '"/browser/video"' Sources/SiphonNM/main.swift
+# A handler that throws must still answer: an unanswered message is exactly what
+# made the floating button collapse into a generic "发送失败" with no lead.
+grep -q "pageMediaHandoff" Resources/BrowserExtension/background.js
+grep -q 'why: "failed"' Resources/BrowserExtension/background.js
+grep -q "failure.why" Resources/BrowserExtension/background.js
+grep -q "page_btnReload" Resources/BrowserExtension/page.js
+grep -q "page_btnNotRunning" Resources/BrowserExtension/page.js
+grep -q "page_btnToken" Resources/BrowserExtension/page.js
 # Download popup: every new task must surface the compact NDM-style panel
 # (speed / overall / per-segment), it must float without activating the app,
 # and a new download must no longer raise the full main window.
@@ -779,8 +787,8 @@ grep -q "let port = Aria2Bootstrap.btListenPort" Sources/Siphon/Views/SettingsIn
 # A stale `captureAll: false` in extension storage silently disables capture;
 # keep the one-time upgrade repair and the version bump that triggers it.
 grep -q "CAPTURE_MIGRATION_KEY" Resources/BrowserExtension/background.js
-grep -q '"version": "0.6.1"' Resources/BrowserExtension/manifest.json
-grep -q '"version": "0.6.1"' Resources/BrowserExtension/manifest-firefox.json
+grep -q '"version": "0.6.2"' Resources/BrowserExtension/manifest.json
+grep -q '"version": "0.6.2"' Resources/BrowserExtension/manifest-firefox.json
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest.json"))'
 python3 -c 'import json; json.load(open("Resources/BrowserExtension/manifest-firefox.json"))'
 if command -v node >/dev/null 2>&1; then
