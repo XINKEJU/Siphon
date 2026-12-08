@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-08
+
 ### Added
 
 - `docs/` 文档体系：`ARCHITECTURE.md`（分层、并发模型、状态机、持久化）、`PROTOCOLS.md`（协议矩阵与边界）、`API.md`（REST / MCP / CLI / 扩展握手）、`UI.md`（窗口代际与系统集成）、`DESIGN.md`（技术选型与 MDM 契约）、`TESTING.md`（34 步套件与回归断言）。
@@ -43,7 +45,7 @@
   - `PreviewServer.swift`（523 行）→ `PreviewServer.swift` + `+Request` / `+Streaming`，`PreviewRegistry` 独立成文件。
   - `UpdateChecker.swift`（511 行）→ `UpdateChecker.swift` + `+VersionRules` / `+BundleTrust` / `+Install`。
   - `Aria2Engine.swift`（501 行）→ `Aria2Engine.swift` + `+WebSocket` / `+Options` / `+Polling` / `+Torrent`。
-- 当前 `Sources/` 共 238 个文件，最大 `AppDelegate.swift` 490 行。
+- 当前 `Sources/` 共 239 个文件，最大 `AppDelegate.swift` 490 行。
 
 ## [0.6.0] - 2026-12-08
 

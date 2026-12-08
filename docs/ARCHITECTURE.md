@@ -170,4 +170,4 @@ Tests/                           向量、解析、协议矩阵与端到端测�
 
 ## 单一职责与文件规模
 
-拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `Sources/` 下 **238 个 Swift 文件，没有任何一个超过 500 行**（最大 `AppDelegate.swift` 490 行）。
+拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `Sources/` 下 **239 个 Swift 文件，没有任何一个超过 500 行**（最大 `AppDelegate.swift` 490 行）。
