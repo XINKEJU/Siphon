@@ -25,6 +25,8 @@
             <SolidColorBrush x:Key="SiphonSelectionBrush" Color="#3338BDF8" />
             <SolidColorBrush x:Key="SiphonIconTileBrush" Color="#1F38BDF8" />
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3121620" />
+            <!-- 工具栏图标按钮的悬停底色（按下态用透明度压暗，不另设色）。 -->
+            <SolidColorBrush x:Key="SiphonIconButtonHoverBrush" Color="#1FFFFFFF" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3121620" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3121620" />
 
@@ -71,6 +73,8 @@
             <SolidColorBrush x:Key="SiphonSelectionBrush" Color="#262563EB" />
             <SolidColorBrush x:Key="SiphonIconTileBrush" Color="#142563EB" />
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="#B3F4F6FA" />
+            <!-- 工具栏图标按钮的悬停底色（按下态用透明度压暗，不另设色）。 -->
+            <SolidColorBrush x:Key="SiphonIconButtonHoverBrush" Color="#140F172A" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#B3F4F6FA" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#B3F4F6FA" />
 
@@ -117,6 +121,7 @@
             <SolidColorBrush x:Key="SiphonSelectionBrush" Color="Black" />
             <SolidColorBrush x:Key="SiphonIconTileBrush" Color="Black" />
             <SolidColorBrush x:Key="SiphonPaneBrush" Color="Black" />
+            <SolidColorBrush x:Key="SiphonIconButtonHoverBrush" Color="#33FFFFFF" />
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Black" />
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Black" />
 
@@ -232,19 +237,83 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
 
-    <!-- 40×40 是 AppBarButton 模板里 ContentPresenter 的最小尺寸，再压就会把图标切掉上下边。 -->
-    <Style x:Key="SiphonToolbarButtonStyle" TargetType="AppBarButton">
-        <Setter Property="Width" Value="40" />
-        <Setter Property="Height" Value="40" />
+    <!--
+        工具栏图标按钮：自绘模板。
+        AppBarButton 的默认模板会为隐藏的 Label 预留行高，图标在 40×40 里被压到下方；
+        这里用 Button + ContentPresenter 双居中，几何完全可控。
+    -->
+    <Style x:Key="SiphonIconButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="36" />
+        <Setter Property="Height" Value="36" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="Margin" Value="1,0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent" Width="36" Height="36">
+                        <!-- 悬停/按下只改 Opacity，颜色仍走主题资源，深色/浅色都跟着变。 -->
+                        <Border x:Name="Hover" CornerRadius="8" Opacity="0"
+                                Background="{ThemeResource SiphonIconButtonHoverBrush}" />
+                        <ContentPresenter x:Name="Presenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Hover"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="1" Duration="0" />
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Hover"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="1" Duration="0" />
+                                        <DoubleAnimation Storyboard.TargetName="Root"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0.75" Duration="0" />
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Root"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0.35" Duration="0" />
+                                    </Storyboard>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 工具栏分组竖线。 -->
+    <Style x:Key="SiphonToolbarSeparatorStyle" TargetType="Border">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Margin" Value="6,0" />
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{ThemeResource SiphonDividerBrush}" />
     </Style>
 
     <Style x:Key="SiphonNavItemStyle" TargetType="NavigationViewItem">
         <Setter Property="MinHeight" Value="36" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="Margin" Value="6,1" />
+        <!-- 不能给左右 Margin：折叠态图标的水平位置按「项左边缘 + CompactPaneLength/2」算，
+             一旦加左外边距，整列图标会整体右移，看起来就不居中了。 -->
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="Padding" Value="0" />
     </Style>
 
     <!-- 面板折叠按钮：28×28 透明底，悬停才显示浅色块，避免抢视线。 -->

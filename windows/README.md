@@ -738,6 +738,23 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   图标字体，用正文字体渲染就是一个空心方框。新增 `SiphonSortGlyphStyle`
   （`FontFamily="{ThemeResource SymbolThemeFontFamily}"`）套到 14 个 `SortGlyph` 上。
 
+## 图标居中与搜索框
+
+- **侧栏图标偏右**：折叠态（48 DIP）里图标的水平位置是「项左边缘 + 24 DIP」，不是「项内居中」。
+  导航项原本带 `Margin="6,1"`，项左边缘右移 6 DIP，整列图标跟着右移 6 DIP，看起来贴着右边缘。
+  已改为 `Margin="0,1"` + `Padding="0"`：项宽回到 48 DIP，图标中心落在 24 DIP，与窄栏中线重合
+  （实测图标中心 38.5–40.5px，栏中线 40px）。展开态文字排版不变。
+- **工具栏图标下沉**：`AppBarButton` 的默认模板给隐藏的 `Label` 预留了行高，图标在 40×40 里
+  被压到下半部分（实测比按钮中心低 5.5px / 4.4 DIP）。`CommandBar` 也带来额外缩进。
+  已整块换成 `StackPanel` + `Button` + 自绘 `SiphonIconButtonStyle`：模板里 `ContentPresenter`
+  双居中，36×36 按钮、16px 图标、`Spacing="2"`，分组竖线改用 1×18 的 `Border`。
+  实测 11 个图标相对按钮中心的垂直偏移为 0px。
+  悬停/按下/禁用三态改由模板的 `VisualState` 驱动（悬停只叠一层 `Opacity` 控制的主题色，
+  按下再压 0.75，禁用 0.35），不再依赖 `AppBarButton` 的隐式样式。
+- **搜索框占位文字下半截被切**：`Height="30"` 小于 `AutoSuggestBox` 内层 `TextBox` 的
+  最小高度 32，文字被顶到框底、下缘被裁（实测文字上留白 18px、下留白 2px）。
+  已改为 `MinHeight="34"` 让控件自己按内容居中，现在上下留白各 13px。
+
 ## 左右面板折叠
 
 两侧面板都能收起，状态写入 `config.json`（`navPaneOpen` / `detailPaneOpen`），重启后保持。

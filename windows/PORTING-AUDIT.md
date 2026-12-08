@@ -89,7 +89,7 @@
 | # | 功能 | macOS 依据 | 可移植性 | 状态 | Windows 现状与缺失点 |
 |---|---|---|---|---|---|
 | A1 | 单窗口三栏主界面 | `Views/ContentView.swift:145-214` | 🟡 | 已对齐 | `MainWindow.xaml` NavigationView + 14 列表 + 300px 详情列；分类栏 232px（非 143pt）。 |
-| A2 | 顶部 11 项直达工具栏 | `ContentView.swift` | 🟡 | 已对齐 | `CommandBar` 中 11 个 `AppBarButton`，无「更多」折叠。 |
+| A2 | 顶部 11 项直达工具栏 | `ContentView.swift` | 🟡 | 已对齐 | 11 个 36×36 图标按钮（`StackPanel` + `Button` + 自绘模板，图标严格居中），无「更多」折叠；分组竖线为 1×18 `Border`。 |
 | A3 | 14 列：排序/拖宽/重排/显隐/过滤/列宽持久化 | `Views/TaskTableView.swift:39-214` | 🟡 | 已对齐 | 14 列齐全；排序、拖宽、重排、显隐、每列过滤与 `ui-state.json` 持久化均已实测。 |
 | A4 | 分类树（含自定义分类） | `MDMCategoryTreeView` | 🟡 | 已对齐 | All/Unfinished/Finished/Queues + 7 个文件类型分类有计数；自定义分类动态导航节点（按扩展名过滤，Options 可编辑）；选中 Queues 时展开各命名队列子节点（C3）。 |
 | A5 | 底部状态栏 5 项 | `statusBar` | 🟢 | 已对齐 | 活动数 / 总速度 / 等待数 / 队列数 / 磁盘剩余 / 网络状态均已实测显示。 |
