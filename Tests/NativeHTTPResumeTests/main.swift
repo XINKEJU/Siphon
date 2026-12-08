@@ -74,8 +74,40 @@ let fixtureSHA512 = SHA512.hash(data: fixture)
 
 // MARK: test servers
 
+/// A fixed-port fixture must actually own its port.
+///
+/// The readiness probe below is a plain TCP connect, so any listener on that
+/// port satisfies it: the suite then talks to a stranger instead of its own
+/// fixture, and the result reads as an engine bug (an orphaned aria2c once made
+/// a fully preallocated `.part` look "published as zeros"). Bind first —
+/// `SO_REUSEADDR` lets a lingering TIME_WAIT through but still refuses a live
+/// listener — and stop with an actionable message instead of measuring garbage.
+func requireFreePort(_ port: UInt16, label: String) {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return }
+    var yes: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let rc = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    close(fd)
+    if rc != 0 {
+        print("FAIL  \(label): port \(port) is already in use — "
+              + "reap the stale listener (lsof -nP -iTCP:\(port)) and rerun")
+        failCount += 1
+        exit(2)
+    }
+}
+
 func startServer(port: UInt16, honorRange: Bool, advertiseRange: Bool? = nil,
                  etag: String, sendLength: Bool = true) -> Process {
+    requireFreePort(port, label: "fixture port for etag \(etag)")
     // `advertiseRange` lets a test lie on HEAD while ignoring Range on GET —
     // the unknown-size + 200 downgrade path that used to complete an empty file.
     let advertises = advertiseRange ?? honorRange

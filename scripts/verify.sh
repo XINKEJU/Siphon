@@ -86,6 +86,31 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"; kill "${SERVER_PID:-}" "${SERVER2_PID:-}" "${SERVER3_PID:-}" \
       "${SERVER4_PID:-}" "${ED2K_PID:-}" 2>/dev/null || true' EXIT
 
+# Reap fixtures left behind by an interrupted run. Every network test binds a
+# *fixed* port and its readiness probe is a plain TCP connect, so a stale
+# listener makes the probe succeed against the wrong peer: the suite then
+# measures a daemon instead of its fixture and reports a code bug that is not
+# there (an orphaned aria2c on 18790 once "proved" that a preallocated `.part`
+# was published as zeros). Only test-owned processes are touched: python
+# `http.server` fixtures and aria2 daemons whose download dir is the system
+# temp dir. The user's real app daemon works in their download folder and is
+# never matched.
+REAPED=0
+for pat in "http.server 187" "echo_server.py"; do
+    if pkill -f "$pat" 2>/dev/null; then REAPED=$((REAPED + 1)); fi
+done
+for pid in $(pgrep -f "aria2c" 2>/dev/null || true); do
+    cmdline="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+    case "$cmdline" in
+        *"/var/folders/"*|*"/T/tmp"*)
+            case "$cmdline" in
+                *"--enable-rpc"*) kill "$pid" 2>/dev/null && REAPED=$((REAPED + 1)) ;;
+            esac
+            ;;
+    esac
+done
+[[ "$REAPED" -gt 0 ]] && echo "NOTE  reaped $REAPED stale fixture process(es) from an earlier run"
+
 echo "== [1/34] swift build =="
 if swift build >"$TMP/build.log" 2>&1; then
     echo "PASS  swift build"
@@ -164,6 +189,7 @@ if command -v aria2c >/dev/null 2>&1; then
         Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift \
         Sources/Siphon/Engines/Aria2/Aria2RPC.swift \
         Sources/Siphon/Engines/Aria2/Aria2Engine.swift \
+        Sources/Siphon/Engines/Aria2/Aria2Engine+*.swift \
         Sources/Siphon/Engines/Torrent/TorrentBackend.swift \
         Sources/Siphon/Engines/Torrent/Aria2TorrentBackend.swift \
         "${ARIA2_DEFAULTS[@]}"
@@ -214,6 +240,7 @@ PROTOCOL_SOURCES=(
     Sources/Siphon/Engines/Aria2/Aria2Bootstrap.swift
     Sources/Siphon/Engines/Aria2/Aria2RPC.swift
     Sources/Siphon/Engines/Aria2/Aria2Engine.swift
+    Sources/Siphon/Engines/Aria2/Aria2Engine+*.swift
     "${ARIA2_DEFAULTS[@]}"
 )
 swiftc -framework Network -framework SystemConfiguration -framework JavaScriptCore \
@@ -494,7 +521,7 @@ swiftc -o "$TMP/webdav" Tests/WebDAVTests/main.swift Sources/Siphon/Protocols/We
 
 echo "== [26/34] self-update feed parsing + version compare + SHA-256 (offline) =="
 swiftc -framework AppKit -o "$TMP/updater" Tests/UpdateCheckerTests/main.swift \
-    Sources/Siphon/Managers/UpdateChecker.swift
+    Sources/Siphon/Managers/UpdateChecker.swift Sources/Siphon/Managers/UpdateChecker+*.swift
 "$TMP/updater"
 
 echo "== [27/34] netrc parsing + host lookup (offline) =="
@@ -504,7 +531,7 @@ swiftc -o "$TMP/netrc" Tests/NetRCTests/main.swift Sources/Siphon/Protocols/NetR
 echo "== [28/34] streaming preview server (Range + live watermark) =="
 swiftc -framework Network -framework Security -o "$TMP/preview" \
     Tests/PreviewServerTests/main.swift \
-    Sources/Siphon/Managers/PreviewServer.swift
+    Sources/Siphon/Managers/PreviewRegistry.swift Sources/Siphon/Managers/PreviewServer.swift Sources/Siphon/Managers/PreviewServer+*.swift
 "$TMP/preview"
 
 echo "== [29/34] native messaging framing (4-byte LE length + caps) =="
@@ -879,9 +906,19 @@ grep -q "MDMAccountsPage" Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 # a newly added source that is referenced must be added to the right list, or a
 # step breaks; a path that was deleted must be removed from the list.
 python3 - <<'PY'
-import os, re, sys
+import glob, os, re, sys
 script = open("scripts/verify.sh", encoding="utf-8").read()
-referenced = set(re.findall(r"Sources/[\w/\-]+\.swift", script))
+tokens = re.findall(r"Sources/[\w/\-+*.]+\.swift", script)
+referenced = set()
+for token in tokens:
+    # Lists may use shell globs (`Type+*.swift`) so a physical split does not
+    # silently drop files from a hand-listed swiftc invocation: expand them and
+    # treat the real files as referenced. A glob that matches nothing contributes
+    # no path (there is nothing to be stale).
+    if "*" in token:
+        referenced.update(glob.glob(token))
+    else:
+        referenced.add(token)
 sources = [os.path.join(root, name)
            for root, _, files in os.walk("Sources")
            for name in files if name.endswith(".swift")]
