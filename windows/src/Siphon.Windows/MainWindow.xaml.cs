@@ -187,6 +187,9 @@ public sealed partial class MainWindow : Window
             // E2/E5：重启后恢复上次选择的主题与界面缩放。
             ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode, _manager.Config.UiScale);
 
+            // 左右面板的开合状态也跟随上次退出时保存的配置。
+            ApplyPaneState();
+
             // C9：应用启动事件音效（配置了 .wav 播放配置，否则系统提示音）。
             EventSoundPlayer.Play(EventSoundPlayer.AppStartKey,
                 _manager.Config.EventSounds, _manager.Config.EventSoundsEnabled);
@@ -243,6 +246,10 @@ public sealed partial class MainWindow : Window
         }
 
         _pendingRequests.Clear();
+
+        // 启动后把焦点交给任务列表：方向键可直接选任务，Ctrl+B / Ctrl+Shift+B 等
+        // 窗口级快捷键也才走得到加速器（焦点不在 XAML 树内时加速器不触发）。
+        TaskList.Focus(FocusState.Programmatic);
     }
 
     private void Manager_Changed(object? sender, EventArgs e)
@@ -1207,6 +1214,76 @@ public sealed partial class MainWindow : Window
         {
             DispatcherQueue?.TryEnqueue(ApplyLocale);
         }
+    }
+
+    // ── 左右面板折叠 ────────────────────────────────────────────────────────
+
+    /// <summary>详情检查器是否展开；折叠后列宽收到 44 DIP 竖条。</summary>
+    private bool _detailPaneOpen = true;
+
+    private const double DetailPaneExpandedWidth = 300;
+    private const double DetailPaneRailWidth = 44;
+
+    private void ToggleNavPane_Click(object sender, RoutedEventArgs e)
+        => NavView.IsPaneOpen = !NavView.IsPaneOpen;
+
+    private void ToggleNavPaneAccelerator_Invoked(KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        NavView.IsPaneOpen = !NavView.IsPaneOpen;
+    }
+
+    /// <summary>导航栏开合（汉堡按钮、Ctrl+B、菜单勾选都汇总到这里）→ 回写配置。</summary>
+    private void NavView_PaneToggled(NavigationView sender, object args)
+    {
+        ToggleNavPaneItem.IsChecked = sender.IsPaneOpen;
+        SavePaneState();
+    }
+
+    private void ToggleDetailPane_Click(object sender, RoutedEventArgs e)
+        => SetDetailPaneOpen(!_detailPaneOpen);
+
+    private void ToggleDetailPaneAccelerator_Invoked(KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        SetDetailPaneOpen(!_detailPaneOpen);
+    }
+
+    private void SetDetailPaneOpen(bool open)
+    {
+        _detailPaneOpen = open;
+        DetailColumn.Width = new GridLength(open ? DetailPaneExpandedWidth : DetailPaneRailWidth);
+        DetailFull.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        DetailRail.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        ToggleDetailPaneItem.IsChecked = open;
+        SavePaneState();
+    }
+
+    /// <summary>两个面板的开合状态都存进 config.json，重启后保持。</summary>
+    private void SavePaneState()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        _manager.Config.NavPaneOpen = NavView.IsPaneOpen;
+        _manager.Config.DetailPaneOpen = _detailPaneOpen;
+        _manager.Config.Save();
+    }
+
+    private void ApplyPaneState()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        NavView.IsPaneOpen = _manager.Config.NavPaneOpen;
+        ToggleNavPaneItem.IsChecked = NavView.IsPaneOpen;
+        SetDetailPaneOpen(_manager.Config.DetailPaneOpen);
     }
 
     private void UpdateDetail()

@@ -738,6 +738,23 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   图标字体，用正文字体渲染就是一个空心方框。新增 `SiphonSortGlyphStyle`
   （`FontFamily="{ThemeResource SymbolThemeFontFamily}"`）套到 14 个 `SortGlyph` 上。
 
+## 左右面板折叠
+
+两侧面板都能收起，状态写入 `config.json`（`navPaneOpen` / `detailPaneOpen`），重启后保持。
+
+- **左侧分类栏**：`NavigationView` 打开内置汉堡按钮（`IsPaneToggleButtonVisible`），
+  展开 232 DIP、折叠 48 DIP 只留图标。`PaneOpened` / `PaneClosed` 回写配置并同步菜单勾选。
+- **右侧任务详情**：`DetailColumn` 展开 300 DIP，折叠 44 DIP 竖条——竖条顶部是展开按钮，
+  下面是竖排的「任务详情」。折叠时列表自动变宽（`Grid` 星号列吸收剩余宽度）。
+- **入口**：汉堡按钮、详情标题栏右侧的 `›`、详情竖条上的 `‹`、`查看` 菜单的两个勾选项、
+  `Ctrl+B` / `Ctrl+Shift+B`。
+- **快捷键为什么要焦点**：`KeyboardAccelerator` 走焦点链，焦点不在 XAML 树内（例如刚启动时
+  焦点在窗口框架上）就不触发。已改为启动时 `TaskList.Focus(...)`，方向键可直接选任务，
+  快捷键也不再需要先点一下窗口。
+
+实测：汉堡按钮、`›`、`Ctrl+B`、`Ctrl+Shift+B` 四条路径都能开合，配置随之改写；
+重启后按上次状态恢复；`查看` 菜单勾选与面板状态始终一致。
+
 ## 尚未实现（后续阶段）
 
 全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：

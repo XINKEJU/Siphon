@@ -8,6 +8,12 @@
 
     <Grid x:Name="RootLayout" Background="{ThemeResource SiphonWindowBackgroundBrush}"
           AllowDrop="True" DragOver="RootLayout_DragOver" Drop="RootLayout_Drop">
+        <!-- 面板折叠快捷键挂在根布局上：菜单里的 KeyboardAcceleratorTextOverride 只显示文字，
+             真正的注册在这里，菜单没展开时也能用。 -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="ToggleNavPaneAccelerator_Invoked" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="B" Invoked="ToggleDetailPaneAccelerator_Invoked" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -138,6 +144,12 @@
 
                 <MenuBarItem Title="查看">
                     <MenuFlyoutItem Text="列设置…" Click="Columns_Click" />
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="ToggleNavPaneItem" Text="显示左侧分类栏" IsChecked="True"
+                                          KeyboardAcceleratorTextOverride="Ctrl+B" Click="ToggleNavPane_Click" />
+                    <ToggleMenuFlyoutItem x:Name="ToggleDetailPaneItem" Text="显示任务详情面板" IsChecked="True"
+                                          KeyboardAcceleratorTextOverride="Ctrl+Shift+B" Click="ToggleDetailPane_Click" />
+                    <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Quick Look 预览" Click="QuickLook_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Modifiers="Control" Key="Y" />
@@ -215,13 +227,15 @@
             Grid.Row="1"
             PaneDisplayMode="Left"
             IsPaneOpen="True"
-            IsPaneToggleButtonVisible="False"
+            IsPaneToggleButtonVisible="True"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="False"
             OpenPaneLength="232"
             CompactPaneLength="48"
             IsTitleBarAutoPaddingEnabled="False"
             Background="Transparent"
+            PaneOpened="NavView_PaneToggled"
+            PaneClosed="NavView_PaneToggled"
             SelectionChanged="NavView_SelectionChanged">
 
             <NavigationView.PaneHeader>
@@ -278,7 +292,8 @@
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="300" />
+                    <!-- 详情检查器：展开 300 DIP，折叠后留 44 DIP 竖条（由代码按配置切换）。 -->
+                    <ColumnDefinition x:Name="DetailColumn" Width="300" />
                 </Grid.ColumnDefinitions>
 
                 <!-- 顶部工具栏：MDM 11 项直达，无「更多」折叠。 -->
@@ -621,21 +636,37 @@
                 </ListView>
                 </Grid>
 
-                <!-- 右侧检查器：先放空状态与占位详情，后续接 TaskDetailView。 -->
+                <!-- 右侧检查器：展开显示详情，折叠后收成 44 DIP 竖条（点竖条顶部按钮重新展开）。 -->
                 <Border Grid.Row="1" Grid.Column="1"
                         Background="{ThemeResource SiphonSurfaceBrush}"
                         BorderBrush="{ThemeResource SiphonDividerBrush}"
                         BorderThickness="1,0,0,0">
                     <Grid>
+                        <!-- 展开态 -->
+                        <Grid x:Name="DetailFull">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <StackPanel Padding="16,14,16,8" Spacing="2">
-                            <TextBlock Text="任务详情" Style="{StaticResource SiphonTitleTextStyle}" />
-                            <TextBlock Text="检查器 · 实时任务" Style="{StaticResource SiphonCaptionTextStyle}" />
-                        </StackPanel>
+                        <Grid Padding="16,12,10,6" ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="任务详情" Style="{StaticResource SiphonTitleTextStyle}" />
+                                <TextBlock Text="检查器 · 实时任务" Style="{StaticResource SiphonCaptionTextStyle}" />
+                            </StackPanel>
+                            <Button x:Name="CollapseDetailButton" Grid.Column="1"
+                                    Style="{StaticResource SiphonPaneToggleButtonStyle}"
+                                    AutomationProperties.Name="折叠详情面板"
+                                    ToolTipService.ToolTip="折叠详情面板（Ctrl+Shift+B）"
+                                    Click="ToggleDetailPane_Click">
+                                <FontIcon Glyph="&#xE76C;" FontSize="12"
+                                          Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                            </Button>
+                        </Grid>
 
                         <ScrollViewer Grid.Row="1" Padding="16,0,16,16" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="DetailPanel" Spacing="14">
@@ -746,6 +777,24 @@
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
+                        </Grid>
+
+                        <!-- 折叠态：44 DIP 竖条，顶部按钮重新展开。 -->
+                        <Grid x:Name="DetailRail" Visibility="Collapsed" Background="Transparent">
+                            <StackPanel Spacing="10" Padding="0,12,0,0" HorizontalAlignment="Center">
+                                <Button x:Name="ExpandDetailButton"
+                                        Style="{StaticResource SiphonPaneToggleButtonStyle}"
+                                        AutomationProperties.Name="展开详情面板"
+                                        ToolTipService.ToolTip="展开详情面板（Ctrl+Shift+B）"
+                                        Click="ToggleDetailPane_Click">
+                                    <FontIcon Glyph="&#xE76B;" FontSize="12"
+                                              Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                                </Button>
+                                <TextBlock Text="任务详情" Width="14" TextWrapping="Wrap"
+                                           FontSize="11" LineHeight="15" TextAlignment="Center"
+                                           Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                            </StackPanel>
+                        </Grid>
                     </Grid>
                 </Border>
 

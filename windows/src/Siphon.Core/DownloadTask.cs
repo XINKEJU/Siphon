@@ -200,6 +200,12 @@ public sealed class SiphonConfig
     /// </summary>
     public string Material { get; set; } = "mica";
 
+    /// <summary>左侧分类栏是否展开；折叠后只保留 48px 图标条。</summary>
+    public bool NavPaneOpen { get; set; } = true;
+
+    /// <summary>右侧任务详情检查器是否展开；折叠后只保留 44px 竖条。</summary>
+    public bool DetailPaneOpen { get; set; } = true;
+
     /// <summary>C5：空闲限速开关。</summary>
     public bool IdleLimitEnabled { get; set; }
 
