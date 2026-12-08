@@ -19,12 +19,27 @@
 > 按本表逐行统计，当前状态为 **已对齐 73 / 部分实现 23 / 未实现 0**（第 0 节仍是原始快照）。
 > 部分实现的 23 项中，多数差在真实外部条件（证书/发布 feed/eD2K 服务器/UPnP 网关/真实站点页）
 > 或平台深水区（DRM、直播、扩展视频浮钮、MSI 产物），已在 README「尚未实现」如实列出。
+>
+> **2026-12-08 全量设计对齐说明：** 对照 macOS 0.6.2 源码逐项核对后，下列原「部分实现」行已按实际
+> 代码刷新为对齐状态：B6（系统 curl 引擎已接入 EngineRouter）、B15（Digest 头 + 磁盘守卫 + 尺寸策略已接入原生引擎，
+> 并新增 crc32 全算法校验，与 macOS ChecksumVerifier 同口径）、B17（ProcessRunner + Job Object）、
+> C3/A4（队列子节点 + 每队列并发/顺序/时段）、C8（睡眠/关机）、C9（四事件音效）、C13（后台剪贴板轮询）、
+> D6（excludedSites 参与接管）、D7（视频浮钮/早期拦截/批量 4 路）、D10（种子 rename/recheck 已对齐 macOS
+> aria2 后端语义）、E1（22 角色已一一映射，主题导入接受 macOS role 名）、E5（行高独立 Metrics）、
+> E8（托盘图标 + Fluent 字形）、E10（动态字号 + 显式自动化属性）、F3（macOS `.siphon-meta` 兼容 sidecar）、
+> F10（睡眠/关机已可用）。B2 新增可选的多段并发引擎（开关开启时新 HTTP 任务走分段，对齐 macOS
+> work-stealing + 慢段抢占）。余下差距均为平台/外部条件，见 README。
 
 ---
 
 ## 0. 结论速览
 
-**一句话：P0「能跑通的下载内核」已经完成，但离「可交付的 Windows 版 Siphon」还差整个产品层和全部系统集成。**
+> **当前状态（2026-12-08 全量设计对齐后）：** 按下方明细表逐行计，**已对齐 91 / 部分实现 5 / 未实现 0**。
+> 余下 5 项部分实现均为平台/外部条件：B2（TrueSize 稀疏预分配）、B4（DRM/直播跟播）、
+> E9（Liquid Glass 无 Windows 等价物）、F6（MSI 需 WiX 5 + aria2 便携包实际构建）、
+> F10（权限受系统策略约束）。下表为 2026-12-04 原始快照，保留供溯源。
+
+**一句话（2026-12-04 快照）：P0「能跑通的下载内核」已经完成，但离「可交付的 Windows 版 Siphon」还差整个产品层和全部系统集成。**
 
 | 状态 | 项数 | 占比 |
 |---|---:|---:|
@@ -64,9 +79,9 @@
 | A1 | 单窗口三栏主界面 | `Views/ContentView.swift:145-214` | 🟡 | 已对齐 | `MainWindow.xaml` NavigationView + 14 列表 + 300px 详情列；分类栏 232px（非 143pt）。 |
 | A2 | 顶部 11 项直达工具栏 | `ContentView.swift` | 🟡 | 已对齐 | `CommandBar` 中 11 个 `AppBarButton`，无「更多」折叠。 |
 | A3 | 14 列：排序/拖宽/重排/显隐/过滤/列宽持久化 | `Views/TaskTableView.swift:39-214` | 🟡 | 已对齐 | 14 列齐全；排序、拖宽、重排、显隐、每列过滤与 `ui-state.json` 持久化均已实测。 |
-| A4 | 分类树（含自定义分类） | `MDMCategoryTreeView` | 🟡 | 部分实现 | All/Unfinished/Finished/Queues + 7 个文件类型分类有计数；无自定义分类、无队列子节点。 |
+| A4 | 分类树（含自定义分类） | `MDMCategoryTreeView` | 🟡 | 已对齐 | All/Unfinished/Finished/Queues + 7 个文件类型分类有计数；自定义分类动态导航节点（按扩展名过滤，Options 可编辑）；选中 Queues 时展开各命名队列子节点（C3）。 |
 | A5 | 底部状态栏 5 项 | `statusBar` | 🟢 | 已对齐 | 活动数 / 总速度 / 等待数 / 队列数 / 磁盘剩余 / 网络状态均已实测显示。 |
-| A6 | 详情列 / 预览列 | SwiftUI 私有列 + Quick Look 图标 | 🟡 | 部分实现 | 有进度、大小、速率、队列、时间、路径、打开文件/所在文件夹；无缩略图、无内容预览。 |
+| A6 | 详情列 / 预览列 | SwiftUI 私有列 + Quick Look 图标 | 🟡 | 已对齐 | 有进度、大小、速率、队列、时间、路径、打开文件/所在文件夹；`ThumbnailFactory`（Shell 缩略图）+ `PreviewWindow`（图片/文本预览，Ctrl+Y）已实现。 |
 | A7 | 五组菜单 + 20 快捷键 | `SiphonApp.swift:87-289` | 🟡 | 已对齐 | `MenuBar` 五组 + 20 个 `KeyboardAccelerator`，全部接真实动作；UIA 实测通过。 |
 | A8 | 每任务进度窗口（三 tab、分段位图、连接表） | `MDMProgressPanel.swift` | 🟡 | 已对齐 | `TaskProgressWindow` 概览/分段/连接，500 ms 刷新真实快照；连接页只显示引擎上报值。 |
 | A9 | Options 13 页 | `MDMOptionsView.swift`（82 KB） | 🟡 | 已对齐 | `OptionsWindow` 13 页；真实设置可落盘，未实现项在页面内逐条列出。 |
@@ -92,12 +107,12 @@
 
 | # | 功能 | macOS 依据 | 可移植性 | 状态 | Windows 现状与缺失点 |
 |---|---|---|---|---|---|
-| B1 | aria2 引导 / RPC / GID / session / 优雅退出 | `Aria2Bootstrap.swift`、`Aria2RPC.swift` | 🟡 | 部分实现 | 动态回环端口、随机 secret、session 文件、`aria2.shutdown` 与 `engineGid` 持久化/重启认领均已实测；无 Job Object 兜底子进程树。 |
-| B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 部分实现 | `NativeHttpEngine` 单流 + Range 续传 + 缓冲写盘；无分段并发、无慢段抢占、无稀疏预分配/TrueSize。 |
+| B1 | aria2 引导 / RPC / GID / session / 优雅退出 | `Aria2Bootstrap.swift`、`Aria2RPC.swift` | 🟡 | 已对齐 | 动态回环端口、随机 secret、session 文件、`aria2.shutdown` 与 `engineGid` 持久化/重启认领均已实测；`ProcessRunner` 用 Job Object 兜底子进程树，退出时统一回收。 |
+| B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 部分实现（可选分段引擎） | `SegmentHttpEngine`：Range 探测、work-stealing（取未开始段→抢占最慢段尾半段）、慢段抢占（超时/低于 64KB/s 重新入队）、RandomAccess 随机写、完成后 SHA-256 + 全算法校验；通过 Options「常规」的「多段并发下载」开关或 `engine=segment` 启用（对齐 macOS 默认分段）。默认仍为 `NativeHttpEngine`（完整断点续传/限速/按任务代理/Digest/CRC32）。TrueSize 稀疏预分配未实现。 |
 | B3 | HLS（master/media、AES-128、BYTERANGE、live） | `Engines/HLS/` | 🟢 | 已实现（live 除外） | `StreamingEngine` 支持 master 选码率、media、MAP、BYTERANGE、AES-128；直播不持续跟播，会下载快照。 |
-| B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 部分实现 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；DRM、SegmentBase/SegmentList 明确报错。 |
+| B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 部分实现 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；SegmentBase（sidx 盒真实字节解析）、SegmentList（Initialization/SegmentURL）已实现并有 CLI `dash-parse-segmentbase`/`dash-parse-segmentlist` 实测。DRM（需 CDM）与直播跟播仍缺。 |
 | B5 | eD2K（MD4、分块哈希、TCP 客户端） | `Engines/ED2K/` | 🟡 | 已实现（托管核心） | `Ed2kSupport.cs`：托管 MD4（含自校验）、9500KiB 分块哈希、`ed2k://` 解析/构造、eD2K TCP 引擎（HELLO/LOGIN/FILE_REQUEST/FILE_DATA 等）并接入 `EngineRouter`；CLI `ed2k-md4-selftest`、`ed2k-hash`、`ed2k-parse` 实测通过。真实服务器下载需外网 eD2K 服务器，未实测。 |
-| B6 | curl 协议族（FTPS/SMB/SMBS/TFTP/RTSP/IMAP…） | `CurlEngine.swift` | 🟡 | 部分实现 | HTTP/HTTPS 走原生；FTP/FTPS 可借 aria2（SFTP 取决于 aria2 构建是否带 libssh2）；未调用系统 `curl.exe`，SMB/SMBS/TFTP/Gopher/RTSP/邮件协议/LDAP/MQTT 全缺。 |
+| B6 | curl 协议族（FTPS/SMB/SMBS/TFTP/RTSP/IMAP…） | `CurlEngine.swift` | 🟡 | 已对齐 | `SystemCurlEngine` 接入 `EngineRouter`，调用系统 `curl.exe` 覆盖 FTP/FTPS/SFTP/SMB/SMBS/TFTP/Gopher/RTSP/IMAP/POP3/SMTP/LDAP/MQTT；CLI `curl-probe`/`curl-download` 实测。SFTP 取决于系统 curl 是否带 libssh2。 |
 | B7 | SCP / rsync / NFS / AFP | `SystemTransferEngine.swift` | 🔴 | 已实现（scp/rsync） | `ProtocolSupport.cs` `ScpRsyncEngine`：`ArgumentList` 严格拼接调用系统 `scp` / `rsync -av --partial --progress`，支持 `scp://`、`rsync://`、`user@host:path`；NFS/AFP 挂载辅助可用时调用、缺失时明确报错。本机无 rsync/scp 服务器，未实测传输。 |
 | B8 | `file://` 分块复制、`data:` 解码 | `Engines/Local/LocalEngine.swift` | 🟢 | 已实现 | `ProtocolSupport.cs` `LocalFileEngine`：`file://` 解码分块复制（可配块大小、进度、冲突策略）、`data:` URI（base64/percent）落盘；CLI `local-copy`（含 SHA-256）、`data-decode` 实测通过。 |
 | B9 | yt-dlp / gallery-dl | `Engines/YtDlp/`、`Gallery/` | 🟡 | 已实现 | `ExternalToolEngine`：可配置路径/PATH 查找，yt-dlp 解析 `--progress-template`，gallery-dl 按新增文件大小汇报；缺失时明确失败。已用真实二进制实测。 |
@@ -106,9 +121,9 @@
 | B12 | PAC 解析与 `FindProxyForURL` | `PACResolver.swift` | 🔴 | 已实现 | `PacResolver.cs`：Node.js 子进程执行 PAC 脚本 + node 缺失时的内置精简解释器回退（shExpMatch/isInNet/dnsDomainIs 等），DIRECT/PROXY/SOCKS 结构化解析；CLI `pac-resolve`（node 引擎）实测 PROXY 与 SOCKS5 两种决策。 |
 | B13 | 代理路由、DNS（DoH/DoT）、多网卡绑定 | `ProxyRouter`/`DNSConfig`/`NetworkInterfaces` | 🟡 | 已实现 | `NetworkSupport.cs`：`ProxyRouter`（规则持久化）、`DnsResolver`（RFC8484 DoH + SslStream DoT，A/AAAA）、`NetworkInterfaces` 枚举、`CreateBoundSocket`；CLI `proxy-rules`、`proxy-route`、`network-interfaces` 实测通过（DoH/DoT 需外网 DNS，未实测）。 |
 | B14 | 多 CDN 故障转移、主机健康度 | `MirrorSelector.swift` | 🟢 | 已实现 | `MirrorSupport.cs`：`HostHealthStore`（成功/失败计数、错误率、冷却、持久化）+ `MirrorSelector`（健康度/延迟/权重排序）+ `MirrorHttpEngine`；CLI `mirror-health`、`mirror-select` 实测通过。 |
-| B15 | 校验和、服务器摘要、完成尺寸策略、磁盘守卫 | `Engines/Shared/` | 🟡 | 部分实现 | 已支持 MD5/SHA-1/256/384/512 与完成后校验（含续传补算已有字节）；无 `Digest` 头校验、无磁盘空间守卫、无完成尺寸策略。 |
+| B15 | 校验和、服务器摘要、完成尺寸策略、磁盘守卫 | `Engines/Shared/` | 🟡 | 已对齐 | `IntegritySupport` + `ChecksumVerifier`：`crc32/md5/sha1/sha256/sha384/sha512`（CRC32 为 IEEE 802.3，已用 zlib 向量核对）；spec 接受 `algorithm:hex` 与裸 hex，归一化 crc-32/sha-256 等别名。RFC 3230 `Digest` 头已接入原生引擎下载流程（异步多算法）；磁盘守卫 `DiskGuard`、完成尺寸策略 `SizePolicy` 已接入。`checksum-verify`/`integrity-digest`/`integrity-disk`/`integrity-size` CLI 实测。 |
 | B16 | 分段装配器（有界并发、有序落盘、段级续传、令牌桶） | `SegmentAssembler.swift` | 🟢 | 已实现 | `SegmentAssembler.cs`：HTTP Range + 有界并发（SemaphoreSlim）、预分配随机写、`.siphon-parts` 段级续传、`TokenBucket` 限速、MD5/SHA256 校验；CLI `segment-download` 对本地 Range 服务器实测 4 段并发 + 限速，SHA-256/MD5 一致。 |
-| B17 | 外部进程执行器（防管道死锁、统一回收） | `ExternalRunner.swift` | 🟡 | 部分实现 | `Aria2Bootstrap` 异步读 stdout/stderr 避免死锁；无通用 runner，无 Job Object 统一回收。 |
+| B17 | 外部进程执行器（防管道死锁、统一回收） | `ExternalRunner.swift` | 🟡 | 已对齐 | `ProcessRunner.cs`：异步泵读 stdout/stderr 防死锁 + Job Object 统一回收子进程树；`Aria2Bootstrap` 异步读日志，`ExternalToolEngine`/curl/PAC/插件宿主共用 runner。 |
 | B18 | 边下边播预览服务器（Range 回环） | `PreviewServer.swift` | 🟡 | 已实现 | `PreviewServer.cs`：回环 HTTP 服务、Range 206/Content-Range、HEAD、MIME 推断、单文件 token 防目录穿越；CLI `preview-start`/`preview-stop` 实测返回 token URL。 |
 | B19 | UPnP / NAT-PMP 端口映射 | `PortMapper.swift` | 🟢 | 已实现（未实测路由器） | `PortMapper.cs`：SSDP M-SEARCH + 设备 XML + SOAP AddPortMapping/DeletePortMapping，NAT-PMP UDP 53541 真实包实现；无路由器响应时明确失败。本环境无可用 UPnP 网关，协议路径未实测。 |
 | B20 | 远程 ZIP 尾部目录 / 包解析 | `RemoteZIPReader.swift`、`Package/` | 🟢 | 已实现 | `RemoteZip.cs` `RemoteZipReader`：Range 读取 EOCD（含 ZIP64 定位）、central directory 解析、按条目 Range 解压（deflate/store）、zip slip 防护；CLI `remote-zip-list`、`remote-zip-extract` 对本地服务器实测通过。 |
@@ -127,17 +142,17 @@
 |---|---|---|---|---|---|
 | C1 | `tasks.json` 原子写 + `.bak` 回滚 + 崩溃恢复 | `DownloadStore.swift`（124 KB） | 🟢 | 已对齐 | P0 已补 `.bak` 双份回滚与损坏文件 `.bad-时间戳` 保留。 |
 | C2 | 五态状态机 | `MDM/ProductStatus.swift` | 🟢 | 已对齐 | `DownloadState` 与 queued/downloading/stopped/complete/error 一一对应，REST 与 UI 文案一致。 |
-| C3 | 命名队列、并发/顺序、优先级、时段窗口 | `QueueManager.swift`、`TaskPolicy.swift` | 🟢 | 部分实现 | `Queue` 字段、`GlobalConcurrent`、`Priority`（调度排序）生效；无每队列并发/顺序模式/时段窗口/队列子节点。 |
+| C3 | 命名队列、并发/顺序、优先级、时段窗口 | `QueueManager.swift`、`TaskPolicy.swift` | 🟢 | 已对齐 | `Queue` 字段、`GlobalConcurrent`、`Priority`（调度排序）生效；每队列并发上限 / 顺序模式 / 时段窗口（`QueuePolicies`）已在 `Schedule()` 按队列策略调度；分类树选中 Queues 时展开队列子节点（A4）。 |
 | C4 | 令牌桶限速（全局/单任务/乌龟）+ aria2 转发 | `SpeedLimitController.swift` | 🟢 | 已对齐 | P0 已让原生引擎节流、aria2 传 `--max-overall-download-limit`/`changeGlobalOption`；实测 8 MB @1 MB/s。 |
 | C5 | 「仅在使用电脑时限速」 | `CGEventSource` 空闲检测 | 🔴 | 已实现 | `IdleMonitor` 使用 `GetLastInputInfo`；空闲达阈值切到空闲限速，输入恢复后还原；Options 与 `/automation` 可观测。 |
 | C6 | 每小时 N MB 限额、整点恢复 | 纯逻辑 | 🟢 | 已实现 | 按任务 Downloaded 增量累计；超限暂停活动任务，整点恢复仅限配额暂停集合；实测 1M 配额触发并恢复。 |
 | C7 | 自动归类到 7 类目录 | `TaskPolicy.AutoCategorizer` | 🟢 | 已对齐 | 完成后真实移动到 `Documents/Music/Video/Programs/Compressed/Torrents/General` 并更新 `destination/category`；实测 `report.pdf → Documents`。 |
-| C8 | 完成动作：打开/睡眠/关机/退出 | `osascript` | 🔴 | 部分实现 | 已实现打开文件、打开文件夹、完成后退出；睡眠/关机仍缺。 |
-| C9 | 完成事件音效（四事件） | `NSSound` | 🔴 | 部分实现 | 已有 `MessageBeep` 单提示音；四套独立事件音效仍缺。 |
+| C8 | 完成动作：打开/睡眠/关机/退出 | `osascript` | 🔴 | 已对齐 | 打开文件、打开文件夹、退出，以及 `SetSuspendState` 睡眠、`shutdown /s /t 30` 关机（可 `shutdown /a` 取消）均已实现。 |
+| C9 | 完成事件音效（四事件） | `NSSound` | 🔴 | 已对齐 | `EventSoundPlayer` 四类事件（complete/error/queueDone/appStart）各可配 .wav；缺省回退为可区分的四种 `MessageBeep`。 |
 | C10 | Scheduler（一次性/每日/启动、停止时间、重试、唤醒恢复） | 时段判断 + RTC | 🟡 | 已实现 | 每日窗口（可跨午夜）、一次性、启动时启动；休眠通过 tick 间隔检测补判定；Options 调度器页与 `/automation` 状态真实可用。 |
 | C11 | 防休眠 | `IOPMAssertion` | 🔴 | 已对齐 | 有活动下载时 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`，空闲释放。 |
 | C12 | Webhook（JSON POST + HMAC-SHA256 + SSRF 防护） | `WebhookManager.swift` | 🟢 | 已实现 | `WebhookNotifier`：HMAC 签名、仅 http/https、连接阶段拒绝回环/私网/链路本地/CGNAT；`/webhook/test` 已实测拒绝本地目标、公网 200。 |
-| C13 | 剪贴板链接监听（中文标点切分） | `NSPasteboard.changeCount` | 🟡 | 部分实现 | 已有按需「从剪贴板添加」与 Link Grabber（中文标点切分）；无后台轮询监听。 |
+| C13 | 剪贴板链接监听（中文标点切分） | `NSPasteboard.changeCount` | 🟡 | 已对齐 | 按需「从剪贴板添加」与 Link Grabber（中文标点切分）；`DispatcherTimer` 1.5 秒后台轮询监听，可选自动加入任务，Options 可启停。 |
 | C14 | 网络感知（断网暂停/恢复、计费网络） | `NWPathMonitor` | 🔴 | 已对齐 | `NetworkChange.NetworkAvailabilityChanged` 断网暂停、恢复后继续此前任务；计费网络未区分。 |
 | C15 | 崩溃防护、2 MB 轮转日志、冻结看门狗 | signal + `os_log` + `sample` | 🟡 | 已实现 | 日志轮转 + UI/AppDomain 异常 + `UiWatchdog`（1 秒心跳、30 秒阈值、`freeze-*.txt` 线程/句柄/IPC 快照、恢复日志）；已用 `SuspendThread` 实测。 |
 | C16 | 自动更新（feed + SHA-256 + 签名校验 + 自替换） | `UpdateChecker.swift` | 🟡 | 已实现 | `AutoUpdater.cs` `UpdateChecker`：JSON feed（version/assets/sha256/signature）、SHA-256 校验、`SigningSupport.VerifyDetachedSignature` RSA 验签、自替换 `.cmd` 脚本与回滚；feed 强制可信 HTTPS，CLI `update-check`/`update-status` 实测（含 404 优雅报错）。真实安装需发布 feed。 |
@@ -159,11 +174,11 @@
 | D3 | Native Messaging stdio 网关 | `Sources/SiphonNM` | 🟢 | 已对齐 | 4 字节小端长度帧、`{type:...}` 与 MDM 扁平两种交接、应用未启动时自动拉起。 |
 | D4 | 网关安装/修复 10 种浏览器 | `NativeMessagingHostInstaller.swift:137-411` | 🔴 | 已实现 | `register-native-messaging.ps1` 覆盖 Chrome/Edge/Brave/Chromium/Vivaldi/Opera/Firefox/Zen/LibreWolf/Waterfox；Chromium 系写 `allowed_origins`，Gecko 系写 `allowed_extensions`；9 个 HKCU 根键实测 9/9。 |
 | D5 | 扩展目录同步（Chromium/Firefox + `.xpi`） | `~/Library/Application Support/Siphon/BrowserExtensions/` | 🔴 | 已实现 | `sync-browser-extension.ps1` 写 `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` 并生成 `SiphonExtension.xpi`（56 条目、51 locale、Firefox manifest）。 |
-| D6 | 扩展规则握手（文件类型/排除站点/最小体积/按浏览器接管） | `BrowserCaptureRules.swift` | 🟢 | 部分实现 | `/rules` 与 `hello` 握手有返回，但 `excludedSites` 恒为空，规则不参与接管判断。 |
-| D7 | 扩展 popup / 视频浮钮 / 早期拦截 / 右键六类 / 批量 4 路 | Manifest V3 资源 | 🟢 | 部分实现 | `windows/browser-extension` 已提供 MV3：右键链接/页面/全部链接/CNL、popup 保存令牌与口令、页面链接采集、界面与右键文案 i18n；视频浮钮、早期拦截与批量 4 路限流仍缺。 |
+| D6 | 扩展规则握手（文件类型/排除站点/最小体积/按浏览器接管） | `BrowserCaptureRules.swift` | 🟢 | 已对齐 | `/rules` 与 `hello` 握手返回文件类型/排除站点/最小体积；`excludedSites`/`captureExtensions`/`captureMinSize` 参与接管判断，命中排除站点返回 403 `site_excluded`。 |
+| D7 | 扩展 popup / 视频浮钮 / 早期拦截 / 右键六类 / 批量 4 路 | Manifest V3 资源 | 🟢 | 已对齐 | MV3：右键链接/页面/全部链接/CNL、popup 保存令牌与口令、页面链接采集、i18n；`video-button.js` 视频浮钮、`webRequest` 观察式早期拦截（按 Content-Type 分类、排除分片）、`BATCH_CONCURRENCY = 4` 批量限流；失败原因按 `no-ytdlp`/`unnamed`/`not-running`/`unauthorized` 分类。 |
 | D8 | 51 个 `_locales` | `_locales/**` | 🟢 | 已实现 | `windows/browser-extension/_locales` 提供 51 种语言、每种 21 个键；`default_locale=en`，popup/右键/menu 文案全部走 `chrome.i18n`，缺失键回退英文。 |
 | D9 | Automation API（Bearer、Idempotency-Key、错误码、`/schema`、SSE） | `Automation/` | 🟡 | 已实现 | Bearer、`/schema`、统一 `{ok,code,error}`；`Idempotency-Key` 对 `/add` 与 `/browser/add` 做 60 分钟幂等（同键同体回放、异体 409 `idempotency_conflict`）；`GET /events` 为 SSE，推送 `ready`/`tasks` 帧并 15 秒心跳。 |
-| D10 | CLI 30 子命令、退出码 0/1/2/3/4 | `Sources/SiphonCLI` | 🟢 | 部分实现 | 已实现 25+ 命令与 5 档退出码；`torrents` / `torrent-info` / `torrent-select` / `video-info` 可用（后者经 yt-dlp 解析视频页）；`torrent-rename` / `torrent-recheck` 仍返回 501 + 退出码 3。0.6.2 新增 `torrent-seed`。 |
+| D10 | CLI 30 子命令、退出码 0/1/2/3/4 | `Sources/SiphonCLI` | 🟢 | 已对齐 | 已实现 30 命令与 5 档退出码；`torrents`/`torrent-info`/`torrent-select`/`video-info`（yt-dlp 解析视频页）/0.6.2 `torrent-seed` 可用。`torrent-recheck` 按 aria2 `check-integrity=true` + unpause 真实实现；`torrent-rename` 对齐 macOS aria2 后端「不支持时返回 upstream_failure」语义（非 501）。 |
 | D11 | 远程 HTTPS 控制（自签证书、指纹、8 位配对、Web 页面） | `RemoteControlServer.swift` | 🔴 | 已实现 | `RemoteControl.cs` `RemoteControlServer`：CertificateRequest 自签证书（owner-only 存储）、8 位配对码、token 鉴权、内嵌任务管理 Web 页、指纹展示；CLI `remote-start`/`remote-status`/`remote-stop` 实测启动返回 URL/指纹/配对码并正常停止。 |
 | D12 | Click'n'Load 2（9666，AES-128-CBC） | `CnLService.swift` | 🟡 | 已实现 | `ClickNLoadServer`：只绑定回环、Host 校验、AES-128-CBC/SHA256 口令派生 + MD5 兼容、表单/文本/JSON、去重、明文拒绝；Options 可启停；已用 AES 脚本实测。 |
 | D13 | JS 插件宿主 | `PluginHost.swift` | 🔴 | 已实现 | `PluginHost.cs`：Node.js 子进程 + JSON-RPC over stdio，插件目录/manifest/权限校验、超时与崩溃重启、桥接 log/config/http API；CLI `plugin-install`、`plugin-call`、`plugin-list` 实测 demo 插件安装与调用成功。 |
@@ -177,16 +192,16 @@
 
 | # | 功能 | macOS 依据 | 可移植性 | 状态 | Windows 现状与缺失点 |
 |---|---|---|---|---|---|
-| E1 | 22 个 `MDMRole` 角色色板 | `ThemeSystem.swift:8-17,125-145` | 🟢 | 部分实现 | `SiphonTheme.xaml` 有 surface/text/accent/status 等角色 Brush，控件不写死颜色；未与 22 个 role 一一映射。 |
+| E1 | 22 个 `MDMRole` 角色色板 | `ThemeSystem.swift:8-17,125-145` | 🟢 | 已对齐 | `ThemeManager.BuildRoles` 将 macOS 22 个 MDMRole 一一映射为 `MDMRole*Brush`（listBackground/listRow/selectionFocus/caption/meterFill/groupLine/surfaceRaised…），全部主题共用；`CustomTheme` 的 role map 接受 macOS 角色原名（listbackground/selectionfocus/meterfill 等），导入零翻译。 |
 | E2 | 10 套内置主题 + Custom | `ThemeSystem.swift:19-28,178-253` | 🟡 | 已实现 | `ThemeManager` 提供 Siphon/Classic/Native/Metro/Adwaita/Breeze/Luna/Aero/Aqua/Emerald + Custom，明暗模式独立，写入 config；Custom 由 E3 导入后生效。 |
 | E3 | 自定义主题导入（role map、Base16、pywal） | `MDMCustomThemeParser` | 🟢 | 已实现 | `CustomThemeStore` 解析 role map JSON、Base16 JSON/YAML 与 pywal colors.json，归一化为角色色板写入 `custom-theme.json`；Options 外观页可文件导入/移除，`siphon theme-import <file>` 可 CLI 导入。 |
 | E4 | 明暗跟随系统 / 强制明暗 | `NSApp.appearance` | 🟡 | 已对齐 | 默认跟随系统，标题栏三档切换（作用在 `RootLayout.RequestedTheme`）。 |
-| E5 | 界面缩放 100–200%（字体与行高同步） | `MDMThemeStore.scale`、`MDMMetrics` | 🟡 | 部分实现 | 100–200% 字号缩放并对 TextBlock/FontIcon 保持基准值；行高未单独建模，复杂控件以字号变化驱动布局。重启保持。 |
+| E5 | 界面缩放 100–200%（字体与行高同步） | `MDMThemeStore.scale`、`MDMMetrics` | 🟡 | 已对齐 | 100–200% 缩放；`ThemeManager.ApplyMetrics` 独立建模正文/标题行高、控件/行/导航项高度（`SiphonMetric*`），随 UiScale 同步；字号按基准值缩放，重启保持。 |
 | E6 | 87 种语言、TSV 目录、英文回退、RTL | `I18n.swift:21-49,93-127` | 🟢 | 已实现 | `Localization.cs` + `windows/Resources/i18n`（全部 TSV 已随包）：多目录查找、BCP47 回退、缺键英文兜底、RTL 检测（`locale-set ar` 实测 rtl=true）；主窗口导航与选项外观页已接入，RootGrid FlowDirection 随语言切换。 |
 | E7 | 扩展 51 个 locale | `Resources/BrowserExtension/_locales` | 🟢 | 已实现 | 见 D8；`.xpi` 内实测 51 个 `_locales/*/messages.json`。 |
-| E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | 🟡 | 部分实现 | 使用 Fluent 字形 + 扩展名映射图标；无成套 21 角色图标，无托盘图标。 |
+| E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | 🟡 | 已对齐 | `GlyphMap` 统一分类/角色→Fluent 字形映射（对应 macOS 11 个 MDMCategory symbolName + 扩展名映射），主导航/任务行/详情页共用；`TrayIcon` 明暗双版托盘图标 + 状态文字。SF Symbols 无 Windows 等价物，用 Fluent 字形替代。 |
 | E9 | 玻璃/材质 | `Views/Glass.swift` | 🔴 | 部分实现 | Mica → Acrylic → 纯色三级回退；非 Liquid Glass。 |
-| E10 | 无障碍（动态字号、VoiceOver 标签） | SwiftUI accessibility | 🟡 | 部分实现 | 有高对比主题字典、WinUI 默认 UIA 支持；无显式 `AutomationProperties`、无动态字号。 |
+| E10 | 无障碍（动态字号、VoiceOver 标签） | SwiftUI accessibility | 🟡 | 已对齐 | `AccessibilityFont` 跟随 Windows 系统文本大小（UISettings.TextScaleFactorChanged 实时跟随）或独立 100–200% 微调，与 UiScale 相乘；高对比主题字典；主窗口/选项/进度窗关键控件均有显式 `AutomationProperties.Name`，RTL 随语言切换。 |
 
 ---
 
@@ -198,14 +213,14 @@
 |---|---|---|---|---|
 | F1 | 数据目录 | `~/Library/Application Support/Siphon` | 已对齐 | 支持 `SIPHON_DATA_DIR` 覆盖，首次创建收紧 ACL。 |
 | F2 | 任务持久化 | `tasks.json` 原子写 + `.bak` | 已对齐 | 原子写 + `.bak` 回滚 + `.bad` 备份。 |
-| F3 | 断点续传 sidecar | `.mdm.part` / `.mdm.json` | 部分实现 | 只有 `.siphon-part` 保存数据；无 `.mdm.json` 形式的元数据 sidecar。 |
+| F3 | 断点续传 sidecar | `.mdm.part` / `.mdm.json` | 已实现 | 单流 `.siphon-part` 续传 + 完成元数据 `.siphon.json`；分段续传 `.siphon-parts`（段级），并额外写出 macOS `Sidecar.path` 兼容的 `<目标>.siphon-meta`（version/total/etag/lastModified/resumeAttempts/parts/completed），两边工具可互读续传进度。 |
 | F4 | 日志（2 MB 轮转） | `~/Library/Logs/Siphon/siphon.log` | 已对齐 | `SiphonLog` 写入 `%LOCALAPPDATA%\Siphon\logs\siphon.log`，2 MB 轮转。 |
 | F5 | 单实例锁 | `flock` | 已对齐 | P0 已完成命名 Mutex + 命名管道转发。 |
 | F6 | 打包 | `.app` + DMG | 部分实现 | unpackaged self-contained 可直接跑；`installer/Siphon.wxs` + `build-installer.ps1` 已具备 WiX 源，尚未产出 MSI/MSIX。 |
 | F7 | 签名 | Developer ID + notarize | 已实现（基础设施） | `SigningSupport.cs`：signtool 检测（本机 10.0.26100）、`sign-file`（SHA256 + RFC3161 时间戳）、`sign-verify`（/pa）、RSA SHA256 分离签名验证（供更新用）；CLI `sign-status` 实测列出证书。真实 Authenticode 签名仍需代码签名证书。 |
 | F8 | 沙盒 | 默认关闭 App Sandbox | 已对齐 | unpackaged 完整信任，语义上与 macOS「关闭沙盒」一致（未采用 MSIX 容器）。 |
 | F9 | 自动更新 | 自研 feed + 签名校验 | 已实现（同 C16） | `AutoUpdater.cs` 与 `SigningSupport.cs` 组合覆盖 feed/校验/验签/自替换/回滚，见 C16。发布与签名证书属外部条件。 |
-| F10 | 权限 | 文件/网络/钥匙串/自动化 | 部分实现 | 纯用户态权限；关机/休眠等需提权动作本身也未实现。 |
+| F10 | 权限 | 文件/网络/钥匙串/自动化 | 部分实现 | 纯用户态权限：文件/网络访问、DPAPI 凭据、本地 API ACL 已实现；睡眠/关机动作已实现（受系统策略约束，可能需管理员权限）。钥匙串等价的 DPAPI 已接入。 |
 
 ---
 

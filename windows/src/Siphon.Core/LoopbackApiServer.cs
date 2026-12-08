@@ -413,12 +413,50 @@ public sealed class LoopbackApiServer : IDisposable
             return Ok(new { ok = true, count = indexes.Count });
         }
 
-        if (method == "POST" && path is "/torrent/rename" or "/torrent/recheck")
+        if (method == "POST" && path == "/torrent/rename")
         {
-            return ("501 Not Implemented", Error("not_implemented",
-                path == "/torrent/rename"
-                    ? "种子文件重命名尚未在 Windows 版实现（aria2 无对应 RPC）"
-                    : "种子重新校验尚未在 Windows 版实现（aria2 无对应 RPC）"));
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id) ||
+                json["index"] is null || !int.TryParse(json["index"]!.ToJsonString(), out var index) ||
+                string.IsNullOrWhiteSpace(GetString(json, "newPath")))
+            {
+                throw new ArgumentException("missing id, index or newPath");
+            }
+
+            try
+            {
+                await _manager.RenameTorrentFileAsync(id, index, GetString(json, "newPath")!,
+                    cancellationToken).ConfigureAwait(false);
+                return Ok(new { ok = true });
+            }
+            catch (NotSupportedException ex)
+            {
+                // 与 macOS RESTRouter 一致：后端不支持映射为 upstream_failure。
+                return ("502 Bad Gateway", Error("upstream_failure", ex.Message));
+            }
+        }
+
+        if (method == "POST" && path == "/torrent/recheck")
+        {
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id))
+            {
+                throw new ArgumentException("missing id");
+            }
+
+            try
+            {
+                await _manager.RecheckTorrentAsync(id, cancellationToken).ConfigureAwait(false);
+                return Ok(new { ok = true });
+            }
+            catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
+            {
+                return ("409 Conflict", Error("conflict", ex.Message));
+            }
+            catch (Exception ex)
+            {
+                return ("502 Bad Gateway", Error("upstream_failure", ex.Message));
+            }
         }
 
         if (method == "POST" && path == "/torrent/seeding")

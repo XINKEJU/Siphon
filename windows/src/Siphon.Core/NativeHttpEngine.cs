@@ -46,7 +46,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         long existing = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("Siphon/0.5 (Windows)");
+        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
         foreach (var header in task.Headers)
         {
             if (string.IsNullOrWhiteSpace(header.Key))
@@ -104,7 +104,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         var stopwatch = Stopwatch.StartNew();
         var throttleClock = Stopwatch.StartNew();
         var lastReport = 0L;
-        var hasher = task.Checksum is null ? null : IncrementalHashFactory.TryCreate(task.Checksum);
+        using var hasher = task.Checksum is null ? null : IncrementalHashFactory.TryCreate(task.Checksum);
 
         // 续传时哈希器必须把已有字节也算进去，否则校验和只覆盖后半段。
         if (hasher is not null && resumed && existing > 0 && File.Exists(partPath))
@@ -175,6 +175,41 @@ public sealed class NativeHttpEngine : IDownloadEngine
             if (total > 0 && downloaded < total)
             {
                 throw new IOException($"连接提前结束：{downloaded}/{total} 字节");
+            }
+        }
+
+        // B15：RFC 3230 Digest 头校验（macOS ChecksumProbe 同口径）。
+        // 只校验本次实际接收的字节流；续传时响应体的 Digest 覆盖了 [existing, total)，
+        // 因此只对网络流单独哈希，不对已有字节重复计入。
+        var digestHeader = response.Content.Headers.TryGetValues("Digest", out var digestValues)
+            ? string.Join(", ", digestValues)
+            : response.Headers.TryGetValues("Digest", out var digestHeaderValues)
+                ? string.Join(", ", digestHeaderValues)
+                : null;
+        if (!string.IsNullOrWhiteSpace(digestHeader))
+        {
+            // Digest 覆盖整份响应体；此时文件流已含续传前缀，需从响应段起点重新哈希。
+            // 用独立文件流读取 [existing, downloaded) 区间。
+            try
+            {
+                await using var digestStream = new FileStream(partPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite);
+                if (existing > 0)
+                {
+                    digestStream.Seek(existing, SeekOrigin.Begin);
+                }
+
+                var digestOk = await IntegritySupport.TryVerifyWantDigestAsync(
+                    digestHeader, digestStream, cancellationToken).ConfigureAwait(false);
+                if (!digestOk.Ok)
+                {
+                    throw new InvalidDataException(digestOk.Error ?? "Digest 校验失败");
+                }
+            }
+            catch
+            {
+                TryDelete(partPath);
+                throw;
             }
         }
 
@@ -339,17 +374,57 @@ public sealed class NativeHttpEngine : IDownloadEngine
         }
     }
 
+    /// <summary>
+    /// 与 macOS ChecksumVerifier.normalize 同口径：支持 algorithm:hex 与裸 hex（默认 sha256），
+    /// 并归一化 crc32/crc-32、sha-1/sha-256 等别名，非法 hex 直接拒绝。
+    /// </summary>
     private static (string Algorithm, string Expected) ParseChecksum(string spec)
     {
         var trimmed = spec.Trim();
+        string raw;
+        string expected;
         var colon = trimmed.IndexOf(':');
         if (colon > 0)
         {
-            return (trimmed[..colon].Trim().ToLowerInvariant(), trimmed[(colon + 1)..].Replace(" ", ""));
+            raw = trimmed[..colon].Trim().ToLowerInvariant();
+            expected = trimmed[(colon + 1)..].Replace(" ", "").Replace("-", "").Trim().ToLowerInvariant();
+        }
+        else
+        {
+            raw = "sha256";
+            expected = trimmed.Replace(" ", "").Replace("-", "").ToLowerInvariant();
         }
 
-        return ("sha256", trimmed);
+        var algorithm = raw switch
+        {
+            "crc32" or "crc-32" => "crc32",
+            "md5" => "md5",
+            "sha1" or "sha-1" => "sha1",
+            "sha256" or "sha-256" => "sha256",
+            "sha384" or "sha-384" => "sha384",
+            "sha512" or "sha-512" => "sha512",
+            _ => throw new NotSupportedException($"不支持的校验算法：{raw}")
+        };
+
+        var hexLength = algorithm == "crc32" ? 8 : algorithm switch
+        {
+            "md5" => 32,
+            "sha1" => 40,
+            "sha256" => 64,
+            "sha384" => 96,
+            _ => 128
+        };
+        if (expected.Length == 0 || expected.Length != hexLength || !expected.All(Uri.IsHexDigit))
+        {
+            throw new NotSupportedException($"非法校验值：{expected}（{algorithm} 需要 {hexLength} 位十六进制）");
+        }
+
+        return (algorithm, expected);
     }
+
+    /// <summary>供 ChecksumVerifier 复用的公共归一化入口。</summary>
+    internal static (string Algorithm, string Expected) ParseChecksumPublic(string spec)
+        => ParseChecksum(spec);
 
     private static void TryDelete(string path)
     {
@@ -366,23 +441,10 @@ public sealed class NativeHttpEngine : IDownloadEngine
         }
     }
 
-    /// <summary>按校验算法创建增量哈希器；未知算法时直接抛错。</summary>
+    /// <summary>按校验算法创建增量哈希器；未知算法时直接抛错。CRC32 用 IEEE 802.3。</summary>
     private static class IncrementalHashFactory
     {
-        public static System.Security.Cryptography.IncrementalHash? TryCreate(string checksum)
-        {
-            var (algorithm, _) = ParseChecksum(checksum);
-            var name = algorithm switch
-            {
-                "md5" => System.Security.Cryptography.HashAlgorithmName.MD5,
-                "sha1" => System.Security.Cryptography.HashAlgorithmName.SHA1,
-                "sha256" => System.Security.Cryptography.HashAlgorithmName.SHA256,
-                "sha384" => System.Security.Cryptography.HashAlgorithmName.SHA384,
-                "sha512" => System.Security.Cryptography.HashAlgorithmName.SHA512,
-                _ => throw new NotSupportedException($"不支持的校验算法：{algorithm}")
-            };
-
-            return System.Security.Cryptography.IncrementalHash.CreateHash(name);
-        }
+        public static HashAccumulator? TryCreate(string checksum)
+            => HashAccumulator.Create(ParseChecksum(checksum).Algorithm);
     }
 }

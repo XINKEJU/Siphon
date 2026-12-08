@@ -16,10 +16,14 @@ public interface IDownloadEngine
     Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress, CancellationToken cancellationToken);
 }
 
-/// <summary>按协议选择引擎：HTTP(S) 走原生引擎，BT/Magnet/Metalink 走 aria2。</summary>
+/// <summary>
+/// 按协议选择引擎：HTTP(S) 默认走多段并发引擎（对齐 macOS HTTPDownloadEngine 的
+/// work-stealing / 慢段抢占），显式 engine=native 时回退单流；BT/Magnet/Metalink 走 aria2。
+/// </summary>
 public sealed class EngineRouter
 {
     private readonly NativeHttpEngine _native;
+    private readonly SegmentHttpEngine _segment;
     private readonly Aria2Engine _aria2;
     private readonly StreamingEngine _streaming;
     private readonly ExternalToolEngine _external;
@@ -27,12 +31,16 @@ public sealed class EngineRouter
     private readonly LocalFileEngine _local;
     private readonly ScpRsyncEngine _system;
     private readonly SystemCurlEngine _curl = new();
+    private readonly Func<bool> _segmentEnabled;
 
     public EngineRouter(NativeHttpEngine native, Aria2Engine aria2, StreamingEngine streaming,
         ExternalToolEngine external, Ed2kEngine? ed2k = null, LocalFileEngine? local = null,
-        ScpRsyncEngine? system = null)
+        ScpRsyncEngine? system = null, SegmentHttpEngine? segment = null,
+        Func<bool>? segmentEnabled = null)
     {
         _native = native;
+        _segment = segment ?? new SegmentHttpEngine();
+        _segmentEnabled = segmentEnabled ?? (() => false);
         _aria2 = aria2;
         _streaming = streaming;
         _external = external;
@@ -89,6 +97,12 @@ public sealed class EngineRouter
             return _native;
         }
 
+        if (string.Equals(forcedEngine, "segment", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(forcedEngine, "segment-http", StringComparison.OrdinalIgnoreCase))
+        {
+            return _segment;
+        }
+
         if (string.Equals(forcedEngine, "curl", StringComparison.OrdinalIgnoreCase))
         {
             return _curl;
@@ -97,6 +111,13 @@ public sealed class EngineRouter
         if (TaskNaming.RequiresAria2(task.Protocol, task.Source))
         {
             return _aria2;
+        }
+
+        // B2：开关开启时 HTTP(S) 走多段并发；否则保留 native 单流（完整续传/限速/代理）。
+        // 显式 native / segment 已在上文处理。已开始的任务（有 EngineGid 或已下载过）保持 native。
+        if (_segmentEnabled() && _segment.CanHandle(task))
+        {
+            return _segment;
         }
 
         return _native.CanHandle(task) ? _native : _aria2;

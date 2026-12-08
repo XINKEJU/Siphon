@@ -831,8 +831,8 @@
                                     </Border>
 
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="OpenFileButton" Content="打开文件" HorizontalAlignment="Stretch" Click="OpenFile_Click" />
-                                        <Button x:Name="OpenFolderButton" Content="所在文件夹" HorizontalAlignment="Stretch" Click="OpenFolder_Click" />
+                                        <Button x:Name="OpenFileButton" Content="打开文件" AutomationProperties.Name="打开下载文件" HorizontalAlignment="Stretch" Click="OpenFile_Click" />
+                                        <Button x:Name="OpenFolderButton" Content="所在文件夹" AutomationProperties.Name="在文件夹中显示下载文件" HorizontalAlignment="Stretch" Click="OpenFolder_Click" />
                                     </StackPanel>
 
                                     <TextBlock x:Name="DetailHint" Text="任务数据来自本机真实下载引擎。"

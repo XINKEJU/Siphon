@@ -69,7 +69,8 @@ public sealed class DownloadManager : IAsyncDisposable
         _aria2Bootstrap.MaxTries = Math.Clamp(Config.MaxTries, 1, 100);
         _aria2Bootstrap.RetryWaitSeconds = Math.Clamp(Config.RetryWaitSeconds, 0, 600);
         _aria2 = new Aria2Engine(_aria2Bootstrap);
-        _router = new EngineRouter(_native, _aria2, _streaming, _external);
+        _router = new EngineRouter(_native, _aria2, _streaming, _external,
+            segmentEnabled: () => Config.SegmentDownloadEnabled);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
         _automationTimer = new Timer(_ => AutomationTick(), null, 1000, 1000);
         _wakeTimer.Elapsed += () =>
@@ -643,6 +644,18 @@ public sealed class DownloadManager : IAsyncDisposable
         lock (_gate)
         {
             Config.NotificationsEnabled = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>B2：开启后新建的 HTTP(S) 任务走多段并发引擎（对齐 macOS 分段下载）。</summary>
+    public void SetSegmentDownload(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.SegmentDownloadEnabled = enabled;
             Config.Save();
         }
 
@@ -1919,6 +1932,52 @@ public sealed class DownloadManager : IAsyncDisposable
                      ?? throw new InvalidOperationException("aria2 尚未启动");
         await client.ChangeFileSelectionAsync(gid, indexes, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 对齐 macOS Aria2TorrentBackend.recheck：aria2 在恢复时按 check-integrity 校验分片，
+    /// 因此设置 check-integrity=true 再 unpause 触发重新校验。
+    /// </summary>
+    public async Task RecheckTorrentAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        DownloadTask? task;
+        string? gid;
+        lock (_gate)
+        {
+            _tasks.TryGetValue(id, out task);
+            gid = task?.EngineGid;
+        }
+
+        if (task is null)
+        {
+            throw new KeyNotFoundException("任务不存在");
+        }
+
+        if (!TaskNaming.RequiresAria2(task.Protocol, task.Source))
+        {
+            throw new InvalidOperationException("该任务不是种子 / Magnet");
+        }
+
+        if (string.IsNullOrWhiteSpace(gid))
+        {
+            throw new InvalidOperationException("种子任务尚未在 aria2 中启动，无法重新校验");
+        }
+
+        var client = _aria2Bootstrap.Client
+                     ?? throw new InvalidOperationException("aria2 尚未启动");
+        await client.ChangeOptionAsync(gid, new Dictionary<string, string>
+        {
+            ["check-integrity"] = "true"
+        }, cancellationToken).ConfigureAwait(false);
+        await client.UnpauseAsync(gid, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 对齐 macOS Aria2TorrentBackend.renameFile：aria2 无单文件重命名 RPC，
+    /// 明确抛 NotSupportedException（服务端映射为 upstream_failure / CLI 退出码 1）。
+    /// </summary>
+    public Task RenameTorrentFileAsync(Guid id, int index, string newPath,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("aria2 不支持种子内单文件重命名（与 macOS aria2 后端一致）");
 
     /// <summary>读取 aria2 tellStatus 的文件列表（1 起）；未启动或没有 GID 时返回空列表。</summary>
     public async Task<IReadOnlyList<Dictionary<string, object?>>> GetTorrentFilesAsync(Guid id,

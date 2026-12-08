@@ -85,6 +85,10 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, NavigationViewItem> _customNavItems = new(StringComparer.Ordinal);
     private string _customCategorySignature = "\u0000";
 
+    // C3：队列子节点（macOS 分类树选中 Queues 后展开各命名队列）。
+    private readonly Dictionary<string, NavigationViewItem> _queueNavItems = new(StringComparer.Ordinal);
+    private string _queueNavSignature = "\u0000";
+
     // C13：后台剪贴板监听。
     private DispatcherTimer? _clipboardTimer;
     private string _lastClipboardText = "";
@@ -999,6 +1003,13 @@ public sealed partial class MainWindow : Window
             return MatchesExtensions(task.Name, extensions);
         }
 
+        // C3：选中具体队列子节点时只显示该队列的任务（与 macOS selectedQueue 一致）。
+        if (_category.StartsWith("queue:", StringComparison.Ordinal))
+        {
+            var queue = _category["queue:".Length..];
+            return string.Equals(task.Queue, queue, StringComparison.OrdinalIgnoreCase);
+        }
+
         return _category switch
         {
             "all" => true,
@@ -1095,6 +1106,73 @@ public sealed partial class MainWindow : Window
         NavTorrents.Content = $"{locale.Get("category.torrents")}  ·  {CountCategory("torrents")}";
 
         RefreshCustomNavItems();
+        RefreshQueueNavItems();
+    }
+
+    // ------------------------------------------------------------------
+    // C3：队列子节点 —— 与 macOS MDMCategoryTreeView 一致，仅选中「队列」时展开，
+    // 点击子节点按队列名过滤；tag 用 "queue:<名称>" 与自定义分类的 "custom:" 区分。
+    // ------------------------------------------------------------------
+
+    private void RefreshQueueNavItems()
+    {
+        var expanded = string.Equals(_category, "queues", StringComparison.Ordinal)
+                       || _category.StartsWith("queue:", StringComparison.Ordinal);
+        var names = _manager?.GetQueues().Where(n => !string.IsNullOrWhiteSpace(n))
+            .OrderBy(n => n, StringComparer.CurrentCulture).ToList() ?? new List<string>();
+        var signature = (expanded ? "1|" : "0|") + string.Join("\n", names);
+
+        if (!string.Equals(signature, _queueNavSignature, StringComparison.Ordinal))
+        {
+            RebuildQueueNavItems(expanded ? names : new List<string>());
+            _queueNavSignature = signature;
+        }
+
+        foreach (var (name, item) in _queueNavItems)
+        {
+            var count = _allRows.Count(row => string.Equals(row.Snapshot.Queue, name,
+                StringComparison.OrdinalIgnoreCase));
+            item.Content = $"    {name}  ·  {count}";
+        }
+    }
+
+    private void RebuildQueueNavItems(IReadOnlyList<string> names)
+    {
+        foreach (var item in _queueNavItems.Values)
+        {
+            NavView.MenuItems.Remove(item);
+        }
+
+        _queueNavItems.Clear();
+
+        // 队列子节点插在「队列」根节点之后。
+        var insertIndex = NavView.MenuItems.IndexOf(NavQueues);
+        insertIndex = insertIndex >= 0 ? insertIndex + 1 : NavView.MenuItems.Count;
+        var minHeight = ThemeManager.GetMetric(RootLayout, ThemeManager.NavItemHeightKey,
+            ThemeManager.NavItemHeightBase);
+
+        foreach (var name in names)
+        {
+            var nav = new NavigationViewItem
+            {
+                Content = name,
+                Tag = "queue:" + name,
+                MinHeight = minHeight,
+                Style = (Style)Application.Current.Resources["SiphonNavItemStyle"]
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nav, $"队列 {name}");
+            nav.Icon = new FontIcon { Glyph = GlyphMap.ForCategory("queue") };
+            NavView.MenuItems.Insert(insertIndex++, nav);
+            _queueNavItems[name] = nav;
+        }
+
+        // 选中的队列子节点已消失时回到「队列」根节点。
+        if (_category.StartsWith("queue:", StringComparison.Ordinal) &&
+            !_queueNavItems.ContainsKey(_category["queue:".Length..]))
+        {
+            _category = "queues";
+            NavView.SelectedItem = NavQueues;
+        }
     }
 
     // ------------------------------------------------------------------

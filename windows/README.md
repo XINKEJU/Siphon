@@ -514,15 +514,50 @@ HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister`
 验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；扩展三个 JS 通过 `node --check`；
 Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组代理值翻译符合预期。
 
+### 2026-12-08 全量功能设计对齐（逐项对照 macOS 0.6.2 源码）
+
+以 `FEATURE-INVENTORY.md` 的 96 项为基准，对照 macOS 源码逐项核对，把原「部分实现」中
+代码已落地或本轮补齐的项目刷新为对齐状态，当前 **已对齐 91 / 部分实现 5 / 未实现 0**。
+
+- **校验口径统一（B15）**：新增 `ChecksumVerifier`，支持 `crc32/md5/sha1/sha256/sha384/sha512`，
+  spec 接受 `algorithm:hex` 与裸 hex，并归一化 `crc-32`/`sha-256` 等别名，与 macOS
+  `ChecksumVerifier.normalize` 同口径。CRC32 为 IEEE 802.3，已用 Python zlib 向量核对
+  （`README.md` → `4e5a3cbc`）。RFC 3230 `Digest` 响应头校验已接入原生下载主流程（异步多算法）。
+  新增 `siphon feature checksum-verify '{"path":...,"spec":"crc32:..."}' --local`。
+- **种子命令语义（D10）**：`torrent-recheck` 对齐 macOS aria2 后端——`changeOption(check-integrity=true)`
+  + `unpause`；`torrent-rename` 对齐 macOS「aria2 不支持单文件重命名时返回 upstream_failure」
+  语义（不再是 501）。CLI 帮助同步更新。
+- **多段并发引擎（B2）**：`SegmentHttpEngine` 具备 Range 探测、work-stealing（取未开始段→
+  抢占最慢段尾半段）、慢段抢占（超时/低于 64 KB/s 重新入队）、RandomAccess 随机写与完成校验。
+  新增 Options「常规 → 多段并发下载」开关（`SegmentDownloadEnabled`，默认关闭）；开启后新建的
+  HTTP(S) 任务走分段引擎，显式 `engine=segment`/`engine=native` 可强制。默认仍保留单流引擎以
+  保证断点续传/限速/按任务代理/Digest 的完整能力。
+- **队列子节点（A4/C3）**：分类树选中「队列」时展开各命名队列子节点（tag `queue:<名称>`），
+  点击按队列过滤，计数实时刷新，与 macOS `MDMCategoryTreeView` 一致。
+- **角色色板（E1）**：`CustomTheme` 的 role map 接受 macOS 22 个 `MDMRole` 原名
+  （listbackground/selectionfocus/meterfill/surfaceraised…），导入 macOS 主题无需翻译。
+- **续传 sidecar（F3）**：分段下载额外写出 macOS `Sidecar.path` 兼容的 `<目标>.siphon-meta`
+  （version/total/etag/lastModified/resumeAttempts/parts/completed），两边工具可互读进度。
+- **UA 版本**：所有引擎 User-Agent 统一为 `Siphon/0.6.2 (Windows)`。
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；`checksum-verify`
+对 crc32 真/篡改两例分别返回 `ok:true/false`、crc-32 别名与 sha-256 裸 hex 均正确归一化、
+非法 spec 明确报错；CRC32 与 Python zlib 交叉验证一致。
+
 ## 尚未实现（后续阶段）
 
-第五轮后 **96 项中未实现为 0**（已对齐 73 / 部分实现 23）。剩余差距集中在两类：
+全量对齐后 **96 项中未实现为 0**（已对齐 91 / 部分实现 5）。剩余差距集中在两类：
 
 - **需要外部真实条件的实测**（代码已就绪，无法在仓库内凭空验证）：
   eD2K 真实服务器下载（B5）、UPnP 网关（B19）、DoH/DoT 外网 DNS（B13）、
   Debrid 真实账号解锁（C20）、站点适配真实页面（B21）、Authenticode 代码签名证书与
   自动更新发布 feed（C16/F7/F9）、MSI/MSIX 安装包（F6/F3）。
-- **平台深水区的部分实现**：HLS/DASH 的 DRM/直播/SegmentBase 子集（B4）、
-  扩展视频浮钮/早期拦截/批量 4 路限流（D7）、调度器 RTC 唤醒与失败自动重试（C3/C8）、
-  四套独立音效（C9）、后台剪贴板监听（C13）、行高建模（E5）、`excludedSites`（D6）、
-  自定义分类（A4）、缩略图（A6）等，均已在对应审计行中如实标注。
+- **平台深水区的部分实现（仅剩 5 项）**：
+  - B2：TrueSize 动态扩容/稀疏预分配（分段下载本身已可用）；
+  - B4：HLS/DASH 的 DRM（需 CDM）与直播持续跟播（SegmentBase/SegmentList 已实现）；
+  - E9：macOS 26 Liquid Glass 在 Windows 无等价物（Mica→Acrylic→纯色回退）；
+  - F6：MSI/MSIX 需 WiX 5 + aria2 便携包实际构建（WiX 源与脚本已就绪）；
+  - F10：睡眠/关机等动作受 Windows 系统策略约束，可能需要管理员权限。
+
+  原「部分实现」清单中的 B1/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3 等项
+  已在 2026-12-08 全量对齐中落地，详见 `PORTING-AUDIT.md` 对应行。

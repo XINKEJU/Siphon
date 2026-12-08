@@ -234,6 +234,12 @@ public sealed partial class OptionsWindow : Window
             IsChecked = _manager.Config.AutoCategorize
         };
 
+        var segmentDownload = new CheckBox
+        {
+            Content = "多段并发下载（B2，对齐 macOS）：新 HTTP(S) 任务使用分段引擎；断点续传/限速请用单流引擎",
+            IsChecked = _manager.Config.SegmentDownloadEnabled
+        };
+
         var apply = new Button { Content = "应用常规设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
@@ -245,6 +251,7 @@ public sealed partial class OptionsWindow : Window
             }
 
             _manager.SetAutoCategorize(autoCategorize.IsChecked == true);
+            _manager.SetSegmentDownload(segmentDownload.IsChecked == true);
             StatusText.Text = "常规设置已保存并生效";
         };
 

@@ -311,6 +311,14 @@ public sealed class SiphonConfig
     /// <summary>B15：完成尺寸策略：ignore / warn / fail（实际尺寸与预期不符时的行为）。</summary>
     public string SizeMismatchPolicy { get; set; } = "warn";
 
+    /// <summary>
+    /// B2：HTTP(S) 是否默认走多段并发引擎（对齐 macOS HTTPDownloadEngine 的
+    /// work-stealing / 慢段抢占）。默认 false：native 单流引擎具备断点续传、
+    /// 限速、按任务代理、Digest 等完整能力；开启后新任务走分段引擎，
+    /// 已进行中的任务仍沿用原引擎。显式 engine=segment 不受此开关影响。
+    /// </summary>
+    public bool SegmentDownloadEnabled { get; set; }
+
     /// <summary>B6：yt-dlp 可执行文件路径；为空时尝试从 PATH 查找。</summary>
     public string YtDlpPath { get; set; } = "";
 

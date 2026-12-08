@@ -116,8 +116,8 @@ internal static class Program
                                          [--dir PATH] [--conflict-policy POLICY]
               torrents | torrent-info <id>
               torrent-select <id> <index...>
-              torrent-rename <id> <index> <new-path>   (未实现，返回明确错误)
-              torrent-recheck <id>                       (未实现，返回明确错误)
+              torrent-rename <id> <index> <new-path>   (aria2 后端不支持时返回 upstream_failure)
+              torrent-recheck <id>                       (按 aria2 check-integrity 触发重新校验)
               torrent-seed <id> [--seed-ratio N] [--seed-minutes N] [--upload-limit BYTES]
               video-info <url> [--quality auto|1080p|720p|480p|audio]
               theme-import <file>  导入 role map / Base16 / pywal 主题

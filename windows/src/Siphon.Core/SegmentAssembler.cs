@@ -409,10 +409,50 @@ public sealed class SegmentAssembler
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(record, Json.Options), new UTF8Encoding(false));
             File.Move(temp, path, overwrite: true);
+
+            // F3：同时写出 macOS DownloadSidecar 兼容的 <目标>.siphon-meta，
+            // 让两边工具能互相读取续传进度。parts = [start, cursor, end]（cursor 为已落盘偏移）。
+            WriteMacCompatSidecar(path, url, total, ranges, completed);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Siphon] 分段续传记录写入失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>F3： macOS Sidecar.path = destination + ".siphon-meta" 的兼容格式。</summary>
+    private static void WriteMacCompatSidecar(string partsPath, string url, long total,
+        List<(long Start, long End)> ranges, SortedSet<int> completed)
+    {
+        try
+        {
+            var destination = partsPath.EndsWith(".siphon-parts", StringComparison.Ordinal)
+                ? partsPath[..^".siphon-parts".Length]
+                : partsPath;
+            var parts = new JsonArray();
+            for (var i = 0; i < ranges.Count; i++)
+            {
+                var cursor = completed.Contains(i) ? ranges[i].End + 1 : ranges[i].Start;
+                parts.Add(new JsonArray(ranges[i].Start, cursor, ranges[i].End));
+            }
+
+            var meta = new JsonObject
+            {
+                ["version"] = 1,
+                ["total"] = total,
+                ["etag"] = (string?)null,
+                ["lastModified"] = (string?)null,
+                ["resumeAttempts"] = 0,
+                ["parts"] = parts,
+                ["completed"] = completed.Count == ranges.Count ? true : null
+            };
+            var temp = destination + ".siphon-meta.tmp";
+            File.WriteAllText(temp, meta.ToJsonString(), new UTF8Encoding(false));
+            File.Move(temp, destination + ".siphon-meta", overwrite: true);
+        }
+        catch
+        {
+            // 兼容 sidecar 失败不影响主续传记录。
         }
     }
 

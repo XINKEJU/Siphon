@@ -41,7 +41,24 @@ public static class CustomThemeStore
         ["success"] = "SiphonSuccessBrush",
         ["warning"] = "SiphonWarningBrush",
         ["error"] = "SiphonErrorBrush",
-        ["selection"] = "SiphonSelectionBrush"
+        ["selection"] = "SiphonSelectionBrush",
+        // E1：macOS 22 个 MDMRole 原名 → Windows Brush，导入 macOS 主题时零翻译。
+        ["listbackground"] = "MDMRoleListBackgroundBrush",
+        ["listrow"] = "MDMRoleListRowBrush",
+        ["listrowalternate"] = "MDMRoleListRowAlternateBrush",
+        ["listrowhot"] = "MDMRoleListRowHotBrush",
+        ["selectionfocus"] = "MDMRoleSelectionFocusBrush",
+        ["caption"] = "MDMRoleCaptionBrush",
+        ["secondarytext"] = "MDMRoleSecondaryTextBrush",
+        ["buttonhot"] = "MDMRoleButtonHotBrush",
+        ["buttonpressed"] = "MDMRoleButtonPressedBrush",
+        ["defaultbuttonborder"] = "MDMRoleDefaultButtonBorderBrush",
+        ["meterfill"] = "MDMRoleMeterFillBrush",
+        ["progressbar"] = "MDMRoleProgressBarBrush",
+        ["tabpage"] = "MDMRoleTabPageBrush",
+        ["groupline"] = "MDMRoleGroupLineBrush",
+        ["fieldborder"] = "MDMRoleFieldBorderBrush",
+        ["surfaceraised"] = "MDMRoleSurfaceRaisedBrush"
     };
 
     public static CustomThemePalette? Load()

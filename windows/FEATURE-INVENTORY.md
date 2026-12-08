@@ -86,7 +86,7 @@ macOS 版由「MDM 产品契约层 + Siphon 下载内核 + macOS 系统集成层
 | B12 | PAC 解析与 `FindProxyForURL` 执行 | `JavaScriptCore`；`Protocols/PACResolver.swift` | `Jint`/`ClearScript` 执行 JS，或 WinHTTP `WinHttpGetProxyForUrl` + WPAD | 🔴 |
 | B13 | 代理路由、DNS（系统/自定义/DoH/DoT）、多网卡绑定 | `Network.framework`、`getifaddrs`；`ProxyRouter.swift`、`DNSConfig.swift`、`NetworkInterfaces.swift` | `WinHTTP`/`HttpClient` 代理、`DnsClient.NET` 或 `SocketsHttpHandler.ConnectCallback`、`NetworkInterface.GetAllNetworkInterfaces` | 🟡 |
 | B14 | 多 CDN 故障转移、每主机健康度、镜像选择 | 纯逻辑；`MirrorSelector.swift`、`HostHealthStore.swift` | 直接平移 | 🟢 |
-| B15 | 校验和：MD5/SHA-1/256/384/512、服务器摘要头；完成尺寸策略；磁盘空间守卫 | `CryptoKit`/`CommonCrypto`、`statfs`、`fcntl`；`Engines/Shared/` | `System.Security.Cryptography`；`DriveInfo.AvailableFreeSpace`；`GetDiskFreeSpaceEx` | 🟡 |
+| B15 | 校验和：CRC32/MD5/SHA-1/256/384/512、服务器摘要头；完成尺寸策略；磁盘空间守卫 | `CryptoKit`/`CommonCrypto`、`statfs`、`fcntl`；`Engines/Shared/ChecksumVerifier.swift` | `System.Security.Cryptography` + 自实现 IEEE 802.3 CRC32；`DriveInfo.AvailableFreeSpace`；`GetDiskFreeSpaceEx` | 🟡 |
 | B16 | 分段装配器（HLS/DASH 共用）：有界并发、严格有序落盘、段级续传、令牌桶 | 纯 Swift + `FileHandle`；`SegmentAssembler.swift` | 直接平移（`Channel`/`SemaphoreSlim`） | 🟢 |
 | B17 | 外部进程执行器（stdout/stderr 重定向、避免管道死锁） | `Process` + `FileHandle`；`ExternalRunner.swift` | `Process` + `RedirectStandardOutput` 异步读取；建议统一 Job Object 管理子进程 | 🟡 |
 | B18 | 边下边播预览服务器（Range 回环 HTTP） | `NWListener` + 水位线；`Managers/PreviewServer.swift` | `HttpListener`/Kestrel 绑定 `127.0.0.1`，实现 Range 与水位线 | 🟡 |

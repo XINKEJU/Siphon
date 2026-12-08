@@ -726,7 +726,7 @@ public sealed class StreamingEngine : IDownloadEngine
         IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("Siphon/0.5 (Windows)");
+        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
         foreach (var (key, value) in headers)
         {
             if (!string.IsNullOrWhiteSpace(key))

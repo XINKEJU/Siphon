@@ -124,6 +124,20 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             task.Destination = result.FinalPath;
         }
 
+        // 与 macOS 全文件校验口径一致：分段/单流回退完成后都跑同一套 ChecksumVerifier。
+        if (!string.IsNullOrWhiteSpace(task.Checksum))
+        {
+            try
+            {
+                ChecksumVerifier.VerifyAndDescribe(task.Checksum, task.Destination);
+            }
+            catch (Exception ex)
+            {
+                TryDelete(result.FinalPath ?? task.Destination);
+                throw new InvalidDataException(ex.Message, ex);
+            }
+        }
+
         task.Total = result.Bytes;
         task.Downloaded = result.Bytes;
         progress.Report(new TransferProgress(result.Bytes, result.Bytes, 0, 0));
@@ -512,7 +526,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
-        request.Headers.UserAgent.ParseAdd("Siphon/0.5 (Windows)");
+        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
         ApplyHeaders(request, headers);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
