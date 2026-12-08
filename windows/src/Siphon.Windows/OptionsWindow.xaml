@@ -19,7 +19,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Spacing="2">
-                <TextBlock Text="Siphon 选项" Style="{StaticResource SiphonTitleTextStyle}" />
+                <TextBlock Text="Siphon 设置" Style="{StaticResource SiphonTitleTextStyle}" />
                 <TextBlock Text="13 个页面 · 只展示真实生效的设置；未实现的页面会明确列出"
                            Style="{StaticResource SiphonCaptionTextStyle}" />
             </StackPanel>

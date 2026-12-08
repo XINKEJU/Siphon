@@ -34,6 +34,12 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
     /// <summary>全局下载限速（字节/秒，0 表示不限速）；由 DownloadManager 在配置变化时更新。</summary>
     public long MaxOverallDownloadLimitBytes { get; set; }
 
+    /// <summary>aria2 --max-tries，由 0.6.0 的可配置重试策略注入。</summary>
+    public int MaxTries { get; set; } = 5;
+
+    /// <summary>aria2 --retry-wait，由 0.6.0 的可配置重试策略注入。</summary>
+    public int RetryWaitSeconds { get; set; } = 5;
+
     public async Task<Aria2RpcClient> EnsureStartedAsync(CancellationToken cancellationToken = default)
     {
         if (Client is not null && IsRunning)
@@ -154,8 +160,8 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
             "--max-connection-per-server=8",
             "--split=8",
             "--min-split-size=1M",
-            "--max-tries=5",
-            "--retry-wait=5",
+            $"--max-tries={Math.Clamp(MaxTries, 1, 100)}",
+            $"--retry-wait={Math.Clamp(RetryWaitSeconds, 0, 600)}",
             "--async-dns=true",
             "--remote-time=true",
             "--conditional-get=true",
@@ -358,11 +364,15 @@ public sealed class Aria2RpcClient
         CancellationToken cancellationToken = default)
         => CallAsync("aria2.changeGlobalOption", new object[] { options }, cancellationToken);
 
+    /// <summary>运行中调整单个任务选项（做种比例/时间、上传限速等）。</summary>
+    public Task ChangeOptionAsync(string gid, IReadOnlyDictionary<string, string> options,
+        CancellationToken cancellationToken = default)
+        => CallAsync("aria2.changeOption", new object[] { gid, options }, cancellationToken);
+
     /// <summary>选择要下载的种子文件序号（1 起）。</summary>
     public Task ChangeFileSelectionAsync(string gid, IEnumerable<int> indexes,
         CancellationToken cancellationToken = default)
-        => CallAsync("aria2.changeOption",
-            new object[] { gid, new Dictionary<string, string> { ["select-file"] = string.Join(",", indexes) } },
+        => ChangeOptionAsync(gid, new Dictionary<string, string> { ["select-file"] = string.Join(",", indexes) },
             cancellationToken);
 
     public Task<JsonNode?> AddMetalinkAsync(byte[] metalink, IReadOnlyDictionary<string, string> options,

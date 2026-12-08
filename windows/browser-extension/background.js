@@ -63,7 +63,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "siphon-send-video") {
     handleVideoSend(message, sender)
       .then((result) => sendResponse(result))
-      .catch((error) => sendResponse({ ok: false, error: error.message }));
+      .catch((error) => sendResponse({ ok: false, why: reasonCode(error), error: error.message }));
     return true; // 异步 sendResponse
   }
   if (message.type === "siphon-batch") {
@@ -82,17 +82,70 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
+const NAMED_MEDIA = /\.(mp4|mkv|webm|mov|avi|flv|m3u8|mpd|mp3|flac|wav)(\?|#|$)/i;
+const SEGMENT_HINT = /(\.m4s(\?|#|$)|\.ts(\?|#|$)|\.cmf[a-z]*(\?|#|$)|iso\.segment|video\/mp2t)/i;
+
 async function handleVideoSend(message, sender) {
   const settings = await chrome.storage.local.get({ token: "" });
-  const candidate = message.url || (sender.tab && sender.tab.url) || message.pageUrl;
-  const url = /^(https?|ftp):\/\//i.test(candidate || "")
-    ? candidate
-    : (sender.tab && sender.tab.url) || message.pageUrl;
+  const pageUrl = (sender.tab && sender.tab.url) || message.pageUrl || "";
+  const candidate = message.url || pageUrl;
+  const url = /^(https?|ftp):\/\//i.test(candidate || "") ? candidate : pageUrl;
   if (!url) {
-    throw new Error(t("win_noLinks"));
+    return { ok: false, why: "unnamed", error: t("win_noLinks") };
   }
-  await addTasks([url], settings.token);
-  return { ok: true };
+
+  // 有明确文件名的媒体直接交给下载器；blob:/MSE 分片交给 App 用 yt-dlp 解析页面。
+  if (NAMED_MEDIA.test(url)) {
+    try {
+      await addTasks([url], settings.token);
+      return { ok: true, why: "" };
+    } catch (error) {
+      return { ok: false, why: reasonCode(error), error: String(error && error.message || error) };
+    }
+  }
+
+  try {
+    const response = await fetch(`${API_BASE}/browser/video`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${settings.token}`
+      },
+      body: JSON.stringify({ url, pageUrl, title: message.title || "" })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.ok) {
+      const why = String(payload.error || payload.why || "");
+      return {
+        ok: false,
+        why: why.startsWith("no-ytdlp") ? "no-ytdlp" :
+             why.startsWith("parse-failed") ? "unnamed" :
+             response.status === 401 ? "unauthorized" : why || "failed",
+        error: why
+      };
+    }
+
+    const video = payload.video || {};
+    const direct = video.directUrl || (video.formats || []).map((f) => f.url).find(Boolean);
+    if (!direct) {
+      return { ok: false, why: "unnamed", error: t("win_noLinks") };
+    }
+    await addTasks([direct], settings.token);
+    return { ok: true, why: "", title: video.title || "" };
+  } catch (error) {
+    return { ok: false, why: "not-running", error: String(error && error.message || error) };
+  }
+}
+
+function reasonCode(error) {
+  const text = String(error && error.message || error || "");
+  if (/令牌|token|401/i.test(text)) {
+    return "unauthorized";
+  }
+  if (/无法连接|failed to fetch|network/i.test(text)) {
+    return "not-running";
+  }
+  return "failed";
 }
 
 // ---- 批量 4 路限流队列（popup「发送页面全部链接」与右键菜单共用）----
@@ -185,6 +238,9 @@ chrome.webRequest.onBeforeRequest.addListener(
     if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(details.url)) {
       return;
     }
+    if (SEGMENT_HINT.test(details.url)) {
+      return;
+    }
     if (!MEDIA_EXT.test(details.url)) {
       return;
     }
@@ -205,6 +261,9 @@ chrome.webRequest.onHeadersReceived.addListener(
       (h) => h.name.toLowerCase() === "content-type"
     );
     const contentType = headers.length > 0 ? headers[0].value || "" : "";
+    if (SEGMENT_HINT.test(contentType) || SEGMENT_HINT.test(details.url)) {
+      return;
+    }
     if (!MEDIA_CONTENT_TYPES.test(contentType)) {
       return;
     }

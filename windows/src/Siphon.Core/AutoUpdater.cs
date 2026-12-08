@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
 
 namespace Siphon.Core;
 
@@ -136,6 +138,113 @@ public sealed class UpdateChecker
 
         var text = value.Trim().ToLowerInvariant();
         return text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    }
+
+    /// <summary>
+    /// 0.6.0：启动检查，6 小时内最多一次；任何失败都静默，只有真的发现更新才返回 true。
+    /// 时间戳在请求前落盘，避免挂起的 feed 在每次启动时重试。
+    /// </summary>
+    public async Task<bool> CheckOnLaunchAsync(bool enabled, string? explicitFeed = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!enabled)
+        {
+            return false;
+        }
+
+        var feed = ResolveFeedUrl(explicitFeed);
+        if (string.IsNullOrWhiteSpace(feed))
+        {
+            return false;
+        }
+
+        var stampPath = Path.Combine(SiphonPaths.Root, "update-last-check.txt");
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            if (File.Exists(stampPath) &&
+                DateTimeOffset.TryParse(File.ReadAllText(stampPath), out var last) &&
+                now - last < TimeSpan.FromHours(6))
+            {
+                return false;
+            }
+
+            File.WriteAllText(stampPath, now.ToString("O"));
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[update] 写入启动检查时间戳失败：{ex.Message}");
+        }
+
+        try
+        {
+            var result = await CheckAsync(feed, cancellationToken).ConfigureAwait(false);
+            return result.Eligible;
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[update] 启动检查静默失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 0.6.0：feed 必须携带 Ed25519 签名（version\nsha256\nurl），公钥可由 feed / 资产
+    /// 或 SIPHON_UPDATE_PUBLIC_KEY 提供。返回 false 表示拒绝更新，绝不放行。
+    /// </summary>
+    public static bool VerifyEd25519(string version, string sha256, string url,
+        string? signatureBase64, string? publicKey)
+    {
+        if (string.IsNullOrWhiteSpace(signatureBase64) || string.IsNullOrWhiteSpace(publicKey))
+        {
+            return false;
+        }
+
+        try
+        {
+            var keyBytes = DecodeKey(publicKey.Trim());
+            if (keyBytes.Length != 32)
+            {
+                return false;
+            }
+
+            var message = Encoding.UTF8.GetBytes($"{version}\n{sha256}\n{url}");
+            var signature = Convert.FromBase64String(signatureBase64.Trim());
+            var verifier = new Ed25519Signer();
+            verifier.Init(false, new Ed25519PublicKeyParameters(keyBytes, 0));
+            verifier.BlockUpdate(message, 0, message.Length);
+            return verifier.VerifySignature(signature);
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[update] Ed25519 验签失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    private static void VerifyFeedSignature(UpdateFeed feed, UpdateAsset asset)
+    {
+        var key = asset.PublicKey ?? feed.PublicKey ??
+                  Environment.GetEnvironmentVariable(PublicKeyEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        if (!VerifyEd25519(feed.Version, asset.Sha256, asset.Url, asset.Signature, key))
+        {
+            throw new InvalidOperationException("更新源 Ed25519 签名校验失败，已拒绝更新");
+        }
+    }
+
+    private static byte[] DecodeKey(string value)
+    {
+        if (value.Length == 64 && value.All(c => Uri.IsHexDigit(c)))
+        {
+            return Convert.FromHexString(value);
+        }
+
+        return Convert.FromBase64String(value);
     }
 
     public static string Sha256File(string path)
@@ -299,6 +408,11 @@ public sealed class UpdateChecker
     {
         var feed = await FetchFeedAsync(feedUrl, cancellationToken).ConfigureAwait(false);
         var asset = SelectAsset(feed, assetName: null, requireValidHash: true);
+        if (asset is not null)
+        {
+            VerifyFeedSignature(feed, asset);
+        }
+
         var eligible = IsNewer(feed.Version, CurrentVersion) && asset is not null;
         var assetNode = asset is null ? null : AssetNode(asset);
         return new UpdateCheckResult(CurrentVersion, feed.Version, feed.Notes, assetNode, eligible);
@@ -313,6 +427,8 @@ public sealed class UpdateChecker
                 IsNewer(feed.Version, CurrentVersion)
                     ? "更新源中没有可用的 HTTPS .exe 资产（或 SHA-256 无效）"
                     : $"当前版本 {CurrentVersion} 已是最新，如需强制安装请指定 assetName");
+
+        VerifyFeedSignature(feed, asset);
 
         var assetUrl = TrustedUrl(asset.Url)
             ?? throw new InvalidOperationException("更新资产地址必须是可信 HTTPS 地址");
@@ -914,5 +1030,23 @@ public sealed class UpdateStatusService : IFeatureService
         }
 
         return updates;
+    }
+}
+
+/// <summary>0.6.0：对 feed 的 version/sha256/url 三元组做 Ed25519 验签自测。</summary>
+public sealed class UpdateVerifySignatureService : IFeatureService
+{
+    public string Name => "update-verify-signature";
+    public string Description => "验证更新源 Ed25519 签名（version\\nsha256\\nurl）";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
+    {
+        var version = FeatureResult.String(args, "version");
+        var sha256 = FeatureResult.String(args, "sha256");
+        var url = FeatureResult.String(args, "url");
+        var signature = FeatureResult.String(args, "signature");
+        var publicKey = FeatureResult.String(args, "publicKey");
+        var ok = UpdateChecker.VerifyEd25519(version, sha256, url, signature, publicKey);
+        return Task.FromResult(FeatureResult.Ok(node => node["verified"] = ok));
     }
 }

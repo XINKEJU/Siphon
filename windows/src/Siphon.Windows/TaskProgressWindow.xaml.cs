@@ -122,6 +122,40 @@ public sealed partial class TaskProgressWindow : Window
         }
     }
 
+    private async void ApplySeeding_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null)
+        {
+            SeedingHintText.Text = "请先选择一个任务。";
+            return;
+        }
+
+        if (_current.Protocol is not ("torrent" or "bittorrent"))
+        {
+            SeedingHintText.Text = "只有 BT 任务支持做种参数。";
+            return;
+        }
+
+        double? ratio = double.TryParse(SeedRatioBox.Text, out var r) ? r : null;
+        int? minutes = int.TryParse(SeedMinutesBox.Text, out var m) ? m : null;
+        long? upload = long.TryParse(UploadLimitBox.Text, out var u) ? u : null;
+        if (ratio is null && minutes is null && upload is null)
+        {
+            SeedingHintText.Text = "请至少填写一个参数。";
+            return;
+        }
+
+        try
+        {
+            await _manager.SetTorrentSeedingAsync(_current.Id, ratio, minutes, upload);
+            SeedingHintText.Text = "已按任务写入 aria2。";
+        }
+        catch (Exception ex)
+        {
+            SeedingHintText.Text = "应用失败：" + ex.Message;
+        }
+    }
+
     private void Refresh()
     {
         var task = _manager.Find(_taskId);

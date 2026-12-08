@@ -91,7 +91,7 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="最近任务…" Click="Recent_Click" />
-                    <MenuFlyoutItem Text="选项…" Click="OptionsButton_Click">
+                    <MenuFlyoutItem Text="设置…" Click="OptionsButton_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Modifiers="Control,Shift" Key="O" />
                         </MenuFlyoutItem.KeyboardAccelerators>
@@ -319,7 +319,7 @@
                                 <AppBarButton x:Name="RemoveCompletedButton" Label="删除已完成" AutomationProperties.Name="删除已完成" Style="{StaticResource SiphonToolbarButtonStyle}" Click="RemoveCompleted_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE73E;" /></AppBarButton.Icon>
                                 </AppBarButton>
-                                <AppBarButton Label="选项" AutomationProperties.Name="选项" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
+                                <AppBarButton Label="设置" AutomationProperties.Name="设置" Style="{StaticResource SiphonToolbarButtonStyle}" Click="OptionsButton_Click">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE713;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarButton x:Name="SchedulerButton" Label="调度器" AutomationProperties.Name="调度器" Style="{StaticResource SiphonToolbarButtonStyle}" Click="SchedulerButton_Click">

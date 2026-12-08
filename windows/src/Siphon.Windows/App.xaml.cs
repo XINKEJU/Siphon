@@ -75,6 +75,18 @@ public partial class App : Application
 
         window.Activate();
 
+        // 0.6.0：启动更新检查，6 小时节流；无源或失败时完全静默。
+        _ = Task.Run(async () =>
+        {
+            var config = SiphonConfig.Load();
+            var found = await new UpdateChecker().CheckOnLaunchAsync(config.UpdateAutoCheckEnabled)
+                .ConfigureAwait(false);
+            if (found)
+            {
+                SiphonLog.Info("启动更新检查发现新版本，可在设置 → 关于中查看");
+            }
+        });
+
         var request = LaunchRequest.Parse(rawArgs);
         window.ApplyLaunchRequest(request, initial: true);
 

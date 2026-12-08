@@ -177,7 +177,7 @@ public sealed class LoopbackApiServer : IDisposable
 
         if (request.Method == "GET" && request.Path == "/ping")
         {
-            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.6.0", port = Port }));
+            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.6.2", port = Port }));
         }
 
         if (!request.Headers.TryGetValue("Authorization", out var authorization) || !LocalAuthToken.Verify(authorization))
@@ -421,10 +421,37 @@ public sealed class LoopbackApiServer : IDisposable
                     : "种子重新校验尚未在 Windows 版实现（aria2 无对应 RPC）"));
         }
 
-        if (method == "POST" && path == "/video/info")
+        if (method == "POST" && path == "/torrent/seeding")
         {
-            return ("501 Not Implemented",
-                Error("not_implemented", "视频信息解析尚未在 Windows 版实现（需要 yt-dlp 集成）"));
+            var json = ParseBody(request.Body);
+            if (!Guid.TryParse(GetString(json, "id"), out var id))
+            {
+                throw new ArgumentException("missing id");
+            }
+
+            double? ratio = json["seedRatio"] is not null && double.TryParse(
+                json["seedRatio"]!.ToJsonString(), out var r) ? r : null;
+            int? minutes = json["seedMinutes"] is not null && int.TryParse(
+                json["seedMinutes"]!.ToJsonString(), out var m) ? m : null;
+            long? upload = json["uploadBytesPerSec"] is not null && long.TryParse(
+                json["uploadBytesPerSec"]!.ToJsonString(), out var u) ? u : null;
+
+            await _manager.SetTorrentSeedingAsync(id, ratio, minutes, upload).ConfigureAwait(false);
+            return Ok(new { ok = true, seedRatio = ratio, seedMinutes = minutes, uploadBytesPerSec = upload });
+        }
+
+        if (method == "POST" && path is "/video/info" or "/browser/video")
+        {
+            var json = ParseBody(request.Body);
+            var url = GetString(json, "url") ?? GetString(json, "pageUrl") ?? "";
+            var video = await VideoInfo.ResolveAsync(url, _manager.Config.YtDlpPath, cancellationToken)
+                .ConfigureAwait(false);
+            if (!video.Ok || video.Info is null)
+            {
+                return ("400 Bad Request", Error("video_unavailable", video.Why ?? "unknown"));
+            }
+
+            return Ok(new { ok = true, why = "", video = video.Info });
         }
 
         if (method == "POST" && path == "/add")
@@ -463,7 +490,8 @@ public sealed class LoopbackApiServer : IDisposable
                 Note = GetString(json, "note"),
                 Priority = GetInt(json, "priority") ?? 0,
                 Headers = GetHeaders(json),
-                Engine = GetString(json, "engine")
+                Engine = GetString(json, "engine"),
+                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
             };
 
             var created = urls.Select(url => _manager.Add(url, options)).ToList();
@@ -503,7 +531,8 @@ public sealed class LoopbackApiServer : IDisposable
             var options = new AddOptions
             {
                 Name = GetString(json, "filename") ?? GetString(json, "name"),
-                Headers = headers
+                Headers = headers,
+                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
             };
 
             // D6：excludedSites 规则真实参与接管判断——命中排除站点直接拒绝。

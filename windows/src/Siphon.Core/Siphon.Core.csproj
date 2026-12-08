@@ -13,6 +13,8 @@
   <ItemGroup>
     <!-- 仅用于给令牌 / aria2 secret 设置 owner-only DACL（Windows ACL）。 -->
     <PackageReference Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
+    <!-- 0.6.0：更新源 Ed25519 签名校验（与 macOS 版一致）。 -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
   </ItemGroup>
 
 </Project>

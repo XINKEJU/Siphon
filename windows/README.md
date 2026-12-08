@@ -69,11 +69,11 @@ unpackaged）、浏览器网关和 `windows/tools/aria2/` 便携包打成 per-us
 dotnet tool install --global wix --version 5.0.2
 wix extension add -g WixToolset.UI.wixext/5.0.2
 
-# 构建（默认 x64 / 0.6.0）
+# 构建（默认 x64 / 0.6.2）
 pwsh -File windows\installer\build-installer.ps1
 
 # 指定架构与版本
-pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.0
+pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 ```
 
 产物：`build\installer\output\Siphon-<版本>-x64.msi`（脚本末尾会打印 SHA256）。
@@ -87,13 +87,13 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.0
 
 | 操作 | 命令 |
 |---|---|
-| 图形安装 | `msiexec /i Siphon-0.6.0-x64.msi` |
-| 静默安装（默认选项） | `msiexec /i Siphon-0.6.0-x64.msi /qn` |
-| 指定目录 | `msiexec /i Siphon-0.6.0-x64.msi INSTALLDIR="D:\Apps\Siphon"` |
-| 加桌面快捷方式 | `msiexec /i Siphon-0.6.0-x64.msi DESKTOP_SHORTCUT=1` |
-| 加浏览器宿主注册 | `msiexec /i Siphon-0.6.0-x64.msi NATIVE_MESSAGING=1` |
-| 全部选项 | `msiexec /i Siphon-0.6.0-x64.msi DESKTOP_SHORTCUT=1 NATIVE_MESSAGING=1` |
-| 静默卸载 | `msiexec /x Siphon-0.6.0-x64.msi /qn` |
+| 图形安装 | `msiexec /i Siphon-0.6.2-x64.msi` |
+| 静默安装（默认选项） | `msiexec /i Siphon-0.6.2-x64.msi /qn` |
+| 指定目录 | `msiexec /i Siphon-0.6.2-x64.msi INSTALLDIR="D:\Apps\Siphon"` |
+| 加桌面快捷方式 | `msiexec /i Siphon-0.6.2-x64.msi DESKTOP_SHORTCUT=1` |
+| 加浏览器宿主注册 | `msiexec /i Siphon-0.6.2-x64.msi NATIVE_MESSAGING=1` |
+| 全部选项 | `msiexec /i Siphon-0.6.2-x64.msi DESKTOP_SHORTCUT=1 NATIVE_MESSAGING=1` |
+| 静默卸载 | `msiexec /x Siphon-0.6.2-x64.msi /qn` |
 
 `DESKTOP_SHORTCUT` 与 `NATIVE_MESSAGING` 都是公开属性，默认为 0（不勾选），
 图形安装时对应“安装选项”页上的两个复选框。
@@ -243,8 +243,8 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.0
   「导入自定义主题」与「移除自定义主题」，也可从 CLI 执行 `siphon theme-import <file>`。
   导入后选择 `Custom` 配色即可生效，重启后保持。
 - **D10 清理**：CLI 的 `torrents / torrent-info / torrent-select / torrent-rename /
-  torrent-recheck / video-info` 对应服务端路由均已存在，未实现动作返回 501 + 退出码 3，
-  不再是 404。
+  torrent-recheck / video-info` 对应服务端路由均已存在；`video-info` 已接入 yt-dlp 可用，
+  `torrent-rename` / `torrent-recheck` 仍返回 501 + 退出码 3，不再是 404。
 - **D9 幂等与事件流**：`POST /add` 与 `POST /browser/add` 支持 `Idempotency-Key`：
   同键同请求体在 60 分钟内返回首次结果，同键不同请求体返回 409
   `idempotency_conflict`，避免浏览器/脚本重试时重复建任务。`GET /events` 为 SSE
@@ -270,7 +270,8 @@ siphon torrent-info <id>               # 含种子内文件清单与 gid
 siphon torrent-select <id> 0 2         # 只下载第 1、3 个文件
 siphon torrent-rename <id> ...         # 返回 not_implemented（退出码 3）
 siphon torrent-recheck <id>            # 返回 not_implemented（退出码 3）
-siphon video-info <url>                # 返回 not_implemented（退出码 3）
+siphon torrent-seed <id> --seed-ratio 1.5 --seed-minutes 60 --upload-limit 1048576
+siphon video-info <url>                # 用 yt-dlp 解析视频页，返回标题/时长/格式
 
 # 扩展功能服务（第五轮新增，60+ 个）
 siphon features --local                # 列出全部可用服务
@@ -489,6 +490,29 @@ HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister`
   `locale-set ar` 返回 `rtl:true`；主窗口导航、RootGrid FlowDirection 与选项外观页
   语言选择已接入。
 - **构建**：0 警告 0 错误。测试用临时目录/服务器已清理。
+
+### 2026-12-08 远端 0.6.2 对齐
+
+远端 `5d65c42..bf5a83c` 共 22 个提交（0.5.1 / 0.6.0 / 0.6.2）已合并到本分支，Windows 侧同步实现：
+
+- **可配置重试真正生效**：`DownloadManager.RunTaskAsync` 按 `AutoRetryMax` / `AutoRetryDelaySeconds` 重试，
+  `RetryWaitSeconds` 作为退避下限；aria2 启动参数改为读取 `MaxTries` / `RetryWaitSeconds`。
+- **按任务代理**：`add --proxy <值>`、`POST /add`、`POST /browser/add` 均接受 `proxy`；
+  原生引擎为任务建独立 `HttpClient` 代理通道，`EngineRouter` 下的 aria2 走
+  `all-proxy/http-proxy/https-proxy`（`direct`/`system`/`auto_detect` 表示绕过全局）。
+  可用 `siphon feature task-proxy '{"proxy":"..."}' --local` 检视翻译结果。
+- **启动更新检查 + Ed25519 验签**：启动时静默检查（6 小时节流，失败不弹窗）；更新源
+  `version\nsha256\nurl` 的 Ed25519 签名用 BouncyCastle 校验，缺签名或验签失败直接拒绝。
+  自测：`siphon feature update-verify-signature '{...}' --local`。
+- **BT 做种面板**：任务进度窗口新增「做种」页，按 GID 写入 `seed-ratio` / `seed-time` /
+  `max-upload-limit`，不会误改全局；CLI `torrent-seed <id> [--seed-ratio N] [--seed-minutes N] [--upload-limit BYTES]`。
+- **视频交接**：`POST /video/info` 与 `POST /browser/video` 用 yt-dlp 解析视频页并返回 `why` 原因码；
+  浏览器宿主将视频消息异步处理，慢解析不再阻塞其他消息；扩展按 `Content-Type` 分类并排除分片，
+  失败提示拆成 `no-ytdlp` / `unnamed` / `not-running` / `unauthorized` 等具体原因。
+- **文案**：界面与文档统一用「设置」，`siphon://settings` 入口保持可用；版本号统一提升到 0.6.2。
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；扩展三个 JS 通过 `node --check`；
+Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组代理值翻译符合预期。
 
 ## 尚未实现（后续阶段）
 

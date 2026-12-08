@@ -31,6 +31,7 @@ internal static class Program
         {
             using var input = Console.OpenStandardInput();
             using var output = Console.OpenStandardOutput();
+            using var writeGate = new SemaphoreSlim(1, 1);
 
             while (true)
             {
@@ -40,8 +41,35 @@ internal static class Program
                     return 0;
                 }
 
+                if (IsVideoMessage(message))
+                {
+                    // 0.6.2：视频解析可能调用 yt-dlp 并耗时数秒，不能阻塞其他浏览器消息。
+                    _ = Task.Run(async () =>
+                    {
+                        var reply = await HandleAsync(message).ConfigureAwait(false);
+                        await writeGate.WaitAsync().ConfigureAwait(false);
+                        try
+                        {
+                            await WriteMessageAsync(output, reply).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            writeGate.Release();
+                        }
+                    });
+                    continue;
+                }
+
                 var reply = await HandleAsync(message).ConfigureAwait(false);
-                await WriteMessageAsync(output, reply).ConfigureAwait(false);
+                await writeGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    await WriteMessageAsync(output, reply).ConfigureAwait(false);
+                }
+                finally
+                {
+                    writeGate.Release();
+                }
             }
         }
         catch (Exception ex)
@@ -50,6 +78,10 @@ internal static class Program
             return 1;
         }
     }
+
+    private static bool IsVideoMessage(JsonNode message)
+        => message["type"]?.ToString() == "video" || IsTrue(message["video"]) ||
+           (message["action"]?.ToString() == "video");
 
     private static async Task<JsonNode> HandleAsync(JsonNode message)
     {
@@ -74,6 +106,18 @@ internal static class Program
             }
             case "recent":
                 return await RecentAsync().ConfigureAwait(false);
+            case "video":
+            {
+                var payload = new JsonObject();
+                Copy(message, payload, "url");
+                Copy(message, payload, "pageUrl");
+                Copy(message, payload, "title");
+                Copy(message, payload, "headers");
+                var result = await AuthedAsync(HttpMethod.Post, "/browser/video", payload).ConfigureAwait(false);
+                return result.Ok
+                    ? result.Node ?? new JsonObject { ["ok"] = true }
+                    : Failure(result.Why, result.Error);
+            }
             case "add":
             {
                 var payload = new JsonObject();
@@ -112,6 +156,13 @@ internal static class Program
             return result.Ok
                 ? new JsonObject { ["ok"] = true }
                 : Failure(result.Why, result.Error);
+        }
+
+        if (message["action"]?.ToString() == "video")
+        {
+            return await HandleAsync(new JsonObject { ["type"] = "video", ["url"] = message["url"]?.DeepClone(),
+                ["pageUrl"] = message["pageUrl"]?.DeepClone(), ["title"] = message["title"]?.DeepClone(),
+                ["headers"] = message["headers"]?.DeepClone() }).ConfigureAwait(false);
         }
 
         if (message["action"]?.ToString() == "recent")

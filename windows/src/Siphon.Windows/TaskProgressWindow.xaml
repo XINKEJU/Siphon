@@ -71,6 +71,23 @@
                 </ScrollViewer>
             </PivotItem>
 
+            <PivotItem Header="做种">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="按任务写入 aria2：只影响当前 BT 任务，不修改全局选项。aria2 对已完成的任务可能拒绝 changeOption，届时窗口会显示真实错误。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <TextBox x:Name="SeedRatioBox" Header="做种率（0 表示不限）" PlaceholderText="例如 1.5" />
+                        <TextBox x:Name="SeedMinutesBox" Header="做种时长（分钟，0 表示不限）" PlaceholderText="例如 60" />
+                        <TextBox x:Name="UploadLimitBox" Header="上传限速（字节/秒，0 表示不限）" PlaceholderText="例如 1048576" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ApplySeedingButton" Content="应用做种参数" Click="ApplySeeding_Click" />
+                            <TextBlock x:Name="SeedingHintText" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" FontSize="12" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
             <PivotItem Header="连接">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">

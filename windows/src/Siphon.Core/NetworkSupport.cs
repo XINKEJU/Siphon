@@ -889,3 +889,22 @@ public sealed class NetworkInterfacesService : IFeatureService
         }
     }
 }
+
+/// <summary>0.6.0：检视按任务代理值如何翻译到 aria2 / 原生引擎。</summary>
+public sealed class TaskProxyService : IFeatureService
+{
+    public string Name => "task-proxy";
+    public string Description => "解析按任务代理（direct/system/URL/host:port）到 aria2 选项值";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
+    {
+        var raw = FeatureResult.String(args, "proxy");
+        var aria2 = Aria2Engine.Aria2ProxyOverride(raw);
+        return Task.FromResult(FeatureResult.Ok(node =>
+        {
+            node["proxy"] = raw;
+            node["aria2"] = aria2 ?? "(inherit)";
+            node["bypassGlobal"] = aria2 is "";
+        }));
+    }
+}

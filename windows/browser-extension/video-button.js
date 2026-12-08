@@ -191,16 +191,34 @@
       const response = await chrome.runtime.sendMessage({
         type: "siphon-send-video",
         url: src,
-        pageUrl: location.href
+        pageUrl: location.href,
+        title: document.title || ""
       });
       if (response && response.ok) {
         showToast(toast, t("win_videoSent"));
       } else {
-        showToast(toast, t("win_videoFail", (response && response.error) || ""));
+        showToast(toast, describeFailure(response));
       }
     } catch (e) {
       showToast(toast, t("win_videoFail", String(e && e.message)));
     }
+  }
+
+  function describeFailure(response) {
+    const why = (response && response.why) || "";
+    const raw = (response && response.error) || "";
+    const localized = chrome.i18n.getMessage("win_videoWhy_" + why);
+    if (localized) {
+      return localized;
+    }
+    const friendly = {
+      "no-ytdlp": "未安装 yt-dlp",
+      "app-outdated": "请更新 Siphon",
+      "not-running": "Siphon 未响应",
+      "unnamed": "无法识别此视频",
+      "unauthorized": "令牌无效"
+    };
+    return t("win_videoFail", friendly[why] || raw || "发送失败");
   }
 
   function pickVideoUrl(video) {

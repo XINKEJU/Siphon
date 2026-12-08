@@ -2630,7 +2630,7 @@ public sealed partial class MainWindow : Window
             "  Ctrl+N            添加 URL\n" +
             "  Ctrl+O            添加种子 / 元链接\n" +
             "  Ctrl+V            从剪贴板添加\n" +
-            "  Ctrl+Shift+O      选项\n" +
+            "  Ctrl+Shift+O      设置\n" +
             "  Ctrl+Q            退出 Siphon\n\n" +
             "编辑\n" +
             "  Ctrl+F            查找任务\n" +

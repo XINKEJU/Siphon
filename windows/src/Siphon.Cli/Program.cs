@@ -61,6 +61,7 @@ internal static class Program
                 case "torrent-select": await TorrentSelect(args[1..]); break;
                 case "torrent-rename": await TorrentRename(args[1..]); break;
                 case "torrent-recheck": await TorrentRecheck(args[1..]); break;
+                case "torrent-seed": await TorrentSeed(args[1..]); break;
                 case "video-info": await VideoInfo(args[1..]); break;
                 case "theme-import": ThemeImport(args[1..]); break;
                 case "feature": await Feature(args[1..]); break;
@@ -68,7 +69,7 @@ internal static class Program
                 case "api-status": await PrintJson("/ping"); break;
                 case "schema": await Schema(); break;
                 case "--version":
-                case "-v": Console.WriteLine("Siphon CLI 0.6.0-windows"); break;
+                case "-v": Console.WriteLine("Siphon CLI 0.6.2-windows"); break;
                 case "--help":
                 case "-h": PrintUsage(); break;
                 default:
@@ -117,7 +118,8 @@ internal static class Program
               torrent-select <id> <index...>
               torrent-rename <id> <index> <new-path>   (未实现，返回明确错误)
               torrent-recheck <id>                       (未实现，返回明确错误)
-              video-info <url> [--quality auto|1080p|720p|480p|audio]   (未实现)
+              torrent-seed <id> [--seed-ratio N] [--seed-minutes N] [--upload-limit BYTES]
+              video-info <url> [--quality auto|1080p|720p|480p|audio]
               theme-import <file>  导入 role map / Base16 / pywal 主题
               features             列出全部已实现的 macOS 对齐功能
               feature <name> [key=value ... | '{json}'] [--local]
@@ -149,6 +151,7 @@ internal static class Program
                 case "--queue" when i + 1 < rest.Length: payload["queue"] = rest[++i]; break;
                 case "--checksum" when i + 1 < rest.Length: payload["checksum"] = rest[++i]; break;
                 case "--engine" when i + 1 < rest.Length: payload["engine"] = rest[++i]; break;
+                case "--proxy" when i + 1 < rest.Length: payload["proxy"] = rest[++i]; break;
                 case "--later": payload["later"] = true; break;
             }
         }
@@ -358,6 +361,26 @@ internal static class Program
         var id = RequireId(args);
         await Post("/torrent/recheck", new JsonObject { ["id"] = id });
         Console.WriteLine("ok");
+    }
+
+    private static async Task TorrentSeed(string[] args)
+    {
+        var id = RequireId(args);
+        var payload = new JsonObject { ["id"] = id };
+        for (var i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--seed-ratio" when i + 1 < args.Length:
+                    payload["seedRatio"] = double.TryParse(args[++i], out var ratio) ? ratio : 0; break;
+                case "--seed-minutes" when i + 1 < args.Length:
+                    payload["seedMinutes"] = int.TryParse(args[++i], out var minutes) ? minutes : 0; break;
+                case "--upload-limit" when i + 1 < args.Length:
+                    payload["uploadBytesPerSec"] = long.TryParse(args[++i], out var limit) ? limit : 0; break;
+            }
+        }
+
+        Console.WriteLine(Json.ToJson(await Post("/torrent/seeding", payload), indented: true));
     }
 
     private static async Task VideoInfo(string[] args)

@@ -91,6 +91,9 @@ public sealed class DownloadTask
     /// <summary>C10：已自动重试次数；手动继续会清零。</summary>
     public int RetryCount { get; set; }
 
+    /// <summary>按任务代理：direct / system / auto_detect / http(s) URL / host:port。</summary>
+    public string? Proxy { get; set; }
+
     public bool IsComplete => State == DownloadState.Complete;
 
     public double ProgressPercent => Total > 0
@@ -125,7 +128,8 @@ public sealed class DownloadTask
         ConflictPolicy = ConflictPolicy,
         PreferredEngine = PreferredEngine,
         EngineGid = EngineGid,
-        RetryCount = RetryCount
+        RetryCount = RetryCount,
+        Proxy = Proxy
     };
 }
 
@@ -141,6 +145,9 @@ public sealed class AddOptions
     public string? Note { get; set; }
     public int Priority { get; set; }
     public Dictionary<string, string>? Headers { get; set; }
+
+    /// <summary>按任务代理；为空表示继承全局代理。</summary>
+    public string? Proxy { get; set; }
 
     /// <summary>强制指定引擎（native / aria2）；为空时按协议自动选择。</summary>
     public string? Engine { get; set; }
@@ -227,6 +234,18 @@ public sealed class SiphonConfig
 
     /// <summary>C10：每次重试前的等待秒数。</summary>
     public int AutoRetryDelaySeconds { get; set; } = 15;
+
+    /// <summary>aria2 最大尝试次数（0.6.0 与 macOS DownloadDefaults 对齐）。</summary>
+    public int MaxTries { get; set; } = 5;
+
+    /// <summary>aria2 重试等待秒数；原生引擎把它作为退避下限。</summary>
+    public int RetryWaitSeconds { get; set; } = 5;
+
+    /// <summary>启动时静默检查更新（无更新源时完全惰性）。</summary>
+    public bool UpdateAutoCheckEnabled { get; set; } = true;
+
+    /// <summary>上次启动检查的 UTC 时间；6 小时内不重复探测。</summary>
+    public string UpdateLastCheckUtc { get; set; } = "";
 
     /// <summary>C12：完成/失败 Webhook 地址；空表示不启用。</summary>
     public string WebhookUrl { get; set; } = "";

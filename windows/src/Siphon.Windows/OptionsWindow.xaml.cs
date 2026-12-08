@@ -28,7 +28,7 @@ public sealed partial class OptionsWindow : Window
         _settingsSaved = settingsSaved;
 
         InitializeComponent();
-        Title = "Siphon 选项";
+        Title = "Siphon 设置";
         AppWindow.Resize(new SizeInt32(860, 640));
 
         ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "en",
   "name": "__MSG_win_extName__",
-  "version": "0.6.0",
+  "version": "0.6.2",
   "description": "__MSG_win_extDescription__",
   "icons": {
     "128": "icons/icon128.png"

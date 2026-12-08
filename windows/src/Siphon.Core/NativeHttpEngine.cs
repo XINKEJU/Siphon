@@ -66,8 +66,20 @@ public sealed class NativeHttpEngine : IDownloadEngine
             request.Headers.Range = new RangeHeaderValue(existing, null);
         }
 
-        using var response = await Client.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        var client = CreateClient(task, uri);
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!ReferenceEquals(client, Client))
+            {
+                client.Dispose();
+            }
+        }
 
         if (!response.IsSuccessStatusCode)
         {
@@ -182,6 +194,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
         // 服务器可能用 Content-Disposition 给出更准确的文件名；仅在用户没有显式命名时采用。
         ApplyContentDispositionName(task, response);
+        response.Dispose();
 
         var overwrite = string.Equals(task.ConflictPolicy, "overwrite", StringComparison.OrdinalIgnoreCase);
         var finalPath = overwrite
@@ -214,6 +227,57 @@ public sealed class NativeHttpEngine : IDownloadEngine
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
+    }
+
+    /// <summary>
+    /// 0.6.0：按任务代理优先于全局规则；direct/system/auto_detect 表示显式绕过全局代理。
+    /// 没有代理需求时复用静态客户端，保留连接池。
+    /// </summary>
+    private static HttpClient CreateClient(DownloadTask task, Uri uri)
+    {
+        var raw = task.Proxy?.Trim();
+        var selection = ProxyRouter.Shared.Resolve(uri.ToString(), uri.Host);
+        string? proxy;
+
+        if (string.IsNullOrEmpty(raw) || raw is "system" or "auto_detect")
+        {
+            proxy = selection.Proxy;
+        }
+        else if (raw is "direct")
+        {
+            return Client;
+        }
+        else
+        {
+            proxy = Uri.TryCreate(raw, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0
+                ? raw
+                : $"http://{raw}";
+        }
+
+        if (string.IsNullOrWhiteSpace(proxy))
+        {
+            return Client;
+        }
+
+        if (!Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri) ||
+            proxyUri.Scheme is not ("http" or "https" or "socks" or "socks4" or "socks5"))
+        {
+            SiphonLog.Warn($"任务 {task.Name} 的代理值无法识别：{proxy}，按直连处理");
+            return Client;
+        }
+
+        var handler = new SocketsHttpHandler
+        {
+            Proxy = new WebProxy(proxyUri),
+            UseProxy = true,
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 10,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(30),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static long ResolveTotal(HttpResponseMessage response, long existing)

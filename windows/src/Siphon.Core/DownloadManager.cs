@@ -66,6 +66,8 @@ public sealed class DownloadManager : IAsyncDisposable
         _aria2Bootstrap = aria2Bootstrap ?? new Aria2Bootstrap();
         _effectiveLimitBytes = SiphonConfig.ParseSpeedLimit(Config.SpeedLimit);
         _aria2Bootstrap.MaxOverallDownloadLimitBytes = _effectiveLimitBytes;
+        _aria2Bootstrap.MaxTries = Math.Clamp(Config.MaxTries, 1, 100);
+        _aria2Bootstrap.RetryWaitSeconds = Math.Clamp(Config.RetryWaitSeconds, 0, 600);
         _aria2 = new Aria2Engine(_aria2Bootstrap);
         _router = new EngineRouter(_native, _aria2, _streaming, _external);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
@@ -177,7 +179,8 @@ public sealed class DownloadManager : IAsyncDisposable
             PreferredEngine = options.Engine,
             ConflictPolicy = policy,
             SpeedLimitBytes = _effectiveLimitBytes,
-            Headers = SanitizeHeaders(options.Headers)
+            Headers = SanitizeHeaders(options.Headers),
+            Proxy = NormalizeProxy(options.Proxy)
         };
 
         AddTaskInternal(task, options.Later);
@@ -227,7 +230,8 @@ public sealed class DownloadManager : IAsyncDisposable
             ConflictPolicy = policy,
             SpeedLimitBytes = _effectiveLimitBytes,
             TorrentFile = torrentPath,
-            Headers = SanitizeHeaders(options.Headers)
+            Headers = SanitizeHeaders(options.Headers),
+            Proxy = NormalizeProxy(options.Proxy)
         };
 
         AddTaskInternal(task, options.Later);
@@ -277,7 +281,8 @@ public sealed class DownloadManager : IAsyncDisposable
             ConflictPolicy = policy,
             SpeedLimitBytes = _effectiveLimitBytes,
             MetalinkFile = metalinkPath,
-            Headers = SanitizeHeaders(options.Headers)
+            Headers = SanitizeHeaders(options.Headers),
+            Proxy = NormalizeProxy(options.Proxy)
         };
 
         AddTaskInternal(task, options.Later);
@@ -765,6 +770,41 @@ public sealed class DownloadManager : IAsyncDisposable
         RaiseChanged();
     }
 
+    /// <summary>0.6.0：BT 做种参数按任务写入 aria2（不修改全局）。</summary>
+    public async Task SetTorrentSeedingAsync(Guid id, double? seedRatio, int? seedMinutes, long? uploadBytesPerSec)
+    {
+        DownloadTask task;
+        lock (_gate)
+        {
+            if (!_tasks.TryGetValue(id, out var found))
+            {
+                throw new InvalidOperationException($"任务不存在：{id}");
+            }
+
+            task = found;
+        }
+
+        if (task.Protocol is not ("torrent" or "bittorrent"))
+        {
+            throw new InvalidOperationException("只有 BT 任务支持做种参数");
+        }
+
+        if (seedRatio is not null)
+        {
+            await _aria2.SetSeedRatioAsync(task, seedRatio).ConfigureAwait(false);
+        }
+
+        if (seedMinutes is not null)
+        {
+            await _aria2.SetSeedTimeAsync(task, seedMinutes).ConfigureAwait(false);
+        }
+
+        if (uploadBytesPerSec is not null)
+        {
+            await _aria2.SetUploadLimitAsync(task, uploadBytesPerSec).ConfigureAwait(false);
+        }
+    }
+
     public void SetExternalTools(string? ytDlpPath, string? galleryDlPath)
     {
         lock (_gate)
@@ -1190,7 +1230,35 @@ public sealed class DownloadManager : IAsyncDisposable
                 }
             });
 
-            await engine.RunAsync(task, progress, token).ConfigureAwait(false);
+            // 0.6.0：可配置重试真正贯通传输层。retryWait 是下限，不覆盖引擎自身的退避。
+            var maxAttempts = Config.AutoRetryEnabled ? Math.Clamp(Config.AutoRetryMax, 1, 20) : 1;
+            var attempt = 0;
+            while (true)
+            {
+                try
+                {
+                    await engine.RunAsync(task, progress, token).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException &&
+                                           Config.AutoRetryEnabled &&
+                                           attempt < maxAttempts - 1 &&
+                                           !token.IsCancellationRequested)
+                {
+                    attempt++;
+                    lock (_gate)
+                    {
+                        task.RetryCount = attempt;
+                        task.Error = $"第 {attempt} 次重试：{ex.Message}";
+                        _dirty = true;
+                    }
+
+                    var delay = Math.Clamp(
+                        Math.Max(Config.AutoRetryDelaySeconds, Config.RetryWaitSeconds), 0, 3600);
+                    SiphonLog.Warn($"任务 {task.Name} 传输失败，{delay} 秒后第 {attempt} 次重试：{ex.Message}");
+                    await Task.Delay(TimeSpan.FromSeconds(delay), token).ConfigureAwait(false);
+                }
+            }
 
             lock (_gate)
             {
@@ -1199,6 +1267,7 @@ public sealed class DownloadManager : IAsyncDisposable
                     return;
                 }
 
+                task.RetryCount = 0;
                 task.State = DownloadState.Complete;
                 task.CompletedAt = DateTimeOffset.Now;
                 task.Speed = 0;
@@ -2004,6 +2073,38 @@ public sealed class DownloadManager : IAsyncDisposable
 
     private static string SanitizeText(string value)
         => new(value.Where(ch => ch >= 0x20 || ch == '\t').ToArray());
+
+    /// <summary>按任务代理：去除控制字符；direct/system/auto_detect 保持小写标记。</summary>
+    private static string? NormalizeProxy(string? proxy)
+    {
+        if (string.IsNullOrWhiteSpace(proxy))
+        {
+            return null;
+        }
+
+        var value = proxy.Trim();
+        if (value is "direct" or "system" or "auto_detect")
+        {
+            return value;
+        }
+
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https" or "socks" or "socks4" or "socks5" &&
+            !string.IsNullOrEmpty(uri.Host))
+        {
+            return value;
+        }
+
+        var parts = value.Split(':');
+        if (parts.Length == 2 && int.TryParse(parts[1], out var port) && port is > 0 and <= 65535 &&
+            !string.IsNullOrWhiteSpace(parts[0]))
+        {
+            return $"http://{value}";
+        }
+
+        // 不猜测无法表达的代理值，避免静默落到错误路由。
+        return null;
+    }
 
     private static Dictionary<string, string> SanitizeHeaders(Dictionary<string, string>? headers)
     {

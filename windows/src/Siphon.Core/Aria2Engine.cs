@@ -143,6 +143,63 @@ public sealed class Aria2Engine : IDownloadEngine
         }
     }
 
+    /// <summary>
+    /// 按任务代理 → aria2 选项值。空串表示显式绕过全局代理；null 表示继承全局设置。
+    /// </summary>
+    internal static string? Aria2ProxyOverride(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var value = raw.Trim();
+        if (value is "direct" or "system" or "auto_detect")
+        {
+            return "";
+        }
+
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https" or "socks" or "socks4" or "socks5" &&
+            !string.IsNullOrEmpty(uri.Host))
+        {
+            return value;
+        }
+
+        var parts = value.Split(':');
+        if (parts.Length == 2 && int.TryParse(parts[1], out var port) && port is > 0 and <= 65535 &&
+            !string.IsNullOrWhiteSpace(parts[0]))
+        {
+            return $"http://{value}";
+        }
+
+        return null;
+    }
+
+    /// <summary>0.6.0 BT 做种：按 GID 调整单任务选项，绝不修改全局设置。</summary>
+    public async Task SetTaskOptionAsync(DownloadTask task, string key, string value,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(task.EngineGid))
+        {
+            throw new InvalidOperationException("任务尚未获得 aria2 GID，无法调整做种参数");
+        }
+
+        var client = await _bootstrap.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        await client.ChangeOptionAsync(task.EngineGid,
+            new Dictionary<string, string> { [key] = value }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task SetSeedRatioAsync(DownloadTask task, double? ratio, CancellationToken cancellationToken = default)
+        => SetTaskOptionAsync(task, "seed-ratio",
+            (ratio ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
+
+    public Task SetSeedTimeAsync(DownloadTask task, int? minutes, CancellationToken cancellationToken = default)
+        => SetTaskOptionAsync(task, "seed-time", (minutes ?? 0).ToString(), cancellationToken);
+
+    public Task SetUploadLimitAsync(DownloadTask task, long? bytesPerSec, CancellationToken cancellationToken = default)
+        => SetTaskOptionAsync(task, "max-upload-limit", (bytesPerSec ?? 0).ToString(), cancellationToken);
+
     private static async Task<string> AddAsync(DownloadTask task, Aria2RpcClient client,
         CancellationToken cancellationToken)
     {
@@ -197,6 +254,15 @@ public sealed class Aria2Engine : IDownloadEngine
         if (task.Headers.TryGetValue("User-Agent", out var userAgent) && !string.IsNullOrWhiteSpace(userAgent))
         {
             options["user-agent"] = userAgent;
+        }
+
+        // 0.6.0：siphon.* 是交接控制键，aria2 会静默接受未知选项，必须翻译后剥离。
+        var proxy = Aria2ProxyOverride(task.Proxy);
+        if (proxy is not null)
+        {
+            options["all-proxy"] = proxy;
+            options["http-proxy"] = proxy;
+            options["https-proxy"] = proxy;
         }
 
         JsonNode? result;
