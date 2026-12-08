@@ -193,6 +193,14 @@
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
 
+    <!-- 排序箭头用的是图标码点（E70D/E70E），必须指定图标字体，否则渲染成豆腐块。 -->
+    <Style x:Key="SiphonSortGlyphStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{ThemeResource SymbolThemeFontFamily}" />
+        <Setter Property="FontSize" Value="9" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource SiphonTextTertiaryBrush}" />
+    </Style>
+
     <Style x:Key="SiphonCellTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{ThemeResource SiphonTextPrimaryBrush}" />
@@ -224,9 +232,10 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
 
+    <!-- 40×40 是 AppBarButton 模板里 ContentPresenter 的最小尺寸，再压就会把图标切掉上下边。 -->
     <Style x:Key="SiphonToolbarButtonStyle" TargetType="AppBarButton">
-        <Setter Property="Width" Value="34" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Width" Value="40" />
+        <Setter Property="Height" Value="40" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="1,0" />
         <Setter Property="VerticalAlignment" Value="Center" />

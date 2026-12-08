@@ -728,6 +728,15 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   现在顶部只剩两行（标题栏 + 工具栏）约 110 物理像素，比原来少 61px。
   实测：菜单在标题栏内可正常展开（`文件` → 7 项含快捷键提示），标题栏空白处拖动窗口
   `(102,120) → (158,160)` 正常，搜索框与主题按钮、最小化/最大化/关闭三键互不重叠。
+- **工具栏图标被切掉上下边**：把 `AppBarButton` 压到 34×32 时图标被裁——模板里 `ContentPresenter`
+  的最小尺寸是 40×40，按钮比它矮就会裁内容。已恢复 40×40，改由 `CommandBar` 46 → 44、外框内边距 4 → 2
+  来收高度，图标完整且行高仍比原来少 10px。
+- **表头每列都挂了一个「筛选」输入框**：14 个 `TextBox` 占掉整整 30px，而顶部已经有全局搜索框
+  （按文件名与来源匹配）。已整行删除，`_columnFilters` / `ColumnFilter_TextChanged` /
+  `MatchesColumnFilters` / `ColumnText` 一并移除；排序仍走表头点击（`ColumnHeader_Tapped`）。
+- **表头排序箭头是豆腐块**：`SortGlyph` 用的是图标码点 `E70D`/`E70E`，但 `TextBlock` 没有指定
+  图标字体，用正文字体渲染就是一个空心方框。新增 `SiphonSortGlyphStyle`
+  （`FontFamily="{ThemeResource SymbolThemeFontFamily}"`）套到 14 个 `SortGlyph` 上。
 
 ## 尚未实现（后续阶段）
 

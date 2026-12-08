@@ -289,7 +289,7 @@
                     <Grid Padding="10,2,14,2">
                         <CommandBar DefaultLabelPosition="Collapsed" IsDynamicOverflowEnabled="False"
                                     OverflowButtonVisibility="Collapsed"
-                                    Background="Transparent" Height="36" VerticalAlignment="Center"
+                                    Background="Transparent" Height="44" VerticalAlignment="Center"
                                     HorizontalAlignment="Left">
                             <CommandBar.PrimaryCommands>
                                 <AppBarButton x:Name="AddUrlButton" Label="添加 URL" AutomationProperties.Name="添加 URL" ToolTipService.ToolTip="添加 URL：输入下载地址或 magnet 链接" Style="{StaticResource SiphonToolbarButtonStyle}" Click="AddUrl_Click">
@@ -392,8 +392,7 @@
                             <Grid Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Tag="0" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="文件名" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph0" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph0" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="0" PointerPressed="Gripper_PointerPressed"
@@ -403,8 +402,7 @@
                             <Grid Grid.Column="{Binding Column1, Source={StaticResource Columns}}" Tag="1" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="队列" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph1" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph1" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="1" PointerPressed="Gripper_PointerPressed"
@@ -414,8 +412,7 @@
                             <Grid Grid.Column="{Binding Column2, Source={StaticResource Columns}}" Tag="2" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="大小" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph2" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph2" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="2" PointerPressed="Gripper_PointerPressed"
@@ -425,8 +422,7 @@
                             <Grid Grid.Column="{Binding Column3, Source={StaticResource Columns}}" Tag="3" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="状态" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph3" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph3" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="3" PointerPressed="Gripper_PointerPressed"
@@ -436,8 +432,7 @@
                             <Grid Grid.Column="{Binding Column4, Source={StaticResource Columns}}" Tag="4" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="剩余时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph4" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph4" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="4" PointerPressed="Gripper_PointerPressed"
@@ -447,8 +442,7 @@
                             <Grid Grid.Column="{Binding Column5, Source={StaticResource Columns}}" Tag="5" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="传输速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph5" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph5" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="5" PointerPressed="Gripper_PointerPressed"
@@ -458,8 +452,7 @@
                             <Grid Grid.Column="{Binding Column6, Source={StaticResource Columns}}" Tag="6" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="上次尝试" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph6" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph6" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="6" PointerPressed="Gripper_PointerPressed"
@@ -469,8 +462,7 @@
                             <Grid Grid.Column="{Binding Column7, Source={StaticResource Columns}}" Tag="7" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="描述" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph7" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph7" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="7" PointerPressed="Gripper_PointerPressed"
@@ -480,8 +472,7 @@
                             <Grid Grid.Column="{Binding Column8, Source={StaticResource Columns}}" Tag="8" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="添加时间" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph8" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph8" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="8" PointerPressed="Gripper_PointerPressed"
@@ -491,8 +482,7 @@
                             <Grid Grid.Column="{Binding Column9, Source={StaticResource Columns}}" Tag="9" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="来源" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph9" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph9" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="9" PointerPressed="Gripper_PointerPressed"
@@ -502,8 +492,7 @@
                             <Grid Grid.Column="{Binding Column10, Source={StaticResource Columns}}" Tag="10" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="连接" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph10" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph10" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="10" PointerPressed="Gripper_PointerPressed"
@@ -513,8 +502,7 @@
                             <Grid Grid.Column="{Binding Column11, Source={StaticResource Columns}}" Tag="11" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="分享率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph11" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph11" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="11" PointerPressed="Gripper_PointerPressed"
@@ -524,8 +512,7 @@
                             <Grid Grid.Column="{Binding Column12, Source={StaticResource Columns}}" Tag="12" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="上传速率" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph12" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph12" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="12" PointerPressed="Gripper_PointerPressed"
@@ -535,8 +522,7 @@
                             <Grid Grid.Column="{Binding Column13, Source={StaticResource Columns}}" Tag="13" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="保存到" Style="{StaticResource SiphonColumnHeaderStyle}" />
-                                    <TextBlock x:Name="SortGlyph13" FontSize="9" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                                    <TextBlock x:Name="SortGlyph13" Style="{StaticResource SiphonSortGlyphStyle}" />
                                 </StackPanel>
                                 <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
                                                 AutomationProperties.Name="列宽分隔条" Tag="13" PointerPressed="Gripper_PointerPressed"
@@ -545,82 +531,6 @@
                             </Grid>
                         </Grid>
 
-                        <!-- 每列筛选：与表头共用槽位宽度，输入即过滤当前列表。 -->
-                        <Grid Height="30" Padding="14,0" ColumnSpacing="8"
-                              Background="{ThemeResource SiphonSurfaceBrush}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="{Binding SlotWidth0, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth1, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth2, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth3, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth4, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth5, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth6, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth7, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth8, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth9, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth10, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
-                                <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Tag="0" Height="26" AutomationProperties.Name="文件名列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column0, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible0, Source={StaticResource Columns}}" />
-                            <TextBox Tag="1" Height="26" AutomationProperties.Name="队列列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column1, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible1, Source={StaticResource Columns}}" />
-                            <TextBox Tag="2" Height="26" AutomationProperties.Name="大小列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column2, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible2, Source={StaticResource Columns}}" />
-                            <TextBox Tag="3" Height="26" AutomationProperties.Name="状态列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column3, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible3, Source={StaticResource Columns}}" />
-                            <TextBox Tag="4" Height="26" AutomationProperties.Name="剩余时间列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column4, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible4, Source={StaticResource Columns}}" />
-                            <TextBox Tag="5" Height="26" AutomationProperties.Name="传输速率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column5, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible5, Source={StaticResource Columns}}" />
-                            <TextBox Tag="6" Height="26" AutomationProperties.Name="上次尝试列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column6, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible6, Source={StaticResource Columns}}" />
-                            <TextBox Tag="7" Height="26" AutomationProperties.Name="描述列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column7, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible7, Source={StaticResource Columns}}" />
-                            <TextBox Tag="8" Height="26" AutomationProperties.Name="添加时间列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column8, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible8, Source={StaticResource Columns}}" />
-                            <TextBox Tag="9" Height="26" AutomationProperties.Name="来源列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column9, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible9, Source={StaticResource Columns}}" />
-                            <TextBox Tag="10" Height="26" AutomationProperties.Name="连接列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column10, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible10, Source={StaticResource Columns}}" />
-                            <TextBox Tag="11" Height="26" AutomationProperties.Name="分享率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column11, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible11, Source={StaticResource Columns}}" />
-                            <TextBox Tag="12" Height="26" AutomationProperties.Name="上传速率列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column12, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible12, Source={StaticResource Columns}}" />
-                            <TextBox Tag="13" Height="26" AutomationProperties.Name="保存到列筛选" FontSize="11" Padding="6,0" VerticalAlignment="Center"
-                                     PlaceholderText="筛选" TextChanged="ColumnFilter_TextChanged"
-                                     Grid.Column="{Binding Column13, Source={StaticResource Columns}}"
-                                     Visibility="{Binding Visible13, Source={StaticResource Columns}}" />
-                        </Grid>
                         </StackPanel>
                     </ListView.Header>
 

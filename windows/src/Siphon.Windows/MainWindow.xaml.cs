@@ -52,7 +52,6 @@ public sealed partial class MainWindow : Window
     private int _resizeColumn = -1;
     private double _resizeStartX;
     private double _resizeStartWidth;
-    private readonly string[] _columnFilters = new string[ColumnLayout.ColumnCount];
     private int _headerDragColumn = -1;
     private double _headerDragStartX;
     private bool _headerDragging;
@@ -571,19 +570,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>每列筛选输入：匹配对应列的显示文本。</summary>
-    private void ColumnFilter_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (sender is not TextBox { Tag: string tag } box || !int.TryParse(tag, out var column)
-            || column < 0 || column >= _columnFilters.Length)
-        {
-            return;
-        }
-
-        _columnFilters[column] = box.Text.Trim();
-        ApplyFilter();
-    }
-
     /// <summary>把整体进度同步到任务栏按钮；没有未完成任务时清除进度条。</summary>
     private void UpdateTaskbar(IReadOnlyList<DownloadTask> snapshots)
     {
@@ -981,7 +967,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
-        return MatchesColumnFilters(row);
+        return true;
     }
 
     /// <summary>
@@ -1038,45 +1024,6 @@ public sealed partial class MainWindow : Window
         return extensions.Any(configured =>
             string.Equals(configured.Trim().TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase));
     }
-
-    private bool MatchesColumnFilters(TaskRow row)
-    {
-        for (var index = 0; index < _columnFilters.Length; index++)
-        {
-            var filter = _columnFilters[index];
-            if (string.IsNullOrEmpty(filter))
-            {
-                continue;
-            }
-
-            if (!ColumnText(row, index).Contains(filter, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>列序号 → 该列在界面上展示的文本，供逐列筛选使用。</summary>
-    private static string ColumnText(TaskRow row, int column) => column switch
-    {
-        0 => row.FileName,
-        1 => row.Queue,
-        2 => row.SizeText,
-        3 => row.StatusText,
-        4 => row.TimeLeft,
-        5 => row.RateText,
-        6 => row.LastTry,
-        7 => row.Description,
-        8 => row.Added,
-        9 => row.Source,
-        10 => row.Peers,
-        11 => row.ShareRatio,
-        12 => row.UploadText,
-        13 => row.SaveTo,
-        _ => ""
-    };
 
     private void UpdateNavCounts()
     {
