@@ -232,8 +232,6 @@ extension ContentView {
         Button("停止全部队列") { store.stopQueue(nil) }
         Divider()
         Button("计划任务…") { showingScheduler = true }
-        Button("选项…") { showingOptions = true }
-            .keyboardShortcut(",", modifiers: .command)
     }
 
     var canPauseSelection: Bool {

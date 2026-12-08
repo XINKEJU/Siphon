@@ -81,7 +81,6 @@ extension Notification.Name {
     static let mdmOpenAddURL = Notification.Name("mdm.openAddURL")
     static let mdmOpenAddTorrent = Notification.Name("mdm.openAddTorrent")
     static let mdmOpenLinkGrabber = Notification.Name("mdm.openLinkGrabber")
-    static let mdmOpenOptions = Notification.Name("mdm.openOptions")
     static let mdmOpenFind = Notification.Name("mdm.openFind")
     static let mdmOpenScheduler = Notification.Name("mdm.openScheduler")
     static let mdmOpenProperties = Notification.Name("mdm.openProperties")
@@ -148,11 +147,6 @@ struct SiphonCommands: Commands {
             Button(MDMI18n.t("menu.verifyChecksum")) {
                 NotificationCenter.default.post(name: .mdmOpenVerify, object: nil)
             }
-            Divider()
-            Button(MDMI18n.t("menu.options")) {
-                NotificationCenter.default.post(name: .mdmOpenOptions, object: nil)
-            }
-            .keyboardShortcut(",", modifiers: .command)
         }
 
         CommandMenu(MDMI18n.t("menu.file")) {

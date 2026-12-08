@@ -135,12 +135,16 @@ Sources/Siphon/
     TaskTableView+*.swift          Views / Coordinator（生命周期 / Appearance / DataSource / ContextMenus）
     DownloadPopupView.swift       下载小窗主视图
     DownloadPopupView+*.swift     Components 控件 / Progress 进度条
+    SettingsSection.swift         设置窗口的侧栏（5 组 / 18 页）与「简洁 / 高级」可见性规则
+    SettingsView.swift            唯一设置窗口：侧栏 + 详情（⌘,）
+    SettingsGeneralView.swift     通用页：原「设置·通用」与「选项·通用」的并集
     SettingsIntegrationView.swift 集成设置（主视图 + 18 个 Section 计算属性调度）
     SettingsIntegrationView+*.swift  Basics / Integrations / Advanced / Helpers
-    BrowserExtensionSettingsView.swift  浏览器扩展设置（独立标签页）
+    BrowserExtensionSettingsView.swift  浏览器扩展设置（含网页视频浮钮大小）
     MDM/
-      MDMOptionsView.swift        Options 窗口主视图 + 页面枚举
-      MDMOptionsView+*.swift      FileTypes / Browser / General / Downloads / Advanced / Components
+      MDMOptionsView+*.swift      卡片式设置页（FileTypes / Browser / General / Downloads /
+                                  Advanced / Components）。文件名沿用历史名称：这些页面
+                                  原是独立「选项」窗口的内容，现在由 SettingsView 承载。
       MDMDialogs.swift            地址 / 链接抓取对话框
       MDMDialogs+*.swift          Tasks 任务类 / Info 信息类对话框
       MDMProgressPanel.swift      进度窗口控制器 + 主视图

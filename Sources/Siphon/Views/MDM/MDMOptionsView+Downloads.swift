@@ -105,13 +105,7 @@ struct MDMDownloadsPage: View {
             }
 
             MDMSection("病毒检查") {
-                HStack {
-                    Text("下载完成后运行病毒扫描").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("编辑…") {}
-                        .disabled(true)
-                }
-                Text("Siphon 不自带杀毒软件。高级模式的「归档」页可以设置完成后自动调用本机杀毒软件。")
+                Text("Siphon 不自带杀毒软件。高级模式的「压缩与归档」页可以设置完成后自动调用本机杀毒软件。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }

@@ -27,7 +27,6 @@ struct ContentView: View {
     @State var showingLinkGrabber = false
     @State var showingFind = false
     @State var showingScheduler = false
-    @State var showingOptions = false
     @State var showingProperties = false
     @State var showingVerify = false
     @State var showingColumns = false

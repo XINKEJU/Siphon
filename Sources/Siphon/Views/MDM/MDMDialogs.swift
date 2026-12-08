@@ -215,7 +215,7 @@ struct MDMLinkGrabberDialog: View {
             TextEditor(text: $text)
                 .font(theme.monoFont(size: 12))
                 .frame(minHeight: 260)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
+                .overlay { RoundedRectangle(cornerRadius: 4).stroke(.quaternary).allowsHitTesting(false) }
             Text("\(lines.count) 个链接").font(.caption).foregroundStyle(.secondary)
         }
     }

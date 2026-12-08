@@ -1,8 +1,10 @@
 import SwiftUI
 import AppKit
 
-/// 通用 tab（下载位置 / 并发 / 自动化）。
-struct GeneralSettingsView: View {
+/// 通用 page（下载位置 / 后台与菜单栏 / 启动 / 文件处理 / 并发 / 弹窗 /
+/// 系统集成 / 统计 / 自动化）。这是「设置」与旧「选项」两个通用页的并集：
+/// 旧选项页独有的托盘面板与删除确认已并入，避免同一项在两处各写一遍。
+struct GeneralSettingsPage: View {
     @Environment(DownloadStore.self) private var store
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchError: String?
@@ -40,6 +42,12 @@ struct GeneralSettingsView: View {
                         NSApp.setActivationPolicy(on ? .accessory : .regular)
                     }))
                 Text("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、偏好设置与退出。")
+                    .font(.caption).foregroundStyle(.tertiary)
+
+                Toggle("点击菜单栏图标显示下载面板", isOn: Binding(
+                    get: { DownloadDefaults.trayShowsDownloadsPanel },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
+                Text("关闭后，点击图标改为显示 / 隐藏主窗口。")
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
@@ -93,6 +101,12 @@ struct GeneralSettingsView: View {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
                 }
                 Text("该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。")
+                    .font(.caption).foregroundStyle(.tertiary)
+
+                Toggle("删除下载前确认", isOn: Binding(
+                    get: { DownloadDefaults.confirmBeforeDeleting },
+                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.confirmDeleteKey) }))
+                Text("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section("同时下载数量") {

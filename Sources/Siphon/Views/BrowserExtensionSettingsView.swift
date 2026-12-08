@@ -18,6 +18,7 @@ struct BrowserExtensionSettingsView: View {
     @State private var captureTorrents = BrowserCaptureRules.takesTorrents
     @State private var captureBrowsers = BrowserCaptureRules.enabledBrowsers
     @State private var videoLookup = BrowserCaptureRules.videoLookup
+    @State private var panelSize = BrowserCaptureRules.panelSize
     @State private var keepPrivateDownloads = {
         let d = UserDefaults.standard
         return d.object(forKey: "Siphon.keepPrivateDownloads") == nil
@@ -142,6 +143,19 @@ struct BrowserExtensionSettingsView: View {
                         BrowserCaptureRules.videoLookup = new
                     }
                 Text("关闭后，网页视频上不再显示这个按钮。")
+                    .font(.caption).foregroundStyle(.tertiary)
+                HStack {
+                    Text("浮钮大小")
+                    Slider(value: $panelSize, in: 0.7...1.6, step: 0.1)
+                        .frame(width: 160)
+                        .onChange(of: panelSize) { _, new in
+                            BrowserCaptureRules.panelSize = new
+                        }
+                    Text("\(Int(panelSize * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text("调整网页视频上「发送到 Siphon」按钮的大小；改完重新打开浏览器生效。")
                     .font(.caption).foregroundStyle(.tertiary)
                 Toggle("在列表中保留隐私窗口的下载（关闭则退出时清除）",
                        isOn: $keepPrivateDownloads)

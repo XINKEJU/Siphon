@@ -26,18 +26,18 @@
 | `Queued / Downloading / Stopped / Complete / Error` 五态 | `Sources/Siphon/MDM/ProductStatus.swift` 的 `MDMStatus`，映射原有 `DownloadState`，旧 `tasks.json` 不需迁移 |
 | All Downloads / Unfinished / Finished / Queues 分类树 + 内置文件类型 | `MDMCategoryTreeView`，宽度固定 143pt |
 | 14 槽列表（File Name / Q / Size / Status / Time left / Transfer rate / …） | `TaskTableRepresentable` 用 AppKit `NSTableView` 实装 14 列：可拖宽、可重排、可显隐、点表头排序、每列独立过滤，列宽/顺序/过滤条件持久化 |
-| 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue，全部直达，无「更多」折叠菜单 |
+| 工具栏 10 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Scheduler / Start Queue / Stop Queue，全部直达，无「更多」折叠菜单；设置走标准 ⌘,（应用菜单 → 设置…），不占工具栏位，也不与快捷键争用 |
 | Tasks / File / Downloads / View / Help 菜单 | `SiphonApp.swift` 的 `SiphonCommands`，每个工具栏动作都有菜单入口 |
 | 独立进度窗口：Status / Limiter / Completion 三 tab、分段位图、连接表 | `Views/MDM/MDMProgressPanel.swift` |
-| Options 13 页两行标签 | `Views/MDM/MDMOptionsView.swift`；新增独立的「Extensions（浏览器扩展）」页（网关状态 / 安装修复 / 接管规则入口），其余页面按 MDM 契约重写或复用真实设置面板 |
+| 单一设置窗口（⌘,）18 页侧栏 | `Views/SettingsSection.swift` + `Views/SettingsView.swift`。此前存在两套互不相干的偏好界面：macOS `Settings` 场景（7 个 tab）与 MDM 风格的「选项」sheet（13 页），二者瓜分同一批 `UserDefaults` 且各自都配不全。现已合并为唯一的设置窗口：侧栏 5 组 18 页，卡片式页面复用原「选项」内容，`Form` 页面保持系统原生风格；不再有 sheet、不再有第二个 ⌘, 绑定 |
 | 统一 Command / ListAnswer / RecentAnswer 契约 | `MDM/ProductContract.swift` + `MDM/StoreMDMBridge.swift` |
 | 远程/popup 答案不含本地路径 | `GET /recent`（Bearer）+ `MDMRecentAnswer` 结构化保证 |
 | 角色化色板 + 10 套主题（覆盖全部界面与对话框）+ 100–200% 界面缩放 + i18n 通道 | `MDM/ThemeSystem.swift`、`MDM/I18n.swift`、`tools/i18n/extract.py` |
 | 扩展 popup 三页 Downloads / This page / Settings | `Resources/BrowserExtension/popup.*`（v0.6.0）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
-| 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；Options → Extensions 与「设置 → 浏览器扩展」两个入口均可查看 |
-| 浏览器扩展独立入口 | Options 与「设置」都提供独立标签页：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则摘要，不再埋在「站点登录 / 集成」里 |
-| 扩展安装引导 | 扩展带固定 Chromium ID（`manifest.json` 的 `key`）与独立 Firefox 包。Options / 设置 → 浏览器扩展 会为已安装浏览器写好原生网关、把扩展同步到稳定目录（`~/Library/Application Support/Siphon/BrowserExtensions/{Chromium,Firefox}`）、复制路径并打开对应扩展页；Chrome 44+ 已禁止本地 CRX 静默安装，因此改为一次「加载已解压的扩展程序」，Firefox 用 about:debugging 临时载入（或 Nightly 关闭签名校验后装 .xpi） |
+| 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；统一在「设置 → 浏览器扩展」查看 |
+| 浏览器扩展独立入口 | 「设置 → 浏览器扩展」单页承载：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则与浮钮大小，不再埋在「站点与登录 / 系统集成」里 |
+| 扩展安装引导 | 扩展带固定 Chromium ID（`manifest.json` 的 `key`）与独立 Firefox 包。「设置 → 浏览器扩展」会为已安装浏览器写好原生网关、把扩展同步到稳定目录（`~/Library/Application Support/Siphon/BrowserExtensions/{Chromium,Firefox}`）、复制路径并打开对应扩展页；Chrome 44+ 已禁止本地 CRX 静默安装，因此改为一次「加载已解压的扩展程序」，Firefox 用 about:debugging 临时载入（或 Nightly 关闭签名校验后装 .xpi） |
 | 浏览器交接字段 | `cookies`/`cookieJar`、`referrer`/`pageUrl`、`userAgent`、`filename`（`nameGuessed` 时不覆盖服务端文件名）、`finalUrl` 一次性回退、`size`/`mime`、表单 `post`/`postType` 单流重发、按任务代理/PAC、私有窗口标记（Cookie 永不落盘） |
 | 扩展右键与批量 | 链接 / 图片 / 媒体 / 选区 / 本页 / 本页全部链接 / 本页全部图片；批量 4 路并发并带 `linksPart`；Option/Alt 点击与右键「用浏览器下载」保留给浏览器 |
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |

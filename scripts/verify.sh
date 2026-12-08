@@ -838,7 +838,8 @@ grep -q "enum MDMCategory" Sources/Siphon/MDM/ProductStatus.swift
 grep -q "143" Sources/Siphon/Views/MDM/CategoryTreeView.swift
 grep -q 'case fileName, queue, size, status, timeLeft, transferRate, lastTry' Sources/Siphon/Views/TaskTableView*.swift
 grep -q "case description, added, source, peers, shareRatio, uploadSpeed, saveTo" Sources/Siphon/Views/TaskTableView*.swift
-grep -q "case proxySocks" Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -q 'case connection, proxySocks, remote' Sources/Siphon/Views/SettingsSection.swift
+grep -q 'case .proxySocks: card(MDMProxySocksPage())' Sources/Siphon/Views/SettingsView.swift
 grep -q "case status, limiter, completion" Sources/Siphon/Views/MDM/MDMProgress*.swift Sources/Siphon/Views/MDM/MDMProgressView*.swift
 grep -q "func mdmRecentAnswer" Sources/Siphon/MDM/StoreMDMBridge.swift
 grep -q 'case ("GET", "/recent")' Sources/Siphon/Managers/DownloadStore/*.swift Sources/Siphon/Managers/DownloadStore/Control/*.swift Sources/Siphon/Managers/DownloadStore/Services/*.swift
@@ -989,20 +990,26 @@ echo "== user-friendly settings regression guards =="
 grep -q 'static let defaultsKey = "Siphon.settingsAdvancedMode"' Sources/Siphon/Views/MDM/SettingsExperience.swift
 grep -q 'advanced = UserDefaults.standard.bool(forKey: Self.defaultsKey)' Sources/Siphon/Views/MDM/SettingsExperience.swift
 grep -q 'static let defaultValue = false' Sources/Siphon/Views/MDM/SettingsExperience.swift
-# Both settings windows inject the mode and expose the switch.
-grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+# One settings window: it injects the mode and exposes the switch. The old
+# 「选项」 sheet is gone, so these must live in exactly one file.
 grep -Fq 'environment(\.settingsAdvanced, experience.advanced)' Sources/Siphon/Views/SettingsView.swift
-grep -q 'Text("简洁").tag(false)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -q 'Text("高级").tag(true)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-# 简洁 collapses the tab set and hides the two developer-only panes.
-grep -q 'if experience.advanced {' Sources/Siphon/Views/SettingsView.swift
-grep -q 'visiblePages' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -q 'Text("简洁").tag(false)' Sources/Siphon/Views/SettingsView.swift
+grep -q 'Text("高级").tag(true)' Sources/Siphon/Views/SettingsView.swift
+# 简洁 restricts the sidebar to the everyday pages; the rest stay reachable.
+grep -q 'everydayOnly: !experience.advanced' Sources/Siphon/Views/SettingsView.swift
+grep -q 'var isEveryday: Bool' Sources/Siphon/Views/SettingsSection.swift
+grep -q 'if !advanced && !active.isEveryday { selection = .general }' Sources/Siphon/Views/SettingsView.swift
+# A second preference window must never come back: no sheet, no toolbar
+# shortcut stealing ⌘, from the standard Settings menu item.
+! grep -q 'showingOptions' Sources/Siphon/Views/ContentView.swift
+! grep -q 'MDMOptionsView(' Sources/Siphon/Views/ContentView+Dialogs.swift
+! grep -q 'keyboardShortcut(",", modifiers: .command)' Sources/Siphon/Views/ContentView+Toolbar.swift
+! grep -q 'mdmOpenOptions' Sources/Siphon/SiphonApp.swift
 # Extension IDs / manifests / paths live behind a disclosure, not on the surface.
-grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -q 'AdvancedDetails("高级：连接状态与技术参数")' Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -q 'if advanced { developerBody } else { friendlyBody }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 grep -q '"开始连接"' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
-grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq '已连接 \(connectedBrowsers) 个浏览器' Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 # browserCaptureEnabled defaults to false and gates the loopback server and the
 # bootstrap token. Hiding its switch in simple mode would make "开始连接" a
 # no-op, so the plain-language toggle must stay on the surface and the primary
@@ -1022,7 +1029,7 @@ echo "== settings visual consistency guards =="
 # creep back in, or switching tabs changes the whole look again.
 grep -Fq 'struct MDMPageIntro' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'init(_ text: String) { self.text = text }' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection("连接状态")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'Section("连接状态")' Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -Fq 'MDMSection("通知")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'MDMSection("事件提示音")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'MDMSection("语言与外观")' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
@@ -1042,15 +1049,32 @@ echo "PASS  settings visual consistency guards"
 
 echo
 echo "== settings behaviour guards =="
-# A hidden page reached via an in-page shortcut must still appear in the tab
-# strip, otherwise its content is on screen while no tab is selected.
-grep -Fq 'private var tabPages: [MDMOptionsPage]' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'ForEach(tabPages)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-# The tab strip must stay at a fixed 7 columns so the 13 advanced pages wrap
-# into a second row. Deriving the count from tabPages.count produces 13 columns
-# in one row, which overflows the 620pt window and clips the outer tabs.
-grep -Fq 'count: 7)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-! grep -Fq 'max(experience.advanced ? 7 : 6, tabPages.count)' Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+# Every sidebar row must have a pane. The list is data-driven off
+# SettingsSection.allCases, so a case added without a matching switch branch
+# would render an empty detail pane without any compiler error — catch it here.
+python3 - <<'PY'
+import re, sys
+sec = open("Sources/Siphon/Views/SettingsSection.swift", encoding="utf-8").read()
+view = open("Sources/Siphon/Views/SettingsView.swift", encoding="utf-8").read()
+body = re.search(r"enum SettingsSection[^{]*\{(.*?)\n    var title", sec, re.S)
+if not body:
+    sys.exit("FAIL  cannot parse SettingsSection cases")
+cases = []
+for chunk in re.findall(r"case ([A-Za-z, ]+)", body.group(1)):
+    cases += [c.strip() for c in chunk.split(",") if c.strip()]
+missing = [c for c in cases if f"case .{c}:" not in view]
+if missing:
+    sys.exit("FAIL  sidebar sections without a pane: " + ", ".join(missing))
+print(f"PASS  all {len(cases)} settings sections have a pane")
+PY
+# The sidebar itself must stay a real List with a selection binding; a plain
+# VStack of buttons loses keyboard navigation and the system sidebar material.
+grep -Fq 'List(selection: $selection)' Sources/Siphon/Views/SettingsView.swift
+grep -Fq 'ForEach(SettingsGroup.allCases)' Sources/Siphon/Views/SettingsView.swift
+grep -Fq '.listStyle(.sidebar)' Sources/Siphon/Views/SettingsView.swift
+# MDM card pages need the outer ScrollView; Form pages must not get a second one.
+grep -Fq 'private func card<Content: View>(_ page: Content) -> some View {' Sources/Siphon/Views/SettingsView.swift
+! grep -Fq 'case .general: card(' Sources/Siphon/Views/SettingsView.swift
 # The primary action must still auto-enable capture (first-run reachability).
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 echo "PASS  settings behaviour guards"

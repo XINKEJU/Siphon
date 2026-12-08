@@ -21,12 +21,21 @@
 
 - README 由 587 行的单文件总文档瘦身为导览（定位、能力摘要、构建三步、目录索引、文档索引），技术细节迁入 `docs/` 对应专题。
 - `NativeHTTP/` 实际文件数由 14 增至 17（新增 `ProgressTracker`、`MirrorSelector`、`HostHealthStore`、`NetworkInterfaces`），文档同步修正。
+- **设置界面合并为一套**：此前同时存在两个互不相干的偏好界面——macOS `Settings` 场景（7 个 tab，`SettingsView.swift`）与 MDM 风格「选项」sheet（13 页，`MDMOptionsView.swift`）。二者读写同一批 `UserDefaults`，可见页面却完全不重叠：速度 / 队列 / 集成 / 协议网关 / 关于只在设置里，文件类型 / 保存到 / 下载 / 连接 / 代理 / 远程 / 账户 / 声音 / 区域 / 压缩包只在选项里，任何一个窗口都配不全。同一个 ⌘, 还被应用菜单「设置…」、工具栏「选项…」按钮、菜单栏「设置…」三处重复绑定。现合并为唯一设置窗口：侧栏 5 组 18 页（`SettingsSection.swift` 描述页面清单与简洁/高级可见性，`SettingsView.swift` 承载侧栏与详情），卡片式页面沿用原「选项」的 `MDMPageIntro` + `MDMSection` 骨架，`Form` 页面保持系统原生风格。
+- 「通用」与「浏览器扩展」两个页此前在两处各手写过一遍，现各自合并为单一实现：旧选项页独有的托盘点击行为、删除前确认并入通用页，浮钮大小并入浏览器扩展页。
+
+### Removed
+
+- 独立的「选项」窗口：`MDMOptionsView.swift`（外壳 + `MDMOptionsPage` 枚举）、主窗口 sheet、工具栏「选项…」按钮（原 11 项工具栏回到 10 项）、任务菜单「选项…」项、`mdmOpenOptions` 通知。⌘, 只由标准「设置…」菜单项持有，四种入口不再指向两个不同界面。
 
 ### Fixed
 
 - **浮钮报「发送失败」却没有线索**：`pageMedia` 处理体抛错时整条消息不予应答，而「没有应答」只能被渲染成通用失败。改为把处理体抽成返回值的 `pageMediaHandoff`，外层统一兜底应答 `why: "failed"` 并带上异常原文；批量交接 `sendBatch` 也把第一个失败的原因（`error` / `why` / `status`）向上传递。
 - **连不上应用与「应用过旧」被混为一谈**：`/rules` 取不到（网关或应用不可达）现在回 `not-running`，只有应用确实作答且没有 `videoIntent` 才回 `app-outdated`。
 - 套件不再因残留 fixture 进程产生假失败：启动时清理上一轮中断遗留的 `http.server` / aria2c，第 14 步（原生 HTTP 续传）与第 17 步（RSS guid 差分）此前被误判为既有回归的两处失败随之消失；固定端口 fixture 增加占用预检。
+- **`TextEditor` 上的描边覆盖层拦掉点击**：`MDMOptionsView+Browser.swift`、`MDMOptionsView+FileTypes.swift`（2 处）、`MDMDialogs.swift` 用 `.overlay(RoundedRectangle().strokeBorder(.quaternary))` 给无边框 `TextEditor` 画描边，覆盖层未声明 `.allowsHitTesting(false)`，整块文本框因此无法聚焦、无法选中，表现为「按钮/输入框点不动」。四处均改为不参与命中测试。
+- **空动作按钮**：「下载 → 病毒检查」里的「编辑…」是 `Button("编辑…") {}`（悬空动作，仅靠 `.disabled(true)` 掩盖），已移除并改为指向「压缩与归档」页的说明文字。
+- 键盘快捷键说明页把 ⌘, 标注为「选项」，与实际打开的窗口不符；菜单栏项「偏好设置…」改为 macOS 13+ 的标准叫法「设置…」。
 
 ### Refactor
 

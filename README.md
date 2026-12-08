@@ -27,7 +27,7 @@
 | 协议 | 30+ 种真实可下：HTTP(S) / FTP / SFTP / BT / Magnet / Metalink、HLS（TS 与 fMP4）/ DASH、eD2K 客户端传输、FTPS / SMB / TFTP / RTSP 等 curl 族、SCP / rsync / NFS / AFP、`file://` / `data:` / 8 种批量列表。完整矩阵与边界见 [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
 | 传输 | 原生 HTTP 引擎（Range 分段 + 动态分段 work-stealing + 多 CDN 故障转移 + 就地扩容 + 低速熔断）；aria2 作 BT 类内核；HLS / DASH 共用有序分段装配器 |
 | 任务 | 命名队列、并发 / 顺序模式、下载时段窗口、令牌桶限速、按任务代理 / PAC、重试策略、自动归类归档、终态 Webhook |
-| 界面 | MDM 契约的交互层：五态状态机、分类树 + 14 槽可排序列表、11 项直达工具栏、13 页 Options、独立进度窗口（含 BT 五标签页）、10 套主题、100–200% 缩放、87 语言通道 |
+| 界面 | MDM 契约的交互层：五态状态机、分类树 + 14 槽可排序列表、11 项直达工具栏、单一设置窗口（⌘,，侧栏 18 页含简洁/高级两档）、独立进度窗口（含 BT 五标签页）、10 套主题、100–200% 缩放、87 语言通道 |
 | 集成 | 浏览器扩展（MV3，接管判定 / 页面拦截 / 视频浮钮 / 51 locale）、REST + MCP + CLI 三通道、`siphon://` scheme、Dock 进度、菜单栏面板、通知动作、Quick Look |
 | 工程 | 238 个源文件、单文件 ≤ 500 行、零第三方依赖、34 步可复现验证、GitHub Actions CI |
 
@@ -97,7 +97,7 @@ Sources/Siphon/
   Managers/              DownloadStore（唯一数据源）、队列、限速、预览服务、自更新、系统集成 …
   BrowserExtension/      回环 HTTP 网关（17801）、MCP 服务（17802）、Native Messaging 安装器
   MDM/                   MDM 产品层：五态、分类树、Command 契约、主题、i18n
-  Views/                 SwiftUI/AppKit 视图，含 MDM Options / 进度窗口 / 设置面板
+  Views/                 SwiftUI/AppKit 视图，含设置窗口（侧栏 18 页）/ 进度窗口 / 卡片式设置页
 Resources/               图标、Info.plist、浏览器扩展源码、各协议自测链接
 scripts/                 build-app / make-dmg / make-icon / verify / typecheck / notarize / update-sign
 Tests/                   向量、解析、协议矩阵与端到端测试

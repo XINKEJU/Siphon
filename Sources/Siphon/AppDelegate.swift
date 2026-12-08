@@ -478,9 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "resume":
             Task { @MainActor in store?.resumeAll() }
         case "options", "settings":
-            showMainWindow()
-            if NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) { return }
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+            SettingsWindow.open()
         case "show":
             showMainWindow()
         default:

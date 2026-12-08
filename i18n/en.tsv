@@ -2,7 +2,6 @@
 
 action.cancel	Cancel
 action.close	Close
-app.name	Siphon
 category.all	All Downloads
 category.compressed	Compressed
 category.documents	Documents
@@ -49,7 +48,6 @@ menu.downloads	Downloads
 menu.file	File
 menu.find	Find…
 menu.linkGrabber	Link grabber…
-menu.options	Options…
 menu.pauseAll	Pause all
 menu.pauseSelected	Pause selected
 menu.properties	Properties…
@@ -61,19 +59,7 @@ menu.showPopup	Download popup
 menu.speedLimiter	Speed limit
 menu.tasks	Tasks
 menu.verifyChecksum	Verify checksum…
-options.accounts	Accounts
-options.archives	Archives
-options.browserExtension	Extensions
-options.connection	Connection
-options.downloads	Downloads
 options.fileTypes	File types
-options.general	General
-options.proxy	Proxy
-options.regional	Regional
-options.remote	Remote
-options.saveTo	Save to
-options.sitesLogins	Sites Logins
-options.sounds	Sounds
 progress.completion	Completion
 progress.connections	Connections
 progress.limiter	Limiter

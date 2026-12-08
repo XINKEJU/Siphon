@@ -157,7 +157,7 @@ struct MDMShortcutsDialog: View {
             Item(keys: "⌥⌘I", action: "显示 / 隐藏侧边栏"),
             Item(keys: "⌥⌘P", action: "显示 / 隐藏预览窗格"),
             Item(keys: "⇧⌘D", action: "下载弹窗"),
-            Item(keys: "⌘,", action: "选项"),
+            Item(keys: "⌘,", action: "设置"),
             Item(keys: "⌘Q", action: "退出 Siphon")
         ])
     ]

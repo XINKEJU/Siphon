@@ -115,7 +115,7 @@ extension SystemPresence {
         menu.addItem(withTitle: "在访达中打开下载目录", action: #selector(openDownloadFolder), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "偏好设置…", action: #selector(openSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
             .target = self
         menu.addItem(withTitle: "退出 Siphon", action: #selector(quit), keyEquivalent: "q")
             .target = self
@@ -198,9 +198,7 @@ extension SystemPresence {
     }
 
     @objc func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        if NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) { return }
-        NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        SettingsWindow.open()
     }
 
     @objc func pauseAll() {

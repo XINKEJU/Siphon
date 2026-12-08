@@ -43,7 +43,7 @@ vtool -show-build build/Siphon.app/Contents/MacOS/Siphon | grep -E 'minos|sdk'
 
 - **添加**：`Add URL`（⌘N）、`Add Torrent`（`.torrent` / `.metalink` / `.meta4` 文件选择器）
 - **传输**：`Resume`、`Stop`、`Stop All`，按所选任务或全部任务执行；没有可操作任务时自动禁用
-- **列表与设置**：`Delete`（二次确认，可移到废纸篓或仅移出列表）、`Delete Completed`、`Options`（⌘,）、`Scheduler`
+- **列表与设置**：`Delete`（二次确认，可移到废纸篓或仅移出列表）、`Delete Completed`、`Scheduler`；设置窗口走标准 ⌘,（应用菜单 → 设置…）
 - **队列**：`Start Queue`、`Stop Queue`；左侧分类树选中具体队列时只作用于该队列，否则作用于全部队列
 
 没有 `ellipsis`「更多」菜单：MDM 的工具栏不留折叠项，低频动作（Link grabber、稍后下载、查找、属性、校验和、批量添加）放在「任务」菜单。搜索仍是系统 `.searchable`，按任务名 / 规范化 URL / 原始专用链 / 协议名过滤；详情区不声明自己的 `.toolbar`，避免向窗口工具栏注入未分组的第四组。
@@ -63,7 +63,11 @@ vtool -show-build build/Siphon.app/Contents/MacOS/Siphon | grep -E 'minos|sdk'
 
 `Downloads → 最近下载…` 打开应用内 Recent 视图：按 `completedAt`（新增字段，随 `tasks.json` 持久化）倒序显示最近 50 个完成任务，支持打开与在访达中显示。相同 1.2 秒窗口内完成的多个任务只弹一条「下载完成 · N 个文件」通知，并带「在访达中显示全部」动作；单个任务仍保留打开/定位动作。`Help → 键盘快捷键` 列出四组共 20 个快捷键；「任务 → 批量下载…」内新增星号/数字/字母序列生成器，生成 `{001..010}` / `{a,b,c}` 片段交给统一入口展开，⌘B 可直接把剪贴板里的多行链接批量入队。
 
-**Options 前五页**（`MDMOptionsView.swift`）按 MDM 契约重写：General 管开机启动、托盘点击行为、全局热键、剪贴板、接管浏览器与集成测试、Keys 表、浮钮大小与删除确认；File types 管自动开始类型、排除站点/地址与最小体积；Save to 管分类下拉、新建/编辑对话框、每类文件类型与子目录、单一目录、服务器创建日期、Gatekeeper 标记与恢复内置分类；Downloads 管进度面板行为、完成通知/动作、重复链接、User-Agent 自动/自定义与「仅入队」；Connection 管 1–32/128 连接、服务器例外（含引擎学习行）、每小时限额、超时与站点规则入口。所有开关都接到真实消费者：扩展 hello/rules、原生 HTTP 引擎（连接数 / UA / 超时 / 创建日期）、`DownloadStore`（目录、仅入队、删除确认、托盘）。browser-like TLS 指纹按既定取舍不做，页面以禁用行说明。
+**设置窗口**（⌘,，`Views/SettingsView.swift` + `Views/SettingsSection.swift`）是唯一入口，侧栏分五组 18 页：基础（通用 / 保存与分类 / 文件类型 / 下载 / 声音 / 语言与外观）、浏览器（浏览器扩展 / 站点与登录）、网络（连接 / 代理 / 远程访问）、性能与调度（速度 / 队列）、高级（账户 / 压缩与归档 / 系统集成 / 协议网关 / 关于）。「简洁 / 高级」开关控制侧栏精简程度：简洁只留日常六页，技术参数收进 `AdvancedDetails` 折叠区；高级展开全部页面与排障信息。
+
+通用页是原「设置·通用」与「选项·通用」两个页面的并集：下载位置、后台运行、仅显示菜单栏、托盘点击行为、全局热键、开机启动、文件处理（同名文件 / 同一链接 / 删除前确认）、并发、下载弹窗、系统集成、传输统计与自动化（含安全隔离、多网卡、定时时段、完成后动作）。
+
+卡片式页面沿用原「选项」的视觉骨架（`MDMPageIntro` + `MDMSection`）：文件类型管自动开始类型、排除站点/地址与最小体积；保存与分类管分类下拉、新建/编辑对话框、每类文件类型与子目录、单一目录、服务器创建时间与恢复内置分类；下载管进度面板行为、完成通知/动作、重复链接、User-Agent 自动/自定义与「仅入队」；连接管 1–32/128 连接、服务器例外（含引擎学习行）、每小时限额、超时与站点规则入口。所有开关都接到真实消费者：扩展 hello/rules、原生 HTTP 引擎（连接数 / UA / 超时 / 创建日期）、`DownloadStore`（目录、仅入队、删除确认、托盘）。browser-like TLS 指纹按既定取舍不做，页面以禁用行说明。
 
 **兼容性**：部署目标仍是 macOS 14。`glassEffect`、`ToolbarSpacer` 等 26 API 全部收敛在 `if #available(macOS 26.0, *)`；14/15 回退到 `Material`、`.bordered` 按钮与标准工具栏，单一二进制覆盖两代外观。
 

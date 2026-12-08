@@ -21,7 +21,7 @@ struct MDMFileTypesPage: View {
                 TextEditor(text: $types)
                     .font(.caption.monospaced())
                     .frame(height: 82)
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary).allowsHitTesting(false) }
                     .onChange(of: types) { _, new in BrowserCaptureRules.types = new }
                 HStack {
                     Button("恢复默认") {
@@ -96,7 +96,7 @@ struct MDMAddressListSheet: View {
             TextEditor(text: $text)
                 .font(.caption.monospaced())
                 .frame(height: 180)
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary).allowsHitTesting(false) }
             HStack {
                 Button("清空") {
                     text = ""

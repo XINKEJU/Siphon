@@ -47,9 +47,6 @@ extension ContentView {
             .sheet(isPresented: $showingScheduler) {
                 MDMSchedulerDialog(isPresented: $showingScheduler).environmentObject(theme)
             }
-            .sheet(isPresented: $showingOptions) {
-                MDMOptionsView(isPresented: $showingOptions).environmentObject(theme)
-            }
     }
 
     var interactionChain: some View {
@@ -76,7 +73,6 @@ extension ContentView {
             // without duplicating @State in two scenes.
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenAddURL)) { _ in showingAddURL = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenLinkGrabber)) { _ in showingLinkGrabber = true }
-            .onReceive(NotificationCenter.default.publisher(for: .mdmOpenOptions)) { _ in showingOptions = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenFind)) { _ in showingFind = true }
             .onReceive(NotificationCenter.default.publisher(for: .mdmOpenScheduler)) { _ in showingScheduler = true }
     }
