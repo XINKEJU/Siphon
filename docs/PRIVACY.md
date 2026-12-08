@@ -46,7 +46,7 @@ Siphon Connector 是 macOS 应用 Siphon 的配套连接器。它**自己不下�
 ### 权限与用途
 
 每一项权限的用途见 `docs/EXTENSION-STORE.md` 的权限理由表；
-本仓库源码即为完整实现，可逐条核对（`Resources/BrowserExtension/`）。
+本仓库源码即为完整实现，可逐条核对（`macos/Resources/BrowserExtension/`）。
 
 ### 儿童
 

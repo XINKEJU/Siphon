@@ -347,3 +347,4 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 高级	Advanced
 高（1）	High (1)
 默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。	Off by default: the app does not start downloads on launch. When on, unfinished tasks resume from downloaded progress at quit.
+最近自定义	Recent custom

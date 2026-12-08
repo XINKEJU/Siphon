@@ -8,13 +8,13 @@ Chinese are written by hand; every other Chrome locale falls back to English,
 mirroring the App catalog's `status=machine` policy.
 
 Run `python3 tools/i18n/extension_locales.py` to (re)write
-`Resources/BrowserExtension/_locales/<code>/messages.json` idempotently.
+`macos/Resources/BrowserExtension/_locales/<code>/messages.json` idempotently.
 """
 import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(ROOT, "Resources/BrowserExtension/_locales")
+OUT = os.path.join(ROOT, "macos/Resources/BrowserExtension/_locales")
 
 # 51 Chrome extension locale codes. en is the default_locale; zh_CN / zh_TW
 # carry the hand-written Chinese catalogs, everything else falls back to en.

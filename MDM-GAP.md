@@ -31,7 +31,7 @@
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
 | 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(30) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 TSV × 157 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-09 刷新） | 键已齐；存量硬编码中文见 `i18n/literal-baseline.txt` |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 TSV × 157 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-09 刷新） | 键已齐；存量硬编码中文见 `macos/i18n/literal-baseline.txt` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -219,7 +219,7 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*；图库已支持自动识别，CLI 命令待补） | ✅ | — | `Sources/SiphonCLI` |
+| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*；图库已支持自动识别，CLI 命令待补） | ✅ | — | `macos/Sources/SiphonCLI` |
 | L2 | IDM 式启动开关 | `/d /p /f /a /n /s /exit /startup` | `AppDelegate.parseLaunchCommand` 全支持，`/` 或 `-`、大小写不敏感；冷启动缓冲、第二实例经 DistributedNotificationCenter 交接后静默退出 | ✅ | — | `AppDelegate.swift` |
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | ✅ | — | `MCPServer.swift` |
@@ -258,7 +258,7 @@
 | N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个 TSV（87 语言 + en/manifest），每个 157 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；剩余是存量硬编码字符串的逐页迁移 |
 | N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
 | N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
-| N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
+| N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `macos/i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
 | N10 | 图标集 4 尺寸 | 有 | 系统符号 | ⚠️ | P2 | 可选 |
 
 ### O. 崩溃 / 更新 / 便携 / 发布（10 项）

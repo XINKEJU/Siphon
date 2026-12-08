@@ -35,15 +35,15 @@ open build/Siphon.app
 ./scripts/make-dmg.sh
 ```
 
-`build-app.sh` 在缺少 `Resources/AppIcon.icns` 时会自动调用 `make-icon.sh`，因此全新 clone 后一条命令即可得到带图标的 `.app`。安装时把 `build/Siphon.app` 拖进「应用程序」，或挂载 `build/Siphon-<版本>.dmg` 拖入其中的 Applications 快捷方式；命令行可用 `ditto build/Siphon.app /Applications/Siphon.app`（`ditto` 会保留代码签名与扩展属性）。
+`build-app.sh` 在缺少 `macos/Resources/AppIcon.icns` 时会自动调用 `make-icon.sh`，因此全新 clone 后一条命令即可得到带图标的 `.app`。安装时把 `build/Siphon.app` 拖进「应用程序」，或挂载 `build/Siphon-<版本>.dmg` 拖入其中的 Applications 快捷方式；命令行可用 `ditto build/Siphon.app /Applications/Siphon.app`（`ditto` 会保留代码签名与扩展属性）。
 
-`aria2c` 查找顺序：① App Bundle `Contents/Resources/aria2c` → ② `~/Library/Application Support/Siphon/aria2c` → ③ `PATH` 中查找（Apple Silicon 为 `/opt/homebrew/bin`，Intel 为 `/usr/local/bin`）→ ④ 常见绝对路径。可用 `ARIA2C=/path/to/aria2c ./scripts/build-app.sh` 指定。
+`aria2c` 查找顺序：① App Bundle `Contents/macos/Resources/aria2c` → ② `~/Library/Application Support/Siphon/aria2c` → ③ `PATH` 中查找（Apple Silicon 为 `/opt/homebrew/bin`，Intel 为 `/usr/local/bin`）→ ④ 常见绝对路径。可用 `ARIA2C=/path/to/aria2c ./scripts/build-app.sh` 指定。
 
 **打包脚本已处理的分发细节**（已实测）：
 - Homebrew 的 `aria2c` 动态链接 6 个 `/opt/homebrew/opt/*/lib/*.dylib`。`build-app.sh` 会把这些库连同传递依赖复制进 `Contents/Frameworks/`，用 `install_name_tool` 改写为 `@executable_path/../Frameworks/`，产物在无 Homebrew 的机器上也能运行。
 - 改写 Mach-O 会使原代码签名失效（内核会以 SIGKILL/137 结束进程），脚本对每个嵌套二进制**逐个重签**后再签整个 bundle，并做 `codesign --verify --deep --strict` 校验。
 - `Package.swift` 用 `-platform_version` 把 `LC_BUILD_VERSION.sdk` 固定在 26.0；`build-app.sh` 再用 `vtool` 提升到本机实际 SDK（27.2），否则 macOS 26+ 会把整个窗口 chrome 降级为旧式不透明标题栏与老红绿灯（详见 §7.1）。可用 `vtool -show-build build/Siphon.app/Contents/MacOS/Siphon` 自查。
-- 当前实测产物约 **26.5 MB**（主程序 12 MB + 图标 1.7 MB + aria2c 3.1 MB + 依赖库 7.6 MB），arm64、adhoc 签名，含 `Contents/Resources/AppIcon.icns`；打成 DMG 后约 11 MB。
+- 当前实测产物约 **26.5 MB**（主程序 12 MB + 图标 1.7 MB + aria2c 3.1 MB + 依赖库 7.6 MB），arm64、adhoc 签名，含 `Contents/macos/Resources/AppIcon.icns`；打成 DMG 后约 11 MB。
 
 > 跨架构分发：当前为 arm64。若需通用二进制，用 `lipo -create` 合成 arm64 + x86_64 的 aria2c 及其 dylib（注意 OpenSSL 等库的架构也要匹配），或分别出两个架构的包。正式发布还需 Developer ID 签名 + 公证 + Hardened Runtime。
 
@@ -69,7 +69,7 @@ open build/Siphon.app
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
-**当前状态**：`Sources/` 下共 251 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 496 行）。
+**当前状态**：`macos/Sources/` 下共 251 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 496 行）。
 
 **拆分后的两项硬性约束**：
 
@@ -91,7 +91,7 @@ open build/Siphon.app
 | 2. 生成 DMG | `./scripts/make-dmg.sh` | 同上 |
 | 3. 公证 + staple | `NOTARY_PROFILE=AC_PASSWORD ./scripts/notarize.sh build/Siphon.app` → 重新执行第 2 步 | `xcrun notarytool store-credentials`（Apple ID / Team ID / App 专用密码） |
 
-非 adhoc 构建会自动启用 **Hardened Runtime**（`--options runtime --timestamp`）、附加 `Resources/Siphon.entitlements`，并对嵌套的 `aria2c` / `SiphonNM` / Homebrew dylib 逐个签名后附加 `Resources/SiphonHelper.entitlements`。签名结束后脚本强制 `codesign --verify --deep --strict`，失败即退出（旧版只打印警告）。`notarize.sh` 会校验签名身份与 runtime 标志，再走 `notarytool submit --wait` → `stapler staple` → `spctl -a -vvv`。
+非 adhoc 构建会自动启用 **Hardened Runtime**（`--options runtime --timestamp`）、附加 `macos/Resources/Siphon.entitlements`，并对嵌套的 `aria2c` / `SiphonNM` / Homebrew dylib 逐个签名后附加 `macos/Resources/SiphonHelper.entitlements`。签名结束后脚本强制 `codesign --verify --deep --strict`，失败即退出（旧版只打印警告）。`notarize.sh` 会校验签名身份与 runtime 标志，再走 `notarytool submit --wait` → `stapler staple` → `spctl -a -vvv`。
 
 **为什么沙盒默认关闭**：Siphon 目前会写入用户自选的任意下载目录、启动外部进程（`curl` / `scp` / `rsync` / `unzip` / `/bin/sh` 后处理）、绑定 17801/17802 回环端口、读写登录钥匙串、执行 JavaScriptCore（PAC / 插件）。这些能力在 App Sandbox 下需要逐项申请 entitlement 并用 security-scoped bookmark 重写文件访问，直接开启会让现有功能静默失效。随附的 entitlements 是可审计的**迁移起点**（含 `network.server`、`files.user-selected.read-write`、`cs.allow-jit`、`cs.disable-library-validation` 等），启用前必须按 §4 的验证套件与实网冒烟清单逐项复测。
 

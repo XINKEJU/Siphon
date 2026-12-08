@@ -11,7 +11,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$ROOT/Resources/BrowserExtension"
+SRC="$ROOT/macos/Resources/BrowserExtension"
 OUT="$ROOT/build"
 ZIP="$OUT/Siphon-extension-store.zip"
 STAGE="$OUT/.store-stage"

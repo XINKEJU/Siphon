@@ -31,22 +31,22 @@ let package = Package(
         // Shared stdio framing for the gateway (tests compile this file directly).
         .target(
             name: "SiphonBridge",
-            path: "Sources/SiphonBridge"
+            path: "macos/Sources/SiphonBridge"
         ),
         .executableTarget(
             name: "SiphonNM",
             dependencies: ["SiphonBridge"],
-            path: "Sources/SiphonNM"
+            path: "macos/Sources/SiphonNM"
         ),
         .executableTarget(
             name: "SiphonCLI",
-            path: "Sources/SiphonCLI"
+            path: "macos/Sources/SiphonCLI"
         ),
         .executableTarget(
             name: "Siphon",
             // LocalAuthBootstrap shares the token file path with SiphonNM.
             dependencies: ["SiphonBridge"],
-            path: "Sources/Siphon",
+            path: "macos/Sources/Siphon",
             swiftSettings: [
                 // Optimize the shipped binary for size (smaller .app, often better
                 // code locality) instead of the default speed tuning.

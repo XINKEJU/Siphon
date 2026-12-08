@@ -10,7 +10,7 @@ if [[ ! -d "$APP" ]]; then
     exit 1
 fi
 
-VERSION="$(plutil -extract CFBundleShortVersionString raw "$ROOT/Resources/Info.plist")"
+VERSION="$(plutil -extract CFBundleShortVersionString raw "$ROOT/macos/Resources/Info.plist")"
 DMG="$ROOT/build/Siphon-$VERSION.dmg"
 STAGE="$(mktemp -d /tmp/siphon-dmg.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -21,8 +21,8 @@ ln -s /Applications "$STAGE/Applications"
 
 # The bundle already carries ThirdPartyNotices, but a user who never mounts the
 # .app can still read the GPL text for the bundled aria2c: keep a copy beside it.
-if [[ -d "$ROOT/Resources/ThirdPartyNotices" ]]; then
-    ditto "$ROOT/Resources/ThirdPartyNotices" "$STAGE/Licenses"
+if [[ -d "$ROOT/macos/Resources/ThirdPartyNotices" ]]; then
+    ditto "$ROOT/macos/Resources/ThirdPartyNotices" "$STAGE/Licenses"
 fi
 
 echo "==> Creating $DMG"

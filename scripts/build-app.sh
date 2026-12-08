@@ -71,10 +71,10 @@ JSON
     swiftc -O ${EXTRA[@]+"${EXTRA[@]}"} -target "$TARGET" -parse-as-library \
       -emit-library -emit-module -module-name SiphonBridge \
       -emit-module-path "$MODULE_DIR/SiphonBridge.swiftmodule" \
-      -o "$MODULE_DIR/libSiphonBridge.dylib" Sources/SiphonBridge/*.swift
+      -o "$MODULE_DIR/libSiphonBridge.dylib" macos/Sources/SiphonBridge/*.swift
 
     APP_SOURCES=()
-    while IFS= read -r src; do APP_SOURCES+=("$src"); done < <(find Sources/Siphon Sources/SiphonBridge -name '*.swift' | sort)
+    while IFS= read -r src; do APP_SOURCES+=("$src"); done < <(find macos/Sources/Siphon macos/Sources/SiphonBridge -name '*.swift' | sort)
     swiftc -O ${EXTRA[@]+"${EXTRA[@]}"} -target "$TARGET" -parse-as-library \
       -framework AppKit -framework SwiftUI -framework Network \
       -framework SystemConfiguration -framework JavaScriptCore \
@@ -84,12 +84,12 @@ JSON
       -o "$BIN" "${APP_SOURCES[@]}"
 
     swiftc -O ${EXTRA[@]+"${EXTRA[@]}"} -target "$TARGET" -I "$MODULE_DIR" \
-      -L "$MODULE_DIR" -lSiphonBridge -o "$BIN_DIR/SiphonNM" Sources/SiphonNM/*.swift
+      -L "$MODULE_DIR" -lSiphonBridge -o "$BIN_DIR/SiphonNM" macos/Sources/SiphonNM/*.swift
 
     # Terminal client for the loopback Automation API.
     swiftc -O ${EXTRA[@]+"${EXTRA[@]}"} -target "$TARGET" -parse-as-library \
-      -o "$BIN_DIR/SiphonCLI" Sources/SiphonCLI/*.swift
-    # NM lives in Resources/, so resolve the bridge dylib relative to it.
+      -o "$BIN_DIR/SiphonCLI" macos/Sources/SiphonCLI/*.swift
+    # NM lives in macos/Resources/, so resolve the bridge dylib relative to it.
     install_name_tool -change "$MODULE_DIR/libSiphonBridge.dylib" \
       "@executable_path/../Frameworks/libSiphonBridge.dylib" \
       "$BIN_DIR/SiphonNM" 2>/dev/null || true
@@ -104,9 +104,9 @@ cp "$BIN" "$CONTENTS/MacOS/Siphon"
 if [[ -f "$BIN_DIR/SiphonCLI" ]]; then
     cp "$BIN_DIR/SiphonCLI" "$CONTENTS/MacOS/SiphonCLI"
 fi
-cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+cp "$ROOT/macos/Resources/Info.plist" "$CONTENTS/Info.plist"
 # Self-update trust: the Ed25519 release public key (base64, 32 raw bytes) is
-# shipped in Resources/Info.plist. SIPHON_UPDATE_PUBLIC_KEY overrides it when
+# shipped in macos/Resources/Info.plist. SIPHON_UPDATE_PUBLIC_KEY overrides it when
 # rotating the key. The private key stays offline and signs
 # "version\nsha256\nurl" with scripts/update-sign.swift; without a valid
 # signature the updater refuses the package.
@@ -130,16 +130,16 @@ elif /usr/libexec/PlistBuddy -c "Print :SiphonDefaultUpdateFeed" \
     echo "==> No default update feed (updater stays inert)"
 fi
 # 87-language catalog: TSV files are loaded at runtime by MDMI18n.
-if [[ -d "$ROOT/Resources/i18n" ]]; then
-    cp -R "$ROOT/Resources/i18n" "$CONTENTS/Resources/i18n"
+if [[ -d "$ROOT/macos/Resources/i18n" ]]; then
+    cp -R "$ROOT/macos/Resources/i18n" "$CONTENTS/macos/Resources/i18n"
 fi
 
 # Third-party licences must travel with the bundle: aria2c is GPLv2+ and is
 # shipped as a real executable here, so "we only call it as a subprocess" is not
 # enough — the recipient needs the licence text and a source pointer too.
-if [[ -d "$ROOT/Resources/ThirdPartyNotices" ]]; then
-    rm -rf "$CONTENTS/Resources/ThirdPartyNotices"
-    cp -R "$ROOT/Resources/ThirdPartyNotices" "$CONTENTS/Resources/ThirdPartyNotices"
+if [[ -d "$ROOT/macos/Resources/ThirdPartyNotices" ]]; then
+    rm -rf "$CONTENTS/macos/Resources/ThirdPartyNotices"
+    cp -R "$ROOT/macos/Resources/ThirdPartyNotices" "$CONTENTS/macos/Resources/ThirdPartyNotices"
 fi
 
 # Lift LC_BUILD_VERSION.sdk to the SDK actually used for this build. Package.swift
@@ -151,7 +151,7 @@ SDK_VERSION="$(xcrun --show-sdk-version)"
 # Always honour the declared minimum from Info.plist. Reading minos back from the
 # binary is circular and would preserve a too-new value from a bad toolchain
 # default, which makes the app refuse to launch on older macOS.
-MIN_VERSION="$(plutil -extract LSMinimumSystemVersion raw "$ROOT/Resources/Info.plist" 2>/dev/null || echo 14.0)"
+MIN_VERSION="$(plutil -extract LSMinimumSystemVersion raw "$ROOT/macos/Resources/Info.plist" 2>/dev/null || echo 14.0)"
 LD_VERSION="$(vtool -show-build "$APP_BIN" | awk '/version/{print $2; exit}')"
 VTOOL_TMP="$(mktemp)"
 if vtool -set-build-version macos "${MIN_VERSION:-14.0}" "$SDK_VERSION" \
@@ -165,11 +165,11 @@ fi
 rm -f "$VTOOL_TMP"
 
 # App icon. Generate from the vector source if this is a fresh clone.
-if [[ ! -f "$ROOT/Resources/AppIcon.icns" ]]; then
+if [[ ! -f "$ROOT/macos/Resources/AppIcon.icns" ]]; then
     echo "==> Generating app icon from vector source"
     "$ROOT/scripts/make-icon.sh"
 fi
-cp "$ROOT/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+cp "$ROOT/macos/Resources/AppIcon.icns" "$CONTENTS/macos/Resources/AppIcon.icns"
 
 # Locate aria2c: explicit env var, Homebrew (Apple Silicon / Intel), or PATH.
 ARIA2C="${ARIA2C:-}"
@@ -235,32 +235,32 @@ relink() {
     done < <(otool -L "$target" 2>/dev/null | awk 'NR>1 {print $1}')
 }
 
-cp "$ARIA2C" "$CONTENTS/Resources/aria2c"
-chmod +x "$CONTENTS/Resources/aria2c"
-relink "$CONTENTS/Resources/aria2c"
+cp "$ARIA2C" "$CONTENTS/macos/Resources/aria2c"
+chmod +x "$CONTENTS/macos/Resources/aria2c"
+relink "$CONTENTS/macos/Resources/aria2c"
 echo "==> Bundled aria2c from $ARIA2C ($RELINK_COUNT image(s) relinked)"
 
 # Native Messaging gateway + unpacked browser extension. Chrome spawns the
 # gateway from the path written by Settings → 集成 → 安装原生网关.
-cp "$ROOT/.build/release/SiphonNM" "$CONTENTS/Resources/SiphonNM"
-chmod +x "$CONTENTS/Resources/SiphonNM"
+cp "$ROOT/.build/release/SiphonNM" "$CONTENTS/macos/Resources/SiphonNM"
+chmod +x "$CONTENTS/macos/Resources/SiphonNM"
 SIPHON_NM_RELINK_BEFORE="$RELINK_COUNT"
-relink "$CONTENTS/Resources/SiphonNM"
+relink "$CONTENTS/macos/Resources/SiphonNM"
 echo "==> Bundled SiphonNM gateway (relinked $((RELINK_COUNT - SIPHON_NM_RELINK_BEFORE)) image(s))"
-rm -rf "$CONTENTS/Resources/BrowserExtension"
-cp -R "$ROOT/Resources/BrowserExtension" "$CONTENTS/Resources/BrowserExtension"
+rm -rf "$CONTENTS/macos/Resources/BrowserExtension"
+cp -R "$ROOT/macos/Resources/BrowserExtension" "$CONTENTS/macos/Resources/BrowserExtension"
 # One-click install: Chrome/Edge/Brave read a signed CRX from an external
 # extension entry. Repack it when Chrome is available (same key as the
 # manifest's "key"), otherwise ship the last packed copy.
 CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 EXT_KEY="$ROOT/tools/extension/siphon-extension.pem"
 if [[ -x "$CHROME_BIN" && -f "$EXT_KEY" ]]; then
-    rm -f "$ROOT/Resources/BrowserExtension.crx"
-    "$CHROME_BIN" --pack-extension="$ROOT/Resources/BrowserExtension" \
+    rm -f "$ROOT/macos/Resources/BrowserExtension.crx"
+    "$CHROME_BIN" --pack-extension="$ROOT/macos/Resources/BrowserExtension" \
         --pack-extension-key="$EXT_KEY" --no-message-box >/dev/null 2>&1 || true
 fi
-if [[ -f "$ROOT/Resources/BrowserExtension.crx" ]]; then
-    cp "$ROOT/Resources/BrowserExtension.crx" "$CONTENTS/Resources/SiphonExtension.crx"
+if [[ -f "$ROOT/macos/Resources/BrowserExtension.crx" ]]; then
+    cp "$ROOT/macos/Resources/BrowserExtension.crx" "$CONTENTS/macos/Resources/SiphonExtension.crx"
     echo "==> Bundled browser extension (v2, signed CRX for one-click install)"
 else
     echo "!!  BrowserExtension.crx missing; one-click install will be unavailable" >&2
@@ -269,7 +269,7 @@ fi
 echo "    Frameworks: $(ls -1 "$FRAMEWORKS" | tr '\n' ' ')"
 
 # Re-sign every nested Mach-O explicitly. `--deep` alone does NOT reliably
-# re-sign helper executables in Resources/ or dylibs in Frameworks/, and an
+# re-sign helper executables in macos/Resources/ or dylibs in Frameworks/, and an
 # install_name_tool-modified binary with a stale signature is SIGKILLed (137)
 # by the kernel at launch.
 # --- Code signing ----------------------------------------------------------
@@ -288,14 +288,14 @@ HELPER_ENTITLEMENTS=()
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
     SIGN_OPTS=(--options runtime --timestamp)
     if [[ "$ENABLE_SANDBOX" == "1" ]]; then
-        APP_ENTITLEMENTS=(--entitlements "$ROOT/Resources/Siphon.entitlements")
-        HELPER_ENTITLEMENTS=(--entitlements "$ROOT/Resources/SiphonHelper.entitlements")
+        APP_ENTITLEMENTS=(--entitlements "$ROOT/macos/Resources/Siphon.entitlements")
+        HELPER_ENTITLEMENTS=(--entitlements "$ROOT/macos/Resources/SiphonHelper.entitlements")
     fi
 fi
 
 echo "==> Signing nested binaries (identity: $SIGN_IDENTITY)"
-for img in "$CONTENTS/Resources/aria2c" \
-           "$CONTENTS/Resources/SiphonNM" \
+for img in "$CONTENTS/macos/Resources/aria2c" \
+           "$CONTENTS/macos/Resources/SiphonNM" \
            "$FRAMEWORKS"/*.dylib; do
     [[ -f "$img" ]] || continue
     # macOS ships bash 3.2: with `set -u`, expanding an empty array via

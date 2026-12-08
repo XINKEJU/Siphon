@@ -699,7 +699,7 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   `HKCU\...\App Paths\Siphon.exe` 就位，卸载项 `InstallLocation` 有值，且只有一条 Siphon 记录。
 - **图标是白的**：`Siphon.Windows.csproj` 从来没有设 `<ApplicationIcon>`，apphost 里没有图标资源，
   桌面快捷方式、「设置 → 应用」、任务栏全是空白图标（`ARPPRODUCTICON` 也一起失效）。
-  已从 macOS 的 `Resources/AppIcon.iconset` 转出多尺寸 `Assets/AppIcon.ico`（16/32/64/128/256，
+  已从 macOS 的 `macos/Resources/AppIcon.iconset` 转出多尺寸 `Assets/AppIcon.ico`（16/32/64/128/256，
   ICO 内嵌 PNG 负载）并设为 `ApplicationIcon`；实测 `Siphon.exe` 由 279,040 字节增至 386,560 字节，
   内含 5 个 PNG 图标条目，MSI 体积 74.8 MB → 75.2 MB。
 - **双击图标「打不开」**：关闭按钮只是把窗口收进托盘（`AppWindow.Hide()`），但第二个实例转交命令行时
@@ -718,7 +718,7 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
   按选中项状态与任务集合置灰不可用的按钮（继续仅停止/出错可用、全部停止仅在有活动任务时可用、
   启动/停止队列按 `Config.QueueRunning` 互斥）。
 - **安装版界面全是 `category.all` 这类资源键名**：`Localization` 靠从 exe 目录向上回溯找
-  `Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
+  `macos/Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
   打包脚本新增第 4 步，把 `windows/Resources/i18n`（93 个文件）复制进安装目录的
   `Resources\i18n`，安装版与开发版文案一致。
 - **默认语言写死英文**：未保存过语言时固定用 `en`，中文系统上出现「界面中文、分类英文」的割裂。

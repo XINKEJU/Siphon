@@ -29,8 +29,10 @@ build/
 .trae/
 
 # Test fixtures are generated deterministically by scripts/verify.sh
-Tests/fixtures-http/big.bin
-Tests/fixtures-ed2k/fixture.bin
+macos/Tests/fixtures-http/big.bin
+macos/Tests/fixtures-ed2k/fixture.bin
+# Rust port build output (reserved; no sources yet)
+rust/target/
 dist/*.zip
 dist/chrome/
 dist/firefox/

@@ -25,8 +25,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ROOT / "Sources"
-BASELINE = ROOT / "i18n" / "literal-baseline.txt"
+SOURCES = ROOT / "macos" / "Sources"
+BASELINE = ROOT / "macos" / "i18n" / "literal-baseline.txt"
 
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 # A double-quoted literal that contains CJK. Interpolations are fine: the static
@@ -81,7 +81,7 @@ def main(argv: list[str]) -> int:
 
     if "--check" in argv:
         if baseline is None:
-            print("FAIL  no i18n/literal-baseline.txt; run audit.py --write-baseline",
+            print("FAIL  no macos/i18n/literal-baseline.txt; run audit.py --write-baseline",
                   file=sys.stderr)
             return 1
         if here > baseline:

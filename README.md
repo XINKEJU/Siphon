@@ -1,11 +1,11 @@
 # Siphon · 虹吸
 
 <p align="center">
-  <img src="Resources/AppIcon-Preview.png" width="180" alt="Siphon macOS app icon">
+  <img src="macos/Resources/AppIcon-Preview.png" width="180" alt="Siphon macOS app icon">
 </p>
 
 <p align="center">
-  <img src="Resources/UI-Preview.png" width="720" alt="Siphon unified glass toolbar and new window controls on macOS 27">
+  <img src="macos/Resources/UI-Preview.png" width="720" alt="Siphon unified glass toolbar and new window controls on macOS 27">
 </p>
 
 面向 macOS 的原生全协议下载管理器。核心思路：**用 Swift 原生引擎承担通用协议，用 aria2 承担 BT 类内核，用一层 URI 适配把专用链 / 网关 / 系统工具统一成可下载请求，用 SwiftUI/AppKit 做符合 macOS HIG、macOS 26+ 液态玻璃（Liquid Glass）的原生界面。**
@@ -84,13 +84,23 @@ open build/Siphon.app
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [MDM-GAP.md](MDM-GAP.md) | 与 Mister Download Manager 的功能差距清单 |
 | [windows/](windows/) | WinUI 3 原生移植的独立说明（不在本机构建链内） |
+| [rust/](rust/) | Rust 版本预留位置（仅目录与文档，暂无实现代码） |
+| [shared/](shared/) | 跨平台共享的文案键集、规则用例与契约 |
+| [third_party/](third_party/) | 借鉴来源登记、可控同步机制与归属清单 |
 
 ---
 
 ## 目录结构（摘要）
 
 ```
-Sources/Siphon/
+macos/                  macOS 原生客户端（Swift/SwiftUI，本机构建链）
+windows/                WinUI 3 移植（C#，独立构建链）
+rust/                   Rust 版本预留位（仅 README + 空 src/tests，未立项）
+shared/                 跨平台共享：i18n/keys.txt、specs/规则用例、contracts/
+third_party/            借鉴来源登记 upstreams.toml、incoming/ 与 patches/、ATTRIBUTION.md
+scripts/ tools/ docs/   构建验证脚本、i18n 工具、设计文档
+
+macos/Sources/Siphon/
   SiphonApp.swift        @main 入口，单窗口 Window + Settings scene + 菜单栏 Commands
   AppDelegate.swift      生命周期、单实例锁、URL scheme / 文件打开、系统集成
   Models/                协议枚举、任务、进度、状态
@@ -100,9 +110,8 @@ Sources/Siphon/
   BrowserExtension/      回环 HTTP 网关（17801）、MCP 服务（17802）、Native Messaging 安装器
   MDM/                   MDM 产品层：五态、分类树、Command 契约、主题、i18n
   Views/                 SwiftUI/AppKit 视图，含设置窗口（侧栏 18 页）/ 进度窗口 / 卡片式设置页
-Resources/               图标、Info.plist、浏览器扩展源码、各协议自测链接
-scripts/                 build-app / make-dmg / make-icon / verify / typecheck / notarize / update-sign
-Tests/                   向量、解析、协议矩阵与端到端测试
+macos/Resources/               图标、Info.plist、浏览器扩展源码、各协议自测链接
+macos/Tests/                   向量、解析、协议矩阵与端到端测试
 ```
 
 完整树（含每个文件的一句话职责）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#目录结构)。

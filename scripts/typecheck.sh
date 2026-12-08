@@ -48,25 +48,25 @@ trap 'rm -rf "$MODULE_DIR"' EXIT
 echo "==> SiphonBridge"
 "${SWIFTC[@]}" -emit-module -module-name SiphonBridge \
     -emit-module-path "$MODULE_DIR/SiphonBridge.swiftmodule" \
-    Sources/SiphonBridge/*.swift
+    macos/Sources/SiphonBridge/*.swift
 
 if [[ "$TARGET" == "all" || "$TARGET" == "SiphonNM" ]]; then
     echo "==> SiphonNM"
     "${SWIFTC[@]}" -typecheck -module-name SiphonNM -I "$MODULE_DIR" \
-        Sources/SiphonNM/*.swift
+        macos/Sources/SiphonNM/*.swift
 fi
 
 if [[ "$TARGET" == "all" || "$TARGET" == "SiphonCLI" ]]; then
     echo "==> SiphonCLI"
     "${SWIFTC[@]}" -typecheck -parse-as-library -module-name SiphonCLI \
-        Sources/SiphonCLI/*.swift
+        macos/Sources/SiphonCLI/*.swift
 fi
 
 if [[ "$TARGET" == "all" || "$TARGET" == "Siphon" ]]; then
     echo "==> Siphon (app target)"
     APP_SOURCES=()
     while IFS= read -r src; do APP_SOURCES+=("$src"); done \
-        < <(find Sources/Siphon Sources/SiphonBridge -name '*.swift' | sort)
+        < <(find macos/Sources/Siphon macos/Sources/SiphonBridge -name '*.swift' | sort)
     "${SWIFTC[@]}" -typecheck -parse-as-library -module-name Siphon \
         -I "$MODULE_DIR" \
         -framework AppKit -framework SwiftUI -framework Network \

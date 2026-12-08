@@ -98,7 +98,7 @@ HLS / DASH 共用 `SegmentAssembler`：有界并发、严格有序落盘、按�
 
 ## eD2K 的已知边界与测试
 
-- E2E 测试（`Tests/ED2KNativeTests`）用本地模拟 peer 走完整握手→分片→校验链路，覆盖取消与对端中途断连。
+- E2E 测试（`macos/Tests/ED2KNativeTests`）用本地模拟 peer 走完整握手→分片→校验链路，覆盖取消与对端中途断连。
 - 传输走专用非协作队列 + 令牌桶，限速与其他引擎一致。
 - 混合哈希（eMule AICH）与 no-source 网络环境属于运行时外部条件，不在自动化测试范围内。
 

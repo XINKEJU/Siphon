@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect MDMI18n keys from Swift sources into i18n/en.tsv.
+"""Collect MDMI18n keys from Swift sources into macos/i18n/en.tsv.
 
 MDM keeps every user-visible string in a TSV catalog. Siphon's MDM-aligned
 views use MDMI18n.t("key"); this script regenerates the English catalog so a
@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "Sources"
-OUTPUT = ROOT / "i18n" / "en.tsv"
+SOURCE = ROOT / "macos" / "Sources"
+OUTPUT = ROOT / "macos" / "i18n" / "en.tsv"
 PATTERN = re.compile(r'MDMI18n\.t\(\s*"([^"\\]+)"')
 
 

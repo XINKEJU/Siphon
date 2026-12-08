@@ -1,6 +1,6 @@
 # 上架 Chrome Web Store
 
-扩展本体在 `Resources/BrowserExtension/`，打包脚本是 `scripts/pack-store.sh`。
+扩展本体在 `macos/Resources/BrowserExtension/`，打包脚本是 `scripts/pack-store.sh`。
 这份文档只讲「商店那一侧」要做的事：注册账号、填什么、写什么、会被问什么。
 
 上架的意义：Chrome 44+ 之后本地 `.crx` 不能静默安装，用户只能开开发者模式「加载已解压的扩展程序」。
@@ -135,7 +135,7 @@ https://github.com/XINKEJU/Siphon/releases
 
 | 素材 | 要求 | 现有 |
 |---|---|---|
-| 图标 | 128×128 PNG | `Resources/BrowserExtension/icons/icon128.png` ✓ |
+| 图标 | 128×128 PNG | `macos/Resources/BrowserExtension/icons/icon128.png` ✓ |
 | 截图 | 1280×800 或 640×400，1–5 张，**至少一张** | 需现拍 |
 | 宣传图（可选） | 440×280；大图 1400×560 | 可不做 |
 
@@ -185,7 +185,7 @@ Screenshots in the listing show every state with the app running.
 - 商店里点 **Publish** 才对外可见（审核通过 ≠ 已发布）。
 - 之后每次更新：改 `manifest.json` 的 `version` → `./scripts/pack-store.sh` → 后台 **Package → Upload new package** → 提交。
   已安装用户由 Chrome 自动升级，不需要他们做任何事。**仍开着的旧标签页要刷新**才会加载新内容脚本。
-- 扩展 ID 由清单里的 `key` 固定；应用侧 `Resources/NativeMessagingHost/*.json`
+- 扩展 ID 由清单里的 `key` 固定；应用侧 `macos/Resources/NativeMessagingHost/*.json`
   的 `allowed_origins` 必须与之匹配，换包不改 ID 就不用动应用。
 
 ---
@@ -208,7 +208,7 @@ Firefox 没有 5 美元费用，用 AMO（addons.mozilla.org）开发者账号�
 Firefox 用 `manifest.json` 时 `browser_specific_settings` 才不会报错，所以**打 AMO 包时不要再剥这个字段**：
 
 ```bash
-cd Resources/BrowserExtension && zip -qrX ../../build/Siphon-firefox-{VERSION}.zip . \
+cd macos/Resources/BrowserExtension && zip -qrX ../../build/Siphon-firefox-{VERSION}.zip . \
   -x "manifest-firefox.json" "*.pem"
 ```
 （AMO 同样要求 `manifest.json` 的名字；提交时把 `manifest-firefox.json` 改名为 `manifest.json` 再打包，

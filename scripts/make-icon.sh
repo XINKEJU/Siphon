@@ -1,7 +1,7 @@
 #!/bin/bash
 # Regenerate the Siphon macOS icon set from the vector source.
 #   ./scripts/make-icon.sh
-# Outputs (all under Resources/):
+# Outputs (all under macos/Resources/):
 #   AppIcon.icns                     shipped in the .app bundle
 #   AppIcon-1024.png                 master artwork
 #   AppIcon-Preview.png              Finder-style squircle preview

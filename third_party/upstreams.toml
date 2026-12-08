@@ -1,0 +1,146 @@
+# Provenance and controlled-update manifest for borrowed designs.
+#
+# This file records *ideas and algorithms*, not vendored source: Siphon never
+# copies upstream code into the build. Each `reference_file` is only a local
+# reading copy kept by the maintainer next to this repository. The tool
+# `scripts/sync-upstreams.py` never writes into integrated files; it stages
+# incoming snapshots under third_party/incoming/ and prints a diff for review.
+#
+# Fields:
+#   local_snapshot  directory containing the maintainer's reading copy
+#   remote          upstream repository used by `--check-remote` (git ls-remote)
+#   license         upstream license; see THIRD-PARTY-NOTICES.md for shipped code
+#   references     source files whose SHA-256 pins the reading copy
+#   integrated_into Siphon files that implement the idea (see ATTRIBUTION.md)
+#   note            what was borrowed and what was deliberately changed
+
+version = 1
+
+[[upstream]]
+id = "fluxdown"
+name = "FluxDown"
+remote = "https://github.com/zerx-lab/FluxDown.git"
+remote_head = "e61bd3999c09b6e571edabd6cbb8d2d4ae92eba3"  # baseline recorded 2026-12-09
+local_snapshot = "../FluxDown-main"
+license = "AGPL-3.0-only"
+note = "aria2 JSON-RPC facade, OpenAPI, segment advisor, disk precheck, host health, webhooks, command palette, mark-of-the-web. Reimplemented in Swift; no Rust code is compiled."
+references = [
+  { path = "native/engine/src/segment_advisor.rs", sha256 = "802811d28ecf43c2ab1d0cd232a4c2a5ffc0257514fa61cbaafb8e1ae0e554f6" },
+  { path = "native/engine/src/disk_space.rs", sha256 = "732c70f8a9bbb0a47ff88c98e9405773b5810968272d2cf3ada5927da4f5e9b1" },
+  { path = "crates/downloads/src/model/speed_limit_recent.rs", sha256 = "b79ed4eea1c67224602fdc7f4ef05ce2d879f6b3a61bf26d478842fb0ccc99ff" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Engines/NativeHTTP/SegmentAdvisor.swift",
+  "macos/Sources/Siphon/Engines/Shared/DiskSpaceGuard.swift",
+  "macos/Sources/Siphon/Managers/DownloadStore/Control/Aria2CompatRouter.swift",
+  "macos/Sources/Siphon/Managers/DownloadStore/Control/OpenAPIDocument.swift",
+  "macos/Sources/Siphon/Managers/CommandRegistry.swift",
+  "macos/Sources/Siphon/Managers/SpeedLimitRecent.swift"
+]
+
+[[upstream]]
+id = "gopeed"
+name = "gopeed"
+remote = "https://github.com/GopeedLab/gopeed.git"
+remote_head = "6722e128fc8115cca29dee9d92dfbb32020fb8a2"  # baseline recorded 2026-12-09
+local_snapshot = "../gopeed-main"
+license = "GPL-3.0-only"
+note = "GitHub release/raw mirror rules and BT tracker subscription. Siphon keeps the official URL first and reuses MirrorSelector/HostHealthStore instead of copying the Go fetcher."
+references = [
+  { path = "internal/githubmirror/config.go", sha256 = "4c04b585f09eb9009f5eaeea2c3612c03a08528708c7bd896a36f3b6ea93902a" },
+  { path = "internal/protocol/bt/trackers.go", sha256 = "99482eb4dd89d4a68e1e681ca4ff2d3d35020043c16ca5780846cee114b7d847" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Engines/NativeHTTP/GitHubMirrorResolver.swift",
+  "macos/Sources/Siphon/Managers/TrackerManager.swift"
+]
+
+[[upstream]]
+id = "aria2"
+name = "aria2"
+remote = "https://github.com/aria2/aria2.git"
+remote_head = "9e7273583f83e881e3ec067b523ba88724088d2f"  # baseline recorded 2026-12-09
+local_snapshot = "../aria2-master"
+license = "GPL-2.0-or-later (shipped binary); libaria2 LGPL"
+note = "Adaptive URI selection, lowest-speed-limit policy and option mapping. Siphon calls the aria2c binary as a separate process; GPL text ships in Resources/ThirdPartyNotices."
+references = [
+  { path = "src/AdaptiveURISelector.cc", sha256 = "39ef4c9559a4a2e8d8371b1038b4c75dca58d6a22cd518aa92a1d5c88f150eb8" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Engines/NativeHTTP/MirrorSelector.swift",
+  "macos/Sources/Siphon/Engines/NativeHTTP/HTTPDownloadEngine+CoreFlow.swift"
+]
+
+[[upstream]]
+id = "mister-download-manager"
+name = "Mister Download Manager"
+remote = "https://github.com/anefzaoui/misterdownloadmanager.git"
+remote_head = "25b558be0b80a321955d30cd76c06a826715beae"  # baseline recorded 2026-12-09
+local_snapshot = "../misterdownloadmanager-main"
+license = "GPL-3.0-only"
+note = "Palette interaction research used for the Siphon command palette; no Rust source imported."
+references = [
+  { path = "crates/app/src/palette.rs", sha256 = "4285e57b4746a4c351d067f9e6faed1ceeafdf6c4856f652a1bd47041f24854c" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Managers/CommandRegistry.swift"
+]
+
+[[upstream]]
+id = "hyperdm"
+name = "HyperDM"
+remote = "https://github.com/0xAr4fat/HyperDM.git"
+remote_head = "8cec784b5d6e55653cd86a9c52198e85a254a81c"  # baseline recorded 2026-12-09
+local_snapshot = "../HyperDM-main"
+license = "LGPL-3.0-only"
+note = "Clipboard capture and schedule-window queue behaviour; implementations are native Swift with different persistence and UI."
+references = [
+  { path = "hyperdm/core/queue_manager.py", sha256 = "40295f2825a4400b2e44655ec537d15e7e2ebc265d62f94fc828df810cd8617b" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Managers/ClipboardMonitor.swift",
+  "macos/Sources/Siphon/Managers/QueueManager.swift"
+]
+
+[[upstream]]
+id = "ab-download-manager"
+name = "AB Download Manager"
+remote = "https://github.com/amir1376/ab-download-manager.git"
+remote_head = "f96b168721dd82ab1163df7d8f7ac219fe0e2200"  # baseline recorded 2026-12-09
+local_snapshot = "../ab-download-manager-master"
+license = "Apache-2.0"
+note = "Queue scheduling / maximum-split-size ideas and REST API surface research; no Kotlin source imported."
+references = [
+  { path = "downloader/core/src/commonMain/kotlin/ir/amirab/downloader/queue/ScheduleTimes.kt", sha256 = "cafd92b1adf56d64fed4532c07bad807d48b8d45460145b1753596ce05f57ca2" }
+]
+integrated_into = [
+  "macos/Sources/Siphon/Managers/QueueManager.swift",
+  "macos/Sources/Siphon/Managers/DownloadStore/Control/OpenAPIDocument.swift"
+]
+
+[[upstream]]
+id = "motrix"
+name = "Motrix"
+remote = "https://github.com/agalwood/Motrix.git"
+remote_head = "b7340277e601c516861082c3b83fcfec1c6ef030"  # baseline recorded 2026-12-09
+local_snapshot = "../Motrix-main"
+license = "MIT"
+note = "Tracker auto-subscription and live HLS polling patterns; no JavaScript source imported."
+references = []
+integrated_into = [
+  "macos/Sources/Siphon/Managers/TrackerManager.swift",
+  "macos/Sources/Siphon/Engines/HLS/HLSEngine.swift"
+]
+
+[[upstream]]
+id = "persepolis"
+name = "persepolis"
+remote = "https://github.com/persepolisdm/persepolis.git"
+remote_head = "109e95261fa2827bf7bf1b24173328d90235a53e"  # baseline recorded 2026-12-09
+local_snapshot = "../persepolis-master"
+license = "GPL-3.0-only"
+note = "RSS/Atom subscription pattern; Python implementation not imported."
+references = []
+integrated_into = [
+  "macos/Sources/Siphon/RSS/FeedManager.swift"
+]

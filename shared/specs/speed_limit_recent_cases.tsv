@@ -1,0 +1,23 @@
+﻿# Shared fixture for the "recent custom speed limit" rule.
+# Adapted from FluxDown crates/downloads/tests/fixtures/speed_limit_recent_cases.json
+# (https://github.com/zerx-lab/FluxDown, AGPL-3.0-only). Tokens: I:integer, S:string,
+# NULL, F:float; read input "NULL"/"SCALAR:n" means the preference is absent
+# or not an array. push input is "recent=comma,list;kbps=n". An empty expected
+# field means the preferred outcome is NULL (no preference write needed).
+op	name	input	expected
+read	missing	NULL
+read	not an array	SCALAR:750
+read	drops invalid preset and duplicate values	I:750;S:300;NULL;I:0;I:-5;I:1024;I:5120;I:10240;I:51200;I:750;I:2048	750;2048
+read	caps at limit	I:1;I:2;I:3;I:4;I:5	1;2;3
+read	presets do not use up the cap	I:1024;I:1;I:5120;I:2;I:3;I:4	1;2;3
+push	into empty	recent=;kbps=750	750
+push	new value goes first	recent=100,200;kbps=300	300;100;200
+push	existing value moves to front	recent=100,200,300;kbps=300	300;100;200
+push	already first is unchanged	recent=100,200;kbps=100
+push	oldest drops past limit	recent=100,200,300;kbps=400	400;100;200
+push	zero is ignored	recent=100;kbps=0
+push	negative is ignored	recent=100;kbps=-1
+push	1 MB/s preset is ignored	recent=;kbps=1024
+push	5 MB/s preset is ignored	recent=;kbps=5120
+push	10 MB/s preset is ignored	recent=;kbps=10240
+push	50 MB/s preset is ignored	recent=;kbps=51200

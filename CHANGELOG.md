@@ -8,11 +8,17 @@
 
 ### Added
 
+- **多平台目录分区**：仓库顶层重排为 `macos/`（Swift 客户端，源码/资源/测试/i18n）、`windows/`（C# WinUI 3）、`rust/`（Rust 版本预留位）、`shared/`（跨平台共享键集与规则用例）、`third_party/`（借鉴登记与同步）。各平台的命名、依赖与构建链互不相交；脚本、文档与 CI 的路径引用同步更新，`verify.sh` 全绿。
+- **Rust 版本预留位**（`rust/`）：只有 README 与空的 `src/` `tests/`，没有 `Cargo.toml`、没有 `.rs` 文件、不参与构建与验证。文档写清了未来的命名隔离（`siphon-core` / `siphon-rust`）、产物隔离（`rust/target/`）、共享资源读取方式（`shared/`）与借鉴登记要求，避免开工时与现有两端冲突。
+- **借鉴项目的可控同步机制**（`third_party/`）：`upstreams.toml` 登记 8 个上游的 remote、许可证、参考文件 SHA-256 与已移植文件；`scripts/sync-upstreams.py` 的 `check` / `check-local` / `check-remote` / `incoming` 模式只把上游变化暂存到 `third_party/incoming/` 并打印差异，**绝不覆盖本地改动**；`ATTRIBUTION.md` 由登记表自动生成，逐文件标注来源与许可。AGPL/GPL 上游只移植思路、不引入源码。
+- **共享文案键集**（`scripts/sync-shared-i18n.py`）：把 macOS 与 Windows 两端 `en.tsv` 的 501 个键抽到 `shared/i18n/keys.txt`，`verify.sh` 增加一致性断言，防止一端加键另一端静默回退到键名。
+- **最近自定义限速值**（FluxDown `speed_limit_recent.rs`，AGPL-3.0-only）：内置档位不占最近三位、重复值前移而非追加、非正整数与字符串丢弃。纯函数实现在 `SpeedLimitRecent.swift`，接进偏好键与设置页；`shared/specs/speed_limit_recent_cases.tsv` 是三端共用的用例来源。
+
 - **aria2 兼容的 JSON-RPC 端点**（`POST /jsonrpc`）：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `pause` / `unpause` / `remove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `getVersion` / `saveSession`，含 `system.multicall` 与 `system.listMethods`。gid 由任务 UUID 前 16 位十六进制派生，无需会话表即可反查。据此 AriaNg、Motrix 的 Web 扩展与既有 aria2 脚本可直接驱动 Siphon，不必再装 aria2。`out` 只保留最后一段路径，远程调用者无法用 `../` 跳出下载目录；`header` / `referer` / `user-agent` 翻译成引擎认识的请求头。未实现的 BT 专用方法返回 `-32601`，而不是假装成功。
 - **OpenAPI 3.1 描述**（`GET /openapi.json`）：26 条已实现路径、bearer 认证与请求体 schema 全部声明。第三方可直接生成 SDK，AI 客户端也能靠它自发现能力；`verify.sh` 断言文档里每条路径在 `RESTRouter` 里确实有对应分支，防止文档漂移。
 - **连接数顾问**（`SegmentAdvisor`）：每任务并发不再只按体积分两档，改为「每段至少 1 MiB」+「CPU 核数 + 2」+ 用户设置三者取最小，并回报被压缩的原因（写进诊断日志）。服务端不支持 Range 或总大小未知时固定单流。7 个边界用例进了 `SegmentTests`。
 - **转封装前的 2 倍磁盘预检**：HLS 音视频合流与 DASH 扁平化都会在源文件仍在的情况下写新容器，峰值约为 2 倍源体积。现在预检按 `peakMultiplier: 2` + 64 MiB 固定余量计算，空间不足时优雅降级（保留可直接播放的分片文件），而不是在最后一步撞 ENOSPC 白费整次下载。
-- **第三方许可随包分发**：`Resources/ThirdPartyNotices/`（aria2 的 GPLv2 全文、OpenSSL 许可、组件清单与源码地址）随 `.app` 进入 `Contents/Resources/ThirdPartyNotices`，DMG 里另在 `.app` 同级放一份 `Licenses/`。捆绑 GPL 二进制必须带许可文本，此前只发二进制。
+- **第三方许可随包分发**：`macos/Resources/ThirdPartyNotices/`（aria2 的 GPLv2 全文、OpenSSL 许可、组件清单与源码地址）随 `.app` 进入 `Contents/Resources/ThirdPartyNotices`，DMG 里另在 `.app` 同级放一份 `Licenses/`。捆绑 GPL 二进制必须带许可文本，此前只发二进制。
 - **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 1509 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
 - **任务列表页接入语言目录**：空状态、删除确认、拖放提示改走 `MDMI18n.t`，简繁英三语补齐键。
 - **⌘K 命令面板**：全局注册第二个 Carbon 热键（与 ⌥⌘D 互不干扰），搜索式面板列出 10 个常用动作；`CommandRegistry` 只存可测试的元数据，动作执行交回 `ContentView.runCommand`，不复制业务逻辑。中英三语标题与快捷键说明已入目录。
@@ -114,7 +120,7 @@
   - `PreviewServer.swift`（523 行）→ `PreviewServer.swift` + `+Request` / `+Streaming`，`PreviewRegistry` 独立成文件。
   - `UpdateChecker.swift`（511 行）→ `UpdateChecker.swift` + `+VersionRules` / `+BundleTrust` / `+Install`。
   - `Aria2Engine.swift`（501 行）→ `Aria2Engine.swift` + `+WebSocket` / `+Options` / `+Polling` / `+Torrent`。
-- 当前 `Sources/` 共 239 个文件，最大 `AppDelegate.swift` 490 行。
+- 当前 `macos/Sources/` 共 239 个文件，最大 `AppDelegate.swift` 490 行。
 
 ## [0.6.0] - 2026-12-08
 

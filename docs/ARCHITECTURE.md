@@ -58,8 +58,22 @@
 
 ## 目录结构
 
+仓库顶层按「平台 / 共享 / 来源」分成五个互不相交的分区，避免命名、依赖与构建冲突：
+
+| 分区 | 职责 | 构建链 |
+|---|---|---|
+| `macos/` | macOS 原生客户端（Swift/SwiftUI/AppKit），源码、资源、测试、生成 i18n | 根级 `Package.swift` + `scripts/build-app.sh` |
+| `windows/` | WinUI 3 原生移植（C#），自带资源与安装器 | `windows/` 下独立 PowerShell / msbuild |
+| `rust/` | Rust 版本**预留位**：只有 README 与空 `src/` `tests/`，未立项、无实现代码 | 不参与任何现有构建或验证 |
+| `shared/` | 三端共用的文案键集 `i18n/keys.txt`、规则用例 `specs/`、跨语言契约 `contracts/` | 由脚本读取，不作为源码编译 |
+| `third_party/` | 借鉴来源登记 `upstreams.toml`、`incoming/` 快照、`patches/`、`ATTRIBUTION.md` | 只由 `scripts/sync-upstreams.py` 管理 |
+
+`scripts/` 与 `tools/` 只放根级工具；各平台私有脚本留在本平台目录内。新增平台时新建顶层分区，不向 `macos/` 或根级塞入另一语言的代码。
+
+下面是当前 macOS 客户端的详细树：
+
 ```
-Sources/Siphon/
+macos/Sources/Siphon/
   SiphonApp.swift              @main 入口，单窗口 Window + Settings scene + 菜单栏 Commands
   Models/                         协议枚举、任务、进度、状态
   Engines/
@@ -150,7 +164,7 @@ Sources/Siphon/
       MDMProgressPanel.swift      进度窗口控制器 + 主视图
       MDMProgressView+Torrent.swift  BT 五标签页
     ...                          检查器 / 设置 / 表单
-Resources/
+macos/Resources/
   UI-Preview.png                 真实窗口截图：新版红绿灯 + 顶部玻璃工具栏（macOS 27.2，深色模式）
   AppIcon.icns                   打包进 .app 的图标（Info.plist 以 CFBundleIconFile 引用）
   AppIcon-1024.png               1024 不透明主图（App Store 规格，无 alpha 通道）
@@ -165,9 +179,9 @@ scripts/
   make-dmg.sh                    可拖拽安装的 DMG（含挂载后签名校验）
   make-icon.sh / MakeIcon.swift  矢量图标生成器
   verify.sh                      34 步可复现验证（含 CI 严格模式）
-Tests/                           向量、解析、协议矩阵与端到端测试
+macos/Tests/                           向量、解析、协议矩阵与端到端测试
   ProtocolTests/                 协议适配与 file/data/libcurl 真实落盘
 
 ## 单一职责与文件规模
 
-拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `Sources/` 下 **251 个 Swift 文件，没有任何一个超过 500 行**（最大 `AppDelegate.swift` 496 行）。
+拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `macos/Sources/` 下 **251 个 Swift 文件，没有任何一个超过 500 行**（最大 `AppDelegate.swift` 496 行）。

@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TR_FILE = ROOT / "tools" / "i18n" / "ui-translations.tsv"
-SOURCES = ROOT / "Sources" / "Siphon"
+SOURCES = ROOT / "macos" / "Sources" / "Siphon"
 
 # View constructors whose first positional argument is a user-visible label.
 VIEW = re.compile(

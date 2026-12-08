@@ -71,7 +71,7 @@ jobs:
         id: package
         run: |
           set -euo pipefail
-          version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+          version="$(plutil -extract CFBundleShortVersionString raw macos/Resources/Info.plist)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           ./scripts/make-dmg.sh
           # The zip is what the in-app updater installs.

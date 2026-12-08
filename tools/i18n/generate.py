@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate the 87-language TSV catalog from the embedded English master.
 
-The English source of truth is read from `Sources/Siphon/MDM/I18n.swift`.
-For each BCP-47 code we write `Resources/i18n/<code>.tsv` with the same keys.
+The English source of truth is read from `macos/Sources/Siphon/MDM/I18n.swift`.
+For each BCP-47 code we write `macos/Resources/i18n/<code>.tsv` with the same keys.
 Core languages get hand-written translations; the rest start as English with
 `status=machine` so the completeness report can track them honestly.
 """
@@ -11,8 +11,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SWIFT = os.path.join(ROOT, "Sources/Siphon/MDM/I18n.swift")
-OUT = os.path.join(ROOT, "Resources/i18n")
+SWIFT = os.path.join(ROOT, "macos/Sources/Siphon/MDM/I18n.swift")
+OUT = os.path.join(ROOT, "macos/Resources/i18n")
 
 LANGUAGES = [
     ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English"),

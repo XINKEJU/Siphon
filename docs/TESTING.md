@@ -39,7 +39,7 @@ GitHub Actions 在每次 push / PR 上执行 `swift build` 与完整 34 步套�
 新能力落地时同时补一条机械断言，否则它会在下一次重构里被静默删掉。项目里有两类写法：
 
 1. **源码文本断言**（`scripts/verify.sh` 第 34 步）：`grep -q "符号" 文件` 证明关键调用还在，`! grep -q` 证明某种错误写法没有回来。目标路径优先用文件组 glob（如 `Views/ContentView*.swift`），而非单个文件名——拆分文件后断言不会失效。
-2. **行为断言**：在 `Tests/<主题>Tests/main.swift` 里写一个可独立 `swiftc` 编译的最小程序，用真实 fixture（本地 HTTP 服务、模拟 peer、真实 aria2 进程）跑到字节级结论，再在第 N 步里编译执行。
+2. **行为断言**：在 `macos/Tests/<主题>macos/Tests/main.swift` 里写一个可独立 `swiftc` 编译的最小程序，用真实 fixture（本地 HTTP 服务、模拟 peer、真实 aria2 进程）跑到字节级结论，再在第 N 步里编译执行。
 
 两条经验：
 

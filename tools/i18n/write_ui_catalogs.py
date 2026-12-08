@@ -22,8 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TR_FILE = ROOT / "tools" / "i18n" / "ui-translations.tsv"
-MDM = ROOT / "Sources" / "Siphon" / "MDM"
-I18N = ROOT / "Resources" / "i18n"
+MDM = ROOT / "macos" / "Sources" / "Siphon" / "MDM"
+I18N = ROOT / "macos" / "Resources" / "i18n"
 
 
 def translations() -> dict[str, str]:

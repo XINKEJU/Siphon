@@ -1,7 +1,7 @@
 # Siphon macOS → Windows 功能清单与移植方案
 
 > 目标技术路线：**C# + .NET + WinUI 3（Windows App SDK）**
-> 阅读范围：`Package.swift`、`Sources/Siphon/**`、`Sources/SiphonNM`、`Sources/SiphonCLI`、`Sources/SiphonBridge`、`Resources/Info.plist`、`README.md`、`MDM-GAP.md`、`scripts/*`
+> 阅读范围：`Package.swift`、`macos/Sources/Siphon/**`、`macos/Sources/SiphonNM`、`macos/Sources/SiphonCLI`、`macos/Sources/SiphonBridge`、`macos/Resources/Info.plist`、`README.md`、`MDM-GAP.md`、`scripts/*`
 > 基准版本：Siphon `0.6.2`（Swift 6.4 / SwiftUI + AppKit / macOS 14+，26+ Liquid Glass）
 > 图例：🟢 纯逻辑可平移　🟡 需替换平台 API　🔴 macOS 专有能力，Windows 必须重写　⛔ 平台不适用 / 建议不做
 
@@ -33,9 +33,9 @@ macOS 版由「MDM 产品契约层 + Siphon 下载内核 + macOS 系统集成层
 | `Siphon.App`（WinUI 3，本骨架） | 主窗口、导航、任务表、详情、Options、对话框、主题 | `Views/`、`SiphonApp.swift`、`AppDelegate.swift` |
 | `Siphon.Platform.Windows` | 托盘、通知、热键、开机启动、凭据、任务栏进度、Shell 集成 | `Managers/SystemPresence.swift`、`DockPresence.swift`、`GlobalHotKey.swift`、`Keychain.swift` 等 |
 | `Siphon.Engine.Aria2` | aria2c.exe 进程引导 + JSON-RPC | `Engines/Aria2/` |
-| `Siphon.BrowserHost`（控制台） | Native Messaging 网关 | `Sources/SiphonNM/` |
-| `Siphon.Cli`（控制台） | 30 个子命令 | `Sources/SiphonCLI/` |
-| `Siphon.Tests`（xUnit） | 官方向量、协议矩阵、端到端测试 | `Tests/` + `scripts/verify.sh` |
+| `Siphon.BrowserHost`（控制台） | Native Messaging 网关 | `macos/Sources/SiphonNM/` |
+| `Siphon.Cli`（控制台） | 30 个子命令 | `macos/Sources/SiphonCLI/` |
+| `Siphon.Tests`（xUnit） | 官方向量、协议矩阵、端到端测试 | `macos/Tests/` + `scripts/verify.sh` |
 
 ---
 
@@ -134,14 +134,14 @@ HTTP/HTTPS、FTP、SFTP、BitTorrent、Magnet、Metalink、HLS、DASH、eD2K、F
 |---|---|---|---|---|
 | D1 | 本地控制接口 `127.0.0.1:17801`：`/add`、`/browser/add`、`/rules`、`/act`、`/recent`、`/ping`、`/schema` | `NWListener` TCP；`BrowserExtension/NativeMessagingServer.swift:72-149` | `HttpListener` 或 Kestrel 绑定回环；端点与契约不变 | 🟡 |
 | D2 | MCP Server `127.0.0.1:17802/mcp`，JSON-RPC 2.0，7 个工具 + server card | `NWListener`；`MCPServer.swift` | 同上；逻辑平移 | 🟡 |
-| D3 | Native Messaging 网关（stdio 帧协议转发到本地 HTTP） | `Sources/SiphonNM` + `SiphonBridge/NativeMessagingFraming.swift` | 同一 stdio 帧协议；控制台程序 `Siphon.NativeMessaging.exe` | 🟢 |
+| D3 | Native Messaging 网关（stdio 帧协议转发到本地 HTTP） | `macos/Sources/SiphonNM` + `SiphonBridge/NativeMessagingFraming.swift` | 同一 stdio 帧协议；控制台程序 `Siphon.NativeMessaging.exe` | 🟢 |
 | D4 | 网关安装/修复：Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox | 写 macOS `~/Library/Application Support/.../NativeMessagingHosts`；`NativeMessagingHostInstaller.swift:137-411` | 写 `HKCU\Software\Google\Chrome\NativeMessagingHosts\<name>`（及 Edge/Brave/Chromium/Vivaldi 键）与 `HKCU\Software\Mozilla\NativeMessagingHosts\<name>`；manifest 指向 exe | 🔴 |
 | D5 | 扩展目录同步：Chromium / Firefox 两套目录 + `SiphonExtension.xpi` | `~/Library/Application Support/Siphon/BrowserExtensions/` | `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` | 🔴 |
 | D6 | 扩展规则握手 hello / rules：文件类型、排除站点/地址、最小体积、种子、按浏览器接管 | `BrowserCaptureRules.swift` | 逻辑平移；扩展 JS 无需改动 | 🟢 |
 | D7 | 扩展 popup 三页、视频浮钮、页面早期拦截、右键六类、批量 4 路 | Manifest V3 JS 资源 | 原样复用；仅安装路径与 ID 注册不同 | 🟢 |
 | D8 | 扩展 51 个 locale | `_locales/**` | 原样复用 | 🟢 |
 | D9 | Automation API：Bearer、`Idempotency-Key`、错误码、`/schema`、SSE | `Automation/`；`NWListener` | HTTP 服务平移 | 🟡 |
-| D10 | CLI 30 个子命令、退出码 0/1/2/3/4 | `Sources/SiphonCLI` | 控制台项目平移 | 🟢 |
+| D10 | CLI 30 个子命令、退出码 0/1/2/3/4 | `macos/Sources/SiphonCLI` | 控制台项目平移 | 🟢 |
 | D11 | 远程 HTTPS 控制：自签证书、指纹、8 位配对、设备令牌、内置 Web 页面 | `Security.framework` `SecIdentity` + `NWListener` TLS；`Remote/RemoteControlServer.swift` | `X509Certificate2` + `SslStream`/Kestrel HTTPS；证书存 `Cert:\CurrentUser\My` | 🔴 |
 | D12 | Click'n'Load 2（`127.0.0.1:9666`，AES-128-CBC） | `NWListener`；`Protocols/CnLService.swift` | `HttpListener` + `Aes`；逻辑平移 | 🟡 |
 | D13 | JS 插件宿主：`Application Support/Siphon/plugins`，`JSContext` 执行 | `JavaScriptCore`；`Plugins/PluginHost.swift` | `Jint`/`ClearScript`；**无进程沙箱**，需保留同样的风险提示 | 🔴 |
@@ -194,7 +194,7 @@ HTTP/HTTPS、FTP、SFTP、BitTorrent、Magnet、Metalink、HLS、DASH、eD2K、F
 | E4 | 明暗模式跟随系统 / 强制明暗 | `NSApp.appearance` | `ElementTheme` + `Application.RequestedTheme`；骨架已实现标题栏切换 | 🟡 |
 | E5 | 界面缩放 100–200%，字体与行高真实放大 | `MDMThemeStore.scale`、`MDMMetrics` | 资源字典字号/尺寸按比例切换，或 `Viewbox`（不推荐位图缩放） | 🟡 |
 | E6 | 87 种语言、TSV 目录、英文回退、RTL（8 种） | `MDM/I18n.swift:21-49, 93-127` | 直接复用 TSV；`FlowDirection.RightToLeft`；资源加载改为嵌入文件 | 🟢 |
-| E7 | 浏览器扩展 51 个 `_locales` | `Resources/BrowserExtension/_locales` | 原样复用 | 🟢 |
+| E7 | 浏览器扩展 51 个 `_locales` | `macos/Resources/BrowserExtension/_locales` | 原样复用 | 🟢 |
 | E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | Segoe Fluent Icons / 自绘 SVG；骨架已用 Fluent 图标 | 🟡 |
 | E9 | 玻璃/材质（macOS 26 Liquid Glass） | `Views/Glass.swift` | Mica / Acrylic + 圆角半透明卡片；骨架已启用 Mica | 🔴 |
 | E10 | 无障碍：动态字号、VoiceOver 标签 | SwiftUI accessibility | UI Automation 属性 + 高对比度主题 | 🟡 |
