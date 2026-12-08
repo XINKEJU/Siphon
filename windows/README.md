@@ -647,16 +647,49 @@ culture 2052，harvest 的 513 个文件版本均为 0.6.2.0。**MSI 尚未在�
 `update-check` 返回 0.6.2 → 0.6.3、`eligible:true`；篡改 sha256 后正确拒绝（「Ed25519 签名校验失败」）；
 `update-install --dryRun` 下载并核对 SHA-256 成功，只准备替换脚本、不动当前程序。
 
+## 2026-12-08 实机验证（GUI 走查 + MSI 回归）
+
+沙箱关闭后补做了之前无法完成的实测，并修掉 4 处只有真实运行才暴露的缺陷。
+
+### GUI 走查（截图 + UI Automation）
+
+- 主窗口与 14 个设置页逐页切换截图核对：结构、文案、标签流式换行（`ChipFlowPanel`）均正常。
+- **设置窗口在高 DPI 下被折小**：`AppWindow.Resize(860, 640)` 在 125% 缩放下只得到
+  660×492（正好乘了 96/125），右侧内容被裁切、导航只露 5 项。新增
+  `Interop/WindowSizing.cs`，按 `XamlRoot.RasterizationScale` 用 `SetWindowPos` 精确设置；
+  设置 / 任务进度 / 预览 / 下载面板四个窗口统一走该路径，设置页现为 900×700 DIP。
+- 设置页 `ScrollViewer` 关闭横向滚动，内容按视口宽度换行，不再出现半截文字。
+- **窗口材质实测**：同一窗口分别以 mica / glass / solid 启动并逐像素比对，mica 与 solid
+  有 18.5% 像素差异（平均差 14.4/765），说明 `SystemBackdrop` 确实生效；观感差异细微是因为
+  Mica BaseAlt 本身接近浅灰，不是没生效。
+
+### 安装包回归（真实 msiexec）
+
+- 干净安装 0.6.2：606 个文件、开始菜单快捷方式、ARP 条目正常，启动后界面完整。
+- 同版本重装、`msiexec /famus` 修复：均保持 606 文件不丢失。
+- 卸载：安装目录、ARP 条目、快捷方式全部清除，`%LOCALAPPDATA%\Siphon` 用户数据保留。
+- **安装版界面全是 `category.all` 这类资源键名**：`Localization` 靠从 exe 目录向上回溯找
+  `Resources/i18n`，装到 `%LOCALAPPDATA%\Programs` 后回溯不到，所有文案退化成键名。
+  打包脚本新增第 4 步，把 `windows/Resources/i18n`（93 个文件）复制进安装目录的
+  `Resources\i18n`，安装版与开发版文案一致。
+- **默认语言写死英文**：未保存过语言时固定用 `en`，中文系统上出现「界面中文、分类英文」的割裂。
+  改为跟随系统界面语言、解析不到再退回英文；顺带修掉 `Localization.Shared` 静态初始化早于
+  `Aliases` 字段导致的 `TypeInitializationException`（改为 `Lazy`）。
+- **0.5.0 → 0.6.2 升级会丢主程序**：0.5.0 那版程序集是 `1.0.0.0`（当时 csproj 缺 `<Version>`），
+  高于 0.6.2 的 `0.6.2.0`，MSI 判定为降级并拒绝覆盖（日志：
+  `Disallowing installation ... higher versioned keyfile exists`），随后 `RemoveExistingProducts`
+  删掉旧文件，结果 `Siphon.exe` / `Siphon.dll` 等 5 个带版本资源的文件消失。
+  已修版本号根因；`MajorUpgrade` 显式改为 `Schedule="afterInstallValidate"`，组件 GUID 按版本加盐。
+  **从 0.5.0 升级仍需先卸载**——这是历史版本号错误的后果，0.6.x 之间升级不受影响。
+
 ## 尚未实现（后续阶段）
 
 全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：
 
 - **需要外部真实条件的实测**（代码已就绪，本机环境无法验证）：
-  eD2K 真实服务器下载（B5，本机为透明代理，TCP 可建立但收不到握手，已提供 `ed2k-probe` 诊断）、
+  eD2K 真实服务器下载（B5，本机网络到 4661 端口全部超时，已提供 `ed2k-probe` 诊断）、
   UPnP 真实网关（B19，本机无网关，已确认会明确失败而非静默成功）、
-  Debrid 真实账号解锁（C20）、OneDrive / Google Drive 真实页面（B21 其余站点）、
-  MSI 在本机的安装 / 升级 / 卸载回归（沙箱内外 `msiexec` 均超时）、
-  GUI 视觉走查（本环境禁止截屏与 UI Automation，仅验证到进程启动、窗口标题正常、响应正常）。
+  Debrid 真实账号解锁（C20）、OneDrive / Google Drive 真实页面（B21 其余站点）。
 - **平台深水区的部分实现（仅剩 1 项）**：
   - E9：Liquid Glass 的折射与透镜效果来自 macOS 系统合成器，Windows 无公开等价 API；
     已提供 glass 材质（亚克力 + 高光叠层）做近似，视觉接近但没有折射。

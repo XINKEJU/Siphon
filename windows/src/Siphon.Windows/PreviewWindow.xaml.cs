@@ -126,7 +126,7 @@ public sealed partial class PreviewWindow : Window
 
     private void ConfigureWindow()
     {
-        AppWindow.Resize(new SizeInt32(760, 600));
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 760, 600);
     }
 
     private void OpenDefault_Click(object sender, RoutedEventArgs e)

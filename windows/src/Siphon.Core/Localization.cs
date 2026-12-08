@@ -23,8 +23,14 @@ public sealed class Localization
     private const string LanguageFile = "localization.json";
     private const string EnvironmentDirectory = "SIPHON_I18N_DIR";
 
-    /// <summary>共享实例；服务与 UI 默认使用它。</summary>
-    public static Localization Shared { get; } = new();
+    /// <summary>
+    /// 共享实例；服务与 UI 默认使用它。
+    /// 用 Lazy 而不是静态初始化器：构造函数会用到下面的 Aliases / RtlCodes，
+    /// 而静态字段按声明顺序初始化，直接 new 会让它们还是 null（TypeInitializationException）。
+    /// </summary>
+    public static Localization Shared => SharedLazy.Value;
+
+    private static readonly Lazy<Localization> SharedLazy = new(() => new Localization());
 
     /// <summary>与 Swift <c>rtlLanguages</c> 一致。</summary>
     private static readonly HashSet<string> RtlCodes = new(StringComparer.OrdinalIgnoreCase)
@@ -56,10 +62,32 @@ public sealed class Localization
     {
         var loaded = LoadState();
         var saved = ReadSavedLanguage();
-        var current = string.IsNullOrWhiteSpace(saved)
-            ? DefaultLanguage
-            : ResolveLanguage(saved, loaded);
+        // 没有显式保存过语言时跟随系统界面语言（与 macOS 一致），
+        // 否则中文系统上会出现「界面是中文、分类名是英文」的割裂感。
+        var preferred = string.IsNullOrWhiteSpace(saved) ? SystemLanguage() : saved;
+        var current = ResolveLanguage(preferred, loaded);
+
+        // 解析不到对应目录时退回英文，避免整屏显示 category.all 这类资源键名。
+        if (!loaded.Catalogs.ContainsKey(current))
+        {
+            current = loaded.Catalogs.ContainsKey(DefaultLanguage) ? DefaultLanguage : current;
+        }
+
         _state = new State(loaded.Catalogs, loaded.Languages, current);
+    }
+
+    /// <summary>系统界面语言（BCP-47），取不到时用英文。</summary>
+    private static string SystemLanguage()
+    {
+        try
+        {
+            var name = System.Globalization.CultureInfo.CurrentUICulture.Name;
+            return string.IsNullOrWhiteSpace(name) ? DefaultLanguage : name;
+        }
+        catch
+        {
+            return DefaultLanguage;
+        }
     }
 
     /// <summary>当前语言代码（已解析为目录中的实际代码）。</summary>

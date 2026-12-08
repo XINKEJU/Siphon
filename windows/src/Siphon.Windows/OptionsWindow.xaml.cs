@@ -30,7 +30,8 @@ public sealed partial class OptionsWindow : Window
 
         InitializeComponent();
         Title = "Siphon 设置";
-        AppWindow.Resize(new SizeInt32(860, 640));
+        // 14 个页面 + 卡片式内容，按 DIP 精确设定尺寸（避免高 DPI 下被折小）。
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 900, 700);
 
         ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);
         // E9：设置窗口也跟随材质，切换时能当场看到效果。

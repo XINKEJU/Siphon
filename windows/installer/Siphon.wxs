@@ -20,7 +20,14 @@
 
     <SummaryInformation Description="Siphon for Windows 安装包" Manufacturer="XINKEJU" />
 
-    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的 Siphon，请先卸载后再安装。" />
+    <!--
+      大版本升级必须在新版文件落地之前移除旧版（afterInstallValidate）。
+      用默认顺序时会出现：新旧版本共用同一批组件 GUID（heat 按路径生成确定性 GUID），
+      InstallFiles 认为组件「已安装」跳过复制，随后 RemoveExistingProducts 删掉旧版文件，
+      结果升级完 Siphon.exe / Siphon.dll 直接消失。
+    -->
+    <MajorUpgrade Schedule="afterInstallValidate"
+                  DowngradeErrorMessage="已安装更高版本的 Siphon，请先卸载后再安装。" />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="SiphonIcon" SourceFile="$(var.PublishDir)\Siphon.exe" />

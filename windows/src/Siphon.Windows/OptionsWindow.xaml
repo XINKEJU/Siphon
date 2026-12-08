@@ -81,7 +81,10 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <ScrollViewer Padding="24,12,28,24" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Padding="24,12,28,24"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          HorizontalScrollMode="Disabled">
                 <StackPanel x:Name="PagePanel" Spacing="14" />
             </ScrollViewer>
         </NavigationView>

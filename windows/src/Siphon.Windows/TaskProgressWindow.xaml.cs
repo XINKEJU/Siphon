@@ -47,7 +47,7 @@ public sealed partial class TaskProgressWindow : Window
 
         InitializeComponent();
         Title = "Siphon 任务进度";
-        AppWindow.Resize(new SizeInt32(740, 580));
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 740, 580);
 
         BuildInfoRows(OverviewInfo, OverviewLabels, _overviewValues);
         BuildInfoRows(ConnectionInfo, ConnectionLabels, _connectionValues);

@@ -134,7 +134,7 @@ public sealed partial class DownloadPanelWindow : Window
 
     private void ConfigureWindow()
     {
-        AppWindow.Resize(new SizeInt32(360, 460));
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 360, 460);
         AppWindow.IsShownInSwitchers = false;
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)

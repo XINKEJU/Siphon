@@ -208,7 +208,7 @@
 | E6 | 87 种语言、TSV 目录、英文回退、RTL | `I18n.swift:21-49,93-127` | 🟢 | 已实现 | `Localization.cs` + `windows/Resources/i18n`（全部 TSV 已随包）：多目录查找、BCP47 回退、缺键英文兜底、RTL 检测（`locale-set ar` 实测 rtl=true）；主窗口导航与选项外观页已接入，RootGrid FlowDirection 随语言切换。 |
 | E7 | 扩展 51 个 locale | `Resources/BrowserExtension/_locales` | 🟢 | 已实现 | 见 D8；`.xpi` 内实测 51 个 `_locales/*/messages.json`。 |
 | E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | 🟡 | 已对齐 | `GlyphMap` 统一分类/角色→Fluent 字形映射（对应 macOS 11 个 MDMCategory symbolName + 扩展名映射），主导航/任务行/详情页共用；`TrayIcon` 明暗双版托盘图标 + 状态文字。SF Symbols 无 Windows 等价物，用 Fluent 字形替代。 |
-| E9 | 玻璃/材质 | `Views/Glass.swift` | 🔴 | 部分实现 | `MaterialManager` 提供四档材质：mica / acrylic / **glass** / solid，设置页「外观」可切换并即时生效、写入 `config.json` 的 `material`。glass = 亚克力背景 + 自绘高光叠层（斜向白色渐变 + 顶部 1px 亮边），是 Liquid Glass 在 WinUI 3 上能做的最接近近似；**仍缺系统合成器级别的折射与透镜效果**（无公开 API），故保留部分实现。 |
+| E9 | 玻璃/材质 | `Views/Glass.swift` | 🔴 | 部分实现 | `MaterialManager` 提供四档材质：mica / acrylic / **glass** / solid，设置页「外观」可切换并即时生效、写入 `config.json` 的 `material`。glass = 亚克力背景 + 自绘高光叠层（斜向白色渐变 + 顶部 1px 亮边）。已用逐像素比对实测：mica 与 solid 有 18.5% 像素差异，确认 `SystemBackdrop` 真实生效。**仍缺系统合成器级别的折射与透镜效果**（无公开 API），故保留部分实现。 |
 | E10 | 无障碍（动态字号、VoiceOver 标签） | SwiftUI accessibility | 🟡 | 已对齐 | `AccessibilityFont` 跟随 Windows 系统文本大小（UISettings.TextScaleFactorChanged 实时跟随）或独立 100–200% 微调，与 UiScale 相乘；高对比主题字典；主窗口/选项/进度窗关键控件均有显式 `AutomationProperties.Name`，RTL 随语言切换。 |
 
 ---
@@ -224,7 +224,7 @@
 | F3 | 断点续传 sidecar | `.mdm.part` / `.mdm.json` | 已实现 | 单流 `.siphon-part` 续传 + 完成元数据 `.siphon.json`；分段续传 `.siphon-parts`（段级），并额外写出 macOS `Sidecar.path` 兼容的 `<目标>.siphon-meta`（version/total/etag/lastModified/resumeAttempts/parts/completed），两边工具可互读续传进度。 |
 | F4 | 日志（2 MB 轮转） | `~/Library/Logs/Siphon/siphon.log` | 已对齐 | `SiphonLog` 写入 `%LOCALAPPDATA%\Siphon\logs\siphon.log`，2 MB 轮转。 |
 | F5 | 单实例锁 | `flock` | 已对齐 | P0 已完成命名 Mutex + 命名管道转发。 |
-| F6 | 打包 | `.app` + DMG | 已对齐 | unpackaged self-contained 可直接跑；`installer/Siphon.wxs` + `build-installer.ps1` 已实跑产出 **`build/installer/output/Siphon-0.6.2-x64.msi`**（74.8 MiB，per-user，zh-CN，`Version="$(var.ProductVersion)"`=0.6.2，UpgradeCode `23359D51-…` 稳定）。脚本曾因 UTF-8 无 BOM 在 Windows PowerShell 5.1 下按 ANSI 解析而语法报错，已补 BOM；publish → 补 `Siphon.pri` → 复制 aria2 便携包 → Harvest 513 个文件 → `wix build` 全链路通过。 |
+| F6 | 打包 | `.app` + DMG | 已对齐 | unpackaged self-contained 可直接跑；`installer/Siphon.wxs` + `build-installer.ps1` 实跑产出 **`build/installer/output/Siphon-0.6.2-x64.msi`**（74.8 MiB，per-user，zh-CN，Version 0.6.2，UpgradeCode `23359D51-…` 稳定，606 个文件含 aria2 与 93 个 i18n 文件）。已完成真实 msiexec 回归：干净安装 / 同版本重装 / `/famus` 修复 / 卸载全部通过，卸载后安装目录、ARP、快捷方式清除而用户数据保留。修掉两处打包缺陷：脚本缺 UTF-8 BOM 导致 PowerShell 5.1 解析中文报错；`Resources/i18n` 未打包导致安装版文案退化成资源键名。**已知限制：从 0.5.0 升级需先卸载**（那版程序集是 1.0.0.0，MSI 拒绝降级覆盖，详见 README）。 |
 | F7 | 签名 | Developer ID + notarize | 已实现（基础设施） | `SigningSupport.cs`：signtool 检测（本机 10.0.26100）、`sign-file`（SHA256 + RFC3161 时间戳）、`sign-verify`（/pa）、RSA SHA256 分离签名验证（供更新用）；CLI `sign-status` 实测列出证书。真实 Authenticode 签名仍需代码签名证书。 |
 | F8 | 沙盒 | 默认关闭 App Sandbox | 已对齐 | unpackaged 完整信任，语义上与 macOS「关闭沙盒」一致（未采用 MSIX 容器）。 |
 | F9 | 自动更新 | 自研 feed + 签名校验 | 已实现（同 C16） | `AutoUpdater.cs` 与 `SigningSupport.cs` 组合覆盖 feed/校验/验签/自替换/回滚，见 C16。发布与签名证书属外部条件。 |

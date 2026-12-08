@@ -111,6 +111,19 @@ if (-not $SkipPublish) {
     New-Item -ItemType Directory -Force $aria2Stage | Out-Null
     Copy-Item (Join-Path $windowsDir 'tools\aria2\*') $aria2Stage -Recurse -Force
     Write-Host "已复制 aria2 便携包到 $aria2Stage"
+
+    # 4) 界面文案：Localization 会在 <exe 目录>\Resources\i18n 找 TSV，
+    #    不打包的话安装版回溯不到仓库目录，所有文案会退化成 category.all 这类资源键名。
+    $i18nSource = Join-Path $windowsDir 'Resources\i18n'
+    if (-not (Test-Path $i18nSource)) {
+        throw "缺少界面文案目录：$i18nSource"
+    }
+
+    $i18nStage = Join-Path $stageDir 'Resources\i18n'
+    New-Item -ItemType Directory -Force $i18nStage | Out-Null
+    Copy-Item (Join-Path $i18nSource '*') $i18nStage -Recurse -Force
+    $i18nCount = (Get-ChildItem $i18nStage -File | Measure-Object).Count
+    Write-Host "已复制界面文案 $i18nCount 个文件到 $i18nStage"
 }
 
 if (-not (Test-Path (Join-Path $stageDir 'Siphon.exe'))) {
@@ -126,6 +139,12 @@ function New-HarvestedWxs {
         [Parameter(Mandatory)][string]$Root,
         [Parameter(Mandatory)][string]$OutFile
     )
+
+    # 组件 GUID 必须按版本区分：只按相对路径做哈希时，不同版本的同一文件会得到相同 GUID，
+    # 大版本升级时 Windows Installer 认为组件「已安装」而跳过文件复制，
+    # 随后 RemoveExistingProducts 删掉旧文件 —— 结果升级完 Siphon.exe / Siphon.dll 直接消失。
+    # 加入版本号做盐：同一版本重复构建结果稳定（可重复安装），跨版本则各自独立。
+    $ComponentGuidSalt = "siphon-$($Version.ToLowerInvariant())"
 
     $rootFull = (Resolve-Path $Root).Path.TrimEnd('\')
     $files = Get-ChildItem -Recurse -File $rootFull | Sort-Object FullName
@@ -170,7 +189,7 @@ function New-HarvestedWxs {
         foreach ($item in ($items | Where-Object { $_.RelativeDir -eq $RelativeDir } | Sort-Object Relative)) {
             $counter.Value++
             $id = 'cmp{0:0000}' -f $counter.Value
-            $hash = $md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($item.Relative.ToLowerInvariant()))
+            $hash = $md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($item.Relative.ToLowerInvariant() + '|' + $ComponentGuidSalt)))
             $guid = ([guid]::new($hash)).ToString().ToUpperInvariant()
             $source = [System.Security.SecurityElement]::Escape($item.FullName)
             [void]$sb.AppendLine(('{0}<Component Id="{1}" Guid="{2}">' -f $pad, $id, $guid))
