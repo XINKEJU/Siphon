@@ -12,21 +12,21 @@ public static class GlyphMap
     private static readonly Dictionary<string, string> Categories = new(StringComparer.OrdinalIgnoreCase)
     {
         ["all"] = "\uE8A9",           // ViewAll：全部下载
-        ["unfinished"] = "\uE898",    // CheckMark 之外的进行中：Sync
+        ["unfinished"] = "\uE895",    // Sync：未完成（原来用 E898「向上箭头」，看不出含义）
         ["finished"] = "\uE930",      // Completed
         ["queues"] = "\uE8FD",        // Process / 队列
-        ["general"] = "\uE8A5",       // Document：常规
+        ["general"] = "\uE7C3",       // Page：常规（与「文档」区分开，原来两者都是 E8A5）
         ["video"] = "\uE8B2",         // Video
         ["music"] = "\uE8D6",         // MusicInfo
         ["image"] = "\uEB9F",         // Photo2：图片
-        ["documents"] = "\uE8A5",     // Document：文档
+        ["documents"] = "\uE82D",     // Page+lines：文档（空白页留给「常规」，两者不再同形）
         ["archive"] = "\uE7B8",       // ZipFolder：压缩包
         ["compressed"] = "\uE7B8",    // ZipFolder
         ["program"] = "\uE7B8",       // Archive 兼容：软件
-        ["programs"] = "\uE77B",      // CommandPrompt / 终端：软件
-        ["torrents"] = "\uE896",      // File：种子
+        ["programs"] = "\uE8B3",      // App 宫格：软件（原来与压缩包同为 E7B8）
+        ["torrents"] = "\uE896",      // Download：种子
         ["torrent"] = "\uE896",
-        ["magnet"] = "\uE946",        // Puzzle / 磁力
+        ["magnet"] = "\uE71B",        // Link：磁力链（E946 实际是「信息」图标）
         ["download"] = "\uE896",      // Download
         ["queue"] = "\uE8FD",
         ["settings"] = "\uE713",      // Setting

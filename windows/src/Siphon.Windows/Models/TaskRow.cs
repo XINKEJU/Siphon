@@ -19,6 +19,27 @@ public sealed class TaskRow : INotifyPropertyChanged
     private static readonly SolidColorBrush CompleteBrush = Frozen(52, 211, 153);
     private static readonly SolidColorBrush ErrorBrush = Frozen(248, 113, 113);
 
+    /// <summary>
+    /// 文件类型配色：同色系的浅底 + 实色字形，一行扫过去就能分出视频/音乐/压缩包，
+    /// 不用读文件名。做法参考 AB Download Manager 的分类图标。
+    /// </summary>
+    private static readonly Dictionary<string, (SolidColorBrush Tile, SolidColorBrush Glyph)> Palettes =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["video"] = Palette(139, 92, 246),
+            ["music"] = Palette(236, 72, 153),
+            ["image"] = Palette(217, 70, 239),
+            ["documents"] = Palette(59, 130, 246),
+            ["compressed"] = Palette(245, 158, 11),
+            ["programs"] = Palette(16, 185, 129),
+            ["torrents"] = Palette(6, 182, 212),
+            ["general"] = Palette(100, 116, 139)
+        };
+
+    private static (SolidColorBrush Tile, SolidColorBrush Glyph) Palette(byte r, byte g, byte b) =>
+        (new SolidColorBrush(Color.FromArgb(0x26, r, g, b)),
+         new SolidColorBrush(Color.FromArgb(0xFF, r, g, b)));
+
     private string _fileName = "";
     private string _queue = "";
     private string _sizeText = "";
@@ -88,6 +109,15 @@ public sealed class TaskRow : INotifyPropertyChanged
     public string CategoryKey { get => _categoryKey; private set => Set(ref _categoryKey, value); }
     public string FileGlyph { get => _fileGlyph; private set => Set(ref _fileGlyph, value); }
 
+    /// <summary>文件类型图标的浅色底块。</summary>
+    public SolidColorBrush TileBrush => PaletteFor(CategoryKey).Tile;
+
+    /// <summary>文件类型图标的实色字形。</summary>
+    public SolidColorBrush GlyphBrush => PaletteFor(CategoryKey).Glyph;
+
+    private static (SolidColorBrush Tile, SolidColorBrush Glyph) PaletteFor(string categoryKey) =>
+        Palettes.TryGetValue(categoryKey, out var palette) ? palette : Palettes["general"];
+
     /// <summary>A6：目标文件的 shell 缩略图；null 时列表回退到扩展名字形图标。</summary>
     public ImageSource? Thumbnail
     {
@@ -113,11 +143,11 @@ public sealed class TaskRow : INotifyPropertyChanged
 
         FileName = task.Name;
         Queue = task.Queue;
-        SizeText = task.Total > 0
-            ? $"{TaskNaming.FormatBytes(task.Downloaded)} / {TaskNaming.FormatBytes(task.Total)}"
-            : TaskNaming.FormatBytes(task.Downloaded);
+        // 「19.5 / 90 MB」：单位只写一次，90 DIP 宽的大小列也放得下；
+        // 原来写「19.5 MB / 90 MB」会被截成「19.5 MB / 90…」。
+        SizeText = SizePairText(task.Downloaded, task.Total);
         Status = task.State;
-        StatusText = StatusTextOf(task.State);
+        StatusText = StatusTextOf(task);
         TimeLeft = RemainingText(task);
         RateText = task.Speed > 0 ? TaskNaming.FormatBytes((long)task.Speed) + "/s" : "—";
         LastTry = task.LastAttemptAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—";
@@ -135,6 +165,29 @@ public sealed class TaskRow : INotifyPropertyChanged
         RequestThumbnail(task.Destination);
 
         Raise(nameof(StatusBrush));
+        Raise(nameof(TileBrush));
+        Raise(nameof(GlyphBrush));
+    }
+
+    /// <summary>下载量与总量的紧凑写法：两者按总量的量级取同一个单位。</summary>
+    private static string SizePairText(long downloaded, long total)
+    {
+        if (total <= 0)
+        {
+            return TaskNaming.FormatBytes(downloaded);
+        }
+
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double scaled = total;
+        var index = 0;
+        while (scaled >= 1024 && index < units.Length - 1)
+        {
+            scaled /= 1024;
+            index++;
+        }
+
+        var done = downloaded / Math.Pow(1024, index);
+        return $"{done:0.#} / {scaled:0.#} {units[index]}";
     }
 
     /// <summary>A6：目标路径变化后异步刷新缩略图；结果封送回 UI 线程。</summary>
@@ -167,11 +220,15 @@ public sealed class TaskRow : INotifyPropertyChanged
         });
     }
 
-    private static string StatusTextOf(DownloadState state) => state switch
+    /// <summary>
+    /// 状态列文案：下载中/已停止时带上百分比，和 AB Download Manager 的
+    /// 「39% Downloading」同一个思路 —— 不用再去看右下角的进度条。
+    /// </summary>
+    private static string StatusTextOf(DownloadTask task) => task.State switch
     {
+        DownloadState.Downloading => $"下载中 {task.ProgressPercent:0}%",
+        DownloadState.Stopped when task.Total > 0 => $"已停止 {task.ProgressPercent:0}%",
         DownloadState.Queued => "排队中",
-        DownloadState.Downloading => "下载中",
-        DownloadState.Stopped => "已停止",
         DownloadState.Complete => "已完成",
         DownloadState.Error => "错误",
         _ => "未知"

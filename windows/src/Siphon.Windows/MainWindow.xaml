@@ -244,46 +244,58 @@
             <NavigationView.PaneHeader>
                 <StackPanel Margin="12,12,12,4" Spacing="3">
                     <TextBlock Text="任务分类" Style="{StaticResource SiphonSectionLabelStyle}" />
-                    <TextBlock Text="MDM 契约 · 实时任务" Style="{StaticResource SiphonCaptionTextStyle}" />
+                    <!-- 原来这里写的是「MDM 契约 · 实时任务」，是内部术语；换成实时任务概览。 -->
+                    <TextBlock x:Name="PaneSubtitle" Text="本机引擎 · 实时更新" Style="{StaticResource SiphonCaptionTextStyle}" />
                 </StackPanel>
             </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="NavAll" Content="全部下载" AutomationProperties.Name="全部下载" Tag="all" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A9;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeAll" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavUnfinished" Content="未完成" AutomationProperties.Name="未完成" Tag="unfinished" Style="{StaticResource SiphonNavItemStyle}">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE898;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeUnfinished" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavFinished" Content="已完成" AutomationProperties.Name="已完成" Tag="finished" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE930;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeFinished" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavQueues" Content="队列" AutomationProperties.Name="队列" Tag="queues" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8FD;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeQueues" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
 
                 <NavigationViewItemSeparator />
 
                 <NavigationViewItem x:Name="NavGeneral" Content="常规" AutomationProperties.Name="常规" Tag="general" Style="{StaticResource SiphonNavItemStyle}">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7C3;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeGeneral" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavCompressed" Content="压缩包" AutomationProperties.Name="压缩包" Tag="compressed" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeCompressed" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavDocuments" Content="文档" AutomationProperties.Name="文档" Tag="documents" Style="{StaticResource SiphonNavItemStyle}">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeDocuments" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavMusic" Content="音乐" AutomationProperties.Name="音乐" Tag="music" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeMusic" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavPrograms" Content="软件" AutomationProperties.Name="软件" Tag="programs" Style="{StaticResource SiphonNavItemStyle}">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7B8;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xECAA;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgePrograms" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavVideo" Content="视频" AutomationProperties.Name="视频" Tag="video" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B2;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeVideo" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavTorrents" Content="种子" AutomationProperties.Name="种子" Tag="torrents" Style="{StaticResource SiphonNavItemStyle}">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="BadgeTorrents" Value="0" /></NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
@@ -299,48 +311,77 @@
                     <ColumnDefinition x:Name="DetailColumn" Width="300" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 顶部工具栏：11 项直达，用 Button + 自绘模板保证图标在按钮正中。 -->
+                <!-- 顶部工具栏：图标 + 常显标签，11 项直达，无「更多」折叠。
+                     队列启停合成一个切换按钮（原来两个按钮里「停止队列」的图标是空心方框，
+                     和「继续」又都是三角形，纯图标分不清）。 -->
                 <Border Grid.Row="0" Grid.ColumnSpan="2"
                         Background="{ThemeResource SiphonSurfaceBrush}"
                         BorderBrush="{ThemeResource SiphonDividerBrush}"
                         BorderThickness="0,0,0,1">
-                    <StackPanel Orientation="Horizontal" Spacing="2" Height="48" Padding="10,0"
+                    <StackPanel Orientation="Horizontal" Spacing="1" Height="48" Padding="10,0"
                                 VerticalAlignment="Center">
-                        <Button x:Name="AddUrlButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="添加 URL" ToolTipService.ToolTip="添加 URL：输入下载地址或 magnet 链接" Click="AddUrl_Click">
-                            <FontIcon Glyph="&#xE710;" FontSize="16" />
+                        <Button x:Name="AddUrlButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="添加 URL" ToolTipService.ToolTip="添加 URL：输入下载地址或 magnet 链接" Click="AddUrl_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                <TextBlock Text="添加 URL" FontSize="12" />
+                            </StackPanel>
                         </Button>
-                        <Button x:Name="AddTorrentButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="添加种子" ToolTipService.ToolTip="添加种子：打开 .torrent / .metalink 文件" Click="AddTorrent_Click">
-                            <FontIcon Glyph="&#xE896;" FontSize="16" />
-                        </Button>
-                        <Border Style="{StaticResource SiphonToolbarSeparatorStyle}" />
-                        <Button x:Name="ResumeButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="继续" ToolTipService.ToolTip="继续：恢复选中的任务" Click="Resume_Click">
-                            <FontIcon Glyph="&#xE768;" FontSize="16" />
-                        </Button>
-                        <Button x:Name="StopButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="停止" ToolTipService.ToolTip="停止：暂停选中的任务（之后可继续）" Click="Stop_Click">
-                            <FontIcon Glyph="&#xE769;" FontSize="16" />
-                        </Button>
-                        <Button x:Name="StopAllButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="全部停止" ToolTipService.ToolTip="全部停止：暂停所有正在下载与排队中的任务" Click="StopAll_Click">
-                            <FontIcon Glyph="&#xEE95;" FontSize="16" />
+                        <Button x:Name="AddTorrentButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="添加种子" ToolTipService.ToolTip="添加种子：打开 .torrent / .metalink 文件" Click="AddTorrent_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                <TextBlock Text="添加种子" FontSize="12" />
+                            </StackPanel>
                         </Button>
                         <Border Style="{StaticResource SiphonToolbarSeparatorStyle}" />
-                        <Button x:Name="RemoveButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="删除" ToolTipService.ToolTip="删除：把选中任务从列表移除（已下载的文件保留）" Click="Remove_Click">
-                            <FontIcon Glyph="&#xE74D;" FontSize="16" />
+                        <Button x:Name="ResumeButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="继续" ToolTipService.ToolTip="继续：恢复选中的任务" Click="Resume_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE768;" FontSize="14" />
+                                <TextBlock Text="继续" FontSize="12" />
+                            </StackPanel>
                         </Button>
-                        <Button x:Name="RemoveCompletedButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="删除已完成" ToolTipService.ToolTip="删除已完成：清理列表里所有已完成的任务" Click="RemoveCompleted_Click">
-                            <FontIcon Glyph="&#xE73E;" FontSize="16" />
+                        <Button x:Name="StopButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="停止" ToolTipService.ToolTip="停止：暂停选中的任务（之后可继续）" Click="Stop_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE769;" FontSize="14" />
+                                <TextBlock Text="停止" FontSize="12" />
+                            </StackPanel>
                         </Button>
-                        <Button x:Name="SettingsButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置：打开选项窗口" Click="OptionsButton_Click">
-                            <FontIcon Glyph="&#xE713;" FontSize="16" />
-                        </Button>
-                        <Button x:Name="SchedulerButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="调度器" ToolTipService.ToolTip="调度器：设置定时开始/停止与时段窗口" Click="SchedulerButton_Click">
-                            <FontIcon Glyph="&#xE787;" FontSize="16" />
+                        <Button x:Name="StopAllButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="全部停止" ToolTipService.ToolTip="全部停止：暂停所有正在下载与排队中的任务" Click="StopAll_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xEE95;" FontSize="14" />
+                                <TextBlock Text="全部停止" FontSize="12" />
+                            </StackPanel>
                         </Button>
                         <Border Style="{StaticResource SiphonToolbarSeparatorStyle}" />
-                        <Button x:Name="StartQueueButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="启动队列" ToolTipService.ToolTip="启动队列：恢复队列调度，让排队中的任务开始下载" Click="StartQueue_Click">
-                            <FontIcon Glyph="&#xE768;" FontSize="16" />
+                        <Button x:Name="RemoveButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="删除" ToolTipService.ToolTip="删除：把选中任务从列表移除（已下载的文件保留）" Click="Remove_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                <TextBlock Text="删除" FontSize="12" />
+                            </StackPanel>
                         </Button>
-                        <Button x:Name="StopQueueButton" Style="{StaticResource SiphonIconButtonStyle}" AutomationProperties.Name="停止队列" ToolTipService.ToolTip="停止队列：暂停队列调度，已在下载的任务不受影响" Click="StopQueue_Click">
-                            <FontIcon Glyph="&#xE71A;" FontSize="16" />
+                        <Button x:Name="RemoveCompletedButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="删除已完成" ToolTipService.ToolTip="删除已完成：清理列表里所有已完成的任务" Click="RemoveCompleted_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE73E;" FontSize="14" />
+                                <TextBlock Text="删除已完成" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="SettingsButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置：打开选项窗口" Click="OptionsButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                <TextBlock Text="设置" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="SchedulerButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="调度器" ToolTipService.ToolTip="调度器：设置定时开始/停止与时段窗口" Click="SchedulerButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE787;" FontSize="14" />
+                                <TextBlock Text="调度器" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                        <Border Style="{StaticResource SiphonToolbarSeparatorStyle}" />
+                        <Button x:Name="QueueToggleButton" Style="{StaticResource SiphonToolbarLabelButtonStyle}" AutomationProperties.Name="队列调度" ToolTipService.ToolTip="停止队列：暂停队列调度，已在下载的任务不受影响" Click="QueueToggle_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon x:Name="QueueToggleIcon" Glyph="&#xE769;" FontSize="14" />
+                                <TextBlock x:Name="QueueToggleLabel" Text="停止队列" FontSize="12" />
+                            </StackPanel>
                         </Button>
                     </StackPanel>
                 </Border>
@@ -571,10 +612,11 @@
 
                                 <StackPanel Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                                             Visibility="{Binding Visible0, Source={StaticResource Columns}}">
-                                    <Border Width="26" Height="26" CornerRadius="6" Background="{ThemeResource SiphonIconTileBrush}">
+                                    <!-- 图标块按文件类型着色（视频紫、音乐粉、压缩橙…），扫一眼就能分类。 -->
+                                    <Border Width="26" Height="26" CornerRadius="7" Background="{Binding TileBrush}">
                                         <Grid>
                                             <FontIcon Glyph="{Binding FileGlyph}" FontSize="12"
-                                                      Foreground="{ThemeResource SiphonAccentBrush}"
+                                                      Foreground="{Binding GlyphBrush}"
                                                       Visibility="{Binding GlyphVisible}" />
                                             <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -631,6 +673,40 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <!-- 空状态：列表没有任何行时给一个可操作的引导，而不是一片空白。
+                     参考 AB Download Manager / Motrix 的空列表处理。 -->
+                <Grid x:Name="EmptyState" Visibility="Collapsed"
+                      Background="{ThemeResource SiphonSurfaceBrush}">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Spacing="12" MaxWidth="400">
+                        <Border Width="64" Height="64" CornerRadius="20"
+                                Background="{ThemeResource SiphonAccentSoftBrush}"
+                                HorizontalAlignment="Center">
+                            <FontIcon x:Name="EmptyIcon" Glyph="&#xE896;" FontSize="26"
+                                      Foreground="{ThemeResource SiphonAccentBrush}" />
+                        </Border>
+                        <TextBlock x:Name="EmptyTitle" Text="还没有下载任务"
+                                   FontSize="15" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{ThemeResource SiphonTextPrimaryBrush}" />
+                        <TextBlock x:Name="EmptyHint"
+                                   Text="把链接或 .torrent 文件拖进窗口，也可以直接粘贴地址。"
+                                   TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360"
+                                   Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <StackPanel x:Name="EmptyActions" Orientation="Horizontal" Spacing="8"
+                                    HorizontalAlignment="Center" Margin="0,4,0,0">
+                            <Button Content="添加 URL" Style="{StaticResource SiphonAccentButtonStyle}"
+                                    AutomationProperties.Name="添加 URL" Click="AddUrl_Click" />
+                            <Button Content="从剪贴板添加" Height="32" Padding="14,0" CornerRadius="7"
+                                    FontSize="12" Click="PasteFromClipboard_Click" />
+                        </StackPanel>
+                        <Button x:Name="EmptyClearFilterButton" Content="清除搜索与筛选"
+                                Style="{StaticResource SiphonAccentButtonStyle}"
+                                HorizontalAlignment="Center" Margin="0,4,0,0"
+                                Visibility="Collapsed" Click="ClearFilter_Click" />
+                    </StackPanel>
+                </Grid>
                 </Grid>
 
                 <!-- 右侧检查器：展开显示详情，折叠后收成 44 DIP 竖条（点竖条顶部按钮重新展开）。 -->
@@ -830,9 +906,18 @@
                                    Foreground="{ThemeResource SiphonTextTertiaryBrush}"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Column="2" Text="P0 · 原生 HTTP + aria2 + 本地网关 + CLI"
-                                   FontSize="11" Foreground="{ThemeResource SiphonTextTertiaryBrush}"
-                                   VerticalAlignment="Center" />
+                        <!-- 右侧：最近 60 秒总速率走势 + 引擎标识（原来是「P0 · 原生 HTTP + aria2…」这类内部术语）。 -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Canvas x:Name="SpeedGraph" Width="72" Height="16" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="最近 60 秒总下载速率">
+                                <Polyline x:Name="SpeedGraphLine" Stroke="{ThemeResource SiphonAccentBrush}"
+                                          StrokeThickness="1.2" StrokeLineJoin="Round" Opacity="0.85"
+                                          Points="0,15 71,15" />
+                            </Canvas>
+                            <TextBlock x:Name="StatusEngine" Text="Siphon · 本机引擎" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </Grid>
                 </Border>
             </Grid>

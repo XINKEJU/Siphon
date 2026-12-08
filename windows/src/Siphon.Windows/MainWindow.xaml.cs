@@ -14,6 +14,7 @@ using Siphon.Windows.Interop;
 using Siphon.Windows.Models;
 using Siphon.Windows.Services;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -38,6 +39,12 @@ public sealed partial class MainWindow : Window
     private DownloadPanelWindow? _panel;
     private TaskbarProgress? _taskbar;
     private ColumnLayout _columns = null!;
+
+    // 状态栏速率走势：60 个 1 秒采样点，环形缓冲。
+    private readonly double[] _speedHistory = new double[60];
+    private int _speedHistoryIndex;
+    private double _lastSpeed;
+    private DispatcherTimer? _speedTimer;
     private TaskRow? _selected;
     private string _category = "all";
     private string _query = "";
@@ -208,7 +215,7 @@ public sealed partial class MainWindow : Window
             _server = new LoopbackApiServer(_manager);
             _server.Start();
             UiWatchdog.Current?.SetIpcStatus($"本地接口 127.0.0.1:{_server.Port} 运行中");
-            CommandHint.Text = $"本地接口就绪 · 127.0.0.1:{_server.Port} · 令牌已写入 %LOCALAPPDATA%\\Siphon\\local-api-token";
+            CommandHint.Text = $"本地接口就绪 · 127.0.0.1:{_server.Port}";
         }
         catch (Exception ex)
         {
@@ -250,6 +257,65 @@ public sealed partial class MainWindow : Window
         // 启动后把焦点交给任务列表：方向键可直接选任务，Ctrl+B / Ctrl+Shift+B 等
         // 窗口级快捷键也才走得到加速器（焦点不在 XAML 树内时加速器不触发）。
         TaskList.Focus(FocusState.Programmatic);
+
+        StatusEngine.Text = $"Siphon {UpdateChecker.CurrentVersion} · 本机引擎";
+        StartSpeedGraph();
+    }
+
+    /// <summary>
+    /// 状态栏的速率走势：每秒采样一次总速率，画最近 60 秒的折线。
+    /// 参考 Motrix 仪表盘的活动图，用一条小曲线代替「有没有在动」的猜测。
+    /// </summary>
+    private void StartSpeedGraph()
+    {
+        if (_speedTimer is not null)
+        {
+            return;
+        }
+
+        _speedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _speedTimer.Tick += SpeedTimer_Tick;
+        _speedTimer.Start();
+    }
+
+    private void SpeedTimer_Tick(object? sender, object e)
+    {
+        if (_closed)
+        {
+            _speedTimer?.Stop();
+            return;
+        }
+
+        _speedHistory[_speedHistoryIndex] = _lastSpeed;
+        _speedHistoryIndex = (_speedHistoryIndex + 1) % _speedHistory.Length;
+        RenderSpeedGraph();
+    }
+
+    private void RenderSpeedGraph()
+    {
+        // 上限取历史峰值与 256 KB/s 的较大者：低速时曲线不会顶满，高速时按峰值归一。
+        var peak = 0d;
+        foreach (var value in _speedHistory)
+        {
+            if (value > peak)
+            {
+                peak = value;
+            }
+        }
+
+        var scale = Math.Max(peak, 256d * 1024d);
+        var points = new PointCollection();
+        const double width = 71;
+        const double height = 15;
+        for (var i = 0; i < _speedHistory.Length; i++)
+        {
+            var value = _speedHistory[(_speedHistoryIndex + i) % _speedHistory.Length];
+            var x = width * i / (_speedHistory.Length - 1);
+            var y = height - height * Math.Min(value / scale, 1d);
+            points.Add(new Point(x, y));
+        }
+
+        SpeedGraphLine.Points = points;
     }
 
     private void Manager_Changed(object? sender, EventArgs e)
@@ -365,6 +431,44 @@ public sealed partial class MainWindow : Window
         UpdateDetail();
         UpdateNavCounts();
         UpdateStatusBar();
+        UpdateEmptyState();
+    }
+
+    /// <summary>
+    /// 空列表引导：没有任何任务时给「添加 URL / 从剪贴板添加」，
+    /// 只是当前筛选没命中时给「清除搜索与筛选」。
+    /// </summary>
+    private void UpdateEmptyState()
+    {
+        var isEmpty = _visibleTasks.Count == 0;
+        EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        if (!isEmpty)
+        {
+            return;
+        }
+
+        var hasAny = _allRows.Count > 0;
+        EmptyIcon.Glyph = hasAny ? "\uE721" : "\uE896";
+        EmptyTitle.Text = hasAny ? "没有匹配的任务" : "还没有下载任务";
+        EmptyHint.Text = hasAny
+            ? "换个关键词，或者切回「全部下载」。"
+            : "把链接或 .torrent 文件拖进窗口，也可以直接粘贴地址。";
+        EmptyActions.Visibility = hasAny ? Visibility.Collapsed : Visibility.Visible;
+        EmptyClearFilterButton.Visibility = hasAny ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>空状态里的「清除搜索与筛选」：清空搜索框并回到「全部下载」。</summary>
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (SearchBox.Text.Length > 0)
+        {
+            SearchBox.Text = "";
+        }
+
+        _query = "";
+        _category = "all";
+        NavView.SelectedItem = NavAll;
+        ApplyFilter();
     }
 
     /// <summary>各列的比较器；返回 null 表示保持默认的添加顺序。</summary>
@@ -1045,21 +1149,59 @@ public sealed partial class MainWindow : Window
         var queues = _allRows.Select(row => row.Snapshot.Queue).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
         var locale = Localization.Shared;
-        NavAll.Content = $"{locale.Get("category.all")}  ·  {_allRows.Count}";
-        NavUnfinished.Content = $"{locale.Get("category.unfinished")}  ·  {unfinished}";
-        NavFinished.Content = $"{locale.Get("category.finished")}  ·  {finished}";
-        NavQueues.Content = $"{locale.Get("category.queues")}  ·  {queues}";
+        NavAll.Content = locale.Get("category.all");
+        NavUnfinished.Content = locale.Get("category.unfinished");
+        NavFinished.Content = locale.Get("category.finished");
+        NavQueues.Content = locale.Get("category.queues");
 
-        NavGeneral.Content = $"{locale.Get("category.general")}  ·  {CountCategory("general")}";
-        NavCompressed.Content = $"{locale.Get("category.compressed")}  ·  {CountCategory("compressed")}";
-        NavDocuments.Content = $"{locale.Get("category.documents")}  ·  {CountCategory("documents")}";
-        NavMusic.Content = $"{locale.Get("category.music")}  ·  {CountCategory("music")}";
-        NavPrograms.Content = $"{locale.Get("category.programs")}  ·  {CountCategory("programs")}";
-        NavVideo.Content = $"{locale.Get("category.video")}  ·  {CountCategory("video")}";
-        NavTorrents.Content = $"{locale.Get("category.torrents")}  ·  {CountCategory("torrents")}";
+        NavGeneral.Content = locale.Get("category.general");
+        NavCompressed.Content = locale.Get("category.compressed");
+        NavDocuments.Content = locale.Get("category.documents");
+        NavMusic.Content = locale.Get("category.music");
+        NavPrograms.Content = locale.Get("category.programs");
+        NavVideo.Content = locale.Get("category.video");
+        NavTorrents.Content = locale.Get("category.torrents");
+
+        // 计数走 InfoBadge（右侧胶囊），不再拼进标题 —— 原来「全部下载  ·  6」里的
+        // 圆点会被当成分隔符，看不出那是数量。
+        SetBadge(BadgeAll, _allRows.Count);
+        SetBadge(BadgeUnfinished, unfinished);
+        SetBadge(BadgeFinished, finished);
+        SetBadge(BadgeQueues, queues);
+        SetBadge(BadgeGeneral, CountCategory("general"));
+        SetBadge(BadgeCompressed, CountCategory("compressed"));
+        SetBadge(BadgeDocuments, CountCategory("documents"));
+        SetBadge(BadgeMusic, CountCategory("music"));
+        SetBadge(BadgePrograms, CountCategory("programs"));
+        SetBadge(BadgeVideo, CountCategory("video"));
+        SetBadge(BadgeTorrents, CountCategory("torrents"));
+
+        var active = Count(t => t.State == DownloadState.Downloading);
+        PaneSubtitle.Text = _allRows.Count == 0
+            ? "本机引擎 · 实时更新"
+            : $"{_allRows.Count} 个任务 · {active} 个下载中";
 
         RefreshCustomNavItems();
         RefreshQueueNavItems();
+    }
+
+    /// <summary>把计数写进 InfoBadge；为 0 时整个隐藏，避免一排「0」。</summary>
+    private static void SetBadge(NavigationViewItem item, int count)
+    {
+        if (item.InfoBadge is not InfoBadge badge)
+        {
+            badge = new InfoBadge();
+            item.InfoBadge = badge;
+        }
+
+        badge.Value = count;
+        badge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void SetBadge(InfoBadge badge, int count)
+    {
+        badge.Value = count;
+        badge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ------------------------------------------------------------------
@@ -1085,7 +1227,8 @@ public sealed partial class MainWindow : Window
         {
             var count = _allRows.Count(row => string.Equals(row.Snapshot.Queue, name,
                 StringComparison.OrdinalIgnoreCase));
-            item.Content = $"    {name}  ·  {count}";
+            item.Content = name;
+            SetBadge(item, count);
         }
     }
 
@@ -1150,7 +1293,8 @@ public sealed partial class MainWindow : Window
         {
             var count = _allRows.Count(row => MatchesExtensions(row.Snapshot.Name,
                 categories is not null && categories.TryGetValue(name, out var list) ? list : null));
-            item.Content = $"{name}  ·  {count}";
+            item.Content = name;
+            SetBadge(item, count);
         }
     }
 
@@ -1385,6 +1529,7 @@ public sealed partial class MainWindow : Window
         StatusActive.Text = $"{active} 个下载中";
         StatusSpeed.Text = $"{speed / (1024d * 1024d):0.0} MB/s";
         StatusQueued.Text = $"{waiting} 个等待";
+        _lastSpeed = speed;
 
         var queues = _allRows.Select(row => row.Snapshot.Queue)
             .Where(queue => !string.IsNullOrWhiteSpace(queue))
@@ -1702,8 +1847,14 @@ public sealed partial class MainWindow : Window
         RemoveCompletedButton.IsEnabled = rows.Any(row => row.Status == DownloadState.Complete);
 
         var queueRunning = _manager.Config.QueueRunning;
-        StartQueueButton.IsEnabled = !queueRunning;
-        StopQueueButton.IsEnabled = queueRunning;
+        // 队列启停是一个切换按钮：运行中显示「停止队列」，已停止显示「启动队列」。
+        QueueToggleIcon.Glyph = queueRunning ? "\uE769" : "\uE768";
+        QueueToggleLabel.Text = queueRunning ? "停止队列" : "启动队列";
+        ToolTipService.SetToolTip(QueueToggleButton, queueRunning
+            ? "停止队列：暂停队列调度，已在下载的任务不受影响"
+            : "启动队列：恢复队列调度，让排队中的任务开始下载");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(QueueToggleButton,
+            queueRunning ? "停止队列" : "启动队列");
     }
 
     private async void AddUrl_Click(object sender, RoutedEventArgs e)
@@ -1714,26 +1865,87 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 参考 AB Download Manager 的添加对话框：地址行内嵌「粘贴」、目录行内嵌「浏览…」，
+        // 底部实时显示识别出的文件名与类型，不用点开始才知道会存成什么。
         var urlBox = new TextBox
         {
             Header = "下载地址",
             PlaceholderText = "https://example.com/file.zip 或 magnet:?xt=…"
         };
+
+        var pasteButton = new Button
+        {
+            Content = "粘贴",
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
+        pasteButton.Click += async (_, _) =>
+        {
+            var text = (await ReadClipboardTextAsync()).Trim();
+            if (text.Length > 0)
+            {
+                urlBox.Text = text;
+            }
+        };
+
+        var urlRow = new Grid { ColumnSpacing = 8 };
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        urlRow.Children.Add(urlBox);
+        Grid.SetColumn(pasteButton, 1);
+        urlRow.Children.Add(pasteButton);
+
         var nameBox = new TextBox
         {
             Header = "文件名（可选）",
-            PlaceholderText = "留空则从 URL 推导"
+            PlaceholderText = "留空则从地址推导"
         };
         var dirBox = new TextBox
         {
-            Header = "保存目录（可选）",
+            Header = "保存目录",
             Text = _manager.Config.DownloadDirectory
         };
 
-        var panel = new StackPanel { Spacing = 8, Width = 420 };
-        panel.Children.Add(urlBox);
+        var browseButton = new Button
+        {
+            Content = "浏览…",
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
+        browseButton.Click += async (_, _) =>
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                dirBox.Text = folder.Path;
+            }
+        };
+
+        var dirRow = new Grid { ColumnSpacing = 8 };
+        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dirRow.Children.Add(dirBox);
+        Grid.SetColumn(browseButton, 1);
+        dirRow.Children.Add(browseButton);
+
+        var hint = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["SiphonCaptionTextStyle"],
+            TextWrapping = TextWrapping.Wrap,
+            Text = "支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。"
+        };
+
+        var panel = new StackPanel { Spacing = 10, Width = 460 };
+        panel.Children.Add(urlRow);
         panel.Children.Add(nameBox);
-        panel.Children.Add(dirBox);
+        panel.Children.Add(dirRow);
+        panel.Children.Add(hint);
 
         var dialog = new ContentDialog
         {
@@ -1742,8 +1954,21 @@ public sealed partial class MainWindow : Window
             PrimaryButtonText = "开始下载",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
             XamlRoot = RootLayout.XamlRoot
         };
+
+        void UpdateHint()
+        {
+            var url = urlBox.Text.Trim();
+            dialog.IsPrimaryButtonEnabled = url.Length > 0;
+            hint.Text = url.Length == 0
+                ? "支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。"
+                : DescribeUrl(url);
+        }
+
+        urlBox.TextChanged += (_, _) => UpdateHint();
+        UpdateHint();
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -1893,6 +2118,7 @@ public sealed partial class MainWindow : Window
 
         _manager.StartQueue();
         CommandHint.Text = "队列已启动";
+        UpdateCommandState();
     }
 
     private void StopQueue_Click(object sender, RoutedEventArgs e)
@@ -1904,6 +2130,29 @@ public sealed partial class MainWindow : Window
 
         _manager.StopQueue();
         CommandHint.Text = "队列已停止";
+        UpdateCommandState();
+    }
+
+    /// <summary>工具栏上的队列切换按钮：按当前状态启动或停止队列。</summary>
+    private void QueueToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        if (_manager.Config.QueueRunning)
+        {
+            _manager.StopQueue();
+            CommandHint.Text = "队列已停止";
+        }
+        else
+        {
+            _manager.StartQueue();
+            CommandHint.Text = "队列已启动";
+        }
+
+        UpdateCommandState();
     }
 
     private void OpenFile_Click(object sender, RoutedEventArgs e)
@@ -2043,6 +2292,49 @@ public sealed partial class MainWindow : Window
         {
             return "";
         }
+    }
+
+    /// <summary>添加对话框底部的识别结果：链接类型 + 推断出的文件名。</summary>
+    private static string DescribeUrl(string url)
+    {
+        if (url.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "识别为 磁力链接 · 任务名会在拿到元数据后确定。";
+        }
+
+        if (url.StartsWith("ed2k://", StringComparison.OrdinalIgnoreCase))
+        {
+            return "识别为 ed2k 链接 · 文件名由链接携带。";
+        }
+
+        if (url.StartsWith("ftp://", StringComparison.OrdinalIgnoreCase))
+        {
+            return "识别为 FTP 下载。";
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return "地址格式可能不完整，仍可尝试开始下载。";
+        }
+
+        var name = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "未能从地址推断文件名，将按服务器返回的名字保存。";
+        }
+
+        var label = TaskNaming.CategoryKey(name, null) switch
+        {
+            "video" => "视频",
+            "music" => "音乐",
+            "documents" => "文档",
+            "compressed" => "压缩包",
+            "programs" => "软件",
+            "torrents" => "种子",
+            _ => "文件"
+        };
+
+        return $"识别为 {label} · 保存为 {name}";
     }
 
     private static List<string> ExtractLinks(string text)
@@ -2964,6 +3256,10 @@ public sealed partial class MainWindow : Window
         // C13：窗口关闭即停止剪贴板轮询。
         _clipboardTimer?.Stop();
         _clipboardTimer = null;
+
+        // 状态栏速率走势的采样计时器。
+        _speedTimer?.Stop();
+        _speedTimer = null;
 
         // A6：释放缩略图缓存。
         ThumbnailFactory.ClearCache();
