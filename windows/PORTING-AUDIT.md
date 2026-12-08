@@ -44,8 +44,12 @@
 ## 0. 结论速览
 
 > **当前状态（2026-12-08 收尾后）：** 按下方明细表逐行计，**已对齐 95 / 部分实现 1 / 未实现 0**。
+> 其中「已对齐」含 58 项严格对齐与 37 项「已实现」——后者代码路径与 CLI 均可用，但受本机外部条件
+> 限制（无 eD2K 服务器 / 无 UPnP 网关 / 无 Debrid 账号 / 无代码签名证书）未能做真实端到端实测。
 > 唯一剩余的部分实现是 E9：Liquid Glass 的折射/透镜由 macOS 系统合成器提供，Windows 无公开
 > 等价 API，只能用 glass 材质（亚克力 + 高光叠层）做近似。下表为 2026-12-04 原始快照，保留供溯源。
+> 2026-12-08 复核时修正一处文档滞后：B3 原标「live 除外」，实际 `StreamingEngine` 已有
+> `FollowLiveAsync` 持续跟播，状态刷新为已对齐。
 
 **一句话（2026-12-04 快照）：P0「能跑通的下载内核」已经完成，但离「可交付的 Windows 版 Siphon」还差整个产品层和全部系统集成。**
 
@@ -117,7 +121,7 @@
 |---|---|---|---|---|---|
 | B1 | aria2 引导 / RPC / GID / session / 优雅退出 | `Aria2Bootstrap.swift`、`Aria2RPC.swift` | 🟡 | 已对齐 | 动态回环端口、随机 secret、session 文件、`aria2.shutdown` 与 `engineGid` 持久化/重启认领均已实测；`ProcessRunner` 用 Job Object 兜底子进程树，退出时统一回收。 |
 | B2 | 原生 HTTP 分段下载（work-stealing、慢段抢占、TrueSize） | `HTTPDownloadEngine.swift`（101 KB） | 🟡 | 已对齐 | `SegmentHttpEngine`：Range 探测、work-stealing（取未开始段→抢占最慢段尾半段）、慢段抢占（超时/低于 64KB/s 重新入队）、RandomAccess 随机写、完成后 SHA-256 + 全算法校验；通过 Options「常规」的「多段并发下载」开关或 `engine=segment` 启用（对齐 macOS 默认分段）。默认仍为 `NativeHttpEngine`（完整断点续传/限速/按任务代理/Digest/CRC32）。TrueSize 扩容由 `SparseFile.Preallocate` 承担：`FSCTL_SET_SPARSE` + `SetEndOfFile`，扩容瞬时且不落物理簇，非稀疏卷自动回退普通 `SetLength`；实测 256 MB 文件 `sparse:true`、`fsutil sparse queryrange` 无已分配区间，分段下载 4 段 8 MB 端到端 SHA-256 一致。 |
-| B3 | HLS（master/media、AES-128、BYTERANGE、live） | `Engines/HLS/` | 🟢 | 已实现（live 除外） | `StreamingEngine` 支持 master 选码率、media、MAP、BYTERANGE、AES-128；直播不持续跟播，会下载快照。 |
+| B3 | HLS（master/media、AES-128、BYTERANGE、live） | `Engines/HLS/` | 🟢 | 已对齐 | `StreamingEngine` 支持 master 选码率、media、MAP、BYTERANGE、AES-128；无 `#EXT-X-ENDLIST` 判定为直播并进入 `FollowLiveAsync` 持续跟播（见 B4），`SAMPLE-AES`/`SAMPLE-AES-CTR` 明确拒绝。 |
 | B4 | DASH（SegmentTemplate/Timeline、init+fMP4） | `Engines/DASH/` | 🟡 | 已对齐 | SegmentTemplate（Number/Time/RepresentationID/Bandwidth + SegmentTimeline）、init 与多层 BaseURL 已实测；SegmentBase（sidx 盒真实字节解析）、SegmentList（Initialization/SegmentURL）已实现并有 CLI `dash-parse-segmentbase`/`dash-parse-segmentlist` 实测。**HLS 直播跟播已实现**（`FollowLiveAsync`：无 `#EXT-X-ENDLIST` 时每 4 秒轮询 media playlist，按 URL 去重追加新分片，ENDLIST 或取消时收尾，对齐 macOS `startLivePoll` 的轮询录制模型），已用滚动增长的本地直播源实测（首屏 3 段 + 追加 6 段、顺序正确）。DRM：macOS 同样没有 CDM 解密路径，Windows 侧对 DASH `ContentProtection` 识别 Widevine/PlayReady/ClearKey/FairPlay 后明确拒绝，对 HLS `SAMPLE-AES`/`SAMPLE-AES-CTR` 也明确拒绝（此前会静默返回密文产出坏文件，已修）。 |
 | B5 | eD2K（MD4、分块哈希、TCP 客户端） | `Engines/ED2K/` | 🟡 | 已实现（托管核心） | `Ed2kSupport.cs`：托管 MD4（含自校验）、9500KiB 分块哈希、`ed2k://` 解析/构造、eD2K TCP 引擎（HELLO/LOGIN/FILE_REQUEST/FILE_DATA 等）并接入 `EngineRouter`；CLI `ed2k-md4-selftest`、`ed2k-hash`、`ed2k-parse` 实测通过。新增 `ed2k-probe`（连接服务器 + 登录握手诊断）：本机网络是透明代理（连 `192.0.2.1` 保留地址都显示可连），TCP 能建立但收不到握手，**真实服务器路径仍未能实测**；文件传输另需可用 peer。 |
 | B6 | curl 协议族（FTPS/SMB/SMBS/TFTP/RTSP/IMAP…） | `CurlEngine.swift` | 🟡 | 已对齐 | `SystemCurlEngine` 接入 `EngineRouter`，调用系统 `curl.exe` 覆盖 FTP/FTPS/SFTP/SMB/SMBS/TFTP/Gopher/RTSP/IMAP/POP3/SMTP/LDAP/MQTT；CLI `curl-probe`/`curl-download` 实测。SFTP 取决于系统 curl 是否带 libssh2。 |
