@@ -22,7 +22,7 @@ public sealed partial class OptionsWindow : Window
     private bool _tokenRevealed;
 
     public OptionsWindow(DownloadManager manager, Action<string, string, double> applyTheme,
-        Action? settingsSaved = null, string? initialPage = null)
+        Action? settingsSaved = null, string? initialPage = null, Window? owner = null)
     {
         _manager = manager;
         _applyTheme = applyTheme;
@@ -30,8 +30,9 @@ public sealed partial class OptionsWindow : Window
 
         InitializeComponent();
         Title = "Siphon 设置";
-        // 14 个页面 + 卡片式内容，按 DIP 精确设定尺寸（避免高 DPI 下被折小）。
-        Siphon.Windows.Interop.WindowSizing.Apply(this, 900, 700);
+        // 14 个页面 + 卡片式内容，按 DIP 精确设定尺寸（避免高 DPI 下被折小），
+        // 并居中到主窗口、夹进工作区——否则默认落在 (0,0)，标题栏被顶部任务栏盖住，拖不动。
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 900, 700, owner);
 
         ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);
         // E9：设置窗口也跟随材质，切换时能当场看到效果。

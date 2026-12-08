@@ -1949,7 +1949,7 @@ public sealed partial class MainWindow : Window
         }
 
         // A9：独立 Options 窗口，14 个页面；主题回调与主窗口共用。
-        var window = new OptionsWindow(_manager, ApplyThemeSelection, ApplyUiSettingsChanged, initialPage);
+        var window = new OptionsWindow(_manager, ApplyThemeSelection, ApplyUiSettingsChanged, initialPage, this);
         window.Activate();
         return Task.CompletedTask;
     }
@@ -2632,7 +2632,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var preview = new PreviewWindow();
+        var preview = new PreviewWindow(this);
         preview.ShowFor(path);
     }
 
@@ -2646,7 +2646,7 @@ public sealed partial class MainWindow : Window
 
         if (_progressWindow is null)
         {
-            _progressWindow = new TaskProgressWindow(_manager, _selected.Id);
+            _progressWindow = new TaskProgressWindow(_manager, _selected.Id, this);
             _progressWindow.Closed += (_, _) => _progressWindow = null;
         }
 

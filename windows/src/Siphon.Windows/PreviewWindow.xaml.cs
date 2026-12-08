@@ -28,9 +28,11 @@ public sealed partial class PreviewWindow : Window
     };
 
     private string? _path;
+    private readonly Window? _owner;
 
-    public PreviewWindow()
+    public PreviewWindow(Window? owner = null)
     {
+        _owner = owner;
         InitializeComponent();
         Title = "Siphon 预览";
         ConfigureWindow();
@@ -126,7 +128,7 @@ public sealed partial class PreviewWindow : Window
 
     private void ConfigureWindow()
     {
-        Siphon.Windows.Interop.WindowSizing.Apply(this, 760, 600);
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 760, 600, _owner);
     }
 
     private void OpenDefault_Click(object sender, RoutedEventArgs e)

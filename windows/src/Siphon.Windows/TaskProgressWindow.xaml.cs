@@ -40,14 +40,14 @@ public sealed partial class TaskProgressWindow : Window
     private Guid _taskId;
     private DownloadTask? _current;
 
-    public TaskProgressWindow(DownloadManager manager, Guid taskId)
+    public TaskProgressWindow(DownloadManager manager, Guid taskId, Window? owner = null)
     {
         _manager = manager;
         _taskId = taskId;
 
         InitializeComponent();
         Title = "Siphon 任务进度";
-        Siphon.Windows.Interop.WindowSizing.Apply(this, 740, 580);
+        Siphon.Windows.Interop.WindowSizing.Apply(this, 740, 580, owner);
 
         BuildInfoRows(OverviewInfo, OverviewLabels, _overviewValues);
         BuildInfoRows(ConnectionInfo, ConnectionLabels, _connectionValues);
