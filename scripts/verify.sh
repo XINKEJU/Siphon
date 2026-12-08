@@ -703,7 +703,14 @@ grep -q "showFailureNotification" Resources/BrowserExtension/background.js
 grep -q 'type: "diagnose"' Resources/BrowserExtension/background.js
 grep -q "chrome.runtime.id" Resources/BrowserExtension/background.js
 grep -q "browser_specific_settings" Resources/BrowserExtension/manifest.json
-grep -q "installedManifestSummary" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+grep -q "installedManifestSummary" Sources/Siphon/Views/BrowserExtensionDiagnosticsView.swift Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller+Manifest.swift
+# 连接记录与网关清单必须是可扫读的行，不能是塞进 Text 的原始多行字符串：
+# 「浏览器：扩展 vX，最近 ISO 时间」和「vendor：origin \n → path」这种排障日记
+# 普通人读不出「谁该更新」，原文只能走「复制诊断信息」。
+grep -q "复制诊断信息" Sources/Siphon/Views/BrowserExtensionDiagnosticsView.swift
+grep -q "relative(record.seenAt)" Sources/Siphon/Views/BrowserExtensionDiagnosticsView.swift
+grep -q "installedManifestEntries()" Sources/Siphon/Views/BrowserExtensionDiagnosticsView.swift
+! grep -q "连接记录（含旧版扩展与已移除的浏览器）" Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 ! grep -q "自动绑定扩展 ID，无需手动填写" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 # Media sniffing must classify by Content-Type, not only by URL extension:
 # manifests and media are served from addresses with no extension, and segments
@@ -869,7 +876,7 @@ grep -q "BrowserCaptureRules.videoLookup" Sources/Siphon/Views/SettingsIntegrati
 grep -Fq -- 'videoLookup === false' Resources/BrowserExtension/page.js
 grep -q "setVideoLookup" Resources/BrowserExtension/page.js
 grep -q "lastInstalledExtensionID" Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift
-grep -q "lastInstalledExtensionID" Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
+grep -q "lastInstalledExtensionID" Sources/Siphon/Views/BrowserExtensionDiagnosticsView.swift Sources/Siphon/Views/SettingsIntegrationView*.swift Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -q "Migration-only read" Sources/Siphon/Managers/TaskPolicy.swift
 # P2-24: the new key must be registered in all embedded catalogs and every
 # shipped TSV, else non-Chinese UIs fall back to English or a raw key.

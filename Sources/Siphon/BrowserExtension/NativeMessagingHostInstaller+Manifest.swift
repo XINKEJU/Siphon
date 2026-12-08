@@ -103,13 +103,26 @@ extension NativeMessagingHostInstaller {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// Human-readable view of installed manifests and the origins they whitelist.
-    /// A stale Chrome whitelist is the most common reason `connectNative` fails,
-    /// so Settings surfaces it instead of leaving users to guess.
-    public static func installedManifestSummary() -> String {
-        let urls = installedManifestURLs()
-        guard !urls.isEmpty else { return "未检测到已安装的原生网关清单" }
-        return urls.map { url -> String in
+    /// One registered native-messaging manifest, already parsed.
+    ///
+    /// A stale Chrome whitelist is the most common reason `connectNative`
+    /// fails, so Settings surfaces these instead of leaving users to guess —
+    /// but it shows them as rows, not as a block of raw paths.
+    public struct ManifestEntry: Identifiable, Sendable {
+        /// Absolute path of the manifest file; unique per browser.
+        public let id: String
+        /// Vendor folder the file lives in (`Chrome`, `Chrome Beta`, `Mozilla`).
+        public let browser: String
+        /// `allowed_origins` / `allowed_extensions`, joined for display.
+        public let origin: String
+        /// The gateway binary the manifest points at.
+        public let gatewayPath: String
+    }
+
+    /// Parsed view of every installed manifest. Order follows
+    /// `installedManifestURLs()` so the display stays stable between calls.
+    public static func installedManifestEntries() -> [ManifestEntry] {
+        installedManifestURLs().map { url -> ManifestEntry in
             var origin = "读取失败"
             var path = "读取失败"
             if let data = try? Data(contentsOf: url),
@@ -123,7 +136,17 @@ extension NativeMessagingHostInstaller {
             }
             let vendor = url.deletingLastPathComponent()
                 .deletingLastPathComponent().lastPathComponent
-            return "\(vendor)：\(origin)\n  → \(path)"
+            return ManifestEntry(id: url.path, browser: vendor,
+                                 origin: origin, gatewayPath: path)
+        }
+    }
+
+    /// Plain-text view used by "复制诊断信息" and by older call sites.
+    public static func installedManifestSummary() -> String {
+        let entries = installedManifestEntries()
+        guard !entries.isEmpty else { return "未检测到已安装的原生网关清单" }
+        return entries.map {
+            "\($0.browser)：\($0.origin)\n  → \($0.gatewayPath)"
         }.joined(separator: "\n")
     }
 
