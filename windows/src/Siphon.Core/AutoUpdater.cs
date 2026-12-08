@@ -30,7 +30,30 @@ public sealed record UpdateCheckResult(
     string Latest,
     string Notes,
     JsonObject? Asset,
-    bool Eligible);
+    bool Eligible,
+    string? PageUrl = null,
+    string Origin = "feed");
+
+/// <summary>更新来源：GitHub Releases（默认）/ 自定义 JSON feed / 关闭。</summary>
+public enum UpdateSource
+{
+    GitHub,
+    Feed,
+    Disabled
+}
+
+/// <summary>
+/// 一次 GitHub Releases 查询的结果。Atom 兜底路径没有资产列表，所以
+/// <see cref="AssetUrl"/> / <see cref="Sha256"/> 为空，只能打开发布页。
+/// </summary>
+public sealed record GitHubRelease(
+    string Version,
+    string Notes,
+    string PageUrl,
+    string? AssetUrl,
+    string? Sha256,
+    string? AssetName,
+    bool FromAtom);
 
 public sealed record UpdateInstallResult(
     string Status,
@@ -62,7 +85,16 @@ public sealed class UpdateChecker
         get
         {
             var assembly = Assembly.GetEntryAssembly() ?? typeof(UpdateChecker).Assembly;
-            return assembly.GetName().Version?.ToString() ?? "0.0.0.0";
+            var version = assembly.GetName().Version;
+            if (version is null)
+            {
+                return "0.0.0";
+            }
+
+            // 0.6.2.0 显示成 0.6.2，与 macOS 的版本字符串一致。
+            return version.Revision > 0
+                ? version.ToString()
+                : $"{version.Major}.{version.Minor}.{version.Build}";
         }
     }
 
@@ -101,6 +133,307 @@ public sealed class UpdateChecker
         }
 
         return "";
+    }
+
+    // ------------------------------------------------------------------
+    // 更新来源（对齐 macOS UpdateChecker.SourceChoice）
+    // ------------------------------------------------------------------
+
+    private const string SourceConfigKey = "source";
+    private const string RepoEnvironmentVariable = "SIPHON_UPDATE_REPO";
+
+    /// <summary>默认仓库；可用 SIPHON_UPDATE_REPO 覆盖（对应 macOS Info.plist 的 SiphonUpdateRepo）。</summary>
+    public static string GitHubRepo
+    {
+        get
+        {
+            var configured = Environment.GetEnvironmentVariable(RepoEnvironmentVariable)?.Trim();
+            return string.IsNullOrWhiteSpace(configured) ? "XINKEJU/Siphon" : configured;
+        }
+    }
+
+    public static string GitHubReleaseApiUrl => $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
+
+    /// <summary>无配额的兜底源：REST 接口按 IP 限流 60 次/小时，403/429 时仍要能提示更新。</summary>
+    public static string GitHubAtomUrl => $"https://github.com/{GitHubRepo}/releases.atom";
+
+    /// <summary>
+    /// 已配置的 feed 优先于默认 GitHub 源，这样老的更新源设置在默认源落地后仍然生效。
+    /// 配置文件里显式的 <c>source</c> 优先级最高。
+    /// </summary>
+    public UpdateSource ResolveSource()
+    {
+        var configured = ReadConfigValue(SourceConfigKey);
+        if (!string.IsNullOrWhiteSpace(configured) &&
+            Enum.TryParse<UpdateSource>(configured.Trim(), ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+
+        return string.IsNullOrWhiteSpace(ResolveFeedUrl()) ? UpdateSource.GitHub : UpdateSource.Feed;
+    }
+
+    public void SetSource(UpdateSource source) => WriteConfigValue(SourceConfigKey, source.ToString().ToLowerInvariant());
+
+    public void SetFeedUrl(string feedUrl) => WriteConfigValue("feedUrl", feedUrl?.Trim() ?? "");
+
+    private static string? ReadConfigValue(string key)
+    {
+        try
+        {
+            var path = Path.Combine(SiphonPaths.Root, FeedConfigFile);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            return (JsonNode.Parse(File.ReadAllText(path)) as JsonObject) is { } node ? Value(node, key) : null;
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"[update] 读取更新配置失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    private static void WriteConfigValue(string key, string value)
+    {
+        SiphonPaths.EnsureCreated();
+        var path = Path.Combine(SiphonPaths.Root, FeedConfigFile);
+        JsonObject node;
+        try
+        {
+            node = (File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null) ?? new JsonObject();
+        }
+        catch
+        {
+            node = new JsonObject();
+        }
+
+        node[key] = value;
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, node.ToJsonString(Json.Options), new UTF8Encoding(false));
+        File.Move(temp, path, overwrite: true);
+    }
+
+    /// <summary>按当前来源检查更新；关闭时明确报错而不是静默返回。</summary>
+    public async Task<UpdateCheckResult> CheckCurrentAsync(CancellationToken cancellationToken)
+    {
+        switch (ResolveSource())
+        {
+            case UpdateSource.Disabled:
+                throw new InvalidOperationException("更新检查已关闭");
+            case UpdateSource.Feed:
+                var feed = ResolveFeedUrl();
+                if (string.IsNullOrWhiteSpace(feed))
+                {
+                    throw new InvalidOperationException("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）");
+                }
+
+                return await CheckAsync(feed, cancellationToken).ConfigureAwait(false);
+            default:
+                return await CheckGitHubAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// GitHub Releases：<c>GET /repos/{owner}/{repo}/releases/latest</c>。
+    /// <c>latest</c> 本身已排除 draft/prerelease，资产里取首个 .exe（优先名字含 siphon），
+    /// 完整性来自资产的 <c>digest</c> 字段；没有摘要的版本只能打开发布页。
+    /// </summary>
+    public async Task<UpdateCheckResult> CheckGitHubAsync(CancellationToken cancellationToken)
+    {
+        var release = await FetchLatestGitHubReleaseAsync(cancellationToken).ConfigureAwait(false);
+        var eligible = IsNewer(release.Version, CurrentVersion)
+                       && !string.IsNullOrWhiteSpace(release.AssetUrl)
+                       && IsValidSha256(release.Sha256);
+        var asset = eligible
+            ? new JsonObject
+            {
+                ["name"] = release.AssetName ?? "Siphon.exe",
+                ["url"] = release.AssetUrl,
+                ["sha256"] = release.Sha256
+            }
+            : null;
+        return new UpdateCheckResult(
+            CurrentVersion,
+            release.Version,
+            release.Notes,
+            asset,
+            eligible,
+            release.PageUrl,
+            "github");
+    }
+
+    /// <summary>取最新发布：REST 失败（403/429/网络）时回落 Atom。</summary>
+    public async Task<GitHubRelease> FetchLatestGitHubReleaseAsync(CancellationToken cancellationToken)
+    {
+        string? failure = null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, GitHubReleaseApiUrl);
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.UserAgent.ParseAdd($"Siphon/{CurrentVersion}");
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                .ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            if (status is 403 or 429)
+            {
+                return await FetchGitHubAtomAsync(null, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (status == 404)
+            {
+                throw new InvalidOperationException("GitHub 上还没有发布版本");
+            }
+
+            if (status is < 200 or > 299)
+            {
+                throw new InvalidOperationException($"GitHub 返回 HTTP {status}");
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ParseGitHubRelease(body)
+                ?? throw new InvalidOperationException("GitHub 返回了无法识别的发布内容");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            failure = ex.Message;
+        }
+
+        return await FetchGitHubAtomAsync(failure, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<GitHubRelease> FetchGitHubAtomAsync(string? reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, GitHubAtomUrl);
+            request.Headers.UserAgent.ParseAdd($"Siphon/{CurrentVersion}");
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    reason is null
+                        ? $"检查更新失败：GitHub 返回 HTTP {(int)response.StatusCode}"
+                        : $"检查更新失败：{reason}");
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ParseGitHubAtom(body, GitHubRepo)
+                ?? throw new InvalidOperationException(reason is null
+                    ? "GitHub 返回了无法识别的发布内容"
+                    : $"检查更新失败：{reason}");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            throw new InvalidOperationException($"检查更新失败：{reason ?? ex.Message}");
+        }
+    }
+
+    /// <summary>解析 <c>/releases/latest</c>；draft / prerelease 直接忽略。</summary>
+    public static GitHubRelease? ParseGitHubRelease(string json)
+    {
+        if (JsonNode.Parse(json) is not JsonObject node)
+        {
+            return null;
+        }
+
+        if (node["draft"] is JsonValue draft && draft.TryGetValue<bool>(out var isDraft) && isDraft)
+        {
+            return null;
+        }
+
+        if (node["prerelease"] is JsonValue pre && pre.TryGetValue<bool>(out var isPre) && isPre)
+        {
+            return null;
+        }
+
+        var tag = node["tag_name"]?.ToString()?.Trim() ?? "";
+        var version = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
+        if (version.Length == 0)
+        {
+            return null;
+        }
+
+        var page = node["html_url"]?.ToString() ?? $"https://github.com/{GitHubRepo}/releases/tag/{tag}";
+        var notes = node["body"]?.ToString() ?? "";
+
+        string? assetName = null;
+        string? assetUrl = null;
+        string? sha256 = null;
+        if (node["assets"] is JsonArray assets)
+        {
+            var exes = assets.OfType<JsonObject>()
+                .Where(a => (a["name"]?.ToString() ?? "").EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var picked = exes.FirstOrDefault(a =>
+                             (a["name"]?.ToString() ?? "").Contains("siphon", StringComparison.OrdinalIgnoreCase))
+                         ?? exes.FirstOrDefault();
+            if (picked is not null)
+            {
+                assetName = picked["name"]?.ToString();
+                assetUrl = picked["browser_download_url"]?.ToString();
+                sha256 = Sha256Digest(picked["digest"]?.ToString());
+            }
+        }
+
+        return new GitHubRelease(version, notes, page, assetUrl, sha256, assetName, FromAtom: false);
+    }
+
+    /// <summary>
+    /// 解析 <c>releases.atom</c>：只有 tag 与页面链接，没有资产列表，因此只提示版本、
+    /// 安装改为打开发布页。
+    /// </summary>
+    public static GitHubRelease? ParseGitHubAtom(string xml, string repo)
+    {
+        const string marker = "/releases/tag/";
+        var start = xml.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        var rest = xml[(start + marker.Length)..];
+        var length = 0;
+        while (length < rest.Length && rest[length] is not ('"' or '\'' or '<' or '>'))
+        {
+            length++;
+        }
+
+        var tag = rest[..length].Trim();
+        if (tag.Length == 0)
+        {
+            return null;
+        }
+
+        var version = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
+        if (version.Length == 0)
+        {
+            return null;
+        }
+
+        var page = $"https://github.com/{repo}/releases/tag/{tag}";
+        return new GitHubRelease(version, "", page, null, null, null, FromAtom: true);
+    }
+
+    /// <summary><c>"sha256:abc…"</c> → <c>"abc…"</c>；其它算法或无效值一律 nil，避免无校验安装。</summary>
+    public static string? Sha256Digest(string? digest)
+    {
+        if (string.IsNullOrWhiteSpace(digest))
+        {
+            return null;
+        }
+
+        var parts = digest.Split(':', 2);
+        if (parts.Length != 2 || !string.Equals(parts[0].Trim(), "sha256", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var hex = parts[1].Trim().ToLowerInvariant();
+        return IsValidSha256(hex) ? hex : null;
     }
 
     /// <summary>点分数字版本比较：非数字段按序数比较，缺失段按 0 处理。</summary>
@@ -152,8 +485,15 @@ public sealed class UpdateChecker
             return false;
         }
 
-        var feed = ResolveFeedUrl(explicitFeed);
-        if (string.IsNullOrWhiteSpace(feed))
+        var source = ResolveSource();
+        if (source == UpdateSource.Disabled)
+        {
+            return false;
+        }
+
+        // 显式 feed 参数仍然优先（CLI 自测/企业部署）。
+        if (string.IsNullOrWhiteSpace(explicitFeed) && source == UpdateSource.Feed &&
+            string.IsNullOrWhiteSpace(ResolveFeedUrl()))
         {
             return false;
         }
@@ -178,7 +518,12 @@ public sealed class UpdateChecker
 
         try
         {
-            var result = await CheckAsync(feed, cancellationToken).ConfigureAwait(false);
+            // 只有调用方显式传入的 feed 才绕过来源选择；配置文件里的 feedUrl 在
+            // source=github 时不能被当作检查目标，否则残留设置会劫持默认源。
+            var explicitUrl = string.IsNullOrWhiteSpace(explicitFeed) ? null : explicitFeed.Trim();
+            var result = explicitUrl is not null
+                ? await CheckAsync(explicitUrl, cancellationToken).ConfigureAwait(false)
+                : await CheckCurrentAsync(cancellationToken).ConfigureAwait(false);
             return result.Eligible;
         }
         catch (Exception ex)
@@ -429,7 +774,46 @@ public sealed class UpdateChecker
                     : $"当前版本 {CurrentVersion} 已是最新，如需强制安装请指定 assetName");
 
         VerifyFeedSignature(feed, asset);
+        return await InstallAssetAsync(feed.Version, asset, dryRun, cancellationToken).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// 按当前来源安装：GitHub 发布由资产摘要授权，不要求 Ed25519 签名；
+    /// 没有摘要的版本只给出发布页，绝不无校验替换。
+    /// </summary>
+    public async Task<UpdateInstallResult> InstallCurrentAsync(bool dryRun, CancellationToken cancellationToken)
+    {
+        if (ResolveSource() != UpdateSource.GitHub)
+        {
+            var feed = ResolveFeedUrl();
+            if (string.IsNullOrWhiteSpace(feed))
+            {
+                throw new InvalidOperationException("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）");
+            }
+
+            return await InstallAsync(feed, null, dryRun, cancellationToken).ConfigureAwait(false);
+        }
+
+        var release = await FetchLatestGitHubReleaseAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(release.AssetUrl) || !IsValidSha256(release.Sha256))
+        {
+            throw new InvalidOperationException(
+                $"GitHub 版本 {release.Version} 未提供可校验的 .exe 资产，请打开 {release.PageUrl} 手动下载");
+        }
+
+        var asset = new UpdateAsset(
+            release.AssetName ?? "Siphon.exe",
+            release.AssetUrl!,
+            release.Sha256!,
+            0,
+            null,
+            null);
+        return await InstallAssetAsync(release.Version, asset, dryRun, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<UpdateInstallResult> InstallAssetAsync(
+        string version, UpdateAsset asset, bool dryRun, CancellationToken cancellationToken)
+    {
         var assetUrl = TrustedUrl(asset.Url)
             ?? throw new InvalidOperationException("更新资产地址必须是可信 HTTPS 地址");
         if (!string.Equals(Path.GetExtension(asset.Name), ".exe", StringComparison.OrdinalIgnoreCase))
@@ -508,7 +892,7 @@ public sealed class UpdateChecker
 
         if (!string.IsNullOrWhiteSpace(asset.Signature))
         {
-            var publicKey = asset.PublicKey ?? feed.PublicKey ?? Environment.GetEnvironmentVariable(PublicKeyEnvironmentVariable);
+            var publicKey = asset.PublicKey ?? Environment.GetEnvironmentVariable(PublicKeyEnvironmentVariable);
             if (string.IsNullOrWhiteSpace(publicKey))
             {
                 TryDeleteDirectory(tempDir);
@@ -533,7 +917,7 @@ public sealed class UpdateChecker
         var status = dryRun ? "dry-run" : "scheduled";
         var record = new UpdateRecord(
             Guid.NewGuid().ToString("N"),
-            feed.Version,
+            version,
             asset.Name,
             asset.Url,
             downloadedHash,
@@ -899,20 +1283,17 @@ public sealed record UpdateRecord(
 public sealed class UpdateCheckService : IFeatureService
 {
     public string Name => "update-check";
-    public string Description => "检查更新源并返回当前版本、最新版本、说明与可用资产";
+    public string Description => "按当前来源（GitHub Releases / 自定义 feed / 关闭）检查更新";
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         try
         {
             var checker = new UpdateChecker();
-            var feedUrl = checker.ResolveFeedUrl(FeatureResult.String(args, "feedUrl"));
-            if (string.IsNullOrWhiteSpace(feedUrl))
-            {
-                return FeatureResult.Fail("未配置更新源（请传 feedUrl、设置 SIPHON_UPDATE_FEED 或写入 update-config.json）");
-            }
-
-            var result = await checker.CheckAsync(feedUrl, cancellationToken).ConfigureAwait(false);
+            var explicitUrl = (FeatureResult.String(args, "feedUrl") ?? "").Trim();
+            var result = explicitUrl.Length > 0
+                ? await checker.CheckAsync(explicitUrl, cancellationToken).ConfigureAwait(false)
+                : await checker.CheckCurrentAsync(cancellationToken).ConfigureAwait(false);
             return FeatureResult.Ok(node =>
             {
                 node["current"] = result.Current;
@@ -920,12 +1301,104 @@ public sealed class UpdateCheckService : IFeatureService
                 node["notes"] = result.Notes;
                 node["asset"] = result.Asset;
                 node["eligible"] = result.Eligible;
+                node["pageUrl"] = result.PageUrl;
+                node["origin"] = result.Origin;
+                node["source"] = checker.ResolveSource().ToString().ToLowerInvariant();
             });
         }
         catch (Exception ex)
         {
             return FeatureResult.FromException(ex);
         }
+    }
+}
+
+/// <summary>读取/写入更新来源，对应 macOS 关于页的「更新来源」选择器。</summary>
+public sealed class UpdateSourceService : IFeatureService
+{
+    public string Name => "update-source";
+    public string Description => "读取或设置更新来源（github / feed / disabled）与自定义 feed URL";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var checker = new UpdateChecker();
+            var requested = FeatureResult.String(args, "source");
+            if (!string.IsNullOrWhiteSpace(requested))
+            {
+                if (!Enum.TryParse<UpdateSource>(requested.Trim(), ignoreCase: true, out var source))
+                {
+                    return Task.FromResult(FeatureResult.Fail($"未知的更新来源：{requested}（支持 github / feed / disabled）"));
+                }
+
+                checker.SetSource(source);
+            }
+
+            var feedUrl = FeatureResult.String(args, "feedUrl");
+            if (!string.IsNullOrWhiteSpace(feedUrl))
+            {
+                checker.SetFeedUrl(feedUrl);
+            }
+
+            return Task.FromResult(FeatureResult.Ok(node =>
+            {
+                node["source"] = checker.ResolveSource().ToString().ToLowerInvariant();
+                node["feedUrl"] = checker.ResolveFeedUrl();
+                node["repo"] = UpdateChecker.GitHubRepo;
+                node["releaseApi"] = UpdateChecker.GitHubReleaseApiUrl;
+                node["atomFeed"] = UpdateChecker.GitHubAtomUrl;
+            }));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult(FeatureResult.FromException(ex));
+        }
+    }
+}
+
+/// <summary>
+/// 离线自测：解析 GitHub <c>releases/latest</c> JSON 或 <c>releases.atom</c>，
+/// 用来核对字段提取（draft/prerelease 跳过、digest 前缀、Atom 兜底）而不必打网络。
+/// </summary>
+public sealed class UpdateParseReleaseService : IFeatureService
+{
+    public string Name => "update-parse-release";
+    public string Description => "解析 GitHub release JSON 或 releases.atom（离线自测）";
+
+    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        var json = FeatureResult.String(args, "json");
+        var atom = FeatureResult.String(args, "atom");
+        GitHubRelease? release;
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            release = UpdateChecker.ParseGitHubRelease(json);
+        }
+        else if (!string.IsNullOrWhiteSpace(atom))
+        {
+            release = UpdateChecker.ParseGitHubAtom(atom, UpdateChecker.GitHubRepo);
+        }
+        else
+        {
+            return Task.FromResult(FeatureResult.Fail("请传 json 或 atom"));
+        }
+
+        if (release is null)
+        {
+            return Task.FromResult(FeatureResult.Fail("无法解析（draft/prerelease、缺 tag 或格式不符）"));
+        }
+
+        return Task.FromResult(FeatureResult.Ok(node =>
+        {
+            node["version"] = release.Version;
+            node["pageUrl"] = release.PageUrl;
+            node["notes"] = release.Notes;
+            node["assetName"] = release.AssetName;
+            node["assetUrl"] = release.AssetUrl;
+            node["sha256"] = release.Sha256;
+            node["fromAtom"] = release.FromAtom;
+        }));
     }
 }
 
@@ -939,17 +1412,16 @@ public sealed class UpdateInstallService : IFeatureService
         try
         {
             var checker = new UpdateChecker();
-            var feedUrl = checker.ResolveFeedUrl(FeatureResult.String(args, "feedUrl"));
-            if (string.IsNullOrWhiteSpace(feedUrl))
-            {
-                return FeatureResult.Fail("未配置更新源");
-            }
-
-            var result = await checker.InstallAsync(
-                feedUrl,
-                NullIfEmpty(FeatureResult.String(args, "assetName")),
-                FeatureResult.Bool(args, "dryRun"),
-                cancellationToken).ConfigureAwait(false);
+            var explicitUrl = (FeatureResult.String(args, "feedUrl") ?? "").Trim();
+            var assetName = NullIfEmpty(FeatureResult.String(args, "assetName"));
+            var dryRun = FeatureResult.Bool(args, "dryRun");
+            var result = explicitUrl.Length == 0 && assetName is null
+                ? await checker.InstallCurrentAsync(dryRun, cancellationToken).ConfigureAwait(false)
+                : await checker.InstallAsync(
+                    explicitUrl.Length == 0 ? checker.ResolveFeedUrl() : explicitUrl,
+                    assetName,
+                    dryRun,
+                    cancellationToken).ConfigureAwait(false);
             return FeatureResult.Ok(node =>
             {
                 node["status"] = result.Status;

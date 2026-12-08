@@ -8,6 +8,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <!-- 与 macOS 0.6.2 同版本号；UpdateChecker.CurrentVersion 读的就是程序集版本。 -->
+    <Version>0.6.2</Version>
   </PropertyGroup>
 
   <ItemGroup>

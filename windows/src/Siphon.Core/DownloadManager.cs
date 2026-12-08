@@ -673,6 +673,39 @@ public sealed class DownloadManager : IAsyncDisposable
         RaiseChanged();
     }
 
+    /// <summary>
+    /// D6：接管规则——文件类型白名单、排除站点与最小体积。三者都写 config.json 并
+    /// 立即被 /rules 握手读到，浏览器扩展不需要重启。
+    /// </summary>
+    public void SetCaptureRules(IEnumerable<string>? extensions, IEnumerable<string>? excludedSites, long minBytes)
+    {
+        lock (_gate)
+        {
+            if (extensions is not null)
+            {
+                Config.CaptureExtensions = extensions
+                    .Select(ext => (ext ?? "").Trim().TrimStart('.').ToUpperInvariant())
+                    .Where(ext => ext.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+
+            if (excludedSites is not null)
+            {
+                Config.ExcludedSites = excludedSites
+                    .Select(site => (site ?? "").Trim().TrimStart('.').ToLowerInvariant())
+                    .Where(site => site.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+
+            Config.CaptureMinSize = Math.Max(0, minBytes);
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
     public void SetCompletionAction(string action)
     {
         lock (_gate)

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Siphon.Core;
+using Siphon.Windows.Controls;
 using Siphon.Windows.Interop;
 using Siphon.Windows.Services;
 using Windows.Graphics;
@@ -10,7 +11,7 @@ using Windows.Storage.Pickers;
 namespace Siphon.Windows;
 
 /// <summary>
-/// A9 Options：13 个页面。只放置真实生效的设置；
+/// A9 Options：14 个页面。只放置真实生效的设置；
 /// 尚未实现的能力按页面明确列出，不用假控件冒充。
 /// </summary>
 public sealed partial class OptionsWindow : Window
@@ -82,6 +83,9 @@ public sealed partial class OptionsWindow : Window
                 break;
             case "browser":
                 BuildBrowserPage();
+                break;
+            case "filetypes":
+                BuildFileTypesPage();
                 break;
             case "api":
                 BuildApiPage();
@@ -1122,6 +1126,287 @@ public sealed partial class OptionsWindow : Window
     // 8. 浏览器扩展
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // 8. 文件类型（对齐 macOS 文件类型页）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 与 macOS 文件类型页同一份分组目录：标签网格按「文件到底是什么」分组，
+    /// 而不是把 60 多个扩展名挤成一行空格分隔文本。
+    /// </summary>
+    private static readonly (string Title, string[] Types)[] CaptureCatalog =
+    {
+        ("压缩包", new[] { "ZIP", "RAR", "7Z", "TAR", "GZ", "BZ2", "XZ", "TGZ", "TBZ2", "LZ", "LZMA" }),
+        ("文档与电子书", new[]
+        {
+            "PDF", "DOC", "DOCX", "XLS", "XLSX", "PPT", "PPTX", "ODT", "ODS", "ODP", "RTF",
+            "EPUB", "MOBI", "AZW", "AZW3", "DJVU"
+        }),
+        ("安装包与镜像", new[]
+        {
+            "EXE", "MSI", "DMG", "PKG", "DEB", "RPM", "APK", "IPA", "APPIMAGE",
+            "ISO", "IMG", "VMDK", "VDI", "VHD"
+        }),
+        ("音视频", new[]
+        {
+            "MP3", "M4A", "AAC", "FLAC", "OGG", "WAV", "WMA", "OPUS", "AIFF", "APE",
+            "MP4", "M4V", "MKV", "WEBM", "AVI", "MOV", "FLV", "WMV",
+            "MPG", "MPEG", "3GP", "3G2", "TS", "M2TS", "VOB", "OGV"
+        }),
+        ("其他", new[] { "TORRENT", "GGUF", "SAFETENSORS", "ONNX", "GLB", "STL", "OBJ", "FBX" })
+    };
+
+    private static string[] CaptureCanonical => CaptureCatalog.SelectMany(group => group.Types).ToArray();
+
+    private static string NormalizeType(string value)
+        => (value ?? "").Trim().TrimStart('.', '。').ToUpperInvariant();
+
+    private void BuildFileTypesPage()
+    {
+        AddHeader("文件类型", "这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。");
+
+        // 白名单为空表示不限制，等价于「全部接管」；这与扩展握手读到的语义一致。
+        var configured = _manager.Config.CaptureExtensions;
+        var enabled = new HashSet<string>(
+            configured.Count == 0 ? CaptureCanonical : configured.Select(NormalizeType),
+            StringComparer.OrdinalIgnoreCase);
+        var repainters = new List<Action>();
+
+        var status = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
+
+        void RefreshStatus()
+        {
+            var current = _manager.Config.CaptureExtensions;
+            status.Text = current.Count == 0
+                ? $"未设置白名单：{CaptureCanonical.Length} 种类型全部接管。"
+                : enabled.Count == 0
+                    ? "白名单为空即不限制；取消勾选不会关闭接管，只会缩小范围。"
+                    : $"已接管 {enabled.Count} 种类型。";
+        }
+
+        List<string> CurrentExtensions()
+        {
+            var known = CaptureCanonical.Where(enabled.Contains).ToList();
+            if (known.Count == CaptureCanonical.Length && enabled.Count == known.Count)
+            {
+                return new List<string>();
+            }
+
+            var extras = enabled.Except(CaptureCanonical, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(type => type, StringComparer.OrdinalIgnoreCase);
+            return known.Concat(extras).ToList();
+        }
+
+        void Persist()
+        {
+            _manager.SetCaptureRules(CurrentExtensions(), null, _manager.Config.CaptureMinSize);
+            RefreshStatus();
+        }
+
+        Button MakeChip(string type)
+        {
+            var check = new FontIcon { Glyph = "\uE73E", FontSize = 9 };
+            var label = new TextBlock
+            {
+                Text = type,
+                FontSize = 12,
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas")
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+            row.Children.Add(check);
+            row.Children.Add(label);
+
+            var chip = new Button
+            {
+                Content = row,
+                Padding = new Thickness(8, 3, 8, 3),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1)
+            };
+
+            void Paint()
+            {
+                var on = enabled.Contains(type);
+                check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                chip.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
+                    on ? "SiphonAccentSoftBrush" : "SiphonSurfaceAltBrush"];
+                chip.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
+                    on ? "SiphonAccentBrush" : "SiphonBorderBrush"];
+                chip.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
+                    on ? "SiphonAccentBrush" : "SiphonTextSecondaryBrush"];
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                    chip, $"{type}：{(on ? "已接管，点击取消" : "未接管，点击加入")}");
+            }
+
+            chip.Click += (_, _) =>
+            {
+                if (!enabled.Remove(type))
+                {
+                    enabled.Add(type);
+                }
+
+                Persist();
+                Paint();
+            };
+
+            Paint();
+            repainters.Add(Paint);
+            return chip;
+        }
+
+        var groups = new StackPanel { Spacing = 10 };
+        foreach (var group in CaptureCatalog)
+        {
+            var flow = new ChipFlowPanel();
+            foreach (var type in group.Types)
+            {
+                flow.Children.Add(MakeChip(type));
+            }
+
+            var block = new StackPanel { Spacing = 6 };
+            block.Children.Add(new TextBlock
+            {
+                Text = group.Title,
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Opacity = 0.75
+            });
+            block.Children.Add(flow);
+            groups.Children.Add(block);
+        }
+
+        // 用户自定义的类型（不在内置目录里）单独一组，保持可撤销。
+        var extrasFlow = new ChipFlowPanel();
+        var extrasSection = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+        extrasSection.Children.Add(new TextBlock
+        {
+            Text = "自定义",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Opacity = 0.75
+        });
+        extrasSection.Children.Add(extrasFlow);
+        groups.Children.Add(extrasSection);
+
+        void ShowExtras()
+        {
+            var extras = enabled.Except(CaptureCanonical, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(type => type, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            extrasFlow.Children.Clear();
+            foreach (var type in extras)
+            {
+                extrasFlow.Children.Add(MakeChip(type));
+            }
+
+            extrasSection.Visibility = extras.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var newType = new TextBox { PlaceholderText = "添加类型，例如 ISO", Width = 200 };
+        var addType = new Button { Content = "添加" };
+        void AddType()
+        {
+            var type = NormalizeType(newType.Text);
+            if (type.Length == 0 || type.Contains(' '))
+            {
+                return;
+            }
+
+            enabled.Add(type);
+            newType.Text = "";
+            Persist();
+            ShowExtras();
+            foreach (var repaint in repainters)
+            {
+                repaint();
+            }
+        }
+
+        addType.Click += (_, _) => AddType();
+        newType.KeyDown += (_, e) =>
+        {
+            if (e.Key == global::Windows.System.VirtualKey.Enter)
+            {
+                AddType();
+                e.Handled = true;
+            }
+        };
+
+        var allOn = new Button { Content = "全部接管" };
+        allOn.Click += (_, _) =>
+        {
+            enabled.Clear();
+            foreach (var type in CaptureCanonical)
+            {
+                enabled.Add(type);
+            }
+
+            Persist();
+            ShowExtras();
+            foreach (var repaint in repainters)
+            {
+                repaint();
+            }
+        };
+
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        toolbar.Children.Add(allOn);
+        toolbar.Children.Add(newType);
+        toolbar.Children.Add(addType);
+
+        RefreshStatus();
+        ShowExtras();
+
+        PagePanel.Children.Add(Card(
+            status,
+            toolbar,
+            groups,
+            InfoLine("点标签切换是否接管；白名单为空时等于不限制。扩展读取 /rules 握手，改完无需重启浏览器。")));
+
+        // 排除站点与最小体积：与 macOS 同一页维护，扩展页不再重复。
+        var sitesBox = new TextBox
+        {
+            AcceptsReturn = true,
+            Height = 96,
+            TextWrapping = TextWrapping.Wrap,
+            Text = string.Join(Environment.NewLine, _manager.Config.ExcludedSites),
+            PlaceholderText = "每行一个域名后缀，例如 example.com"
+        };
+        var minBox = new NumberBox
+        {
+            Minimum = 0,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = Math.Max(0, _manager.Config.CaptureMinSize) / 1024.0,
+            Width = 160
+        };
+        var applyRules = new Button
+        {
+            Content = "应用接管规则",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyRules.Click += (_, _) =>
+        {
+            var sites = sitesBox.Text
+                .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(site => site.Trim())
+                .Where(site => site.Length > 0)
+                .ToList();
+            var bytes = double.IsNaN(minBox.Value) ? 0 : (long)Math.Max(0, minBox.Value) * 1024;
+            _manager.SetCaptureRules(CurrentExtensions(), sites, bytes);
+            RefreshStatus();
+            StatusText.Text = $"接管规则已保存：{_manager.Config.CaptureExtensions.Count} 种类型 · "
+                              + $"{_manager.Config.ExcludedSites.Count} 个排除站点 · "
+                              + $"{bytes / 1024} KB 起";
+        };
+
+        PagePanel.Children.Add(Card(
+            new TextBlock { Text = "排除站点", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            sitesBox,
+            Field("最小体积（KB，0 表示不限制）", minBox),
+            applyRules,
+            InfoLine("命中排除站点时网关返回 403 site_excluded，扩展不会把下载交过来。")));
+    }
+
     private void BuildBrowserPage()
     {
         AddHeader("浏览器扩展", "本地网关与 Click'n'Load 2 均只监听回环地址；扩展本体位于 windows/browser-extension。");
@@ -1426,21 +1711,220 @@ public sealed partial class OptionsWindow : Window
 
     private void BuildAboutPage()
     {
-        AddHeader("关于 Siphon", "Windows 移植版当前的工程状态。");
+        AddHeader("关于 Siphon", "作者、版本与更新来源。");
 
-        var version = typeof(OptionsWindow).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+        // 作者区：问题反馈与新版本发布都在 GitHub 上。
+        var authorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        authorRow.Children.Add(new FontIcon { Glyph = "\uE77B", FontSize = 16 });
+        authorRow.Children.Add(new TextBlock { Text = "XINKEJU", FontSize = 14 });
+        authorRow.Children.Add(new HyperlinkButton
+        {
+            Content = "github.com/XINKEJU",
+            NavigateUri = new Uri("https://github.com/XINKEJU/Siphon"),
+            Padding = new Thickness(0)
+        });
+
+        PagePanel.Children.Add(Card(
+            authorRow,
+            InfoLine("问题反馈与新版本发布都在 GitHub 上。"),
+            new TextBlock
+            {
+                Text = "许可证：MIT。aria2 以独立进程调用，不随本应用分发。",
+                FontSize = 11,
+                Opacity = 0.6,
+                TextWrapping = TextWrapping.Wrap
+            }));
+
+        // 软件更新：默认从 GitHub Releases 取最新版本，限流时回落 Atom。
+        var checker = new UpdateChecker();
+        var status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
+        var notes = new TextBlock
+        {
+            FontSize = 11,
+            Opacity = 0.65,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 8,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Visibility = Visibility.Collapsed,
+            IsTextSelectionEnabled = true
+        };
+        var releaseLink = new HyperlinkButton { Content = "在 GitHub 查看这次发布", Padding = new Thickness(0) };
+        releaseLink.Visibility = Visibility.Collapsed;
+
+        var checkButton = new Button { Content = "检查更新" };
+        var installButton = new Button { Content = "下载并安装", Visibility = Visibility.Collapsed };
+        var currentLine = new TextBlock
+        {
+            Text = $"当前版本 {UpdateChecker.CurrentVersion}",
+            FontSize = 12,
+            Opacity = 0.7
+        };
+
+        var checkRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        checkRow.Children.Add(checkButton);
+        checkRow.Children.Add(currentLine);
+        checkRow.Children.Add(installButton);
+
+        checkButton.Click += async (_, _) =>
+        {
+            checkButton.IsEnabled = false;
+            status.Text = "检查中…";
+            notes.Visibility = Visibility.Collapsed;
+            releaseLink.Visibility = Visibility.Collapsed;
+            installButton.Visibility = Visibility.Collapsed;
+            try
+            {
+                var result = await checker.CheckCurrentAsync(CancellationToken.None);
+                status.Text = result.Eligible
+                    ? $"发现新版本 {result.Latest}"
+                    : $"已是最新版本（{result.Current}）";
+                if (!string.IsNullOrWhiteSpace(result.Notes))
+                {
+                    notes.Text = result.Notes;
+                    notes.Visibility = Visibility.Visible;
+                }
+
+                if (!string.IsNullOrWhiteSpace(result.PageUrl) &&
+                    Uri.TryCreate(result.PageUrl, UriKind.Absolute, out var page))
+                {
+                    releaseLink.NavigateUri = page;
+                    releaseLink.Visibility = Visibility.Visible;
+                }
+
+                // 只有拿到可校验资产才提供自动安装；Atom 兜底只能打开发布页。
+                installButton.Visibility = result.Eligible ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                status.Text = "检查失败：" + ex.Message;
+            }
+            finally
+            {
+                checkButton.IsEnabled = true;
+            }
+        };
+
+        installButton.Click += async (_, _) =>
+        {
+            installButton.IsEnabled = false;
+            status.Text = "下载并校验更新包…";
+            try
+            {
+                var result = await checker.InstallCurrentAsync(dryRun: false, CancellationToken.None);
+                status.Text = $"已校验并启动替换脚本：{result.Path}";
+            }
+            catch (Exception ex)
+            {
+                status.Text = "安装失败：" + ex.Message;
+            }
+            finally
+            {
+                installButton.IsEnabled = true;
+            }
+        };
+
+        var autoCheck = new ToggleSwitch
+        {
+            Header = "启动时自动检查更新",
+            IsOn = _manager.Config.UpdateAutoCheckEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        autoCheck.Toggled += (_, _) =>
+        {
+            _manager.Config.UpdateAutoCheckEnabled = autoCheck.IsOn;
+            SaveConfig();
+        };
+
+        var sourceBox = new ComboBox { Width = 260, Header = "更新来源" };
+        sourceBox.Items.Add(new ComboBoxItem { Content = "GitHub Releases", Tag = UpdateSource.GitHub });
+        sourceBox.Items.Add(new ComboBoxItem { Content = "自定义 JSON 更新源", Tag = UpdateSource.Feed });
+        sourceBox.Items.Add(new ComboBoxItem { Content = "不检查", Tag = UpdateSource.Disabled });
+        var currentSource = checker.ResolveSource();
+        sourceBox.SelectedIndex = currentSource switch
+        {
+            UpdateSource.Feed => 1,
+            UpdateSource.Disabled => 2,
+            _ => 0
+        };
+
+        var feedBox = new TextBox
+        {
+            Text = checker.ResolveFeedUrl(),
+            PlaceholderText = "HTTPS 更新源 JSON",
+            Visibility = currentSource == UpdateSource.Feed ? Visibility.Visible : Visibility.Collapsed
+        };
+        var feedHint = new TextBlock
+        {
+            Text = "自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。",
+            FontSize = 11,
+            Opacity = 0.6,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = feedBox.Visibility
+        };
+
+        sourceBox.SelectionChanged += (_, _) =>
+        {
+            var source = sourceBox.SelectedItem is ComboBoxItem { Tag: UpdateSource value }
+                ? value
+                : UpdateSource.GitHub;
+            checker.SetSource(source);
+            feedBox.Visibility = source == UpdateSource.Feed ? Visibility.Visible : Visibility.Collapsed;
+            feedHint.Visibility = feedBox.Visibility;
+            StatusText.Text = source switch
+            {
+                UpdateSource.GitHub => $"更新来源已设为 GitHub Releases（{UpdateChecker.GitHubRepo}）",
+                UpdateSource.Feed => "更新来源已设为自定义 JSON 更新源",
+                _ => "已关闭更新检查"
+            };
+        };
+
+        var saveFeed = new Button { Content = "保存更新源" };
+        saveFeed.Click += (_, _) =>
+        {
+            checker.SetFeedUrl(feedBox.Text);
+            StatusText.Text = string.IsNullOrWhiteSpace(feedBox.Text)
+                ? "自定义更新源已清空"
+                : "自定义更新源已保存";
+        };
+
+        var sourceRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        sourceRow.Children.Add(feedBox);
+        sourceRow.Children.Add(saveFeed);
+
+        PagePanel.Children.Add(Card(
+            checkRow,
+            status,
+            notes,
+            releaseLink,
+            autoCheck,
+            sourceBox,
+            sourceRow,
+            feedHint,
+            new TextBlock
+            {
+                Text = $"默认从 {UpdateChecker.GitHubRepo} 的 Releases 取最新版本；REST 接口限流（60 次/小时）时"
+                       + "自动回落 Atom，只提示版本并打开发布页。安装前校验资产 SHA-256，校验失败即取消。",
+                FontSize = 11,
+                Opacity = 0.6,
+                TextWrapping = TextWrapping.Wrap
+            }));
+
+        var version = UpdateChecker.CurrentVersion;
         PagePanel.Children.Add(Card(
             InfoLine($"版本：{version}"),
             InfoLine($"运行环境：{Environment.OSVersion.VersionString} · .NET {Environment.Version}"),
-            InfoLine("下载引擎：原生 HTTP 单流 + aria2（BT / Magnet / Metalink）"),
-            InfoLine("协议：http / https / ftp / ftps / sftp（取决于 aria2 构建）/ magnet / torrent / metalink"),
+            InfoLine("下载引擎：原生 HTTP（单流 + 可选多段并发）+ aria2 + curl + 流式（HLS/DASH）+ 外部工具（yt-dlp/gallery-dl）"),
+            InfoLine("协议：http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k"),
             InfoLine("本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接"),
             InfoLine("托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S"),
-            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 13 页")));
+            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 14 页")));
 
         AddNotImplemented(
-            "HLS / DASH / eD2K / yt-dlp / gallery-dl（B3/B4/B5/B9）",
-            "SCP / rsync / NFS / AFP（B7）",
-            "扩展本体与全套 locale（D5/D7/D8）");
+            "TrueSize 稀疏预分配（B2，分段引擎为可选开关）",
+            "DRM 与直播跟播（B4）",
+            "Liquid Glass 材质（E9，Windows 无等价物，用 Mica/Acrylic 回退）",
+            "MSI 安装包（F6，WiX 源与脚本齐全，需实际构建）",
+            "睡眠/关机受系统策略约束（F10）");
     }
 }

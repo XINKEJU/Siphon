@@ -29,16 +29,16 @@ public static class ThemeManager
     public static readonly IReadOnlyList<ThemeDefinition> Themes = new[]
     {
         new ThemeDefinition("siphon", "Siphon（默认）", 0xFF151922, 0xFFF7F9FC, 0xFF38BDF8, 0xFF2563EB),
-        new ThemeDefinition("classic", "Classic", 0xFF1F1F1F, 0xFFF0F0F0, 0xFF4A90E2, 0xFF0A246A),
-        new ThemeDefinition("native", "Native", 0xFF202020, 0xFFF5F5F5, 0xFF4CC2FF, 0xFF0078D4),
-        new ThemeDefinition("metro", "Metro", 0xFF1D1D1D, 0xFFFFFFFF, 0xFF00B7C3, 0xFF00A4EF),
-        new ThemeDefinition("adwaita", "Adwaita", 0xFF242424, 0xFFFAFAFA, 0xFF78AEED, 0xFF3584E4),
-        new ThemeDefinition("breeze", "Breeze", 0xFF232629, 0xFFEFF0F1, 0xFF3DAEE9, 0xFF2980B9),
-        new ThemeDefinition("luna", "Luna", 0xFF2B2B2B, 0xFFECE9D8, 0xFF6C9BE8, 0xFF316AC5),
-        new ThemeDefinition("aero", "Aero", 0xFF16232E, 0xFFF0F7FC, 0xFF6FC3FF, 0xFF0078D7),
-        new ThemeDefinition("aqua", "Aqua", 0xFF1E1E1E, 0xFFECECEC, 0xFF64D2FF, 0xFF007AFF),
-        new ThemeDefinition("emerald", "Emerald", 0xFF10231C, 0xFFF2FAF6, 0xFF34D399, 0xFF059669),
-        new ThemeDefinition(CustomThemeStore.Id, "Custom（自定义）", 0xFF151922, 0xFFF7F9FC, 0xFF38BDF8, 0xFF2563EB)
+        new ThemeDefinition("classic", "经典（Classic）", 0xFF1F1F1F, 0xFFF0F0F0, 0xFF4A90E2, 0xFF0A246A),
+        new ThemeDefinition("native", "原生（Native）", 0xFF202020, 0xFFF5F5F5, 0xFF4CC2FF, 0xFF0078D4),
+        new ThemeDefinition("metro", "磁贴（Metro）", 0xFF1D1D1D, 0xFFFFFFFF, 0xFF00B7C3, 0xFF00A4EF),
+        new ThemeDefinition("adwaita", "GNOME（Adwaita）", 0xFF242424, 0xFFFAFAFA, 0xFF78AEED, 0xFF3584E4),
+        new ThemeDefinition("breeze", "KDE（Breeze）", 0xFF232629, 0xFFEFF0F1, 0xFF3DAEE9, 0xFF2980B9),
+        new ThemeDefinition("luna", "Windows XP（Luna）", 0xFF2B2B2B, 0xFFECE9D8, 0xFF6C9BE8, 0xFF316AC5),
+        new ThemeDefinition("aero", "Windows 7（Aero）", 0xFF16232E, 0xFFF0F7FC, 0xFF6FC3FF, 0xFF0078D7),
+        new ThemeDefinition("aqua", "水蓝（Aqua）", 0xFF1E1E1E, 0xFFECECEC, 0xFF64D2FF, 0xFF007AFF),
+        new ThemeDefinition("emerald", "翡翠（Emerald）", 0xFF10231C, 0xFFF2FAF6, 0xFF34D399, 0xFF059669),
+        new ThemeDefinition(CustomThemeStore.Id, "自定义（Custom）", 0xFF151922, 0xFFF7F9FC, 0xFF38BDF8, 0xFF2563EB)
     };
 
     private static readonly ConditionalWeakTable<DependencyObject, FontBaseline> FontBaselines = new();

@@ -167,10 +167,11 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 - **A8 每任务进度窗口**：概览 / 分段 / 连接三个 tab；数据每 500 ms 从
   `DownloadManager.Find` 读取，分段位图按真实进度点亮，连接页只显示引擎真实上报的
   `Peers`（aria2 connections），不伪造远端地址表。
-- **A9 Options 13 页**：常规、网络与限速、队列、外观、通知、完成动作、调度器、
-  浏览器扩展、本地接口、命令行、代理与 DNS、高级、关于。真实生效项：下载目录、并发数、
+- **A9 Options 14 页**：常规、网络与限速、队列、外观、通知、完成动作、调度器、
+  浏览器扩展、文件类型、本地接口、命令行、代理与 DNS、高级、关于。真实生效项：下载目录、并发数、
   冲突策略、自动归档、限速、空闲限速、每小时配额、队列启停、10 套主题与界面缩放、
   气泡通知开关、完成动作/提示音、Webhook、Click'n'Load、调度器、外部工具路径、
+  接管文件类型（分组标签网格）、排除站点与最小体积、
   令牌显示与轮换、日志目录、数据目录。未实现项在对应页面逐条列出，不用假控件冒充。
 - **A10 对话框**：任务属性、文件哈希校验（MD5/SHA-1/SHA-256/SHA-512）、列设置与重置、
   最近任务、快捷键帮助、查找、Link Grabber；工具栏调度器按钮现在直接打开 Options 的调度器页。
@@ -385,7 +386,7 @@ HKCU 原生消息宿主键；`-Browser` 可指定单一浏览器，`-Unregister`
 ### 2026-12-05 产品壳层与 P1 实测
 
 - 菜单与快捷键：UIAutomation 找到「文件 / 编辑 / 查看 / 任务 / 帮助」5 个菜单与 20 个
-  `KeyboardAccelerator`；`Ctrl+Shift+O` 打开 Options 13 页。
+  `KeyboardAccelerator`；`Ctrl+Shift+O` 打开 Options 14 页。
 - Options：13 个导航项逐页切换均成功，进程保持响应；「应用常规设置」写入
   `config.json`（`downloadDirectory/concurrent/conflictPolicy/autoCategorize`）。
 - 每任务进度窗口：`查看 → 任务进度窗口` 打开「Siphon 任务进度」，
@@ -543,6 +544,39 @@ Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组�
 验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；`checksum-verify`
 对 crc32 真/篡改两例分别返回 `ok:true/false`、crc-32 别名与 sha-256 裸 hex 均正确归一化、
 非法 spec 明确报错；CRC32 与 Python zlib 交叉验证一致。
+
+### 2026-12-08 远端 129cbb7 对齐（更新源默认 GitHub / 文件类型标签页 / 主题名 / 关于页）
+
+远端新增两个 macOS 提交（`6690bde`、`129cbb7`），Windows 侧同步落地：
+
+- **更新检查默认拉 GitHub Releases**：默认源改为 `GET /repos/{owner}/{repo}/releases/latest`
+  （`XINKEJU/Siphon`，可用 `SIPHON_UPDATE_REPO` 覆盖）。版本取 `tag_name` 去 `v` 前缀，
+  说明取 `body`，安装包取首个 `.exe`（优先名字含 siphon），SHA-256 取资产 `digest` 字段；
+  `draft`/`prerelease` 跳过。REST 按 IP 限流 60 次/小时，`403`/`429` 或网络失败时回落
+  `releases.atom`（无配额、无资产列表），只提示版本并打开发布页。
+- **更新来源可选**：新增 `UpdateSource`（`github` / `feed` / `disabled`），配置写入
+  `update-config.json` 的 `source`；已配置的自定义 feed 优先于默认源，显式 `source` 优先级最高。
+  CLI 新增 `siphon feature update-source '{"source":"github"}' --local`（读取/设置来源与 feed URL），
+  以及离线自测 `update-parse-release`（解析 release JSON 或 atom，核对 digest 前缀与 draft 跳过）。
+- **安装路径分信任根**：GitHub 发布由资产 SHA-256 授权（不要求 Ed25519）；无摘要的版本不自动替换，
+  只给发布页。自定义 feed 仍强制 Ed25519 验签。`UpdateCheckResult` 增 `PageUrl` / `Origin`。
+- **文件类型页（新增第 14 页）**：接管规则从「只有配置项、没有界面」改为分组标签网格
+  ——压缩包 / 文档与电子书 / 安装包与镜像 / 音视频 / 其他，点击切换、可加自定义类型、
+  可全部接管；超长扩展名用自绘 `ChipFlowPanel` 流式换行，不被拆行。同页维护排除站点与最小体积，
+  写入 `CaptureExtensions` / `ExcludedSites` / `CaptureMinSize`，扩展读 `/rules` 立即生效。
+- **主题名中文化**：外观页主题显示为「中文名（原名）」，如「经典（Classic）」「Windows 7（Aero）」
+  「水蓝（Aqua）」「翡翠（Emerald）」。
+- **关于页**：新增作者区（XINKEJU · github.com/XINKEJU，可点击）、当前版本行、更新说明与
+  「在 GitHub 查看这次发布」、更新来源选择器（仅自定义源显示 URL 输入）、启动自动检查开关；
+  顺带修正过时的「未实现」列表（HLS/DASH/eD2K/yt-dlp 等早已落地）。
+- **版本号**：三个 Windows 项目的程序集版本统一为 `0.6.2`，`UpdateChecker.CurrentVersion`
+  不再回落到 `1.0.0.0`。
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64` 0 警告 0 错误；`update-source` 默认返回
+`github` + 正确 release/atom 地址；`update-parse-release` 对 draft 拒绝、对 `SHA256:` 大写前缀
+正确提取、对 atom 只给版本与页面；真实 `update-check` 命中 GitHub API（latest 0.6.0，origin github，
+macOS 资产无 `.exe` 因此 `eligible:false` 且给出发布页）；`source=disabled` 时明确返回
+「更新检查已关闭」；残留 feedUrl 在 `source=github` 下不再劫持检查。
 
 ## 尚未实现（后续阶段）
 

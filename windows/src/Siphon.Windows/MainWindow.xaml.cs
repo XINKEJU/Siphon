@@ -1918,7 +1918,7 @@ public sealed partial class MainWindow : Window
             return Task.CompletedTask;
         }
 
-        // A9：独立 Options 窗口，13 个页面；主题回调与主窗口共用。
+        // A9：独立 Options 窗口，14 个页面；主题回调与主窗口共用。
         var window = new OptionsWindow(_manager, ApplyThemeSelection, ApplyUiSettingsChanged, initialPage);
         window.Activate();
         return Task.CompletedTask;

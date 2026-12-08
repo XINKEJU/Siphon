@@ -84,7 +84,7 @@
 | A6 | 详情列 / 预览列 | SwiftUI 私有列 + Quick Look 图标 | 🟡 | 已对齐 | 有进度、大小、速率、队列、时间、路径、打开文件/所在文件夹；`ThumbnailFactory`（Shell 缩略图）+ `PreviewWindow`（图片/文本预览，Ctrl+Y）已实现。 |
 | A7 | 五组菜单 + 20 快捷键 | `SiphonApp.swift:87-289` | 🟡 | 已对齐 | `MenuBar` 五组 + 20 个 `KeyboardAccelerator`，全部接真实动作；UIA 实测通过。 |
 | A8 | 每任务进度窗口（三 tab、分段位图、连接表） | `MDMProgressPanel.swift` | 🟡 | 已对齐 | `TaskProgressWindow` 概览/分段/连接，500 ms 刷新真实快照；连接页只显示引擎上报值。 |
-| A9 | Options 13 页 | `MDMOptionsView.swift`（82 KB） | 🟡 | 已对齐 | `OptionsWindow` 13 页；真实设置可落盘，未实现项在页面内逐条列出。 |
+| A9 | Options 13 页 | `MDMOptionsView.swift`（82 KB） | 🟡 | 已对齐 | `OptionsWindow` 14 页（多出独立的文件类型页）；真实设置可落盘，未实现项在页面内逐条列出。 |
 | A10 | 10 类对话框 | SwiftUI `.sheet` + `fileImporter` | 🟡 | 已对齐 | Add URL/Add Torrent/Options/Properties/Verify/Columns/Recent/Shortcuts/Find/Link Grabber 均可用；Scheduler 在 Options 调度器页实现（C10）并可由工具栏直达。 |
 | A11 | 下载浮窗（无焦点、速度曲线、4 秒收起） | `DownloadPopupView.swift` | 🔴 | 已对齐 | `WS_EX_NOACTIVATE`+`SWP_NOACTIVATE`、40 次采样曲线、4 秒自动收起；实测不抢焦点。 |
 | A12 | 菜单栏常驻图标 + 面板 | `SystemPresence.swift` | 🔴 | 已对齐 | P0 已完成 `Shell_NotifyIcon`、托盘菜单与下载面板。 |
@@ -155,7 +155,7 @@
 | C13 | 剪贴板链接监听（中文标点切分） | `NSPasteboard.changeCount` | 🟡 | 已对齐 | 按需「从剪贴板添加」与 Link Grabber（中文标点切分）；`DispatcherTimer` 1.5 秒后台轮询监听，可选自动加入任务，Options 可启停。 |
 | C14 | 网络感知（断网暂停/恢复、计费网络） | `NWPathMonitor` | 🔴 | 已对齐 | `NetworkChange.NetworkAvailabilityChanged` 断网暂停、恢复后继续此前任务；计费网络未区分。 |
 | C15 | 崩溃防护、2 MB 轮转日志、冻结看门狗 | signal + `os_log` + `sample` | 🟡 | 已实现 | 日志轮转 + UI/AppDomain 异常 + `UiWatchdog`（1 秒心跳、30 秒阈值、`freeze-*.txt` 线程/句柄/IPC 快照、恢复日志）；已用 `SuspendThread` 实测。 |
-| C16 | 自动更新（feed + SHA-256 + 签名校验 + 自替换） | `UpdateChecker.swift` | 🟡 | 已实现 | `AutoUpdater.cs` `UpdateChecker`：JSON feed（version/assets/sha256/signature）、SHA-256 校验、`SigningSupport.VerifyDetachedSignature` RSA 验签、自替换 `.cmd` 脚本与回滚；feed 强制可信 HTTPS，CLI `update-check`/`update-status` 实测（含 404 优雅报错）。真实安装需发布 feed。 |
+| C16 | 自动更新（feed + SHA-256 + 签名校验 + 自替换） | `UpdateChecker.swift` | 🟡 | 已实现 | `AutoUpdater.cs` `UpdateChecker`：默认源为 GitHub Releases（`releases/latest`，资产 `digest` 授权，403/429 回落 `releases.atom`），可选自定义 JSON feed（`source=feed`，强制 Ed25519）或关闭；SHA-256 校验、RSA 验签、自替换 `.cmd` 脚本与回滚齐备；CLI `update-check`/`update-install`/`update-source`/`update-parse-release` 实测。真实安装需发布带 `.exe` 资产与摘要的版本。 |
 | C17 | 本地 API 令牌：`0600`、目录 `0700`、常量时间比较 | POSIX 权限 + `SecRandomCopyBytes` | 🔴 | 已对齐 | 令牌/数据目录 ACL 仅当前用户；Options 本地接口页提供令牌显示与轮换。 |
 | C18 | MDXP 远程设备 JSON-RPC 桥 | `MDXPBridge.swift` | 🟢 | 已实现 | `MdxpBridge.cs`：JSON-RPC 2.0，status/tasks.list/add/pause/resume/remove/config.get/set，支持进程内 `DownloadManager` 与回环 API 两条路径；CLI `mdxp-call` 实测 status 返回 `mdxp/1`。 |
 | C19 | 默认浏览器 UA 探测 | LaunchServices/plist | 🟡 | 已实现 | `BrowserUserAgent.cs`：UserChoice ProgId + App Paths + 版本资源，输出 defaultBrowser/UA/engine/version；CLI `browser-ua` 实测识别 Microsoft Edge 158（Blink）。 |
@@ -174,7 +174,7 @@
 | D3 | Native Messaging stdio 网关 | `Sources/SiphonNM` | 🟢 | 已对齐 | 4 字节小端长度帧、`{type:...}` 与 MDM 扁平两种交接、应用未启动时自动拉起。 |
 | D4 | 网关安装/修复 10 种浏览器 | `NativeMessagingHostInstaller.swift:137-411` | 🔴 | 已实现 | `register-native-messaging.ps1` 覆盖 Chrome/Edge/Brave/Chromium/Vivaldi/Opera/Firefox/Zen/LibreWolf/Waterfox；Chromium 系写 `allowed_origins`，Gecko 系写 `allowed_extensions`；9 个 HKCU 根键实测 9/9。 |
 | D5 | 扩展目录同步（Chromium/Firefox + `.xpi`） | `~/Library/Application Support/Siphon/BrowserExtensions/` | 🔴 | 已实现 | `sync-browser-extension.ps1` 写 `%LOCALAPPDATA%\Siphon\BrowserExtensions\{Chromium,Firefox}` 并生成 `SiphonExtension.xpi`（56 条目、51 locale、Firefox manifest）。 |
-| D6 | 扩展规则握手（文件类型/排除站点/最小体积/按浏览器接管） | `BrowserCaptureRules.swift` | 🟢 | 已对齐 | `/rules` 与 `hello` 握手返回文件类型/排除站点/最小体积；`excludedSites`/`captureExtensions`/`captureMinSize` 参与接管判断，命中排除站点返回 403 `site_excluded`。 |
+| D6 | 扩展规则握手（文件类型/排除站点/最小体积/按浏览器接管） | `BrowserCaptureRules.swift` | 🟢 | 已对齐 | `/rules` 与 `hello` 握手返回文件类型/排除站点/最小体积；`excludedSites`/`captureExtensions`/`captureMinSize` 参与接管判断，命中排除站点返回 403 `site_excluded`。Options 新增「文件类型」页，用分组标签网格维护三类规则，扩展无需重启。 |
 | D7 | 扩展 popup / 视频浮钮 / 早期拦截 / 右键六类 / 批量 4 路 | Manifest V3 资源 | 🟢 | 已对齐 | MV3：右键链接/页面/全部链接/CNL、popup 保存令牌与口令、页面链接采集、i18n；`video-button.js` 视频浮钮、`webRequest` 观察式早期拦截（按 Content-Type 分类、排除分片）、`BATCH_CONCURRENCY = 4` 批量限流；失败原因按 `no-ytdlp`/`unnamed`/`not-running`/`unauthorized` 分类。 |
 | D8 | 51 个 `_locales` | `_locales/**` | 🟢 | 已实现 | `windows/browser-extension/_locales` 提供 51 种语言、每种 21 个键；`default_locale=en`，popup/右键/menu 文案全部走 `chrome.i18n`，缺失键回退英文。 |
 | D9 | Automation API（Bearer、Idempotency-Key、错误码、`/schema`、SSE） | `Automation/` | 🟡 | 已实现 | Bearer、`/schema`、统一 `{ok,code,error}`；`Idempotency-Key` 对 `/add` 与 `/browser/add` 做 60 分钟幂等（同键同体回放、异体 409 `idempotency_conflict`）；`GET /events` 为 SSE，推送 `ready`/`tasks` 帧并 15 秒心跳。 |
