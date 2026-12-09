@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://siphon.local/contracts/task-record.v1.json",
+  "title": "Siphon persisted task record (tasks.json row)",
+  "description": "Cross-platform contract for one row of the persisted task list. Derived from macos/Sources/Siphon/Managers/DownloadStore/Services/TaskRecord.swift. IMPORTANT: this is the ON-DISK shape, which deliberately differs from the in-memory DownloadTask model — the protocol field is `proto` (not `protocol`, which is a reserved word in some languages), progress is flattened into `downloaded`/`total`/`uploaded`, and the per-task speed limit is folded in as `speedLimit`. macOS (Swift), Windows (C#) and Rust implementations MUST agree on this shape so a task list can be migrated between clients.",
+  "type": "object",
+  "required": ["id", "name", "source", "destination", "proto", "state", "queueName", "downloaded", "total"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "description": "Task identity. Also the source of the aria2-compatible gid (see aria2-rpc.v1.json)." },
+    "name": { "type": "string", "description": "Display name; usually the destination file name." },
+    "source": { "type": "string", "format": "uri", "description": "Normalized source URL actually handed to an engine." },
+    "destination": { "type": "string", "description": "Absolute destination path." },
+    "proto": {
+      "type": "string",
+      "description": "DownloadProtocol raw value. Named `proto` rather than `protocol` because `protocol` is reserved in Objective-C and awkward in C#.",
+      "examples": ["http", "https", "ftp", "sftp", "bittorrent", "metalink", "magnet", "hls", "dash", "ed2k", "thunder", "flashget", "qqdl", "ftps", "webdav", "webdavs", "s3", "smb", "smbs", "nfs", "afp", "ipfs", "ipns", "scp", "rsync", "file", "data", "playlist", "curl"]
+    },
+    "state": {
+      "type": "string",
+      "enum": ["pending", "active", "paused", "completed", "error", "removed"],
+      "description": "Persisted engine state. See state-machine.v1.md for the user-visible five-state projection and transition rules."
+    },
+    "queueName": { "type": "string", "default": "Default" },
+    "downloaded": { "type": "integer", "minimum": 0, "description": "Flattened from progress.downloadedBytes." },
+    "total": { "type": "integer", "minimum": 0, "description": "Flattened from progress.totalBytes. 0 means unknown size, NOT zero bytes." },
+    "uploaded": { "type": ["integer", "null"], "minimum": 0, "description": "Flattened from progress.uploadedBytes. Null for engines that do not seed, so they never invent zero-valued BT statistics." },
+    "error": { "type": ["string", "null"], "description": "Human-readable failure description." },
+    "lastAttemptAt": { "type": ["string", "null"], "format": "date-time", "description": "Most recent actual engine start/resume attempt; null until first attempted." },
+    "completedAt": { "type": ["string", "null"], "format": "date-time", "description": "When the task last reached `completed`. Null for unfinished tasks. Drives the Recent view across restarts." },
+    "origin": { "type": ["string", "null"], "description": "The exact string the user supplied, before URINormalizer rewrote it. Kept so a vendor link / gateway URI can be re-opened or retried verbatim." },
+    "options": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": "string" },
+      "description": "Engine-specific options (custom headers, user-agent, referer, …). Omitted entirely when empty. Private-window cookies and authorization headers MUST be stripped before persisting."
+    },
+    "checksum": { "type": ["string", "null"], "description": "Expected integrity hash as `algorithm:hex` or bare hex (bare defaults to SHA-256). Supported: md5, sha1, sha256, sha384, sha512. Verified after download completes." },
+    "mirrors": { "type": ["array", "null"], "items": { "type": "string", "format": "uri" }, "description": "Mirror / CDN sources for the same file. The HTTP engine probes the primary first and fails over when the primary is unreachable, errors mid-transfer, or is slow." },
+    "pieceHashes": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Per-piece hashes (Metalink `<pieces>`), enabling block-wise verification with surgical bad-range re-download. Empty/null = no piece checksums." },
+    "pieceLength": { "type": ["integer", "null"], "minimum": 0, "description": "Byte length of one piece. MUST be > 0 if and only if pieceHashes is non-empty." },
+    "speedLimit": { "type": ["integer", "null"], "minimum": 0, "description": "Per-task speed limit in bytes/s, folded in from the store's separate limit map. Null = unlimited." },
+    "priority": { "type": ["integer", "null"], "description": "Scheduling priority within a queue: 1 high, 0 normal, -1 low." },
+    "boost": { "type": ["boolean", "null"], "description": "Exclusive bandwidth: while this task is active, other active tasks yield and are restored to their prior state afterwards. Persisted so it survives a restart." },
+    "connections": { "type": ["integer", "null"], "minimum": 1, "maximum": 128, "description": "Concurrent connections for this task. Default 8; takes effect on the next start/resume." },
+    "ytdlp": { "type": ["boolean", "null"], "description": "Handled by yt-dlp (page link + format selection) instead of resolving to a direct link first." },
+    "ytdlpFormat": { "type": ["string", "null"], "description": "yt-dlp format selector, e.g. `bv*[height<=1080]+ba/b[height<=1080]`." },
+    "gallerydl": { "type": ["boolean", "null"], "description": "Handled by gallery-dl; destination is a gallery folder." },
+    "hlsBandwidth": { "type": ["integer", "null"], "description": "Selected HLS variant by BANDWIDTH. Null = highest quality." },
+    "category": { "type": ["string", "null"], "description": "Explicitly chosen category (MDMCategory raw value). Null = derive from the file name." },
+    "note": { "type": ["string", "null"], "description": "User note (MDM Description column). Never sent as an HTTP header." },
+    "startAt": { "type": ["string", "null"], "format": "date-time", "description": "Scheduled start: the scheduler will not start the task before this instant. Null = immediately. Requires the app to stay running." },
+    "wasActive": { "type": ["boolean", "null"], "description": "True when the task was active/pending at save time, i.e. interrupted by an app quit rather than paused by the user. Drives interrupted-task recovery." }
+  },
+  "x-siphon-rules": {
+    "encoding": "UTF-8 JSON. Dates are ISO 8601 with timezone (Swift's default JSONEncoder date strategy).",
+    "optional-omission": "Fields typed `[\"T\", \"null\"]` are written as JSON null when unset; `options` is omitted entirely when empty.",
+    "forward-compat": "additionalProperties is true on purpose: an older client MUST NOT discard unknown fields written by a newer client, or downgrading would silently drop data.",
+    "never-clobber": "A client that has not successfully read the file MUST NOT write an empty list back — that would erase real on-disk data.",
+    "private-tasks": "When the 'keep private downloads' preference is off, private tasks are filtered out of the written list; when on, the rows are kept but `cookie` and `authorization` options MUST be stripped."
+  }
+}

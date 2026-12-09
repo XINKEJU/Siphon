@@ -1,0 +1,18 @@
+[package]
+name = "siphon-protocols"
+description = "Siphon 协议层：URI 解析与归一化、专用链、播放列表、Metalink、S3 SigV4、NetRC、Content-Disposition"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+# serde 已被 siphon-core 链接，这里只多出派生宏，不增加二进制体积。
+serde.workspace = true
+# JSON 仅用于播放列表的 JSON 数组分支；siphon-engine-http 已链接同一份，不增加体积。
+serde_json.workspace = true
+# S3 SigV4 需要 SHA-256 与 HMAC-SHA256；HMAC 在 s3.rs 内手写，不引入 hmac crate。
+sha2.workspace = true
+thiserror.workspace = true

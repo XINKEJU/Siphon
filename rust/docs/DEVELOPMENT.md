@@ -1,0 +1,532 @@
+# Siphon Rust 版开发文档
+
+> 状态：**阶段 1 已完成（`siphon-core` / `siphon-engine-http` / `siphon-protocols`，258 测试全绿）。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
+> 返回 [rust/README.md](../README.md)
+
+---
+
+## 0. 已锁定的三个前提
+
+本文所有结论建立在你已确认的三项决策上。若任一项改变，第 3、4 节的方案需要重做。
+
+| 决策 | 选择 | 直接后果 |
+|---|---|---|
+| 平台范围 | **跨平台三端**（macOS / Windows / Linux） | UI 必须跨平台，**不能**用 AppKit/objc2；原生观感（Liquid Glass、SF Symbols）全部放弃 |
+| 体积 vs 观感 | **均衡：egui 级别** | 接受 4–10 MB 的 UI 底座，自绘外观，非系统原生控件 |
+| 协议覆盖 | **BT/SFTP 走成熟 Rust 库，Metalink 自写；不带 aria2** | BT/magnet 用 `librqbit`（Apache-2.0），SFTP 用 `russh`+`russh-sftp`（Apache-2.0），Metalink 自写约 200 行；**不携带 `aria2c`** —— `upstreams.toml` 的 aria2 条目对 Rust 版不适用；**代价：BT 在加密 swarm 上存在功能性退化**（见 1.5.4） |
+
+> **修订记录（2026-12-09，三次）**
+> 1. 本项原为「全协议自研，不带 aria2」。经可行性核查后改为「BT/SFTP 走成熟库 + Metalink 自写」，理由见第 1.5 节。
+> 2. 曾确认「保留 aria2c 作为 BT 专用回退」，导致体积收益归零（Rust 版 21–28 MB，可能超过现状 28 MB）。
+> 3. **最终决定：不保留回退，以体积优先。** 代价是接受 BT 在加密 swarm 上的退化，出路见 1.5.4（补 MSE 补丁 / UI 明示）。
+
+第 3 项决策的代价需要先说清楚：现有 macOS 版之所以只有 28 MB，部分原因是它把 BT/SFTP/Metalink 甩给了外部 `aria2c` 进程（3.1 MB 二进制 + 7.5 MB Frameworks 依赖，**合计 10.8 MB，占 38%**）。**去掉 aria2 意味着这部分体积要由 Rust 版自己吞下**，而 librqbit + russh 的体积大概率高于 aria2c。这是「最小体积」与「协议自持」之间的核心张力，第 4 节给出解法。
+
+需要同时明确：本文的「不走 aria2」**不等于「自研 BT 栈」**。BT 是本项目风险最高的协议，交给成熟库承接；真正自写的只有 Metalink 解析。第 1.5 节给出这一判断的完整依据。
+
+---
+
+## 1. 移植来源：哪些代码可以搬，哪些必须重写
+
+### 1.1 可移植性分级（实测，非估算）
+
+对 `macos/Sources/Siphon` 全部 248 个文件按「是否 import UI 框架 / 是否依赖平台网络与加密 API」做机械分类：
+
+| 级别 | 文件数 | 行数 | 占比 | 含义 |
+|---|---:|---:|---:|---|
+| **A 纯逻辑** | 96 | 13,557 | 30% | 无 UI 依赖、无平台 API。可直接按算法重写，行为可用现有测试向量校验 |
+| **B 换 API** | 48 | 11,860 | 26% | 逻辑可搬，但网络/加密/进程/文件 API 必须换成 Rust 等价物 |
+| **C JS 宿主** | 6 | 909 | 2% | 依赖 JavaScriptCore（PAC 解析、插件宿主），Rust 侧需换 JS 引擎 |
+| **D 界面层** | 98 | 19,049 | 42% | SwiftUI/AppKit 视图，**全部废弃重写**（egui 下无等价物） |
+
+> 关键结论：**约 56% 的代码（25,417 行）在 Rust 版里有对应产物，42% 的界面代码必须推倒重来。** 界面不是「移植」，是「按 MDM 契约重新实现」。
+
+### 1.2 A 级：直接按算法重写（13,557 行）
+
+这些模块的行为已被 `macos/Tests/` 的向量测试锁定，重写后必须跑通同一批用例。
+
+| 模块 | 行数 | 移植要点 |
+|---|---:|---|
+| `Engines/ED2K/*`（MD4、分块哈希、链接解析、TCP 协议） | 1,288 | 纯字节协议。MD4 有 RFC 1320 官方向量；eD2K 哈希分块 9,728,000 字节 |
+| `Engines/NativeHTTP/SegmentCoordinator` | 291 | 动态分段 + work-stealing，是 Siphon 的核心差异化能力 |
+| `Engines/NativeHTTP/MirrorSelector` + `HostHealthStore` | 223 | 多 CDN 故障转移与主机健康度，纯排序逻辑 |
+| `Engines/NativeHTTP/SegmentAdvisor` | 69 | CPU 核数 + 每段 1 MiB 的段数决策 |
+| `Protocols/SpecialLinks` / `PlaylistImporter` / `MetalinkParser` | 421 | 迅雷/快车/QQ旋风 base64 解码、M3U/PLS/ASX/WPL 展开 |
+| `Protocols/S3Signer` | 166 | AWS SigV4，有独立参考向量 |
+| `Protocols/NetRC` / `CredentialScope` / `ContentDisposition` | 577 | 文本解析与凭据作用域规则 |
+| `Managers/SpeedLimitRecent` | 63 | **已有三端共享用例** `shared/specs/speed_limit_recent_cases.tsv`，直接对接 |
+| `Managers/DownloadStore/Control/Aria2CompatRouter` | 316 | aria2 JSON-RPC 兼容层。**即使不用 aria2 也要保留**——它是对外协议契约（AriaNg/Motrix 生态接入） |
+| `Managers/DownloadStore/Control/OpenAPIDocument` | 256 | OpenAPI 3.1 自描述，26 条路径 |
+| `Managers/UpdateChecker+VersionRules` | 265 | 版本比较与资产页解析（digest 按 href 区间绑定） |
+| `MDM/ProductStatus` / `ProductContract` / `StoreMDMBridge` | 682 | 五态状态机与 MDM 命令契约 |
+| `Package/PackageNode` | 424 | GitHub/HuggingFace/Index-of 包树解析 |
+| `RemoteZIPReader`（尾部目录 Range 读取） | 391 | ZIP64 EOCD 定位、central directory 解析、zip slip 防护 |
+| `SiteAdapters/*` | 561 | GD/Mediafire/Rapidgator 等，**注意 Mediafire 已改为「非 HTML 即直链」** |
+| `RSS/FeedManager` | 272 | Atom/RSS 解析 + guid 差分 |
+| `Engines/Shared/ChecksumVerifier` | 109 | crc32/md5/sha1/sha256/384/512 |
+
+### 1.3 B 级：逻辑保留，API 替换（11,860 行）
+
+| Swift 依赖 | 出现文件数 | Rust 替代 | 备注 |
+|---|---:|---|---|
+| `URLSession` | 36 | `ureq`（同步）或 `reqwest` | 见 4.2 体积分析 |
+| `FileManager` / `FileHandle` | 69 | `std::fs` + `std::os::unix::fs` | 预分配需 `F_PREALLOCATE`（macOS）/ `FSCTL_SET_SPARSE`（Win） |
+| `UserDefaults` | 63 | `toml` 或 `serde_json` 配置文件 | 需自建配置层 |
+| `NSLock` / `DispatchQueue` | 36 / 24 | `parking_lot` / `std::sync` | |
+| `CryptoKit` / `CommonCrypto` | 23 / 4 | `ring` 或 `sha2`/`md-5`/`crc32fast` | |
+| `NWListener` / `NWConnection` | 13 | `tokio::net` 或 `std::net` | 回环 HTTP 服务（REST/MCP/预览） |
+| `Process()` | 12 | `std::process::Command` | 外部工具（curl/yt-dlp/gallery-dl/scp/rsync） |
+| `JavaScriptCore` | 7 | `boa_engine` 或 `rquickjs` | PAC `FindProxyForURL`、插件宿主 |
+| `SQLite` | 1 | `rusqlite`（bundled） | 派生索引，JSON 仍权威 |
+
+**需要重写而非替换的特例**：`Protocols/ProxyRouter`（读系统代理）、`DNSConfig`（DoH/DoT）、`NetworkInterfaces`（多网卡绑定）、`MacIntegrationModel`（Dock/菜单栏/通知）——这些在 macOS 上是系统 API，Linux 上根本没有对应物，只能按平台分别实现或直接砍掉。
+
+### 1.4 D 级：界面全部重写（19,049 行）
+
+现有界面是 MDM 契约的完整实现：14 列可排序/拖宽/重排/显隐/过滤的 `NSTableView`、11 项工具栏、18 页设置窗口、10 套主题、100–200% 缩放、87 语言。
+
+egui 是**即时模式**，没有「列宽持久化」「行拖拽重排」这类保留状态控件——这些必须在 egui 之上自建。参考量级：MDM（`misterdownloadmanager`）用 egui 0.37 实现同类界面，其 `crates/app` 是整个项目里最大的 crate。
+
+**明确不做**：Liquid Glass、SF Symbols、Quick Look、服务菜单、Dock 进度条、`kMDItemWhereFroms`、废纸篓删除。这些是 macOS 专有，跨平台版无等价物。
+
+### 1.5 aria2 该不该自研（可行性核查，2026-12-09 补充）
+
+这是「协议覆盖」决策的专项论证，结论是**不自研 BT 栈，但也不采用任何现成的 aria2 Rust 重构**。
+
+#### 1.5.1 aria2 在本项目里只负责 4 个协议
+
+按 `Models/Protocols.swift` 的 `DownloadProtocol.transport` 逐项核对，走 `default → .aria2` 分支的只有：
+
+| 协议 | transport | 实际承接者 |
+|---|---|---|
+| `sftp` | `.aria2` | **aria2** |
+| `bittorrent` | `.aria2` | **aria2** |
+| `metalink` | `.aria2` | **aria2** |
+| `magnet` | `.aria2` | **aria2** |
+| `http` / `https` / `ftp` | `.native` | 原生分段 HTTP 引擎 |
+| `hls` / `dash` / `ed2k` | `.hls` / `.dash` / `.ed2k` | 各自原生引擎 |
+| `ftps` / `smb` / `smbs` / `curl` | `.curl` | 系统 libcurl |
+| `scp` / `rsync` | `.ssh` | OpenSSH / rsync |
+| `nfs` / `afp` | `.mount` | 系统挂载 |
+| `file` / `data` / `playlist` | `.local` | 本地 |
+
+**所以「重写 aria2」实际只有三块：BT 栈、Metalink、SFTP。** 远小于 aria2 全量（HTTP/FTP/BT/Metalink 全协议 + 24 个对外 RPC 方法 + 38 个 CLI flag）。
+
+已用到的 aria2 面（移植时必须覆盖）：
+- **对外 RPC 24 个方法**（实测，从 `Aria2CompatRouter.listMethods` 逐项提取）：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `pause` / `forcePause` / `unpause` / `forceUnpause` / `remove` / `forceRemove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `removeDownloadResult` / `getVersion` / `getSessionInfo` / `saveSession` / `system.listMethods` / `system.multicall`。
+  **另有引擎侧对 aria2 进程的调用**（`getPeers` / `getTrackers` / `setBtTracker` / `setSeedRatio` / `setSeedTime` / `changeOption` / `getOption` / `tellStatus` / `unpause` / `setMaxOverallUploadLimit` / `addTorrent` / `addMetalink`）走 `Aria2TorrentBackend`，**不经过兼容路由**，因此不在对外契约内。
+- **CLI 38 个 flag**：`--enable-rpc` / `--rpc-secret` / `--save-session` / `--input-file` / `--enable-dht6` / `--enable-utp` / `--bt-enable-lpd` / `--bt-detach-seed-only` / `--bt-remove-unselected-file` / `--file-allocation` / `--disk-cache` / `--stop-with-process` 等。
+- **⚠️ `Aria2CompatRouter`（316 行）是对外协议契约**：AriaNg / Motrix 等第三方工具按 aria2 JSON-RPC 接入本应用。**即使内部完全不用 aria2，这 24 个方法的语义也必须保留**，只是改为映射到新引擎。完整契约见 [`../shared/contracts/aria2-rpc.v1.md`](../../shared/contracts/aria2-rpc.v1.md)。
+
+#### 1.5.2 现成的 aria2 Rust 重构：三个全部不可用
+
+| 项目 | 许可证 | 判定 |
+|---|---|---|
+| `balovess/aria2_rust` | **GPL-3.0-or-later**（`Cargo.toml` 字段 + `master/LICENSE` 为 GPLv3 原文） | **与 Siphon 的 MIT 冲突，链接即传染。不可用。** |
+| `myfreeer/ariax` | **无任何许可证** | **无许可证 = 默认保留全部权利，法律上不可用。** |
+| `goshitsarch-eng/gosh-dl` | MIT ✅ | 技术最贴合，但采用率过低 |
+
+补充两点实测细节：
+
+- **ariax 的 BT 不是纯 Rust**：经 `ariax-bt-libtorrent-sys` 用 `cxx` 绑定 **libtorrent-rasterbar 2.1.1（C++）**，构建需 Boost 1.91 + OpenSSL 3.6.3 —— 等于把 aria2 的 dylib 换成 libtorrent 的，与「最小体积」直接冲突。另有 `publish = false`、MSRV 1.88、六个 Phase 6 门槛未闭环、BT 的 CI/sanitizer/fuzz 证据缺失。
+  其许可证核查：根目录 `LICENSE` / `LICENSE.md` / `LICENSE.txt` / `COPYING` / `NOTICE` / `license` / `LICENSE-MIT` / `LICENSE-APACHE` **全部 404**，各 crate 的 `Cargo.toml` 也无 `license` 字段。
+- **gosh-dl 是 MIT 且 API 最贴合**（原生库调用、HTTP 分段 + BT + Metalink + SQLite 持久化 + 全局/单任务限速），但 lib.rs 显示**仅 149 下载/月、仅被自身 `gosh-dl-cli` 依赖、26K SLoC**。作为唯一下载内核依赖，bus factor 风险不可接受。**定位：只借鉴算法思路，不作为依赖。**
+
+#### 1.5.3 选定方案
+
+| 职责 | 方案 | 许可证 | 依据 |
+|---|---|---|---|
+| BT / Magnet | **`librqbit`** | Apache-2.0 | 9.1.0，55,950 下载/月，27 crates 依赖，生态最成熟 |
+| SFTP | **`russh` + `russh-sftp`** | Apache-2.0 | russh-sftp 4.0.0，117 万下载/月，197 crates 依赖 |
+| Metalink | **自写** | — | 约 200 行 XML 解析；gosh-dl 实现可作算法参考 |
+| 对外 RPC | 保留 `Aria2CompatRouter` 语义 | — | 生态契约，见 1.5.1 |
+
+#### 1.5.4 librqbit 的已知缺口（功能性退化，非体积问题）
+
+**librqbit 无 MSE/RC4 协议加密。** 出站与入站均为明文 19 字节握手；出站连接唯一路径是裸 `TcpStream::connect`，无 uTP（9.x 已由 `librqbit-utp` 引入，需确认版本）。
+
+实测证据（FluxDown issue #341，librqbit 8.1.1）：微软官方 Win11 镜像磁力，7 分钟发现 168 个 peer，**147 个连接失败**，live 恒 1–4，速度 <1 MB/s；同引擎下明文 peer 为主的种子可跑 8.7 MB/s。机制是要求加密的 peer 收到明文握手后立即 RST，librqbit 读到 0 字节即标记 Dead 并指数退避（10s 起，×6，24h 封顶），这些 peer 永远连不上。qBittorrent/libtorrent 的对策是 `pe_rc4` + 加密优先明文兜底。
+
+另：**无 WebSeeds（BEP 17/19）**，Internet Archive / Academic Torrents 类种子受影响。
+
+**决策已定（见下），但退化幅度仍需开工前用真实 swarm 实测量化**，以便确定阶段 2 的工作量。三条出路：
+1. 打补丁补 MSE（可参考 gosh-dl 的出站 RC4+DH 实现，MIT）；
+2. 接受该限制，在 UI 上明示；
+3. 保留「检测到加密 swarm 时回退外部 `aria2c`」的 BT 专用可选路径（不承接其他协议）。
+
+**已决策：不保留 aria2c 回退，以体积优先（2026-12-09 最终确认）。**
+
+理由：保留回退需随包分发 `aria2c` 3.1 MB + 6 个 dylib 7.5 MB = 10.8 MB，使 Rust 版达到 21–28 MB（可能超过现状 28 MB），「最小体积」目标完全落空。**体积是本次立项的硬目标，BT 退化是可接受的代价。**
+
+**这条决策的后果必须明确记录 —— 它是功能性退化，不是体积权衡：**
+
+| 后果 | 说明 |
+|---|---|
+| **体积目标恢复** | Rust 版回到 **10–17 MB**，可低于现状 28 MB；`aria2c` 及其 6 个 dylib 完全不打包 |
+| **GPL-2.0-or-later 移除** | 不再分发 aria2 二进制，`upstreams.toml` 的 `aria2` 条目对 Rust 版不适用（Swift 版仍需要，条目保留） |
+| **构建简化** | 无需移植 `Aria2Bootstrap` 的进程管理、会话恢复、GID 收养逻辑；无需三端各备 aria2c |
+| **⚠️ BT 加密 swarm 退化** | **实测 168 peer 中 147 连接失败、速度 <1 MB/s**（FluxDown issue #341）。加密 peer 占比高的公网大种子（典型如 Windows 镜像）会明显掉速，甚至长时间无速度 |
+| **⚠️ 无 WebSeeds（BEP 17/19）** | Internet Archive / Academic Torrents 类种子不可用 |
+
+**退化的处置方案（二选一，或并行）：**
+
+1. **补 MSE 补丁（推荐，阶段 2 内评估）**——在 `siphon-engine-bt` 的连接层实现出站 MSE/RC4 + DH 握手。参考 `gosh-dl` 的实现（MIT，可借鉴算法）：其 README 记载「Outgoing RC4 + DH key exchange; a peer that rejects MSE is retried over a fresh plaintext connection (default `Preferred` policy)」。
+   **难点**：librqbit 的出站连接唯一路径是裸 `TcpStream::connect`（`stream_connect.rs:82`），无加密层插入点。需确认能否通过 `PeerConnection` 的 stream 抽象拦截，或必须 fork librqbit。**这是阶段 2 的技术风险项，不是确定的工作量。**
+2. **UI 明示 + 降级提示（必做兜底）**——当检测到 live peer 长期为个位数且 dead 占比过高时，在任务详情提示「该 swarm 可能要求协议加密，当前 BT 引擎不支持，速度可能受限」。避免用户面对「0 速度」而无解释。
+
+**不做的事**：不提供「用户自行安装 aria2c」的选项 —— 那会把体积问题转嫁为用户体验问题，且违背「不带 aria2」的决策。
+
+---
+
+## 2. 架构与 crate 划分
+
+沿用现有四层边界（界面 / 产品 / 任务 / 引擎），按依赖方向拆 workspace：
+
+```
+rust/
+  Cargo.toml                 workspace 根
+  crates/
+    siphon-core/             任务模型、五态状态机、队列、限速、持久化、调度
+    siphon-protocols/        URINormalizer、专用链、播放列表、Metalink、S3、NetRC、凭据作用域
+    siphon-engine-http/      原生分段 HTTP：SegmentCoordinator、sidecar、镜像、健康度
+    siphon-engine-stream/    HLS / DASH 解析 + SegmentAssembler（共用）
+    siphon-engine-ed2k/      MD4、eD2K 哈希、TCP 客户端
+    siphon-engine-bt/        librqbit 封装（BT / Magnet）
+    siphon-engine-ssh/       russh 封装（SFTP / SCP）
+    siphon-engine-external/  外部进程：curl / yt-dlp / gallery-dl / rsync
+    siphon-api/              回环 REST + MCP + aria2 兼容 JSON-RPC + OpenAPI
+    siphon-nm/               Native Messaging 网关（独立二进制）
+    siphon-cli/              命令行（独立二进制）
+    siphon-ui/               egui 界面
+  tests/                     集成测试 + shared/specs 用例对接
+```
+
+**命名隔离**（沿用 `rust/README.md` 规则）：crate 一律 `siphon-*` 前缀，二进制名 `siphon-rust` / `siphon-nm` / `siphon-cli`，**不得**与 `Siphon`（Swift）或 `Siphon.Core`（C#）同名。
+
+**共享资源只读不复制**：`shared/specs/speed_limit_recent_cases.tsv`（三端共用规则用例）、`shared/i18n/keys.txt`（501 键）。Rust 实现必须跑同一份用例。
+
+---
+
+## 3. 移植方案：分阶段
+
+每阶段结束时 `./scripts/verify.sh` 的等价 Rust 测试必须全绿才进下一阶段。
+
+### 阶段 0：工具链与骨架 —— **已完成**
+
+~~**当前阻塞项：本机 rustup 已装但没有任何 toolchain。**~~
+
+已解决：toolchain 为 `rustc 1.100.1`（`aarch64-apple-darwin`）。
+
+产出：workspace 骨架（edition 2024 / resolver 3 / MSRV 1.89）、`siphon-core` 的任务模型与五态状态机。**CI 三平台编译矩阵尚未建立。**
+
+### 阶段 1：下载内核（最高优先级） —— **已完成**
+
+`siphon-core` + `siphon-protocols` + `siphon-engine-http`。
+
+验收标准对齐 macOS 现有测试 —— 全部通过：
+- 分段续传 sidecar（fingerprint + skip）✅
+- 动态分段 work-stealing ✅
+- 令牌桶限速（全局 / 单任务 / 乌龟三档）✅ —— 并**修正了 Swift 版的 2× 放行 bug**（见实施记录）
+- 校验和 + 完成尺寸策略（**零字节或截断不算成功**）✅
+- 原子改名 `.part → final` ✅
+
+### 阶段 2：流媒体与 P2P
+
+`siphon-engine-stream`（HLS/DASH）+ `siphon-engine-ed2k` + `siphon-engine-bt` + `siphon-engine-ssh`。
+
+HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` 拒绝、无 `EXT-X-ENDLIST` 判定为直播并轮询。
+
+`siphon-engine-bt` / `siphon-engine-ssh` 是**封装层**而非协议实现，按 1.5.3 节选定方案接入。验收标准：
+- `siphon-engine-bt`：`librqbit` 承接 BT/magnet；覆盖 `getFiles` / `getPeers` / `getTrackers` / `setSeedRatio` / `setSeedTime` 的语义（现有 UI 的五页进度窗口与自动化依赖这些）
+- **不移植 `Aria2Bootstrap`**（已决策不带 aria2c，见 1.5.4）：无进程管理、会话恢复、GID 收养逻辑；BT 状态持久化改由 `siphon-core` 统一管理
+- **MSE 退化处置（必做）**：至少实现「live peer 长期个位数 + dead 占比过高」时的 UI 降级提示；阶段 2 内评估补 MSE 补丁的可行性（难点见 1.5.4）
+- `siphon-engine-ssh`：`russh` + `russh-sftp` 承接 SFTP；SCP 仍走系统 OpenSSH（`.ssh` transport 未变）
+- Metalink：自写解析，输出镜像 + 校验和，喂给 `siphon-engine-http`
+- **必须重映射 `Aria2CompatRouter` 的 24 个方法语义**，保证 AriaNg / Motrix 接入不破；契约已固化到 `shared/contracts/aria2-rpc.v1.md`（见 4.5.2）
+
+### 阶段 3：本地服务与集成
+
+`siphon-api` + `siphon-nm` + `siphon-cli`。
+
+**这部分的价值最高**：浏览器扩展（MV3，含 51 locale）已经写好，只要 Rust 版实现同样的 `127.0.0.1:17801` 契约与 4 字节小端长度帧的 Native Messaging 协议，扩展可以零改动复用。保留 aria2 兼容 JSON-RPC 端点也能白得 AriaNg/Motrix 生态。
+
+### 阶段 4：界面
+
+`siphon-ui`（egui）。按 MDM 契约重写：分类树 + 14 列任务表 + 工具栏 + 设置窗口 + 进度窗口 + 主题 + 缩放 + i18n。
+
+### 阶段 5：打包与自更新
+
+三平台安装包、签名、自更新。macOS 侧可复用现有 `scripts/make-dmg.sh` 的思路。
+
+---
+
+## 4. 最小体积方案
+
+### 4.1 现状基线（实测）
+
+当前 macOS `.app` 共 **28 MB**：
+
+| 部分 | 体积 | 说明 |
+|---|---:|---|
+| `Contents/MacOS/Siphon` | 13 MB | Swift 主二进制（`-Osize` + WMO + dead_strip） |
+| `Contents/Frameworks` | 7.5 MB | **aria2 的依赖**（libcrypto 4.8 / libsqlite3 1.2 / libssl 1.0 / libssh2 0.26 / libcares 0.22 / libintl 0.21） |
+| `Resources/aria2c` | 3.1 MB | 外部 BT 内核 |
+| `Resources/AppIcon.icns` | 1.7 MB | |
+| `Resources/BrowserExtension` | 1.0 MB | MV3 扩展 |
+| `Resources/i18n` | 392 KB | 93 个语言文件 |
+| `Resources/SiphonExtension.crx` | 236 KB | |
+
+**关键观察：10.8 MB（38%）与 aria2 相关**（`aria2c` 3.1 MB + 其 6 个 dylib 7.5 MB）。这部分体积会转移成 Rust 依赖。
+
+归属判定依据 `otool -L`：`Resources/aria2c` 依赖全部 6 个 bundle 内 dylib；而主程序 `MacOS/Siphon` **只用系统 `/usr/lib/libsqlite3.dylib` 与 `CryptoKit.framework`，不依赖任何 bundle 内 dylib** —— 因此这 7.5 MB 纯属 aria2 携带。（`libSiphonBridge.dylib` 96 KB 属应用自身，不计入。）
+
+### 4.2 体积预算（估算，需实测验证）
+
+| 组件 | 估算增量 | 依据 |
+|---|---:|---|
+| egui + eframe（glow 后端） | 4–6 MB | 社区实测 4–10 MB；`glow` 比 `wgpu` 小 |
+| HTTP 栈 + TLS | 1–2 MB | `ureq` + `rustls`：rustls/ring 约 1 MB |
+| librqbit（BT） | 3–6 MB | 33K SLoC + 完整 BT 协议栈，依赖树 35–98 MB 源码 |
+| russh（SFTP/SCP） | 1–2 MB | 纯 Rust SSH，需 crypto backend |
+| 压缩 / 加密 / 解析 | 1 MB | flate2、sha2、quick-xml、serde |
+| **合计** | **10–17 MB** | **不携带 aria2c**（已决策，见 1.5.4） |
+
+**与现状对比**：
+
+| 方案 | 体积 | 说明 |
+|---|---:|---|
+| 现有 macOS 版（Swift + aria2c） | 28 MB | 基线 |
+| **Rust 版（不带 aria2c）** | **10–17 MB** | **比现状小 39–64%**；`aria2c` 及其 6 个 dylib（10.8 MB）完全不打包 |
+
+**结论：体积目标成立。** 代价是 BT 在加密 swarm 上的功能性退化（见 1.5.4），以及放弃 WebSeeds。
+
+**未验证的变量**：librqbit 的实际链接体积（3–6 MB 是估算）。若实测超预期，可考虑把 BT 做成可选 cargo feature（不编进默认二进制）——但这会让「BT 不可用」变成默认状态，需谨慎权衡。
+
+### 4.3 降低体积的具体手段
+
+**编译配置**（必做）：
+
+```toml
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+```
+
+**依赖选择**（每项都影响数百 KB 到数 MB）：
+
+| 选择 | 体积影响 | 理由 |
+|---|---|---|
+| `ureq` 而非 `reqwest` | 省约 1–2 MB | 实测 ureq + native-tls 比 reqwest 小 33%；不引入 tokio 运行时 |
+| `glow` 而非 `wgpu` | 省数 MB | wgpu 依赖树 34–73 MB 源码 |
+| 不用 `clap` | 省约 0.5 MB | 手写参数解析 |
+| 不用 `regex` | 省约 1 MB | 改用手写解析 |
+| `native-tls` 而非 `rustls` | 省约 1 MB，但**有代价** | 见下方风险 |
+
+**native-tls 的风险必须知情**：它把体积降到最低，但在 Linux 上需要 OpenSSL（`pkg-config` + 静态链接很麻烦，动态链接则破坏单文件分发），且 velopack 项目实测因此放弃了 native-tls。**建议：macOS/Windows 用 native-tls（走系统钥匙串与系统信任库），Linux 用 rustls。**用 cargo feature 区分，不要全局二选一。
+
+**功能裁剪**：Linux 侧砍掉 DoH/DoT、PAC、系统代理读取、UPnP、多网卡绑定——这些在 Linux 上要么无等价物要么实现成本远高于收益。
+
+### 4.4 与现有两端的共存方案（已决策）
+
+**背景**：Rust 版开发期间，Swift 版（`/Applications/Siphon.app`，实测 0.6.4）仍在运行并占用固定资源。若两者同时运行且共用标识，会互相干扰。项目记忆已记录过「固定端口 + TCP-connect 探测连到残留进程造成假失败」的陷阱。
+
+**实测的现有占用**：
+
+| 资源 | 现有值 | 引用处 |
+|---|---|---|
+| REST 回环端口 | `127.0.0.1:17801` | 扩展 `background.js` 硬编码 7 处 |
+| MCP 端口 | `127.0.0.1:17802` | `LocalAuthToken` |
+| aria2 RPC 端口 | `6800` | `Aria2Bootstrap` |
+| 偏好域 | `com.xinkeju.siphon.macos`（19 处）、`.network`、`.plugins.execution` | UserDefaults |
+| 支持目录 | `~/Library/Application Support/Siphon`（11 处） | 持久化 |
+| Native Messaging 主机名 | `com.xinkeju.siphon` | 扩展 `NATIVE_HOST` |
+
+**决策：完全隔离命名空间，端口错位，扩展走 Native Messaging 免改。**
+
+| 资源 | Rust 版取值 | 理由 |
+|---|---|---|
+| Bundle ID | `com.xinkeju.siphon.rust` | 与 `.macos` 隔离，可同机共存 |
+| 二进制名 | `siphon-rust` | 沿用 README 规则 3 |
+| REST 端口 | `127.0.0.1:18801` | **+1000 错位**，避开 17801/17802/6800 与 18765–18791 探测段 |
+| MCP 端口 | `127.0.0.1:18802` | 同上 |
+| 偏好域 | `com.xinkeju.siphon.rust` | 与 `.macos` 隔离 |
+| 支持目录 | `~/Library/Application Support/SiphonRust` | 不污染现有数据 |
+| NM 主机名 | `com.xinkeju.siphon`（**沿用**） | 见下 |
+
+**为什么扩展可以零改动复用**（这是本方案的关键依据）：实测 `background.js` 的两条通道中，**Native Messaging 是首选**（注释原文：「preferred — the token is read by the gateway from a 0600 local file, no user setup needed」），Loopback HTTP 仅作回退且需用户手动粘贴令牌。
+
+因此：Rust 版注册**同名** NM 主机 `com.xinkeju.siphon`，扩展无需改动即可通过首选通道工作。**但这带来一个前提**：同一台机器上只能有一个 Siphon 实例注册该 NM 主机 —— 若 Swift 版与 Rust 版同时安装，浏览器会连到后注册的那个。
+
+**处置**：
+1. Rust 版定位是「跨平台统一版」，**与 Swift 版是替代关系而非共存关系**。开发期共存仅用于对比验证。
+2. NM 主机名冲突时，Rust 版启动应检测 `/Applications/Siphon.app` 是否存在并给出明确提示（而非静默抢占）。
+3. Loopback 回退通道的端口变了（17801 → 18801），若用户依赖回退通道，需在扩展设置页手动改端口 —— 这是唯一需要用户介入的点，记入发布说明。
+
+**构建隔离已核实**：`scripts/verify.sh` 与 `scripts/build-app.sh` **均无任何 `rust` 引用**，Rust 版不影响现有验证；`.gitignore:35` 已有 `rust/target/`。
+
+### 4.5 依赖登记与共享契约（已决策）
+
+#### 4.5.1 `third_party/upstreams.toml`：不新增条目
+
+实测该文件的 schema 明确写着「This file records *ideas and algorithms*, not vendored source: **Siphon never copies upstream code into the build**」—— 它登记的是**借鉴对象**（含 `local_snapshot` 阅读副本与 `sha256` 钉住的 `reference_file`），不是 Cargo 依赖清单。
+
+因此**不向其添加 librqbit / russh / russh-sftp**。理由：
+- 三者是**直接链接的 Cargo 依赖**，不是「借鉴算法后自行实现」，不符合该文件语义；
+- 该文件要求 `local_snapshot` 指向维护者的本地阅读副本，而这三个库不需要阅读副本；
+- 依赖的许可证与版本由 `Cargo.toml` + `Cargo.lock` 权威记录，重复登记会漂移。
+
+**`aria2` 条目对 Rust 版不适用** —— 已决策不携带 `aria2c`（1.5.4），Rust 版不再以独立进程调用它，也不分发 GPL-2.0-or-later 二进制。**该条目本身保留不动**（Swift 版仍依赖它，且它同时登记了 `AdaptiveURISelector` / `MirrorSelector` 的算法借鉴）。
+
+**明确禁用清单**（不登记到 upstreams.toml，但必须在实现时遵守）：
+- `balovess/aria2_rust`（GPL-3.0-or-later）—— 与 MIT 冲突，链接即传染；
+- `myfreeer/ariax`（无许可证）—— 默认保留全部权利，法律上不可用；
+- `goshitsarch-eng/gosh-dl`（MIT）—— 技术可用但采用率过低（149 下载/月、仅自身 CLI 依赖），只借鉴算法思路，不作为依赖。
+
+#### 4.5.2 `shared/contracts/`：创建，并先提取 3 份关键契约
+
+实测 `shared/` 当前**只有 2 个文件**：`specs/speed_limit_recent_cases.tsv` + `i18n/keys.txt`（501 键）。`rust/README.md` 规则 2 引用的 `shared/contracts/` **目录不存在**。
+
+这意味着 Rust 版开箱只有「限速最近值」一条规则用例可对齐。以下契约目前只存在于 Swift 代码中，跨端一致性无从保证。**决策：创建 `shared/contracts/`，并在阶段 1 之前先提取 3 份最高价值的契约。**
+
+| 契约 | 来源 | 为什么优先 |
+|---|---|---|
+| **aria2 JSON-RPC 兼容面** | `Aria2CompatRouter.swift`（316 行）+ `Aria2CompatMapping.swift` | **24 个方法**的语义是对外生态契约（AriaNg/Motrix 接入）。Rust 重写时若漂移，第三方工具静默失效。✅ 已固化为 `shared/contracts/aria2-rpc.v1.md` |
+| **分段续传 sidecar 格式** | `HTTPDownloadEngine` 的 sidecar 读写 | 决定用户能否在 Swift 版与 Rust 版之间**迁移未完成的下载任务**。格式漂移 = 任务丢失 |
+| **五态状态机 + 持久化 schema** | `MDM/ProductStatus.swift`、`DownloadStore` 持久化 | 三端状态语义一致的基础；也是 `shared/specs` 规则用例能复用的前提 |
+
+提取方式：从 Swift 实现导出为平台中立格式（JSON Schema / TSV），**不复制 Swift 代码**。Rust 侧用 `serde` 反序列化后跑同一份用例，与现有 `speed_limit_recent_cases.tsv` 的做法一致。
+
+> 这项工作的收益不限于 Rust 版：Windows（C#）端目前也没有这些契约的独立描述，同样靠阅读 Swift 代码对齐。
+
+---
+
+## 5. UI 选型：为什么是 egui
+
+### 5.1 候选对比
+
+| 方案 | 二进制体积 | 许可证 | 跨平台 | 无障碍 | 中文 IME | 结论 |
+|---|---:|---|---|---|---|---|
+| **egui / eframe（glow）** | 4–10 MB | MIT/Apache-2.0 | ✅ | AccessKit | ⚠️ 部分 | **选定** |
+| FLTK-rs | ~1 MB | MIT（FLTK 本体 LGPL + 静态链接例外） | ✅ | 需额外 crate | ✅ | 体积最小但外观陈旧、无现代主题体系 |
+| Slint | 3–8 MB | **GPL-3.0 / Royalty-free / 商用三选一** | ✅ | AccessKit | ✅ | **许可证与 Siphon 的 MIT 冲突** |
+| Tauri | 3–10 MB | MIT/Apache-2.0 | ✅ | 最佳 | ✅ | 依赖系统 WebView，非纯 Rust，内存 30–100 MB |
+| iced | 8–17 MB | MIT | ✅ | ❌ 缺陷 | ❌ 不支持 | 体积大、IME 缺失 |
+| objc2 + AppKit | 最小 | MIT | ❌ 仅 macOS | ✅ | ✅ | **与「跨平台三端」决策冲突** |
+
+### 5.2 选定 egui 的理由
+
+1. **许可证干净**：MIT/Apache-2.0，与 Siphon 的 MIT 兼容。Slint 的 GPL-3.0 选项会迫使整个 Rust 版 GPL 化（除非走 Royalty-free 许可并强制带 `AboutSlint` 归属组件），这是许可证层面的实质风险。
+2. **体积符合你的「均衡」选择**：4–10 MB 落在你选的区间内。
+3. **有同类先例**：`misterdownloadmanager`（MDM，Siphon 的产品契约来源）正是用 egui 0.37 + glow 实现同类下载器界面，证明这条路可行。
+4. **生态成熟**：crates.io 下载量第一的 Rust GUI，eframe 0.37（2026-10）/ 0.38（2026-12）。
+
+### 5.3 egui 的已知代价（必须接受）
+
+- **外观不是 macOS 原生**：没有 Liquid Glass、没有 SF Symbols、没有系统控件。10 套主题与 100–200% 缩放要在 egui 里自建。
+- **14 列任务表要自建**：egui 没有保留状态的表格控件，列宽持久化、拖拽重排、每列过滤都要手写。
+- **IME 支持不完整**：中文输入法在 egui 下有已知问题（MDM 为此专门 fork 了 egui/winit）。如果中文输入是硬需求，需要预留 fork 或打补丁的时间。
+- **无障碍依赖 AccessKit**：屏幕阅读器支持是实验性的。
+
+---
+
+## 6. 风险与未决项
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| **librqbit 体积超预期** | 破坏「最小体积」目标 | 阶段 2 先测体积，超标则考虑 BT 作为可选 cargo feature（不编进默认二进制） |
+| **librqbit 无 MSE 协议加密（已接受）** | **公网加密 swarm 明显掉速：实测 168 peer 中 147 连接失败、速度 <1 MB/s；加密 peer 占比高的大种子可能长时间无速度** | **已决策不带 aria2c 回退，以体积优先**。处置见 1.5.4：① 阶段 2 评估补 MSE 补丁（难点：librqbit 出站唯一路径是裸 `TcpStream::connect`，可能需 fork）；② **必做** UI 降级提示，避免用户面对「0 速度」而无解释 |
+| **BT 补丁可能需 fork librqbit** | 维护成本上升；上游 9.x 迭代时需持续 rebase | 阶段 2 先验证能否在连接层拦截；优先向上游提 PR（rqbit 已有 issue #617 请求 RC4 支持）。若必须 fork，在 `upstreams.toml` 登记 |
+| **librqbit 无 WebSeeds（BEP 17/19）** | Internet Archive / Academic Torrents 类种子不可用 | 记录为已知边界，UI 明示；不承诺 |
+| **NM 主机名与 Swift 版冲突** | 同一台机器只能有一个 Siphon 注册 `com.xinkeju.siphon`；浏览器会连到后注册者 | 两者是**替代关系**，开发期共存仅用于对比；Rust 版启动应检测 `/Applications/Siphon.app` 并明确提示，不静默抢占。见 4.4 |
+| **Loopback 回退端口变更** | 依赖 `17801` 回退通道的用户需手动改端口（扩展首选通道是 Native Messaging，不受影响） | 记入发布说明；仅影响未使用 NM 通道的用户。见 4.4 |
+| **误用 aria2 Rust 重构** | 许可证污染或法律风险 | `aria2_rust`=GPL-3.0（链接即传染）、`ariax`=无许可证（默认保留全部权利）。**两者一律不得链接**；`gosh-dl`=MIT 但采用率过低，只借鉴算法不作为依赖。见 1.5.2 |
+| **丢失 aria2 RPC 兼容** | AriaNg / Motrix 生态接入失效 | 保留 `Aria2CompatRouter` 的 24 个方法语义，改为映射到新引擎。见 1.5.1；✅ 契约已固化到 `shared/contracts/aria2-rpc.v1.md` |
+| **跨端契约缺失** | 三端行为漂移；Swift↔Rust 未完成任务无法迁移 | 创建 `shared/contracts/`，阶段 1 前先提取 3 份契约。见 4.5.2 |
+| **egui 中文 IME** | 中文用户输入受影响 | 参考 MDM 的 egui/winit fork；或阶段 4 前先做 IME 验证 |
+| **Linux 功能缺口** | 三端能力不对等 | 明确记录 Linux 侧砍掉的能力，不做虚假承诺 |
+| **无 Rust toolchain** | 阶段 0 阻塞 | `rustup default stable` |
+| **借鉴许可合规** | FluxDown=AGPL-3.0、MDM=GPL-3.0、gopeed=GPL-3.0 | **只借鉴算法思路，不复制源码**；沿用现有 `third_party/upstreams.toml` 登记流程。librqbit=Apache-2.0、russh/russh-sftp=Apache-2.0、egui=MIT/Apache，可安全链接 |
+| **与现有两端功能重叠** | 三套客户端维护成本 | Rust 版定位为「跨平台统一版」，不追求与 macOS 版功能全等 |
+
+### 明确不做
+
+DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent、HTTP/3、网盘私有协议、eD2K Kad DHT、进程级插件沙箱。理由与 `docs/PROTOCOLS.md` 一致。
+
+---
+
+## 7. 下一步
+
+按依赖顺序排列。**第 1、2 项是硬阻塞，第 3 项是架构前提。**
+
+1. **装工具链（硬阻塞）**：`rustup default stable`，加 `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` / `x86_64-unknown-linux-gnu`。实测 `rustup toolchain list` 为空，`rustc`/`cargo` 调用即报错。
+2. **提取 3 份跨端契约到 `shared/contracts/`**（见 4.5.2）：aria2 JSON-RPC 兼容面、分段续传 sidecar 格式、五态状态机 + 持久化 schema。这是阶段 1 的前提 —— 没有 sidecar 契约，Swift↔Rust 之间无法迁移未完成任务。
+3. **librqbit MSE 实测 spike**：用真实加密 swarm（Win11 镜像类磁力）跑 librqbit 9.1.0，量 live/dead peer 比与实际速度。
+   **目的已随决策改变**：不再是「决定要不要回退」（已定为不回退），而是**量化退化幅度** + **验证能否在连接层补 MSE**（难点见 1.5.4）。这决定阶段 2 的工作量是「加个 UI 提示」还是「fork librqbit」。
+4. 建 workspace 骨架与 `siphon-core` 任务模型（端口/偏好域按 4.4 取值）。
+5. **体积 spike**：空壳 egui + ureq + librqbit + russh，量出真实二进制体积，验证 10–17 MB 预算（见 4.2）。若 librqbit 显著超预期，需重新权衡是否把 BT 做成可选 cargo feature。
+6. 按 1.5.3 接入依赖（`Cargo.toml` + `Cargo.lock` 记录许可证与版本）；**不修改 `third_party/upstreams.toml`**（理由见 4.5.1），但遵守其中的明确禁用清单。
+
+---
+
+## 附：数据来源
+
+- 代码分类：对 `macos/Sources/Siphon` 248 个文件按 import 与平台 API 调用机械统计
+- 协议归属：`Models/Protocols.swift` 的 `DownloadProtocol.transport` 逐项核对
+- aria2 依赖面：对外 RPC 24 个方法（从 `Aria2CompatRouter.listMethods` 常量逐项提取）+ 引擎侧调用 12 个 + 38 个 CLI flag
+- 体积基线：`build/Siphon.app` 实测；aria2 归属由 `otool -L Resources/aria2c` 与 `otool -L MacOS/Siphon` 对比判定
+- 共存资源占用：`grep` 统计端口（17801/17802/6800）、偏好域（`com.xinkeju.siphon.*`）、支持目录；扩展通道优先级读 `macos/Resources/BrowserExtension/background.js` 头部注释
+- 依赖体积、下载量与许可证：crates.io / lib.rs（2026-12 查询）
+- 许可证核查：直接抓取 `raw.githubusercontent.com` 的 LICENSE 原文与 `Cargo.toml` 的 `license` 字段（`ariax` 根目录 8 种常见许可证文件名全部 404）
+- `upstreams.toml` 语义：读文件头 schema 注释（「records *ideas and algorithms*, not vendored source」）
+- `shared/` 现状：`find shared -type f` 实测仅 2 个文件，无 `contracts/` 目录
+- MSE 缺口实测：FluxDown issue #341（librqbit 8.1.1，Win11 镜像磁力，168 peer / 147 失败）
+- 竞品参考：`../FluxDown-main`（AGPL-3.0）、`../misterdownloadmanager-main`（GPL-3.0）的 Cargo.toml 与 workspace 结构
+
+---
+
+## 实施记录
+
+### 2026-12-09：阶段 0 + 阶段 1 完成
+
+**workspace**：`edition = 2024`、`resolver = "3"`、MSRV 1.89；release 用 `opt-level = "z"` + LTO + `codegen-units = 1` + `panic = "abort"` + `strip`。
+
+| crate | 测试 | 覆盖 |
+|---|---:|---|
+| `siphon-core` | 22 | 任务模型、六态/五态状态机、`TaskRecord` 磁盘形状、敏感 option 剥离 |
+| `siphon-engine-http` | 95 | 动态分段、work-stealing、令牌桶、sidecar、校验和、完成尺寸、原子改名；其中 20 个是自建本地服务器的端到端 |
+| `siphon-protocols` | 121 | URI 解析/相对解析、协议探测、专用链、播放列表、Metalink、S3 SigV4、NetRC、Content-Disposition、括号展开、归一化 |
+| **合计** | **258** | `clippy` 零警告、`fmt --check` 干净 |
+
+**已提取 4 份跨端契约**（`shared/contracts/`）：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`。
+
+#### 修正的 Swift 版缺陷
+
+| 缺陷 | 位置 | 表现 | 修复 |
+|---|---|---|---|
+| **限速实际 1.5–2.7 倍** | `TaskThrottler.swift`、`SpeedLimitController.swift` | 额度不足时把 token 清零并 sleep，**等待期间攒下的令牌在下次调用被重复发放** → 「等 1 s、写 200 KB」 | 把 `lastRefill` 推进到「等待结束」时刻（预支未来令牌）；`ThrottlerTests` 加两项回归，修复前失败、修复后通过 |
+| **播放列表 JSON object 分支是死代码** | `PlaylistImporter.swift` | `parseJSON` 写了 `{"urls":[…]}` 分支，但入口只在 `hasPrefix("[")` 时尝试 JSON，永不可达 | Rust 版补 `{` 前缀分支，两种形状都可达 |
+| **`registered` 与承认表存在空洞** | `Models/Protocols.swift` | `ldap` / `ldaps` 出现在 `registered`（声明能从浏览器接收）却不在 `libcurlOnly`（承认能处理）→ 链接能递进来，探测却落到 `.https` | Rust 版把两者补进 `LIBCURL_ONLY`；加测试断言「所有 registered scheme 都被承认」 |
+| **S3 `*` 被编码成 `%2A`** | `S3Signer.swift` | 与 S3 期望的规范 URI 不一致 → `403 SignatureDoesNotMatch` | Swift 版已修（`uriEncodePath` 保留字面 `*`）；Rust 版沿用并加回归测试 |
+
+#### 与本文原方案的偏离
+
+1. **Metalink 解析器自写而非「约 200 行」** —— 实际约 500 行（含 XML 扫描器、实体解码、v3/v4 双方言、逐块哈希）。`quick-xml` 会给二进制加体积，而 Metalink 结构固定，手写可控。
+2. **`siphon-protocols` 零「方便」依赖** —— 手写 `uri` / `base64` / `percent` / XML 扫描 / HMAC / 日期换算，排除 `url`、`regex`、`base64`、`percent-encoding`、`quick-xml`、`chrono`、`hmac`。每处都配了对照官方向量（RFC 4648、RFC 4231、AWS SigV4 官方示例、RFC 3986 §5.2）或 Swift 版向量（`ProtocolTests` / `MetalinkTests` / `NetRCTests` / `ParserTests`）的测试。
+3. **目录展开（WebDAV PROPFIND / FTP MLSD）不放进 `siphon-protocols`** —— 它们是引擎能力。目录 URL 返回 `NormalizeError::DirectoryListingUnavailable`，由上层决定展开还是透传。
+4. **`normalize` 从 `async` 变为同步** —— 网络访问抽成 `Fetcher` trait，使协议判定可完全离线确定性测试（这是本项目最需要回归保护的部分）。
+5. **自有 scheme 改为 `siphon-rust`** —— 避免与已安装的 Swift 版抢同一个 URL handler。
+
+#### 体积实测
+
+- `siphon-engine-http` release rlib：约 1.29 MB
+- `siphon-protocols` release rlib：约 1.15 MB（含 `sha2` / `serde_json`，两者已被 `siphon-engine-http` 链接，**未新增任何外部 crate**）
+
+#### 阶段 2 的前置项（尚未完成）
+
+- librqbit MSE 实测 spike（量化退化幅度 + 验证能否在连接层补 MSE）
+- 体积 spike：空壳 egui + ureq + librqbit + russh，验证 10–17 MB 预算
+- CI 三平台编译矩阵

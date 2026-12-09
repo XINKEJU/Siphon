@@ -1,0 +1,15 @@
+[package]
+name = "siphon-core"
+description = "Siphon 跨平台下载内核：任务模型、状态机、持久化契约"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

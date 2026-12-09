@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/siphon-core", "crates/siphon-engine-http", "crates/siphon-protocols"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tempfile = "3"
+# HTTP 客户端：同步 + rustls，避免 native-tls 的 OpenSSL 体积与交叉编译负担。
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+# 校验和：与 Swift ChecksumVerifier 支持的算法集对齐。
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+crc32fast = "1"
+
+# 最小体积：全程 opt-level="z" + LTO + 单 codegen-unit + strip。
+# 依据 docs/DEVELOPMENT.md §4.3。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

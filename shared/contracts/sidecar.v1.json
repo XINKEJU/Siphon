@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://siphon.local/contracts/sidecar.v1.json",
+  "title": "Siphon resume sidecar",
+  "description": "Cross-platform contract for the per-download resume sidecar written next to the destination file as `<destination>.siphon-meta`. Derived from macos/Sources/Siphon/Engines/NativeHTTP/DownloadSidecar.swift. macOS (Swift), Windows (C#) and Rust implementations MUST agree on this shape so an unfinished download can be migrated between clients.",
+  "type": "object",
+  "required": ["version", "total", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Sidecar format version. Readers MUST reject unknown versions rather than guessing."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total byte length of the complete file. -1 is NOT permitted here; an unknown size means no sidecar is written."
+    },
+    "etag": {
+      "type": ["string", "null"],
+      "description": "Entity tag from the server, used to validate that the remote file did not change between runs. Null when the server sent none."
+    },
+    "lastModified": {
+      "type": ["string", "null"],
+      "description": "Raw Last-Modified header value. Null when the server sent none."
+    },
+    "resumeAttempts": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "How many times this download has been resumed. Drives backoff and the 'cannot resume' bail-out."
+    },
+    "parts": {
+      "type": "array",
+      "description": "One row per segment: [start, cursor, end], all byte offsets, end INCLUSIVE.",
+      "items": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "completed": {
+      "type": ["boolean", "null"],
+      "default": null,
+      "description": "Set to true ONLY when every byte is on disk and the file is ready to publish. A preallocated full-size .part file MUST NOT be treated as complete merely because its size equals `total` — multi-NIC tail segments and crash windows both produce that state falsely. Null means 'not yet determined'."
+    }
+  },
+  "x-siphon-rules": {
+    "encoding": "UTF-8 JSON, written atomically (write temp file, then rename over the target). Never leave a half-written sidecar and never a window with no sidecar.",
+    "untrusted-input": "A sidecar is untrusted on-disk input: it can be truncated, hand-edited, or written by an older build. Readers MUST drop any `parts` row with fewer than 3 elements instead of indexing out of bounds.",
+    "numeric-sanity": "Readers MUST additionally validate cursor <= end and end < total before rebuilding segments. This is not expressible in JSON Schema.",
+    "publish-order": "The sidecar is cleared only after the .part file has been atomically renamed to its final name."
+  }
+}

@@ -1,0 +1,862 @@
+//! 原生分段 HTTP 传输引擎。
+//!
+//! 移植自 `macos/Sources/Siphon/Engines/NativeHTTP/` 的
+//! `HTTPDownloadEngine+CoreFlow.swift` / `+Transfer.swift` / `+Workers.swift` /
+//! `+ChecksumProbe.swift`。
+//!
+//! # 流程
+//!
+//! ```text
+//! probe → 续传校验 → 预分配 .part → N 个 worker 并发拉取
+//!      → 完成尺寸守卫 → 校验和 → 原子改名 .part → final → 清 sidecar
+//! ```
+//!
+//! # 未完成的字节放哪
+//!
+//! `<dest>.part`（ABD 的 AppendExtensionToIncomplete 模式）：用户不会双击到
+//! 半截文件，而完成时的原子改名就是「发布」时刻。
+//!
+//! # 与 Swift 版的差异
+//!
+//! - **镜像回退是「整链故障转移」**（[`DownloadEngine::download_with_failover`]），
+//!   而不是把分段 worker 分散到多个镜像：Swift 版还会用 `MirrorSelector` 给
+//!   最快的源分配最多的分段，这一层尚未实现。
+//! - **不实现坏分片修复**（`badPieceRanges`）：校验和失败直接上报，由上层决定
+//!   是否整文件重下（避免在引擎内隐式重跑整条链路）。
+//! - worker 用阻塞线程 + `ureq`，而非 Swift 的 async/await。分段并发度低（≤32），
+//!   线程模型足够，且省掉 async 运行时的体积。
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use crate::advisor::SegmentAdvisor;
+use crate::checksum::ChecksumSpec;
+use crate::completion;
+use crate::segment::{Part, SegmentCoordinator, SegmentFailure, UNKNOWN_END};
+use crate::sidecar::{Sidecar, SidecarSaver};
+use crate::size_plan::SizePlan;
+use crate::throttle::TokenBucket;
+
+/// 传输引擎错误。
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+    #[error("HTTP error: {0}")]
+    Http(String),
+    #[error("HTTP status {0}")]
+    Status(u16),
+    #[error("transfer stalled: {0}")]
+    Stalled(String),
+    #[error("checksum mismatch")]
+    ChecksumMismatch,
+    #[error("transfer incomplete: {0}")]
+    Incomplete(String),
+    #[error("sidecar error: {0}")]
+    Sidecar(#[from] crate::sidecar::SidecarError),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    /// 所有候选源（官方源 + 镜像）都失败了。`attempts` 是 `(url, 错误描述)`。
+    #[error("all {} source(s) failed", attempts.len())]
+    AllSourcesFailed { attempts: Vec<(String, String)> },
+}
+
+impl EngineError {
+    /// 换一个源重试是否有意义。
+    ///
+    /// 与 [`crate::net_failure::NetFailure::should_try_next_mirror`] 对齐：
+    /// 校验和不匹配、本地 I/O、sidecar 损坏与不支持的能力换源也救不回来。
+    pub const fn should_try_next_source(&self) -> bool {
+        match self {
+            Self::Http(_) | Self::Status(_) | Self::Stalled(_) | Self::Incomplete(_) => true,
+            Self::Io(_)
+            | Self::ChecksumMismatch
+            | Self::Sidecar(_)
+            | Self::Unsupported(_)
+            | Self::AllSourcesFailed { .. } => false,
+        }
+    }
+
+    /// 映射到类型化失败，供上层统一做重试时序与用户文案。
+    pub fn to_net_failure(&self) -> crate::net_failure::NetFailure {
+        use crate::net_failure::NetFailure;
+        match self {
+            Self::Io(e) => NetFailure::from_io(e),
+            Self::Http(_) => NetFailure::ConnectFailed,
+            Self::Status(code) => NetFailure::HttpStatus(*code),
+            Self::Stalled(_) => NetFailure::LowSpeed,
+            Self::ChecksumMismatch => NetFailure::ChecksumMismatch,
+            Self::Incomplete(_) => NetFailure::IncompleteBody,
+            Self::Sidecar(_) => NetFailure::Unknown(self.to_string()),
+            Self::Unsupported(what) => NetFailure::UnsupportedChecksum(what.clone()),
+            Self::AllSourcesFailed { .. } => NetFailure::ConnectFailed,
+        }
+    }
+}
+
+/// 一次下载请求。
+#[derive(Clone, Debug)]
+pub struct DownloadRequest {
+    pub url: String,
+    pub destination: PathBuf,
+    /// 附加请求头（`dir` / `out` 这类 aria2 内部键会被忽略）。
+    pub headers: Vec<(String, String)>,
+    /// 用户请求的连接数上限；实际值由 [`SegmentAdvisor`] 决定。
+    pub max_connections: usize,
+    /// `"algorithm:hex"` 或裸 hex（默认 sha256）。
+    pub checksum: Option<String>,
+    /// 独立已知的期望尺寸（浏览器提供的 `Siphon.ExpectedSize`）。
+    pub expected_size: Option<i64>,
+    /// 单任务限速（字节/秒）；`None` / `<= 0` 表示不限速。
+    pub speed_limit: Option<i64>,
+    /// 单分段无进展重试上限。
+    pub max_retries_per_part: u32,
+    /// 切分后两侧各自的最小字节数。
+    pub min_split: i64,
+    /// 剩余量至少为 `2 × steal_threshold` 才可被偷。
+    pub steal_threshold: i64,
+}
+
+impl DownloadRequest {
+    pub fn new(url: impl Into<String>, destination: impl Into<PathBuf>) -> Self {
+        Self {
+            url: url.into(),
+            destination: destination.into(),
+            headers: Vec::new(),
+            max_connections: 8,
+            checksum: None,
+            expected_size: None,
+            speed_limit: None,
+            max_retries_per_part: 3,
+            min_split: 1 << 20,
+            steal_threshold: 1 << 20,
+        }
+    }
+}
+
+/// 成功完成的结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadOutcome {
+    pub total: i64,
+    pub downloaded: i64,
+    /// 本次是否走了续传（磁盘上已有 sidecar 且通过校验）。
+    pub resumed: bool,
+    pub peak_connections: usize,
+    /// 原地扩容次数（服务器中途报告更大的总量）。
+    pub expansions: u32,
+}
+
+/// 探测结果。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProbeInfo {
+    pub total: i64,
+    pub can_range: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    /// 服务器**明确**报告了尺寸（`Content-Length` 或 `Content-Range` 总量）。
+    /// `total == 0` 单独看与「未知」无法区分。
+    pub known_total: bool,
+}
+
+/// 进度回调：`(已落盘字节, 总量)`。
+pub type ProgressFn = Arc<dyn Fn(i64, i64) + Send + Sync>;
+
+/// 引擎入口。
+pub struct DownloadEngine {
+    agent: ureq::Agent,
+}
+
+impl Default for DownloadEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DownloadEngine {
+    pub fn new() -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(20))
+            .timeout_read(std::time::Duration::from_secs(60))
+            .build();
+        Self { agent }
+    }
+
+    /// `<dest>.part` —— 未完成数据的落点。
+    pub fn writing_path(destination: &Path) -> PathBuf {
+        let mut s = destination.as_os_str().to_os_string();
+        s.push(".part");
+        PathBuf::from(s)
+    }
+
+    /// 探测：HEAD 优先；拿不到尺寸或 Range 支持时用 `Range: bytes=0-0` 的 GET 兜底。
+    ///
+    /// 纯连接错误（代理没开、DNS 失败、连接被拒）立即抛出 —— 再试必然还是失败，
+    /// 只会让任务永远卡在 active 0 B。拿到过 HTTP 响应才继续宽容。
+    pub fn probe(&self, url: &str, headers: &[(String, String)]) -> Result<ProbeInfo, EngineError> {
+        let mut result = ProbeInfo::default();
+
+        let mut head = self.agent.head(url);
+        for (k, v) in headers.iter().filter(|(k, _)| !is_internal_option(k)) {
+            head = head.set(k, v);
+        }
+        match head.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                if (200..300).contains(&status) {
+                    if let Some(len) = resp.header("Content-Length") {
+                        result.known_total = true;
+                        result.total = len.parse().unwrap_or(0);
+                    }
+                    result.can_range = resp
+                        .header("Accept-Ranges")
+                        .is_some_and(|v| v.to_lowercase().contains("bytes"));
+                    result.etag = resp.header("ETag").map(str::to_string);
+                    result.last_modified = resp.header("Last-Modified").map(str::to_string);
+                    if result.total > 0 || result.can_range {
+                        return Ok(result);
+                    }
+                }
+            }
+            Err(ureq::Error::Status(code, _resp)) => {
+                // 拿到了 HTTP 响应（4xx/5xx）：仍然算「有响应」，继续走 GET 兜底。
+                let _ = code;
+            }
+            Err(e) => {
+                // 传输层失败：立即抛出，不做无意义的重试。
+                return Err(EngineError::Http(format!("probe HEAD failed: {e}")));
+            }
+        }
+
+        // GET + Range 兜底：有些服务器 HEAD 不给 Content-Length。
+        let mut get = self.agent.get(url).set("Range", "bytes=0-0");
+        for (k, v) in headers.iter().filter(|(k, _)| !is_internal_option(k)) {
+            get = get.set(k, v);
+        }
+        match get.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                if status == 206 {
+                    result.can_range = true;
+                    if let Some(cr) = resp.header("Content-Range")
+                        && let Some(total) = parse_content_range_total(cr)
+                    {
+                        result.total = total;
+                        result.known_total = true;
+                    }
+                } else if (200..300).contains(&status)
+                    && let Some(len) = resp.header("Content-Length")
+                {
+                    result.known_total = true;
+                    result.total = len.parse().unwrap_or(0);
+                }
+                result.etag = resp.header("ETag").map(str::to_string);
+                result.last_modified = resp.header("Last-Modified").map(str::to_string);
+                Ok(result)
+            }
+            Err(ureq::Error::Status(code, _)) => Err(EngineError::Status(code)),
+            Err(e) => Err(EngineError::Http(format!("probe GET failed: {e}"))),
+        }
+    }
+
+    /// 按候选源顺序做故障转移：官方源在前，镜像按 [`crate::mirror::MirrorSelector`]
+    /// 排好序在后。
+    ///
+    /// 语义：
+    /// - 只有 [`EngineError::should_try_next_source`] 为真的失败才换下一个源；
+    ///   校验和不匹配、本地 I/O、sidecar 损坏立即上报（换源救不回来）。
+    /// - 重复的候选只试一次。
+    /// - 换源时**不清空**已落盘的 `.part` / sidecar：下一个源若给出相同的
+    ///   `etag`/`lastModified` 与总量，就能直接续传；否则引擎自己的续传校验会
+    ///   判定不可信并重新开始。
+    /// - 全部失败时返回 [`EngineError::AllSourcesFailed`]，带上每个源的错误，
+    ///   便于 UI 展示「官方源 + N 个镜像都失败」。
+    pub fn download_with_failover(
+        &self,
+        req: &DownloadRequest,
+        candidates: &[String],
+        progress: Option<ProgressFn>,
+    ) -> Result<DownloadOutcome, EngineError> {
+        let mut tried: Vec<&str> = Vec::new();
+        let mut attempts: Vec<(String, String)> = Vec::new();
+        let mut last_error: Option<EngineError> = None;
+
+        for url in std::iter::once(&req.url).chain(candidates.iter()) {
+            if tried.contains(&url.as_str()) {
+                continue;
+            }
+            tried.push(url.as_str());
+
+            let mut attempt = req.clone();
+            attempt.url = url.clone();
+            match self.download(&attempt, progress.clone()) {
+                Ok(outcome) => return Ok(outcome),
+                Err(e) => {
+                    let retryable = e.should_try_next_source();
+                    attempts.push((url.clone(), e.to_string()));
+                    if !retryable {
+                        return Err(e);
+                    }
+                    last_error = Some(e);
+                }
+            }
+        }
+
+        match last_error {
+            Some(_) => Err(EngineError::AllSourcesFailed { attempts }),
+            // 没有任何候选（连官方源都没有）——不可能发生，但不留 panic。
+            None => Err(EngineError::Unsupported("no source candidates".into())),
+        }
+    }
+
+    /// 执行一次完整下载。
+    pub fn download(
+        &self,
+        req: &DownloadRequest,
+        progress: Option<ProgressFn>,
+    ) -> Result<DownloadOutcome, EngineError> {
+        let out = &req.destination;
+        if let Some(parent) = out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+
+        // 已改名完成的文件短路：必须是普通文件，且尺寸必须匹配一个**已知**期望。
+        // 完全没有期望时不信任 —— 重新下载比把同名陈旧文件当成品便宜
+        // （后者会误触发完成动作）。
+        if let Some(size) = short_circuit_size(req)
+            && Sidecar::load(&Self::writing_path(out))?.is_none()
+            && Sidecar::load(out)?.is_none()
+            && let Ok(meta) = fs::symlink_metadata(out)
+            && meta.is_file()
+            && meta.len() as i64 == size
+        {
+            if let Some(p) = &progress {
+                p(size, size);
+            }
+            return Ok(DownloadOutcome {
+                total: size,
+                downloaded: size,
+                resumed: true,
+                peak_connections: 0,
+                expansions: 0,
+            });
+        }
+
+        let info = self.probe(&req.url, &req.headers)?;
+        let writing = Self::writing_path(out);
+
+        // 续传校验：sidecar 的 etag/lastModified 必须与本次探测一致，
+        // 且 .part 必须存在且不小于已记账的字节数。
+        let mut resumed = false;
+        let mut parts = Vec::new();
+        if let Some(loaded) = Sidecar::load(&writing)?
+            && loaded.dropped_rows == 0
+            && loaded.sidecar.total == info.total
+            && validator_matches(&loaded.sidecar, &info)
+            && let Ok(meta) = fs::symlink_metadata(&writing)
+            && meta.is_file()
+            && meta.len() as i64 >= loaded.sidecar.already_written()
+        {
+            parts = loaded.sidecar.resumable_parts()?;
+            resumed = !parts.is_empty();
+        }
+        if parts.is_empty() {
+            // 全新下载（或续传不可信）：清掉陈旧 sidecar。
+            let _ = Sidecar::clear(&writing);
+            parts = initial_parts(info.total, info.can_range);
+        }
+
+        let unknown_size = info.total <= 0;
+        let initial_total = if unknown_size {
+            UNKNOWN_END
+        } else {
+            info.total
+        };
+
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&writing)?;
+        if !unknown_size {
+            // 预分配：稀疏文件，不实际写盘。
+            file.set_len(info.total as u64)?;
+        }
+
+        let now = Instant::now();
+        let advice = SegmentAdvisor::recommend(
+            info.total,
+            info.can_range,
+            req.max_connections,
+            std::thread::available_parallelism().map_or(4, |n| n.get()),
+        );
+        let coordinator = Arc::new(SegmentCoordinator::new(
+            parts,
+            advice.connections,
+            req.min_split,
+            req.steal_threshold,
+            req.max_retries_per_part,
+            now,
+        ));
+        let size_plan = Arc::new(SizePlan::with_default_budget(initial_total));
+        let throttle = Arc::new(TokenBucket::new(req.speed_limit, now));
+        let downloaded = Arc::new(AtomicI64::new(0));
+        let saver = if unknown_size {
+            None
+        } else {
+            Some(Arc::new(SidecarSaver::new(
+                &writing,
+                Arc::clone(&coordinator),
+                info.etag.clone(),
+                info.last_modified.clone(),
+                info.total,
+            )))
+        };
+
+        let shared = Shared {
+            agent: self.agent.clone(),
+            url: req.url.clone(),
+            headers: req.headers.clone(),
+            file: Arc::new(file),
+            coordinator: Arc::clone(&coordinator),
+            size_plan: Arc::clone(&size_plan),
+            throttle: Arc::clone(&throttle),
+            saver: saver.clone(),
+            downloaded: Arc::clone(&downloaded),
+            progress: progress.clone(),
+            unknown_size,
+        };
+
+        let worker_count = advice.connections.max(1);
+        let mut handles = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let s = shared.clone();
+            handles.push(std::thread::spawn(move || worker_loop(&s)));
+        }
+        for h in handles {
+            // worker 内部已把错误写进 coordinator；这里只等线程收尾。
+            let _ = h.join();
+        }
+
+        if let Some(f) = coordinator.fatal() {
+            return Err(match f {
+                SegmentFailure::NoProgressRetries { limit } => {
+                    EngineError::Stalled(format!("同一分段连续 {limit} 次无进展重试失败"))
+                }
+                SegmentFailure::Other(m) => EngineError::Http(m),
+            });
+        }
+        if !coordinator.is_drained() {
+            return Err(EngineError::Incomplete(format!(
+                "仍有 {} 字节未取完",
+                coordinator.remaining_bytes()
+            )));
+        }
+
+        // 完成尺寸守卫：零字节或截断不算成功。
+        //
+        // `allows_empty` 只在服务器**明确**报告总量为 0 时才成立（`Content-Length: 0`
+        // 就是资源本身为空）。尺寸未知却收到 0 字节不能豁免 —— 那正是被截断的典型症状。
+        let final_total = if unknown_size {
+            fs::symlink_metadata(&writing)?.len() as i64
+        } else {
+            size_plan.planned_total()
+        };
+        let actual = fs::symlink_metadata(&writing)?.len() as i64;
+        let server_declared_empty = info.known_total && info.total == 0;
+        if let Some(reason) = completion::failure(&completion::Evidence {
+            exists: true,
+            is_regular_file: fs::symlink_metadata(&writing)?.is_file(),
+            actual_bytes: actual,
+            reported_bytes: Some(downloaded.load(Ordering::Relaxed)),
+            expected_bytes: if unknown_size {
+                None
+            } else {
+                Some(final_total)
+            },
+            allows_empty: server_declared_empty,
+        }) {
+            return Err(EngineError::Incomplete(reason));
+        }
+
+        // 校验和（在改名之前 —— 失败时 .part 还在，用户可以重试）。
+        if let Some(spec) = &req.checksum {
+            let spec = ChecksumSpec::normalize(spec)
+                .map_err(|e| EngineError::Unsupported(e.to_string()))?;
+            if !spec.verify(&writing)? {
+                return Err(EngineError::ChecksumMismatch);
+            }
+        }
+
+        // 发布：原子改名，然后才清 sidecar（契约的 publish-order）。
+        if let Some(s) = &saver {
+            s.mark_completed()?;
+        }
+        fs::rename(&writing, out)?;
+        let _ = Sidecar::clear(out);
+        let _ = Sidecar::clear(&writing);
+
+        if let Some(p) = &progress {
+            p(final_total, final_total);
+        }
+        Ok(DownloadOutcome {
+            total: final_total,
+            downloaded: actual,
+            resumed,
+            peak_connections: coordinator.peak_connections(),
+            expansions: size_plan.expansions(),
+        })
+    }
+}
+
+/// aria2 内部选项键，不应作为 HTTP 头发送。
+fn is_internal_option(key: &str) -> bool {
+    matches!(key.to_lowercase().as_str(), "dir" | "out")
+}
+
+/// 短路判定用的期望尺寸：优先任务自身的 total，其次浏览器给的 ExpectedSize。
+fn short_circuit_size(req: &DownloadRequest) -> Option<i64> {
+    req.expected_size.filter(|n| *n > 0)
+}
+
+/// sidecar 的远端指纹必须与本次探测一致，否则文件在两次运行之间变了。
+fn validator_matches(sc: &Sidecar, info: &ProbeInfo) -> bool {
+    if let (Some(a), Some(b)) = (&sc.etag, &info.etag) {
+        return a == b;
+    }
+    if let (Some(a), Some(b)) = (&sc.last_modified, &info.last_modified) {
+        return a == b;
+    }
+    // 双方都没有指纹：只能靠 total 判定（已在调用处检查）。
+    sc.etag.is_none() && sc.last_modified.is_none()
+}
+
+/// 初始分段。未知大小或不支持 Range 时是单个哨兵分段。
+fn initial_parts(total: i64, can_range: bool) -> Vec<Part> {
+    if total <= 0 || !can_range {
+        return vec![Part {
+            start: 0,
+            cursor: 0,
+            end: UNKNOWN_END,
+        }];
+    }
+    vec![Part {
+        start: 0,
+        cursor: 0,
+        end: total - 1,
+    }]
+}
+
+/// 解析 `Content-Range: bytes 0-99/1234` 的总量。
+fn parse_content_range_total(v: &str) -> Option<i64> {
+    let total = v.rsplit('/').next()?.trim();
+    if total == "*" {
+        return None;
+    }
+    total.parse().ok()
+}
+
+/// 解析 `Content-Range` 的 `(start, end)`。
+///
+/// 供后续的分片校验（Metalink pieces）使用；当前传输路径只取分母总量。
+#[allow(dead_code)]
+fn parse_content_range_bounds(v: &str) -> Option<(i64, i64)> {
+    let body = v.strip_prefix("bytes ")?;
+    let range = body.split('/').next()?;
+    let (a, b) = range.split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+/// worker 共享状态。
+struct Shared {
+    agent: ureq::Agent,
+    url: String,
+    headers: Vec<(String, String)>,
+    file: Arc<File>,
+    coordinator: Arc<SegmentCoordinator>,
+    size_plan: Arc<SizePlan>,
+    throttle: Arc<TokenBucket>,
+    saver: Option<Arc<SidecarSaver>>,
+    downloaded: Arc<AtomicI64>,
+    progress: Option<ProgressFn>,
+    unknown_size: bool,
+}
+
+impl Clone for Shared {
+    fn clone(&self) -> Self {
+        Self {
+            agent: self.agent.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            file: Arc::clone(&self.file),
+            coordinator: Arc::clone(&self.coordinator),
+            size_plan: Arc::clone(&self.size_plan),
+            throttle: Arc::clone(&self.throttle),
+            saver: self.saver.clone(),
+            downloaded: Arc::clone(&self.downloaded),
+            progress: self.progress.clone(),
+            unknown_size: self.unknown_size,
+        }
+    }
+}
+
+/// worker 主循环。**必须在 `claim()` 之前检查 `is_stopped()`**，
+/// 否则一个 fatal worker 会让其余 worker 空转。
+fn worker_loop(s: &Shared) {
+    loop {
+        if s.coordinator.is_stopped() {
+            return;
+        }
+        let Some(part) = s.coordinator.claim(Instant::now()) else {
+            return;
+        };
+        if let Err(_e) = stream_part(s, part) {
+            s.coordinator.requeue_remainder(part);
+        }
+    }
+}
+
+/// 拉取一个分段并落盘。
+fn stream_part(s: &Shared, part: Part) -> Result<(), EngineError> {
+    let mut offset = part.cursor;
+    let mut req = s.agent.get(&s.url);
+    for (k, v) in s.headers.iter().filter(|(k, _)| !is_internal_option(k)) {
+        req = req.set(k, v);
+    }
+    if !part.is_unknown_size() {
+        req = req.set("Range", &format!("bytes={}-{}", part.cursor, part.end));
+    }
+
+    let resp = req
+        .call()
+        .map_err(|e| EngineError::Http(format!("GET failed: {e}")))?;
+    let status = resp.status();
+
+    // 200-to-Range 降级：服务器忽略了 Range，整个 body 归该流。
+    let mut downgraded = false;
+    if status == 200 && !part.is_unknown_size() {
+        if part.start != 0 {
+            // 中段请求拿到整文件：无法安全写入（会与已落盘的前缀冲突）。
+            return Err(EngineError::Http(
+                "server ignored Range for a mid-file segment".into(),
+            ));
+        }
+        s.coordinator.flag_server_ignored_ranges();
+        s.coordinator.convert_to_single_stream(UNKNOWN_END);
+        offset = 0;
+        downgraded = true;
+    } else if status == 200 && part.is_unknown_size() {
+        s.coordinator.convert_to_single_stream(UNKNOWN_END);
+        downgraded = true;
+    } else if status != 206 && !(200..300).contains(&status) {
+        return Err(EngineError::Status(status));
+    }
+
+    // 原地扩容：206 的 Content-Range 分母可能比计划总量更大。
+    if status == 206
+        && let Some(cr) = resp.header("Content-Range")
+        && let Some(total) = parse_content_range_total(cr)
+    {
+        let planned = s.size_plan.planned_total();
+        if total > planned && planned != UNKNOWN_END {
+            match s.size_plan.expand_to(total) {
+                Some(new_total) => {
+                    s.file.set_len(new_total as u64)?;
+                    // 追加尾部分段（已下载的字节绝不丢弃）。
+                    // 区间是 [part.end + 1, new_total - 1]：当前分段管到 part.end 为止，
+                    // 多出来的部分交给新分段。
+                    let tail_from = part.end + 1;
+                    if tail_from < new_total {
+                        s.coordinator.append_tail(tail_from, new_total - 1);
+                    }
+                }
+                None => {
+                    s.coordinator.flag_fatal(SegmentFailure::Other(format!(
+                        "服务器持续膨胀总量（>{planned}），扩容预算耗尽"
+                    )));
+                    return Err(EngineError::Http("size expansion budget exhausted".into()));
+                }
+            }
+        }
+    }
+
+    let mut reader = resp.into_reader();
+    let chunk_cap = s.throttle.suggested_chunk();
+    let mut buf = vec![0u8; chunk_cap];
+
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let requested = n as i64;
+        let approved = s
+            .coordinator
+            .approve_write(part.start, offset, requested, Instant::now());
+        if approved <= 0 {
+            // 该偏移已不属于我们（分段被切走）：丢弃本块，继续读。
+            continue;
+        }
+        let take = approved as usize;
+        s.throttle.consume(take as u64);
+        write_at(&s.file, &buf[..take], offset as u64)?;
+        offset += approved;
+
+        let done = s.downloaded.fetch_add(approved, Ordering::Relaxed) + approved;
+        if let Some(p) = &s.progress {
+            let total = s.size_plan.planned_total();
+            p(done, if total == UNKNOWN_END { 0 } else { total });
+        }
+        if let Some(sv) = &s.saver {
+            sv.maybe_save(Instant::now())?;
+        }
+    }
+
+    if part.is_unknown_size() || downgraded {
+        // 未知大小单流的 EOF 就是完成信号。
+        // 降级后分段也被改成了哨兵（convert_to_single_stream），同样必须走这条路，
+        // 否则 complete_part 看到 2^62 的 remaining 永远退役不掉。
+        s.coordinator.complete_unknown_part();
+    } else {
+        s.coordinator.complete_part(offset);
+    }
+    if let Some(sv) = &s.saver {
+        sv.force_save()?;
+    }
+    Ok(())
+}
+
+/// 定位写（Unix `pwrite` / Windows `seek_write`），避免共享文件句柄上的 seek 竞争。
+#[cfg(unix)]
+fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    let mut written = 0usize;
+    while written < buf.len() {
+        let n = file.seek_write(&buf[written..], offset + written as u64)?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "seek_write returned 0",
+            ));
+        }
+        written += n;
+    }
+    Ok(())
+}
+
+/// 供测试与上层复用的「是否还有未完成工作」判定。
+pub fn is_complete(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+        && Sidecar::load(path).is_ok_and(|s| s.is_none())
+}
+
+/// 内部：把 `Mutex` 保护的状态用在需要跨线程累加的场景（保留给后续的镜像回退）。
+#[allow(dead_code)]
+fn lock_or_poison<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_path_appends_part() {
+        assert_eq!(
+            DownloadEngine::writing_path(Path::new("/tmp/a.bin")),
+            PathBuf::from("/tmp/a.bin.part")
+        );
+    }
+
+    #[test]
+    fn internal_options_are_not_sent_as_headers() {
+        assert!(is_internal_option("dir"));
+        assert!(is_internal_option("OUT"));
+        assert!(!is_internal_option("Referer"));
+        assert!(!is_internal_option("Cookie"));
+    }
+
+    #[test]
+    fn content_range_total_parsing() {
+        assert_eq!(parse_content_range_total("bytes 0-99/1234"), Some(1234));
+        assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
+        assert_eq!(parse_content_range_total("garbage"), None);
+    }
+
+    #[test]
+    fn content_range_bounds_parsing() {
+        assert_eq!(parse_content_range_bounds("bytes 0-99/1234"), Some((0, 99)));
+        assert_eq!(
+            parse_content_range_bounds("bytes 100-199/200"),
+            Some((100, 199))
+        );
+        assert_eq!(parse_content_range_bounds("items 0-99/1234"), None);
+        assert_eq!(parse_content_range_bounds("bytes */1234"), None);
+    }
+
+    #[test]
+    fn initial_parts_for_known_size_with_range() {
+        let p = initial_parts(1000, true);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].start, p[0].cursor, p[0].end), (0, 0, 999));
+    }
+
+    #[test]
+    fn initial_parts_falls_back_to_sentinel() {
+        // 不支持 Range：单流整文件。
+        let p = initial_parts(1000, false);
+        assert!(p[0].is_unknown_size());
+        // 未知大小：同样是哨兵。
+        let p = initial_parts(0, true);
+        assert!(p[0].is_unknown_size());
+    }
+
+    #[test]
+    fn validator_requires_fingerprint_match_when_present() {
+        let mut sc = Sidecar::new(100, Some("\"a\"".into()), None);
+        let mut info = ProbeInfo {
+            total: 100,
+            etag: Some("\"a\"".into()),
+            ..Default::default()
+        };
+        assert!(validator_matches(&sc, &info));
+
+        // etag 变了 → 文件在两次运行之间被替换，续传不可信。
+        info.etag = Some("\"b\"".into());
+        assert!(!validator_matches(&sc, &info));
+
+        // 双方都没有指纹 → 只能靠 total。
+        sc.etag = None;
+        info.etag = None;
+        assert!(validator_matches(&sc, &info));
+
+        // 一方有指纹另一方没有 → 不信任。
+        sc.etag = Some("\"a\"".into());
+        info.etag = None;
+        assert!(!validator_matches(&sc, &info));
+    }
+
+    #[test]
+    fn short_circuit_needs_a_positive_expectation() {
+        let mut r = DownloadRequest::new("http://x", "/tmp/y");
+        assert_eq!(short_circuit_size(&r), None);
+        r.expected_size = Some(0);
+        assert_eq!(short_circuit_size(&r), None, "0 is not an expectation");
+        r.expected_size = Some(-5);
+        assert_eq!(short_circuit_size(&r), None);
+        r.expected_size = Some(42);
+        assert_eq!(short_circuit_size(&r), Some(42));
+    }
+}
