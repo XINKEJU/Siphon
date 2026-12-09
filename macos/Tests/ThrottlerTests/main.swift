@@ -74,6 +74,34 @@ func check(_ cond: Bool, _ msg: String, _ detail: String = "") {
         await PerTaskSpeedLimitController.shared.consume(a, 512_000)
         check(Date().timeIntervalSince(t8) < 0.05, "removed task bucket is a no-op")
 
+        // 6. Regression: the refill accrued *while sleeping* must not be granted
+        //    again on the next call. Two back-to-back 512 KB draws under a 1 MB/s
+        //    cap must cost ~1.0 s in total. The old code zeroed `tokens` but left
+        //    `lastRefill` at the pre-sleep instant, so the second draw found a
+        //    full bucket and returned immediately — ~0.5 s total, i.e. the cap
+        //    admitted 2x the configured rate.
+        let reg = TaskThrottler()
+        reg.setLimit(1_000_000)
+        let t9 = Date()
+        await reg.consume(512_000)
+        await reg.consume(512_000)
+        let el9 = Date().timeIntervalSince(t9)
+        check(el9 >= 0.8 && el9 < 1.8,
+              "per-task: two 512 KB draws under 1 MB/s cost ~1.0s (2x bug gave ~0.5s)",
+              "elapsed=\(el9)")
+
+        // 7. Same regression for the global limiter.
+        SpeedLimitController.shared.setLimit(1_000_000)
+        await SpeedLimitController.shared.consume(1_000_000) // drain the prefill
+        let t10 = Date()
+        await SpeedLimitController.shared.consume(512_000)
+        await SpeedLimitController.shared.consume(512_000)
+        let el10 = Date().timeIntervalSince(t10)
+        check(el10 >= 0.8 && el10 < 1.8,
+              "global: two 512 KB draws under 1 MB/s cost ~1.0s (2x bug gave ~0.5s)",
+              "elapsed=\(el10)")
+        SpeedLimitController.shared.setLimit(nil)
+
         if failures == 0 { print("THROTTLER TESTS PASSED") }
         else { print("THROTTLER TESTS FAILED: \(failures)"); exit(1) }
     }

@@ -34,7 +34,15 @@ final class TaskThrottler: @unchecked Sendable {
             }
             let missing = Double(bytes) - s.tokens
             s.tokens = 0
-            return UInt64(max(0, missing / Double(limit)) * 1_000_000_000)
+            let wait = max(0, missing / Double(limit))
+            // 预支未来：把补充基准推到「等待结束」的时刻。
+            //
+            // 不这样做的话，等待期间攒下的令牌会在下一次调用被**重复发放**：
+            // 等 1 s 换来 2 s 的额度，稳态速率是限速值的 2 倍（实测 1.78–1.99x，
+            // 见 ThrottlerTests 第 6 项回归）。只清零 tokens 不够，必须同时推进
+            // lastRefill —— 等待期就是这些字节的「付款」，不能二次入账。
+            s.lastRefill = now.addingTimeInterval(wait)
+            return UInt64(wait * 1_000_000_000)
         }
         if waitNs > 0 { try? await Task.sleep(nanoseconds: waitNs) }
     }

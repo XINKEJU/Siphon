@@ -58,14 +58,23 @@ public final class SpeedLimitController: @unchecked Sendable {
         guard limitBytesPerSec > 0 else { return nil }
         let now = Date()
         let dt = now.timeIntervalSince(lastRefill)
-        lastRefill = now
         tokens = min(Double(limitBytesPerSec), tokens + dt * Double(limitBytesPerSec))
+        lastRefill = now
         let need = Double(bytes)
         if tokens >= need {
             tokens -= need
             return nil
         }
-        return (need - tokens) / Double(limitBytesPerSec)
+        let wait = max(0, (need - tokens) / Double(limitBytesPerSec))
+        tokens = 0
+        // 预支未来：把补充基准推到「等待结束」的时刻。
+        //
+        // 不这样做的话，等待期间攒下的令牌会在下一次调用被**重复发放**：
+        // 等 1 s 换来 2 s 的额度，稳态速率是限速值的 2 倍以上（实测 2.01–2.67x，
+        // 见 ThrottlerTests 第 7 项回归）。只清零 tokens 不够，必须同时推进
+        // lastRefill —— 等待期就是这些字节的「付款」，不能二次入账。
+        lastRefill = now.addingTimeInterval(wait)
+        return wait
     }
 }
 
