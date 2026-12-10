@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 siphon-core = { path = "../siphon-core" }
+siphon-api = { path = "../siphon-api" }
 siphon-protocols = { path = "../siphon-protocols" }
 siphon-engine-http = { path = "../siphon-engine-http" }
 siphon-engine-stream = { path = "../siphon-engine-stream" }
@@ -19,6 +20,7 @@ siphon-engine-local = { path = "../siphon-engine-local" }
 # 预解析阶段要抓页面（站点适配器 / 播放列表 / Metalink）。与 siphon-engine-http
 # 用同一个 ureq 版本，不额外引入 TLS 栈或第二份 HTTP 客户端。
 ureq.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

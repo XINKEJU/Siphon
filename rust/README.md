@@ -35,7 +35,7 @@ rust/
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
     siphon-engine-local/  本地导入：file:// 拷贝、data: URI、base64、限速
     siphon-runtime/      组合根：八个引擎接入统一抽象层 + DownloadManager
-    siphon-api/          回环 JSON-RPC：aria2 兼容 24 方法、Bearer 鉴权
+    siphon-api/          回环服务：aria2 兼容 24 方法 + 控制面（/ping /rules /act /add /browser/*）
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
 ```
@@ -96,10 +96,10 @@ rust/
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
 | `siphon-protocols` | 完成（含 **站点适配器接入归一化**、**文件名探测判定**） | 243 |
-| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
+| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + **控制面路由与 socket 层**，含 `http_io`；21 单测 + 6 端到端） | 27 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**八条路**的 trait 适配（含 yt-dlp / gallery-dl）+ DownloadManager（含 **add_url** / **Content-Disposition 探测**）+ HttpFetcher + HttpProbe + 命名净化；20 单测 + 37 端到端 + 1 doctest） | 58 |
-| **合计** | | **778** |
+| `siphon-runtime` | 完成（**八条路**的 trait 适配（含 yt-dlp / gallery-dl）+ DownloadManager（含 **add_url** / **视频入口** / **Content-Disposition 探测**）+ **控制面门面** + HttpFetcher + HttpProbe + 命名净化；20 单测 + 46 端到端 + 1 doctest） | 67 |
+| **合计** | | **797** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。

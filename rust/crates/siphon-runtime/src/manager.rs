@@ -48,6 +48,9 @@ pub enum ManagerError {
     /// 预解析失败（链接写错、站点适配器报「文件已删除」等）。
     #[error("{0}")]
     Normalize(#[from] siphon_protocols::NormalizeError),
+    /// 需要的可选工具没装（yt-dlp / gallery-dl）。
+    #[error("缺少可选工具：{0}")]
+    ToolUnavailable(String),
 }
 
 /// 探测 `Content-Disposition` 的后端（`&dyn` 塞进 `Arc` 后要能跨线程）。
@@ -155,6 +158,9 @@ pub struct DownloadManager {
     inner: Mutex<Inner>,
     /// 写盘计数，供测试与诊断断言「确实合并了写入」。
     writes: AtomicI64,
+    /// 本次会话的「创建时间」。`tasks.json` 里没有这个字段（与 Swift
+    /// `TaskRecord` 一致），控制面 `/recent` 又需要它，所以在这里记一份。
+    created: crate::control_backend::CreationTimes,
 }
 
 impl DownloadManager {
@@ -211,6 +217,7 @@ impl DownloadManager {
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
             writes: AtomicI64::new(0),
+            created: crate::control_backend::CreationTimes::default(),
         });
         Ok((manager, report))
     }
@@ -278,6 +285,7 @@ impl DownloadManager {
             inner.store.upsert(record);
             inner.dirty = true;
         }
+        self.created.note(&id, now_ms());
         self.start_pending();
         Ok(id)
     }
@@ -374,6 +382,7 @@ impl DownloadManager {
                 if let Some(size) = req.expected_size.filter(|n| *n > 0) {
                     record.total = size;
                 }
+                self.created.note(&id, now_ms());
                 inner.store.upsert(record);
                 created.push(id);
             }
@@ -381,6 +390,68 @@ impl DownloadManager {
         }
         self.start_pending();
         Ok(created)
+    }
+
+    /// 按页面加一个视频任务（浏览器浮钮的 `/browser/video`）。
+    ///
+    /// 不在这里解析真实媒体地址：yt-dlp 引擎自己会解析（`--no-playlist`、
+    /// 画质选择器、音视频合并都是它的事）。这里只负责命名、落点与
+    /// `ytdlp` 标记，所以入队是同步的、结果真实。
+    pub fn add_video(
+        self: &Arc<Self>,
+        url: &str,
+        name: Option<&str>,
+        options: &BTreeMap<String, String>,
+    ) -> Result<TaskId, ManagerError> {
+        let record = {
+            let inner = self.lock();
+            if inner.registry.by_name("yt-dlp").is_none() {
+                return Err(ManagerError::ToolUnavailable("yt-dlp".into()));
+            }
+            let mut ids: BTreeSet<TaskId> =
+                inner.store.records().iter().map(|r| r.id.clone()).collect();
+            let id = fresh_id(&ids);
+            ids.insert(id.clone());
+            let mut taken: BTreeSet<String> = inner
+                .store
+                .records()
+                .iter()
+                .map(|r| r.destination.to_lowercase())
+                .collect();
+            let mut record = crate::control_backend::video_record(
+                url,
+                name,
+                options,
+                id,
+                &inner.download_dir,
+                &mut taken,
+            )?;
+            record.queue_name = inner
+                .scheduler
+                .queues()
+                .default_queue()
+                .map(|q| q.name.clone())
+                .unwrap_or_else(|| "main".to_string());
+            record
+        };
+        self.add(record)
+    }
+
+    /// 新 id：与表内已有 id 比对（毫秒时间戳 hex + 序号 hex）。
+    pub fn fresh_id(&self) -> TaskId {
+        let ids: BTreeSet<TaskId> = self
+            .lock()
+            .store
+            .records()
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        fresh_id(&ids)
+    }
+
+    /// 本次会话记录的创建时间（控制面 `/recent` 用）。
+    pub fn creation_times(&self) -> &crate::control_backend::CreationTimes {
+        &self.created
     }
 
     /// 调度一轮：把能启动的 pending 任务交出去。
@@ -463,9 +534,11 @@ impl DownloadManager {
                 .store
                 .get(id)
                 .ok_or(ManagerError::UnknownTask(id.into()))?;
-            let protocol =
-                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
-            let engine = inner.registry.engine_for(protocol);
+            // 按**任务**选引擎：yt-dlp / gallery-dl 的句柄在它们自己的
+            // driver 上，用 `engine_for(protocol)` 会拿到 http 引擎并报
+            // `UnknownHandle`。
+            let task = EngineTask::from_record(record);
+            let engine = inner.registry.engine_for_task(&task);
             (inner.handles.get(id).cloned(), engine)
         };
         if let (Some(handle), Some(engine)) = (handle, engine) {
@@ -487,9 +560,8 @@ impl DownloadManager {
                 .store
                 .get(id)
                 .ok_or(ManagerError::UnknownTask(id.into()))?;
-            let protocol =
-                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
-            let engine = inner.registry.engine_for(protocol);
+            let task = EngineTask::from_record(record);
+            let engine = inner.registry.engine_for_task(&task);
             (inner.handles.get(id).cloned(), engine)
         };
         let sink = self.sink();
@@ -525,11 +597,10 @@ impl DownloadManager {
                 .store
                 .get(id)
                 .ok_or(ManagerError::UnknownTask(id.into()))?;
-            let protocol =
-                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+            let task = EngineTask::from_record(record);
             (
                 inner.handles.get(id).cloned(),
-                inner.registry.engine_for(protocol),
+                inner.registry.engine_for_task(&task),
             )
         };
         if let (Some(handle), Some(engine)) = (handle, engine) {
@@ -540,6 +611,8 @@ impl DownloadManager {
         inner.handles.remove(id);
         inner.submitted.remove(id);
         inner.dirty = true;
+        drop(inner);
+        self.created.forget(id);
         Ok(())
     }
 
@@ -778,6 +851,14 @@ fn fresh_id(existing: &BTreeSet<TaskId>) -> TaskId {
 
 // ---------------------------------------------------------------- 时间
 
+/// 毫秒时间戳（控制面 `/recent` 的 `added`）。
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 fn now_epoch() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -797,7 +878,7 @@ fn start_reached(record: &TaskRecord, now: i64) -> bool {
 ///
 /// 解析失败按「到点」处理而不是「永远不到点」：一条写坏的时间戳不该把任务
 /// 永久冻在 pending —— 那用户既看不到错误，也没法让它动。
-fn parse_iso_epoch(text: &str) -> Option<i64> {
+pub(crate) fn parse_iso_epoch(text: &str) -> Option<i64> {
     let text = text.trim();
     let (date, rest) = text.split_once('T')?;
     let mut parts = date.split('-');

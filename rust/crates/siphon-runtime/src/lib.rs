@@ -62,6 +62,7 @@
 pub mod adapters;
 pub mod blocking;
 pub mod bt;
+pub mod control_backend;
 pub mod fetch;
 pub mod manager;
 pub mod naming;
@@ -73,6 +74,7 @@ pub use adapters::{
 };
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 pub use bt::BtDriver;
+pub use control_backend::ControlFace;
 pub use fetch::HttpFetcher;
 pub use manager::{DownloadManager, ManagerConfig, ManagerError};
 pub use naming::{sanitize_file_name, unique_destination};

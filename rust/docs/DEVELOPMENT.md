@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 778 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），MCP / CLI / UI 未开始；SFTP 未开始。当前 797 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -531,6 +531,19 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **已知大小**先写进 `total`（排队时就能显示总量），引擎实测后会覆盖；`origin` 保留用户原文，`options` 保留适配器头。
 - 测试 699 → **720**：core 123 → 124（`TaskRecord::new` 产出能过读盘校验的 pending 行）；runtime 24 → 44（naming 8 单测：净化/截断/保留名/大小写不敏感/点文件/已存在文件；`add_url` 12 项：直链建任务并调度、百分号解码、适配器名/Referer/origin、M3U 展开两条、磁盘同名不覆盖、两次调用不撞、`..%2F` 不越出下载目录、认领失败不留半条、无引擎整批拒绝、option 落表、默认 HttpFetcher 路径）。
 
+### 2026-12-11：回环控制面（`siphon-api`）
+
+- 新增 `control.rs`（纯路由，可离线测试）、`control_server.rs`（socket + 鉴权）、`http_io.rs`（最小 HTTP/1.1 读写，与 aria2 面共用）。
+- 路径表对齐 Swift `RESTRouter`：`GET /ping`、`GET /recent`、`GET|POST /rules`、`POST /act`、`POST /add`、`POST /browser/add`、`POST /browser/video`、`GET /tasks`、`GET /tasks/<id>`、`POST /pause|/resume|/remove`、`POST /pause-all|/resume-all|/remove-completed`。
+- 三条错误语义：未知路径 404 + `code:"not_found"`；JSON 坏/缺 url → **HTTP 200** + `code:"invalid_params"`；`/act` 未知动作 → `{"ok":true,"act":{"done":false,"why":"unsupported"}}`（「不支持」是正常答复，不是错误）。
+- 鉴权：Bearer 复用 `core::local_auth` 常量时间比较，**唯一例外是 `/ping`**（契约 §3：它是无鉴权探针，不得返回敏感信息）。
+- `ControlBackend` trait 把路由与实现分开：`siphon-api` 不认识管理器；`siphon-runtime` 用 `ControlFace(Arc<DownloadManager>)` 实现它（孤儿规则不允许直接给 `Arc<…>` 写 impl，而 `add_url`/`resume` 又要 `&Arc<Self>`）。
+- `/recent` 用 `mdm_contract::DownloadInfo` 投影，**不含本地路径**；落点只在 `/tasks/<id>`。`added` 时间：`tasks.json` 没有创建时间字段（与 Swift `TaskRecord` 一致），管理器在 `created` 表里记本次会话的新建时间，重启恢复的行给 `0`——宁可用 0 也不编假时间。
+- `/browser/video` 入队 `ytdlp=true` 的任务（命名、落点、扩展名 `.mkv`），解析交给 yt-dlp 引擎；没有注册 yt-dlp 时回 `ok:false, note:"缺少可选工具：yt-dlp"`。
+- `/rules` 报 `videoIntent` / `galleryIntent` / 引擎能力位 / 下载目录。
+- **顺手修掉一个真 bug**：`pause` / `resume` / `remove` 原来用 `engine_for(protocol)` 找引擎，对 yt-dlp / gallery-dl 任务会拿到 http 引擎并报 `UnknownHandle`；现在统一走 `engine_for_task`。
+- 测试 778 → **797**：api 17 → 27（路由 10 项 + http_io 1），runtime 58 → 67（真 socket 端到端 9 项：`/ping` 免鉴权、其余 401、add 建真任务且 recent 不含路径、act 真改状态、未知 act、videoIntent 开关、browser/video 入队并完成、无 yt-dlp 回 note、坏 JSON 与 404）。
+
 ### 2026-12-11：外部工具 yt-dlp / gallery-dl
 
 - `siphon-engine-external` 新增三个模块：`child.rs`（子进程：逐行喂回调、kill 取消、stderr 只留尾部 400 字节）、`tools.rs`（可执行文件定位：显式环境变量 → PATH → 常见安装位置）、`ytdlp.rs` / `gallerydl.rs`。
@@ -618,7 +631,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 778（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 797（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。
