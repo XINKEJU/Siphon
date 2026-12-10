@@ -53,7 +53,10 @@ public sealed partial class OptionsWindow : Window
     /// <summary>保存 Core config 中 UI 直接维护的字段并通知主窗口刷新。</summary>
     private void SaveConfig()
     {
+        // SaveNow() 只落盘任务列表，不会写 config.json；配置必须显式 Config.Save()，
+        // 否则设置页改的并发/限速/通知等选项重启后全部还原。
         _manager.SaveNow();
+        _manager.Config.Save();
         _settingsSaved?.Invoke();
     }
 
@@ -540,7 +543,7 @@ public sealed partial class OptionsWindow : Window
 
     private void BuildQueuePage()
     {
-        AddHeader("队列", "队列开关会立即开始或暂停全部排队任务。");
+        AddHeader("队列", "队列开关立即启停全部排队任务；每个队列可单独设置并发模式、上限与时段窗口（C3，写入 config.json）。");
 
         var toggle = new ToggleSwitch
         {
@@ -561,38 +564,123 @@ public sealed partial class OptionsWindow : Window
             StatusText.Text = toggle.IsOn ? "队列已启动" : "队列已停止";
         };
 
-        var queueList = new StackPanel { Spacing = 3 };
-        foreach (var queue in _manager.GetQueues())
-        {
-            queueList.Children.Add(InfoLine($"• {queue}"));
-        }
+        PagePanel.Children.Add(Card(toggle));
 
-        if (queueList.Children.Count == 0)
-        {
-            queueList.Children.Add(InfoLine("当前没有任务队列。"));
-        }
+        var policyList = new StackPanel { Spacing = 12 };
+        var refresh = new Button { Content = "刷新队列" };
 
-        var refresh = new Button { Content = "刷新列表" };
-        refresh.Click += (_, _) =>
+        void RebuildPolicies()
         {
+            policyList.Children.Clear();
             var queues = _manager.GetQueues();
-            queueList.Children.Clear();
-            foreach (var queue in queues)
-            {
-                queueList.Children.Add(InfoLine($"• {queue}"));
-            }
-
             if (queues.Count == 0)
             {
-                queueList.Children.Add(InfoLine("当前没有任务队列。"));
+                policyList.Children.Add(InfoLine("当前没有任务队列；有任务后这里会出现每个队列的调度设置。"));
+                return;
             }
+
+            foreach (var queue in queues)
+            {
+                _manager.Config.QueuePolicies.TryGetValue(queue, out var existing);
+
+                var modeBox = new ComboBox { Width = 120 };
+                modeBox.Items.Add(new ComboBoxItem { Content = "并行", Tag = "parallel" });
+                modeBox.Items.Add(new ComboBoxItem { Content = "顺序", Tag = "sequential" });
+                modeBox.SelectedIndex =
+                    string.Equals(existing?.Mode, "sequential", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+                var maxBox = new NumberBox
+                {
+                    Minimum = 0,
+                    Maximum = 32,
+                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                    Value = existing?.MaxConcurrent ?? 0,
+                    Width = 140
+                };
+                var startBox = new TextBox
+                {
+                    Text = existing?.WindowStart ?? "",
+                    PlaceholderText = "HH:mm",
+                    Width = 96
+                };
+                var stopBox = new TextBox
+                {
+                    Text = existing?.WindowStop ?? "",
+                    PlaceholderText = "HH:mm",
+                    Width = 96
+                };
+
+                var save = new Button
+                {
+                    Content = "保存",
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+                };
+                var queueName = queue;
+                save.Click += (_, _) =>
+                {
+                    _manager.Config.QueuePolicies[queueName] = new QueuePolicy
+                    {
+                        Mode = modeBox.SelectedItem is ComboBoxItem { Tag: string picked } ? picked : "parallel",
+                        MaxConcurrent = double.IsNaN(maxBox.Value) ? 0 : (int)maxBox.Value,
+                        WindowStart = startBox.Text.Trim(),
+                        WindowStop = stopBox.Text.Trim(),
+                        WindowActive = existing?.WindowActive ?? true
+                    };
+                    SaveConfig();
+                    var modeLabel = modeBox.SelectedItem is ComboBoxItem { Content: string text } ? text : "并行";
+                    StatusText.Text = $"队列「{queueName}」策略已保存：{modeLabel}";
+                };
+
+                policyList.Children.Add(new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = queue,
+                            FontSize = 13,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        },
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 10,
+                            Children =
+                            {
+                                Field("模式", modeBox),
+                                Field("最大并发（0=跟随全局）", maxBox),
+                                Field("时段开始", startBox),
+                                Field("时段结束", stopBox),
+                                save
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        refresh.Click += (_, _) =>
+        {
+            RebuildPolicies();
+            StatusText.Text = "队列列表已刷新";
         };
 
-        PagePanel.Children.Add(Card(toggle, InfoLine("当前队列："), queueList, refresh));
+        RebuildPolicies();
+        PagePanel.Children.Add(Card(
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { refresh }
+            },
+            policyList,
+            InfoLine("顺序模式一次只放行一个任务；最大并发为 0 时跟随全局单任务数。时段留空表示不限制，支持跨午夜（如 22:00–06:00）。")));
+
         AddNotImplemented(
-            "每队列并发上限与顺序/并发模式（C3）",
-            "队列时段窗口与队列子节点（C3/A4）",
-            "每小时 N MB 限额与整点恢复（C6）");
+            "队列子节点（A4 导航树）",
+            "每队列独立每小时配额（C6，当前按全局配额）");
     }
 
     // ------------------------------------------------------------------
@@ -1192,6 +1280,53 @@ public sealed partial class OptionsWindow : Window
                 Children = { startNow, stopNow }
             },
             InfoLine("手动启停不会改变调度器配置；每日窗口内手动停止后不会在同一次窗口内被重新启动。")));
+
+        // C10：失败自动重试。后端 SetAutoRetry 早已就绪，此前没有任何界面入口。
+        var retryToggle = new ToggleSwitch
+        {
+            Header = "下载失败自动重试（仅传输类错误）",
+            IsOn = _manager.Config.AutoRetryEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var retryMax = new NumberBox
+        {
+            Minimum = 1,
+            Maximum = 20,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = _manager.Config.AutoRetryMax,
+            Width = 140
+        };
+        var retryDelay = new NumberBox
+        {
+            Minimum = 0,
+            Maximum = 600,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = _manager.Config.AutoRetryDelaySeconds,
+            Width = 140
+        };
+        var applyRetry = new Button
+        {
+            Content = "应用重试设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyRetry.Click += (_, _) =>
+        {
+            _manager.SetAutoRetry(
+                retryToggle.IsOn,
+                double.IsNaN(retryMax.Value) ? 3 : (int)retryMax.Value,
+                double.IsNaN(retryDelay.Value) ? 15 : (int)retryDelay.Value);
+            StatusText.Text = retryToggle.IsOn
+                ? $"自动重试已开启：最多 {(int)retryMax.Value} 次，每次间隔 {(int)retryDelay.Value} 秒"
+                : "自动重试已关闭";
+        };
+
+        PagePanel.Children.Add(Card(
+            retryToggle,
+            Field("最大重试次数", retryMax),
+            Field("每次重试前等待（秒）", retryDelay),
+            applyRetry,
+            InfoLine("404 / 403 / 证书错误等非传输类错误不会重试；片段续传失败会从断点继续。")));
     }
 
     private string SchedulerSummary()
@@ -1757,7 +1892,7 @@ public sealed partial class OptionsWindow : Window
 
     private void BuildAdvancedPage()
     {
-        AddHeader("高级", "数据目录与运行路径；日志、崩溃防护与自动更新尚未接入。");
+        AddHeader("高级", "数据目录、运行路径、外部工具、完整性守卫与更新通道。");
 
         var openData = new Button { Content = "打开数据目录" };
         openData.Click += (_, _) =>
@@ -1844,6 +1979,58 @@ public sealed partial class OptionsWindow : Window
             applyTools,
             toolStatus,
             InfoLine("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。")));
+
+        // B15/F3：磁盘守卫、尺寸策略与 sidecar 元数据。三项后端均已消费，此前无界面入口。
+        var guardBox = new NumberBox
+        {
+            Minimum = 0,
+            Maximum = 1024 * 1024,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = _manager.Config.MinFreeDiskBytes / (1024.0 * 1024.0),
+            Width = 160
+        };
+        var sizePolicy = new ComboBox { Width = 200 };
+        sizePolicy.Items.Add(new ComboBoxItem { Content = "仅提示（warn）", Tag = "warn" });
+        sizePolicy.Items.Add(new ComboBoxItem { Content = "忽略（ignore）", Tag = "ignore" });
+        sizePolicy.Items.Add(new ComboBoxItem { Content = "判定失败（fail）", Tag = "fail" });
+        sizePolicy.SelectedIndex = _manager.Config.SizeMismatchPolicy switch
+        {
+            "ignore" => 1,
+            "fail" => 2,
+            _ => 0
+        };
+        var sidecar = new ToggleSwitch
+        {
+            Header = "写入 .siphon.json 元数据 sidecar（URL / 时间 / 校验和）",
+            IsOn = _manager.Config.SidecarMetadataEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var applyIntegrity = new Button
+        {
+            Content = "应用完整性设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyIntegrity.Click += (_, _) =>
+        {
+            _manager.Config.MinFreeDiskBytes = double.IsNaN(guardBox.Value)
+                ? 0
+                : (long)Math.Max(0, guardBox.Value) * 1024 * 1024;
+            _manager.Config.SizeMismatchPolicy =
+                sizePolicy.SelectedItem is ComboBoxItem { Tag: string policy } ? policy : "warn";
+            _manager.Config.SidecarMetadataEnabled = sidecar.IsOn;
+            SaveConfig();
+            StatusText.Text = "完整性设置已保存";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("下载前最小剩余空间（MB，0=不检查）", guardBox,
+                "目标盘低于该值时拒绝启动任务（B15）；对分段与 DASH 引擎同样生效。"),
+            Field("尺寸不符策略", sizePolicy,
+                "实际字节数与服务器声明不符时的行为（B15）。"),
+            sidecar,
+            applyIntegrity,
+            InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。")));
 
         AddNotImplemented(
             "自动更新 feed + SHA-256 + 签名校验（C16/F9）",
