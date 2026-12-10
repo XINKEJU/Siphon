@@ -490,6 +490,16 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ## 实施记录
 
+### 2026-12-10：阶段 2 第二块（eD2K）完成
+
+新增 `siphon-engine-ed2k`（36 测试：30 单元 + 6 端到端）。
+
+- **哈希**：自写 MD4（RFC 1320 向量），9,728,000 字节分块、块摘要再 MD4；整倍数不追加空块，与 aMule/libed2k 及 Swift 版一致。
+- **链接**：`ed2k://|file|…` 解析，支持 `|sources,host:port|`；`|server|` 按 Swift 边界拒绝；文件名仅在切分后做百分号解码（修正 Swift 解析顺序缺陷）。
+- **传输**：HELLO / eMule info / STARTUPLOADREQ / REQUESTPARTS（每批 3×180 KiB）/ SENDINGPART / END_OF_DOWNLOAD；32 位与 64 位分块；无内嵌源时走服务器 OP_GETSOURCES，Kad 未实现并明确报 `NoSources`。
+- **完成校验**：整文件 eD2K 哈希与链接不一致时，把成品改名 `<dest>.corrupt` 并返回 `HashMismatch`，避免损坏文件以正式文件名留在目标目录。
+- 不引入异步运行时；取消用 `Arc<AtomicBool>`；未移植全局限速与磁盘预检。
+
 ### 2026-12-10：阶段 2 第一块（HLS / DASH）完成
 
 新增 `siphon-engine-stream`（25 测试：14 解析 + 11 端到端）。

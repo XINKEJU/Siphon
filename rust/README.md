@@ -30,6 +30,7 @@ rust/
     siphon-protocols/    URI 归一化、专用链、播放列表、Metalink、S3 SigV4、NetRC
     siphon-engine-http/  原生分段 HTTP：动态分段、sidecar、令牌桶限速
     siphon-engine-stream/ HLS / DASH：播放列表解析、AES-128、分片组装、直播录制
+    siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
 ```
 
 ## 边界规则
@@ -52,13 +53,14 @@ rust/
 | crate | 状态 | 测试 |
 |---|---|---:|
 | `siphon-core` | 完成 | 71 |
-| `siphon-engine-http` | 完成（含 24 个端到端） | 155 |
+| `siphon-engine-http` | 完成（含 25 个端到端） | 156 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
+| `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
 | `siphon-protocols` | 完成 | 233 |
-| **合计** | | **484** |
+| **合计** | | **521** |
 
 新增 crate 自身 `clippy` 零警告、`cargo fmt -p` 干净。workspace 级仍有 5 条
 `clippy` 警告与部分未格式化文件（均在既有 crate），待统一清理。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-engine-ed2k`、`siphon-engine-bt`、`siphon-engine-ssh`、`siphon-engine-external`、`siphon-api`、`siphon-nm`、`siphon-cli`、`siphon-ui`；HTTP 引擎的分段级镜像分配、坏分片定向修复；站点适配器；WebDAV / FTP 目录展开。
+**尚未实现**（阶段 2–5）：`siphon-engine-bt`、`siphon-engine-ssh`、`siphon-engine-external`、`siphon-api`、`siphon-nm`、`siphon-cli`、`siphon-ui`；HTTP 引擎的分段级镜像分配、坏分片定向修复；站点适配器；WebDAV / FTP 目录展开。
