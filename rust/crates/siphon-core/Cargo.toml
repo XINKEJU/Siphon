@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
+# TaskRecord 用 #[serde(flatten)] 保存契约允许的未来未知字段（forward-compat），
+# 因此 serde_json::Value 是运行时类型，不能只放在 dev-dependencies。
 serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "siphon-engine-bt"
+description = "Siphon BitTorrent 引擎：librqbit 封装、磁力/种子添加、暂停续传、快照与文件选择"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# BT 栈交给成熟库承接（Apache-2.0）。关掉默认特性以避开 native-tls/OpenSSL，
+# 改用 rustls 与 ring，和 workspace 其余 crate 的 TLS 选型保持一致。
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

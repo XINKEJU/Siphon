@@ -130,7 +130,9 @@ impl RangeResponse {
                 .map(|(_, v)| v.as_str())
         };
         let content_range = get("Content-Range").and_then(parse_content_range);
-        let total_length = content_range.map(|(_, _, t)| t).unwrap_or(body.len() as i64);
+        let total_length = content_range
+            .map(|(_, _, t)| t)
+            .unwrap_or(body.len() as i64);
         Self {
             data: body,
             status,
@@ -198,12 +200,7 @@ pub fn open(
         return Err(ReaderError::NotAZip);
     }
     let cd = fetcher
-        .fetch_range(
-            url,
-            eocd.cd_offset,
-            eocd.cd_offset + cd_length - 1,
-            headers,
-        )?
+        .fetch_range(url, eocd.cd_offset, eocd.cd_offset + cd_length - 1, headers)?
         .data;
     let entries = parse_central_directory(&cd, eocd.count.max(1));
     if entries.is_empty() {
@@ -308,11 +305,8 @@ pub fn parse_eocd(data: &[u8], tail_absolute_offset: i64) -> Option<EndOfCentral
     let cd_size = i64::from(u32_at(data, eocd + 12));
     let cd_offset = i64::from(u32_at(data, eocd + 16));
 
-    let needs_zip64 =
-        count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF;
-    if needs_zip64
-        && let Some(z) = parse_zip64(data, eocd, tail_absolute_offset)
-    {
+    let needs_zip64 = count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF;
+    if needs_zip64 && let Some(z) = parse_zip64(data, eocd, tail_absolute_offset) {
         return Some(z);
     }
     Some(EndOfCentralDirectory {
@@ -382,7 +376,8 @@ pub fn parse_central_directory(data: &[u8], limit: usize) -> Vec<Entry> {
         }
         // UTF-8 标志位（bit 11）不额外处理：名字按 UTF-8 宽松解码，
         // 旧式 CP437 名字会显示成替换字符，与 Swift 版一致。
-        let name = String::from_utf8_lossy(&data[name_start..name_start + name_length]).into_owned();
+        let name =
+            String::from_utf8_lossy(&data[name_start..name_start + name_length]).into_owned();
 
         let extra_start = name_start + name_length;
         if extra_length > 0 && extra_start + extra_length <= data.len() {
@@ -641,17 +636,17 @@ mod tests {
         assert_eq!(crc32(b""), 0);
         assert_eq!(crc32(b"a"), 0xE8B7_BE43);
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(crc32(b"The quick brown fox jumps over the lazy dog"), 0x414F_A339);
+        assert_eq!(
+            crc32(b"The quick brown fox jumps over the lazy dog"),
+            0x414F_A339
+        );
     }
 
     // ------------------------------------------------------------ Content-Range
 
     #[test]
     fn content_range_is_parsed_and_headers_are_case_insensitive() {
-        assert_eq!(
-            parse_content_range("bytes 0-0/12345"),
-            Some((0, 0, 12345))
-        );
+        assert_eq!(parse_content_range("bytes 0-0/12345"), Some((0, 0, 12345)));
         assert_eq!(
             parse_content_range("bytes 100-199/1000"),
             Some((100, 199, 1000))
@@ -845,7 +840,11 @@ mod tests {
         let archive = open(&fetcher, URL, &[]).unwrap();
         let err = read(&archive.entries[0], &archive, &fetcher, &[]).unwrap_err();
         match err {
-            ReaderError::CrcMismatch { path, expected, actual } => {
+            ReaderError::CrcMismatch {
+                path,
+                expected,
+                actual,
+            } => {
                 assert_eq!(path, "readme.txt");
                 assert_eq!(expected, crc32(b"hello zip"));
                 assert_ne!(expected, actual);
@@ -909,10 +908,7 @@ mod tests {
     fn server_without_range_support_is_rejected() {
         let mut fetcher = MemoryFetcher::new(sample());
         fetcher.status = 200;
-        assert_eq!(
-            open(&fetcher, URL, &[]),
-            Err(ReaderError::RangeUnsupported)
-        );
+        assert_eq!(open(&fetcher, URL, &[]), Err(ReaderError::RangeUnsupported));
     }
 
     #[test]

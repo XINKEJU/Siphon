@@ -353,9 +353,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 #[cfg(test)]
@@ -392,7 +390,10 @@ mod tests {
     #[test]
     fn rejects_short_payloads_and_bad_keys() {
         assert_eq!(decrypt("", DEFAULT_KEY), Err(CnLError::BadBase64));
-        assert_eq!(decrypt("AAAAAAAAAAAAAAAAAAAAAA", DEFAULT_KEY), Err(CnLError::BadBase64));
+        assert_eq!(
+            decrypt("AAAAAAAAAAAAAAAAAAAAAA", DEFAULT_KEY),
+            Err(CnLError::BadBase64)
+        );
         let encoded = encrypt("source=https://a.example/1.zip", DEFAULT_KEY, &iv()).unwrap();
         assert_eq!(decrypt(&encoded, "short"), Err(CnLError::BadKey));
         // 篡改密文 → 填充校验失败。
@@ -493,22 +494,38 @@ mod tests {
         let req = out.request.expect("应产出请求");
         assert_eq!(req.sources, vec!["https://a.example/1.zip".to_string()]);
         assert_eq!(req.password.as_deref(), Some("pw"));
-        assert!(String::from_utf8(out.response).unwrap().starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(
+            String::from_utf8(out.response)
+                .unwrap()
+                .starts_with("HTTP/1.1 200 OK\r\n")
+        );
     }
 
     #[test]
     fn encrypted_handler_reports_missing_data_and_bad_ciphertext() {
         let out = handle_encrypted("other=1", DEFAULT_KEY);
         assert!(out.request.is_none());
-        assert!(String::from_utf8(out.response).unwrap().contains("400 Bad Request"));
+        assert!(
+            String::from_utf8(out.response)
+                .unwrap()
+                .contains("400 Bad Request")
+        );
         assert_eq!(out.error, None);
 
         let out = handle_encrypted("data=", DEFAULT_KEY);
-        assert!(String::from_utf8(out.response).unwrap().contains("missing data"));
+        assert!(
+            String::from_utf8(out.response)
+                .unwrap()
+                .contains("missing data")
+        );
 
         let out = handle_encrypted("data=!!!!", DEFAULT_KEY);
         assert_eq!(out.error.as_deref(), Some("payload 不是有效的 Base64"));
-        assert!(String::from_utf8(out.response).unwrap().contains("decrypt failed"));
+        assert!(
+            String::from_utf8(out.response)
+                .unwrap()
+                .contains("decrypt failed")
+        );
     }
 
     #[test]
@@ -516,7 +533,11 @@ mod tests {
         let encoded = encrypt("comment=nothing here", DEFAULT_KEY, &iv()).unwrap();
         let out = handle_encrypted(&format!("data={encoded}"), DEFAULT_KEY);
         assert!(out.request.is_none());
-        assert!(String::from_utf8(out.response).unwrap().starts_with("HTTP/1.1 200 OK"));
+        assert!(
+            String::from_utf8(out.response)
+                .unwrap()
+                .starts_with("HTTP/1.1 200 OK")
+        );
     }
 
     #[test]

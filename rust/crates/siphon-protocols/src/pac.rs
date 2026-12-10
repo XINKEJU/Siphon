@@ -26,7 +26,11 @@ pub enum Directive {
     /// `PROXY host:port` —— HTTP/HTTPS 代理。
     Proxy { host: String, port: u16 },
     /// `SOCKS` / `SOCKS5` / `SOCKS4`。
-    Socks { host: String, port: u16, version: u8 },
+    Socks {
+        host: String,
+        port: u16,
+        version: u8,
+    },
     /// `HTTP host:port` —— 与 `PROXY` 同义。
     Http { host: String, port: u16 },
     /// `HTTPS host:port`。

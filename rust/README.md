@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1 进行中。** 开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1 已完成，阶段 2 进行中**（HLS/DASH、eD2K、外部 curl、BT 已落地；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -32,6 +32,7 @@ rust/
     siphon-engine-stream/ HLS / DASH：播放列表解析、AES-128、分片组装、直播录制
     siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
     siphon-engine-external/ 外部 curl：FTPS/SMB 等系统协议、续传、限速
+    siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
 ```
 
 ## 边界规则
@@ -42,6 +43,10 @@ rust/
    - `../shared/i18n/keys.txt` —— 两端共用的文案键集（501 键）。
    - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`。
    Rust 实现必须与 macOS / Windows 实现跑同一份用例，保证三端行为一致。
+   前 3 份契约已由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定：
+   契约字段集/枚举/投影一改，测试即失败，不再依赖人工逐字段比对。`TaskRecord`
+   还用 `#[serde(flatten)]` 保存未知字段，满足契约的 forward-compat 要求（读盘→写回
+   不丢新版本字段）。`aria2-rpc.v1.md` 在阶段 3 实现 `siphon-api` 时补绑定。
 3. **命名隔离**：crate 名用 `siphon-*` 前缀，二进制名用 `siphon-rust`；不得与 `Siphon`（Swift）或 `Siphon.Core`（C#）同名。**已定取值**（详见 DEVELOPMENT.md §4.4）：Bundle ID `com.xinkeju.siphon.rust`、偏好域 `com.xinkeju.siphon.rust`、支持目录 `~/Library/Application Support/SiphonRust`、REST `127.0.0.1:18801`、MCP `127.0.0.1:18802` —— 全部与现有 Swift 版错位，可同机共存。Native Messaging 主机名**沿用** `com.xinkeju.siphon`（扩展首选通道，零改动复用的前提），因此两者是**替代关系**，同时安装时浏览器只会连到后注册者。
 4. **构建隔离**：Rust 的构建产物放进 `rust/target/`，不写入 `build/` 或 `.build/`；根级 `scripts/build-app.sh`、`scripts/verify.sh` 不会扫描 `rust/`，因此本目录不影响任何现有验证。
 5. **借鉴必须登记**：参考了第三方项目的新代码，先在 `../third_party/upstreams.toml` 增加条目（`id` / `remote` / `license` / `references` / `integrated_into`），并保留来源与许可证说明，再写实现。
@@ -53,16 +58,19 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成 | 71 |
-| `siphon-engine-http` | 完成（含 25 个端到端） | 156 |
+| `siphon-core` | 完成 | 72 |
+| `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配） | 179 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
 | `siphon-engine-external` | 完成（含 5 个端到端） | 7 |
+| `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
 | `siphon-protocols` | 完成 | 233 |
-| **合计** | | **528** |
+| **合计** | | **555** |
 
-新增 crate 自身 `clippy` 零警告、`cargo fmt -p` 干净。workspace 级仍有 5 条
-`clippy` 警告与部分未格式化文件（均在既有 crate），待统一清理。
+`cargo test --workspace` / `cargo clippy --workspace --all-targets` /
+`cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-engine-bt`、`siphon-engine-ssh`、`siphon-api`、`siphon-nm`、`siphon-cli`、`siphon-ui`；HTTP 引擎的分段级镜像分配、坏分片定向修复；站点适配器；WebDAV / FTP 目录展开。
+**尚未实现**（阶段 2–5）：`siphon-engine-ssh`、`siphon-api`、`siphon-nm`、
+`siphon-cli`、`siphon-ui`；
+站点适配器；WebDAV / FTP 目录展开。

@@ -39,7 +39,11 @@ pub enum CryptoError {
 // ---------------------------------------------------------------- GF(2^8)
 
 const fn xtime(b: u8) -> u8 {
-    if b & 0x80 != 0 { (b << 1) ^ 0x1b } else { b << 1 }
+    if b & 0x80 != 0 {
+        (b << 1) ^ 0x1b
+    } else {
+        b << 1
+    }
 }
 
 /// GF(2^8) 上的乘法（本原多项式 0x11B）。
@@ -150,11 +154,11 @@ impl Aes128 {
     /// 加密一个分组。
     pub fn encrypt_block(&self, block: &mut [u8; BLOCK]) {
         add_round_key(block, &self.round_keys[0]);
-        for round in 1..ROUNDS {
+        for rk in self.round_keys.iter().skip(1).take(ROUNDS - 1) {
             sub_bytes(block);
             shift_rows(block);
             mix_columns(block);
-            add_round_key(block, &self.round_keys[round]);
+            add_round_key(block, rk);
         }
         sub_bytes(block);
         shift_rows(block);
@@ -267,11 +271,7 @@ fn pkcs7_unpad(data: &[u8]) -> Option<&[u8]> {
 // ---------------------------------------------------------------- CBC
 
 /// AES-128-CBC 加密（PKCS#7）。返回密文，**不含** IV。
-pub fn cbc_encrypt(
-    key: &[u8; KEY_LEN],
-    iv: &[u8; BLOCK],
-    plaintext: &[u8],
-) -> Vec<u8> {
+pub fn cbc_encrypt(key: &[u8; KEY_LEN], iv: &[u8; BLOCK], plaintext: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new(key);
     let padded = pkcs7_pad(plaintext);
     let mut out = Vec::with_capacity(padded.len());
@@ -374,12 +374,10 @@ mod tests {
     fn sp800_38a_f21_cbc_aes128_encrypt() {
         let key = hex16("2b7e151628aed2a6abf7158809cf4f3c");
         let iv = hex16("000102030405060708090a0b0c0d0e0f");
-        let plaintext = hex(
-            "6bc1bee22e409f96e93d7e117393172a\
+        let plaintext = hex("6bc1bee22e409f96e93d7e117393172a\
              ae2d8a571e03ac9c9eb76fac45af8e51\
              30c81c46a35ce411e5fbc1191a0a52ef\
-             f69f2445df4f9b17ad2b417be66c3710",
-        );
+             f69f2445df4f9b17ad2b417be66c3710");
         // 向量针对**无填充**的 4 个分组，因此逐块比对而不是走 PKCS#7。
         let cipher = Aes128::new(&key);
         let mut prev = iv;
@@ -395,12 +393,10 @@ mod tests {
         }
         assert_eq!(
             out,
-            hex(
-                "7649abac8119b246cee98e9b12e9197d\
+            hex("7649abac8119b246cee98e9b12e9197d\
                  5086cb9b507219ee95db113a917678b2\
                  73bed6b8e3c1743b7116e69e22229516\
-                 3ff1caa1681fac09120eca307586e1a7"
-            )
+                 3ff1caa1681fac09120eca307586e1a7")
         );
     }
 
@@ -408,12 +404,10 @@ mod tests {
     fn sp800_38a_f22_cbc_aes128_decrypt() {
         let key = hex16("2b7e151628aed2a6abf7158809cf4f3c");
         let iv = hex16("000102030405060708090a0b0c0d0e0f");
-        let ciphertext = hex(
-            "7649abac8119b246cee98e9b12e9197d\
+        let ciphertext = hex("7649abac8119b246cee98e9b12e9197d\
              5086cb9b507219ee95db113a917678b2\
              73bed6b8e3c1743b7116e69e22229516\
-             3ff1caa1681fac09120eca307586e1a7",
-        );
+             3ff1caa1681fac09120eca307586e1a7");
         let cipher = Aes128::new(&key);
         let mut prev = iv;
         let mut out = Vec::new();
@@ -430,12 +424,10 @@ mod tests {
         }
         assert_eq!(
             out,
-            hex(
-                "6bc1bee22e409f96e93d7e117393172a\
+            hex("6bc1bee22e409f96e93d7e117393172a\
                  ae2d8a571e03ac9c9eb76fac45af8e51\
                  30c81c46a35ce411e5fbc1191a0a52ef\
-                 f69f2445df4f9b17ad2b417be66c3710"
-            )
+                 f69f2445df4f9b17ad2b417be66c3710")
         );
     }
 

@@ -25,6 +25,8 @@ struct Behaviour {
     reject_head: bool,
     /// 第一个 Range 响应故意翻转最后一个字节（用于校验失败重试测试）。
     corrupt_first_range: bool,
+    /// 第一个 Range 响应故意翻转第一个字节（用于坏分片定向修复测试）。
+    corrupt_first_range_head: bool,
 }
 
 struct Server {
@@ -123,6 +125,12 @@ fn handle(
             && let Some(last) = body.last_mut()
         {
             *last ^= 0xFF;
+        }
+        if b.corrupt_first_range_head
+            && first_range
+            && let Some(head) = body.first_mut()
+        {
+            *head ^= 0xFF;
         }
         let head = format!(
             "HTTP/1.1 206 Partial Content\r\n\
@@ -761,5 +769,168 @@ fn checksum_failure_retries_whole_file_once() {
     assert!(
         server.range_hits.load(Ordering::SeqCst) >= 2,
         "重试必须重新抓取分片"
+    );
+}
+
+#[test]
+fn repairs_bad_piece_without_whole_file_redownload() {
+    fn sha1_hex(data: &[u8]) -> String {
+        use sha1::{Digest, Sha1};
+        Sha1::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    const PIECE: usize = 1 << 20;
+    let want = pattern(8 * PIECE);
+    let hashes: Vec<String> = want.chunks(PIECE).map(sha1_hex).collect();
+
+    let behaviour = Behaviour {
+        corrupt_first_range_head: true,
+        ..Behaviour::default()
+    };
+    let server = spawn_server(want.clone(), behaviour);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dest(&dir, "pieces.bin");
+
+    let mut req = DownloadRequest::new(format!("{}/f.bin", server.base), &out);
+    req.max_connections = 4;
+    req.piece_hashes = hashes;
+    req.piece_length = PIECE as i64;
+
+    DownloadEngine::new()
+        .download_with_failover(&req, &[], None)
+        .expect("坏分片应被定向修复后成功完成");
+    assert_eq!(std::fs::read(&out).unwrap(), want);
+    // 修复只重下坏块（1 个额外 Range 请求），远小于整文件重下所需的 8 个。
+    assert!(
+        server.range_hits.load(Ordering::SeqCst) <= 10,
+        "修复应只重下坏块，而非整文件重下"
+    );
+}
+
+#[test]
+fn piece_repair_exhausts_rounds_and_does_not_publish() {
+    let want = pattern(1 << 20);
+    let server = spawn_server(want.clone(), Behaviour::default());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dest(&dir, "bad-pieces.bin");
+
+    let mut req = DownloadRequest::new(format!("{}/f.bin", server.base), &out);
+    req.max_connections = 2;
+    // 故意用永远不匹配的 hash：修复 2 轮后仍坏，必须报错且不发布。
+    req.piece_hashes = vec!["00".repeat(20)];
+    req.piece_length = 1 << 20;
+
+    let err = DownloadEngine::new()
+        .download_with_failover(&req, &[], None)
+        .expect_err("坏分片无法修复时必须失败");
+    assert!(
+        matches!(err, EngineError::ChecksumMismatch),
+        "unexpected: {err:?}"
+    );
+    assert!(!out.exists(), "失败时不得把损坏文件发布成正式文件名");
+}
+
+// ---------------------------------------------------------------- 分段级镜像分配
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[test]
+fn probe_mirrors_keeps_only_identical_files() {
+    // primary 自身被跳过；大小不同的镜像被丢弃；只有同尺寸同 ETag 的保留。
+    let data = pattern(1024);
+    let primary = spawn_server(data.clone(), Behaviour::default());
+    let same = spawn_server(data, Behaviour::default());
+    let different = spawn_server(pattern(2048), Behaviour::default());
+    let engine = DownloadEngine::new();
+    let primary_url = format!("{}/f.bin", primary.base);
+    let same_url = format!("{}/f.bin", same.base);
+    let diff_url = format!("{}/f.bin", different.base);
+
+    let endpoints = engine.probe_mirrors(
+        &[primary_url.clone(), same_url.clone(), diff_url],
+        &primary_url,
+        Some("\"v1\""),
+        1024,
+        &[],
+    );
+    assert_eq!(endpoints.len(), 1, "只有同文件的镜像应通过探测");
+    assert_eq!(endpoints[0].url, same_url);
+}
+
+#[test]
+fn probe_mirrors_strips_cross_origin_credentials() {
+    let data = pattern(1024);
+    let primary = spawn_server(data.clone(), Behaviour::default());
+    let mirror = spawn_server(data, Behaviour::default());
+    let engine = DownloadEngine::new();
+    let primary_url = format!("{}/f.bin", primary.base);
+    let mirror_url = format!("{}/f.bin", mirror.base);
+    let headers = vec![
+        ("Authorization".to_string(), "Bearer secret".to_string()),
+        ("User-Agent".to_string(), "siphon-test".to_string()),
+    ];
+
+    let endpoints = engine.probe_mirrors(
+        std::slice::from_ref(&mirror_url),
+        &primary_url,
+        Some("\"v1\""),
+        1024,
+        &headers,
+    );
+    assert_eq!(endpoints.len(), 1);
+    let h = &endpoints[0].headers;
+    assert!(
+        !h.iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")),
+        "跨域镜像不得携带 Authorization：{h:?}"
+    );
+    assert!(
+        h.iter()
+            .any(|(k, v)| k == "User-Agent" && v == "siphon-test"),
+        "非凭据头应保留：{h:?}"
+    );
+}
+
+#[test]
+fn distributes_segments_to_probed_mirror() {
+    // 超过 16 MiB 探测阈值；注入镜像速度知识让第一批分段被分配到镜像，
+    // 验证镜像确实承接了字节传输（没有分段级分配时镜像永远不会被访问）。
+    let size = (16 << 20) + 4096;
+    let data = pattern(size);
+    let primary = spawn_server(data.clone(), Behaviour::default());
+    let mirror = spawn_server(data.clone(), Behaviour::default());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dest(&dir, "multi-source.bin");
+
+    let engine = DownloadEngine::new();
+    let mirror_url = format!("{}/f.bin", mirror.base);
+    {
+        let selector = engine.mirror_selector();
+        let mut sel = selector.lock().unwrap();
+        // 必须用与端点完全相同的 URL 记账（含路径）。
+        sel.record(&mirror_url, 50_000_000, 1.0, now_secs());
+    }
+
+    let mut req = DownloadRequest::new(format!("{}/f.bin", primary.base), &out);
+    req.max_connections = 6;
+    req.mirrors = vec![mirror_url];
+
+    engine.download(&req, None).expect("多源下载应成功");
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        data,
+        "拼接结果必须与源逐字节一致"
+    );
+    assert!(
+        mirror.range_hits.load(Ordering::SeqCst) > 0,
+        "镜像应至少承接一个分段（证明分段级分配生效）"
     );
 }

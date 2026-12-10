@@ -96,9 +96,9 @@ impl Huffman {
 
         // 码长集合不得超额订阅（Kraft 和 ≤ 1）。
         let mut left = 1i32;
-        for len in 1..=MAX_BITS {
+        for &count in &counts[1..] {
             left <<= 1;
-            left -= counts[len] as i32;
+            left -= count as i32;
             if left < 0 {
                 return Err(InflateError::BadCodeTable);
             }

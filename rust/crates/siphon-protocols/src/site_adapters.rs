@@ -149,10 +149,11 @@ pub fn host_matches(host: &str, patterns: &[&str]) -> bool {
         let pat = strip_www(&pat_lower);
         match pat.strip_prefix("*.") {
             Some(domain) => {
-                h == domain || (h.len() > domain.len() && h.ends_with(domain) && {
-                    let cut = h.len() - domain.len();
-                    h.as_bytes()[cut - 1] == b'.'
-                })
+                h == domain
+                    || (h.len() > domain.len() && h.ends_with(domain) && {
+                        let cut = h.len() - domain.len();
+                        h.as_bytes()[cut - 1] == b'.'
+                    })
             }
             None => h == pat,
         }
@@ -248,7 +249,10 @@ pub mod html {
                 i = html[i..].find("-->").map_or(bytes.len(), |p| i + p + 3);
                 continue;
             }
-            if html[i..].starts_with("<!") || html[i..].starts_with("</") || html[i..].starts_with("<?") {
+            if html[i..].starts_with("<!")
+                || html[i..].starts_with("</")
+                || html[i..].starts_with("<?")
+            {
                 i = html[i..].find('>').map_or(bytes.len(), |p| i + p + 1);
                 continue;
             }
@@ -306,7 +310,8 @@ pub mod html {
                         }
                     } else {
                         let vstart = j;
-                        while j < bytes.len() && !bytes[j].is_ascii_whitespace() && bytes[j] != b'>' {
+                        while j < bytes.len() && !bytes[j].is_ascii_whitespace() && bytes[j] != b'>'
+                        {
                             j += 1;
                         }
                         value = html[vstart..j].to_string();
@@ -334,7 +339,9 @@ pub mod html {
 
     /// `<meta property="…" content="…">` 或 `name=…`。
     pub fn meta(html: &str, property: Option<&str>, name: Option<&str>) -> Option<String> {
-        let key = property.map(|p| ("property", p)).or(name.map(|n| ("name", n)))?;
+        let key = property
+            .map(|p| ("property", p))
+            .or(name.map(|n| ("name", n)))?;
         for tag in iter_tags(html) {
             if tag.name != "meta" {
                 continue;
@@ -520,7 +527,11 @@ pub mod mediafire {
 
     pub fn parse(page: &str, _url: &Uri) -> Result<Resolution, AdapterError> {
         let direct = html::attribute_by_id(page, "downloadButton", "href")
-            .or_else(|| html::links(page, ".mediafire.com", "href").into_iter().next())
+            .or_else(|| {
+                html::links(page, ".mediafire.com", "href")
+                    .into_iter()
+                    .next()
+            })
             .or_else(|| html::links(page, "/download/", "href").into_iter().next())
             .ok_or_else(|| {
                 AdapterError::Upstream("未找到下载链接（可能需要登录或文件已删除）".into())
@@ -640,9 +651,7 @@ pub mod gofile {
     /// 从 URL 里取内容 ID。
     pub fn content_id(url: &Uri) -> Result<String, AdapterError> {
         let parts: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
-        if let Some(i) = parts
-            .iter()
-            .position(|p| *p == "d" || *p == "downloads")
+        if let Some(i) = parts.iter().position(|p| *p == "d" || *p == "downloads")
             && i + 1 < parts.len()
         {
             return Ok(parts[i + 1].to_string());
@@ -661,7 +670,9 @@ pub mod gofile {
 
     pub fn parse(data: &[u8], content_id: &str) -> Result<Vec<Resolution>, AdapterError> {
         let root: Value = serde_json::from_slice(data).map_err(|_| {
-            AdapterError::ParseFailed("Gofile API 响应无法解析（可能是私有内容或需要 Token）".into())
+            AdapterError::ParseFailed(
+                "Gofile API 响应无法解析（可能是私有内容或需要 Token）".into(),
+            )
         })?;
         let contents = root
             .get("data")
@@ -801,21 +812,56 @@ mod tests {
 
     #[test]
     fn host_matching_ignores_case_and_www() {
-        assert!(host_matches("drive.google.com", AdapterId::GoogleDrive.patterns()));
-        assert!(host_matches("WWW.MediaFire.com", AdapterId::MediaFire.patterns()));
-        assert!(host_matches("sub.mediafire.com", AdapterId::MediaFire.patterns()));
-        assert!(!host_matches("notmediafire.com", AdapterId::MediaFire.patterns()));
-        assert!(host_matches("rapidgator.net", AdapterId::Rapidgator.patterns()));
-        assert!(host_matches("luluvdo.com", AdapterId::Lulustream.patterns()));
-        assert!(host_matches("sub.archive.org", AdapterId::ArchiveOrg.patterns()));
-        assert!(!host_matches("example.com", AdapterId::ArchiveOrg.patterns()));
+        assert!(host_matches(
+            "drive.google.com",
+            AdapterId::GoogleDrive.patterns()
+        ));
+        assert!(host_matches(
+            "WWW.MediaFire.com",
+            AdapterId::MediaFire.patterns()
+        ));
+        assert!(host_matches(
+            "sub.mediafire.com",
+            AdapterId::MediaFire.patterns()
+        ));
+        assert!(!host_matches(
+            "notmediafire.com",
+            AdapterId::MediaFire.patterns()
+        ));
+        assert!(host_matches(
+            "rapidgator.net",
+            AdapterId::Rapidgator.patterns()
+        ));
+        assert!(host_matches(
+            "luluvdo.com",
+            AdapterId::Lulustream.patterns()
+        ));
+        assert!(host_matches(
+            "sub.archive.org",
+            AdapterId::ArchiveOrg.patterns()
+        ));
+        assert!(!host_matches(
+            "example.com",
+            AdapterId::ArchiveOrg.patterns()
+        ));
     }
 
     #[test]
     fn registry_order_and_unknown_hosts() {
-        assert_eq!(adapter_for(&u("https://drive.google.com/file/d/abc/view")).unwrap().id(), "google-drive");
-        assert_eq!(adapter_for(&u("https://mediafire.com/x")).unwrap().id(), "mediafire");
-        assert_eq!(adapter_for(&u("https://gofile.io/d/abc")).unwrap().id(), "gofile");
+        assert_eq!(
+            adapter_for(&u("https://drive.google.com/file/d/abc/view"))
+                .unwrap()
+                .id(),
+            "google-drive"
+        );
+        assert_eq!(
+            adapter_for(&u("https://mediafire.com/x")).unwrap().id(),
+            "mediafire"
+        );
+        assert_eq!(
+            adapter_for(&u("https://gofile.io/d/abc")).unwrap().id(),
+            "gofile"
+        );
         assert!(adapter_for(&u("https://example.com/x")).is_none());
         assert!(!is_known_site(&u("https://example.com/x")));
     }
@@ -862,7 +908,11 @@ mod tests {
     fn google_drive_uses_query_id_and_confirm_token() {
         let page = r#"<html><head><title>report.pdf - Google Drive</title></head>
             <body><form><input name="confirm" value="abc"></form></body></html>"#;
-        let res = google_drive::parse(page, &u("https://drive.google.com/uc?id=FILEID&export=download")).unwrap();
+        let res = google_drive::parse(
+            page,
+            &u("https://drive.google.com/uc?id=FILEID&export=download"),
+        )
+        .unwrap();
         assert_eq!(
             res.url,
             "https://drive.usercontent.google.com/download?id=FILEID&export=download&confirm=abc"
@@ -877,7 +927,8 @@ mod tests {
     #[test]
     fn google_drive_falls_back_to_path_and_embedded_id() {
         // /file/d/<id>/view
-        let res = google_drive::parse("", &u("https://drive.google.com/file/d/ABC123/view")).unwrap();
+        let res =
+            google_drive::parse("", &u("https://drive.google.com/file/d/ABC123/view")).unwrap();
         assert!(res.url.contains("id=ABC123"));
         // 页面里嵌的链接
         let page = "see https://drive.google.com/file/d/XYZ_-9/ for details";
@@ -891,7 +942,8 @@ mod tests {
     fn mediafire_prefers_download_button() {
         let page = r#"<html><head><title>pack.zip | MediaFire</title></head>
             <body><a id="downloadButton" href="https://download1.mediafire.com/x/pack.zip">Download</a></body></html>"#;
-        let res = mediafire::parse(page, &u("https://www.mediafire.com/file/abc/pack.zip")).unwrap();
+        let res =
+            mediafire::parse(page, &u("https://www.mediafire.com/file/abc/pack.zip")).unwrap();
         assert_eq!(res.url, "https://download1.mediafire.com/x/pack.zip");
         assert_eq!(res.suggested_name.as_deref(), Some("pack.zip"));
     }
@@ -919,7 +971,8 @@ mod tests {
         assert_eq!(res.url, "https://cdn.example/v.mp4");
         assert_eq!(res.suggested_name.as_deref(), Some("Clip"));
 
-        let cfg = r#"<script>var cfg = {"file":"https://cdn.example/master.m3u8?token=1"};</script>"#;
+        let cfg =
+            r#"<script>var cfg = {"file":"https://cdn.example/master.m3u8?token=1"};</script>"#;
         let res = lulustream::parse(cfg, &u("https://lulustream.com/e/abc")).unwrap();
         assert_eq!(res.url, "https://cdn.example/master.m3u8?token=1");
 
@@ -932,7 +985,10 @@ mod tests {
 
     #[test]
     fn gofile_content_id_and_parse() {
-        assert_eq!(gofile::content_id(&u("https://gofile.io/d/ABC123")).unwrap(), "ABC123");
+        assert_eq!(
+            gofile::content_id(&u("https://gofile.io/d/ABC123")).unwrap(),
+            "ABC123"
+        );
         assert_eq!(
             gofile::content_id(&u("https://gofile.io/downloads/DEF")).unwrap(),
             "DEF"
@@ -946,7 +1002,10 @@ mod tests {
         }}}"#;
         let out = gofile::parse(json, "ABC").unwrap();
         assert_eq!(out.len(), 2);
-        let a = out.iter().find(|r| r.suggested_name.as_deref() == Some("a.txt")).unwrap();
+        let a = out
+            .iter()
+            .find(|r| r.suggested_name.as_deref() == Some("a.txt"))
+            .unwrap();
         assert_eq!(a.size, Some(10));
         assert_eq!(a.checksum.as_deref(), Some("md5:deadbeef"));
 
@@ -991,7 +1050,11 @@ mod tests {
         assert_eq!(out[1].checksum.as_deref(), Some("md5:beef"));
         assert_eq!(out[1].size, Some(2048));
         // 路径被百分号编码。
-        assert!(out[0].url.starts_with("https://archive.org/download/SomeItem/"));
+        assert!(
+            out[0]
+                .url
+                .starts_with("https://archive.org/download/SomeItem/")
+        );
 
         assert!(matches!(
             archive_org::parse(br#"{"files":[]}"#, "X"),

@@ -63,11 +63,7 @@ impl PerHostSettings {
     /// 最匹配的规则：先精确匹配，再 `*.domain` 通配后缀。
     pub fn rule_for(&self, host: &str) -> Option<&PerHostRule> {
         let h = host.to_ascii_lowercase();
-        if let Some(exact) = self
-            .rules
-            .iter()
-            .find(|r| r.host.to_ascii_lowercase() == h)
-        {
+        if let Some(exact) = self.rules.iter().find(|r| r.host.to_ascii_lowercase() == h) {
             return Some(exact);
         }
         self.rules.iter().find(|r| {
@@ -87,7 +83,7 @@ impl PerHostSettings {
         } else if let Some(i) = self
             .rules
             .iter()
-            .position(|r| r.host.to_ascii_lowercase() == rule.host.to_ascii_lowercase())
+            .position(|r| r.host.eq_ignore_ascii_case(&rule.host))
         {
             self.rules[i] = rule;
         } else {

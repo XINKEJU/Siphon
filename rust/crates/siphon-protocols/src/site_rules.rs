@@ -68,11 +68,7 @@ impl SiteRuleStore {
         if h.is_empty() {
             return None;
         }
-        if let Some(exact) = self
-            .rules
-            .iter()
-            .find(|r| r.host.to_ascii_lowercase() == h)
-        {
+        if let Some(exact) = self.rules.iter().find(|r| r.host.to_ascii_lowercase() == h) {
             return Some(exact);
         }
         let mut wildcards: Vec<&SiteRule> = self
@@ -100,7 +96,7 @@ impl SiteRuleStore {
             && let Some(i) = self
                 .rules
                 .iter()
-                .position(|r| r.host.to_ascii_lowercase() == rule.host.to_ascii_lowercase())
+                .position(|r| r.host.eq_ignore_ascii_case(&rule.host))
         {
             self.rules[i] = rule;
         } else {
@@ -126,7 +122,10 @@ impl SiteRuleStore {
             return options.to_vec();
         };
         let mut out = options.to_vec();
-        let present: Vec<String> = options.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
+        let present: Vec<String> = options
+            .iter()
+            .map(|(k, _)| k.to_ascii_lowercase())
+            .collect();
         let has = |name: &str| present.iter().any(|k| k == name);
 
         if !rule.referer.is_empty() && !has("referer") {
@@ -188,8 +187,7 @@ mod tests {
         r1.user_agent = "SiteUA/1.0".into();
         r1.filename_prefix = "clip ".into();
         r1.filename_suffix = " [siphon]".into();
-        r1.extra_headers
-            .insert("X-Token".into(), "abc".into());
+        r1.extra_headers.insert("X-Token".into(), "abc".into());
         r1.extra_headers.insert("  ".into(), "ignored".into());
         r1.extra_headers.insert("X-Empty".into(), String::new());
 
@@ -246,7 +244,10 @@ mod tests {
     fn no_rule_means_untouched_options() {
         let s = store();
         let given = vec![("A".to_string(), "1".to_string())];
-        assert_eq!(s.enriched_options(&given, &u("https://other.test/x")), given);
+        assert_eq!(
+            s.enriched_options(&given, &u("https://other.test/x")),
+            given
+        );
     }
 
     #[test]
@@ -278,7 +279,10 @@ mod tests {
         updated.referer = "https://new/".into();
         s.upsert(updated);
         assert_eq!(s.rules().len(), 3);
-        assert_eq!(s.rule_for_host("example.com").unwrap().referer, "https://new/");
+        assert_eq!(
+            s.rule_for_host("example.com").unwrap().referer,
+            "https://new/"
+        );
 
         // 新 id + 同主机 → 替换。
         s.upsert(SiteRule::new("9", "Example.com"));

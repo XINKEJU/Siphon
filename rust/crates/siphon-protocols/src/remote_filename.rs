@@ -143,10 +143,7 @@ mod tests {
         assert_eq!(name.as_deref(), Some("b.bin"));
         let calls = rec.calls.borrow();
         assert_eq!(calls[0], ("HEAD".to_string(), None));
-        assert_eq!(
-            calls[1],
-            ("GET".to_string(), Some("bytes=0-0".to_string()))
-        );
+        assert_eq!(calls[1], ("GET".to_string(), Some("bytes=0-0".to_string())));
     }
 
     #[test]

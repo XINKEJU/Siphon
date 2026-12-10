@@ -9,6 +9,7 @@
 //! 跨端迁移任务列表时，只保证 `TaskRecord` 的形状一致。
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// 协议族。磁盘上以 raw value 字符串持久化。
@@ -293,6 +294,13 @@ pub struct TaskRecord {
     pub start_at: Option<String>,
     #[serde(default, rename = "wasActive", skip_serializing_if = "Option::is_none")]
     pub was_active: Option<bool>,
+    /// 未来版本新增、本版本尚不认识的字段。
+    ///
+    /// 契约 `task-record.v1.json` 声明 `additionalProperties: true` 并要求
+    /// forward-compat：旧客户端读盘后写回时必须原样保留这些字段，否则降级会
+    /// 静默丢数据。此字段不参与任何业务判定，只在序列化时写回。
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 impl TaskRecord {
@@ -391,6 +399,7 @@ mod tests {
             note: None,
             start_at: None,
             was_active: None,
+            extra: BTreeMap::new(),
         }
     }
 
@@ -453,17 +462,37 @@ mod tests {
     }
 
     #[test]
-    fn unknown_fields_are_tolerated_for_forward_compat() {
-        // 新版本写入的未知字段不得导致旧版本解析失败，否则降级会丢数据。
+    fn unknown_fields_survive_read_write_roundtrip() {
+        // 契约 additionalProperties: true：新版本写入的未知字段不仅不能让旧版解析失败，
+        // 还必须在读盘→写回时原样保留，否则降级会静默丢数据。
         let json = r#"{
             "id":"x","name":"n","source":"s","destination":"d",
             "proto":"https","state":"active","queueName":"Default",
             "downloaded":1,"total":2,
-            "futureField":{"nested":true}
+            "futureField":{"nested":true},
+            "futureList":[1,2,3]
         }"#;
         let rec: TaskRecord = serde_json::from_str(json).unwrap();
         assert_eq!(rec.id, "x");
         assert!(rec.validate().is_empty());
+        assert_eq!(rec.extra["futureField"]["nested"], Value::Bool(true));
+
+        let written = serde_json::to_value(&rec).unwrap();
+        assert_eq!(written["futureField"], serde_json::json!({"nested": true}));
+        assert_eq!(written["futureList"], serde_json::json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn known_fields_do_not_leak_into_extra() {
+        // flatten 只收集未知字段：已知字段必须仍走各自的 serde rename，不能重复写回。
+        let rec = minimal_record();
+        assert!(rec.extra.is_empty());
+        let written = serde_json::to_value(&rec).unwrap();
+        assert_eq!(
+            written.as_object().unwrap().len(),
+            9,
+            "最小记录只应写出 9 个必填字段"
+        );
     }
 
     #[test]

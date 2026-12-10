@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+siphon-core = { path = "../siphon-core" }
+# 凭据重定界：镜像与 primary 不同源时剥离 Authorization / Cookie，复用协议层
+# 已验证的 CredentialScope 规则，避免在传输层重写一套判定。
+siphon-protocols = { path = "../siphon-protocols" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -18,5 +22,6 @@ sha2.workspace = true
 crc32fast.workspace = true
 
 [dev-dependencies]
+siphon-core = { path = "../siphon-core" }
 sha2.workspace = true
 tempfile.workspace = true

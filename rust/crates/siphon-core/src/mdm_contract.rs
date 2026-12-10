@@ -332,6 +332,7 @@ mod tests {
             note: None,
             start_at: None,
             was_active: None,
+            extra: BTreeMap::new(),
         }
     }
 

@@ -6,6 +6,7 @@ members = [
     "crates/siphon-engine-stream",
     "crates/siphon-engine-ed2k",
     "crates/siphon-engine-external",
+    "crates/siphon-engine-bt",
     "crates/siphon-protocols",
 ]
 

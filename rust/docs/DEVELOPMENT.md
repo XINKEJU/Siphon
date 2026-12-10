@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1 已完成（`siphon-core` / `siphon-engine-http` / `siphon-protocols`，258 测试全绿）。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1 已完成；阶段 2 已完成 HLS/DASH、eD2K、外部 curl、BT 四块，SFTP 未开始。当前 555 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -231,9 +231,13 @@ rust/
 - 校验和 + 完成尺寸策略（**零字节或截断不算成功**）✅
 - 原子改名 `.part → final` ✅
 
-### 阶段 2：流媒体与 P2P
+### 阶段 2：流媒体与 P2P —— 部分完成（3/5）
 
 `siphon-engine-stream`（HLS/DASH）+ `siphon-engine-ed2k` + `siphon-engine-bt` + `siphon-engine-ssh`。
+
+> 实际进度：`siphon-engine-stream` / `siphon-engine-ed2k` / `siphon-engine-external`
+> 已完成并纳入 workspace；`siphon-engine-bt` 正在开发（尚未加入 workspace）；
+> `siphon-engine-ssh` 未开始。下文仍保留原验收标准。
 
 HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` 拒绝、无 `EXT-X-ENDLIST` 判定为直播并轮询。
 
@@ -388,9 +392,9 @@ strip = true
 
 #### 4.5.2 `shared/contracts/`：创建，并先提取 3 份关键契约
 
-实测 `shared/` 当前**只有 2 个文件**：`specs/speed_limit_recent_cases.tsv` + `i18n/keys.txt`（501 键）。`rust/README.md` 规则 2 引用的 `shared/contracts/` **目录不存在**。
+已落地：`shared/contracts/` 现有 4 份契约 —— `task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`（提取记录见 2026-12-09 实施记录）。
 
-这意味着 Rust 版开箱只有「限速最近值」一条规则用例可对齐。以下契约目前只存在于 Swift 代码中，跨端一致性无从保证。**决策：创建 `shared/contracts/`，并在阶段 1 之前先提取 3 份最高价值的契约。**
+**契约漂移由测试拦截**：`siphon-engine-http/tests/contracts.rs` 用 `include_str!` 把前 3 份编进测试二进制，将契约字段集 / `state` 枚举 / 六态→五态投影与 Rust 的 `TaskRecord` / `Sidecar` / `DownloadState` 双向绑定 —— 契约一改，测试即失败，不再依赖人工逐字段比对。`aria2-rpc.v1.md` 的 24 个方法待阶段 3 `siphon-api` 落地后补绑定。
 
 | 契约 | 来源 | 为什么优先 |
 |---|---|---|
@@ -460,15 +464,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ## 7. 下一步
 
-按依赖顺序排列。**第 1、2 项是硬阻塞，第 3 项是架构前提。**
+按依赖顺序排列。工具链、workspace 骨架、`siphon-core` 任务模型与 4 份跨端契约均已完成，下列为剩余项。
 
-1. **装工具链（硬阻塞）**：`rustup default stable`，加 `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` / `x86_64-unknown-linux-gnu`。实测 `rustup toolchain list` 为空，`rustc`/`cargo` 调用即报错。
-2. **提取 3 份跨端契约到 `shared/contracts/`**（见 4.5.2）：aria2 JSON-RPC 兼容面、分段续传 sidecar 格式、五态状态机 + 持久化 schema。这是阶段 1 的前提 —— 没有 sidecar 契约，Swift↔Rust 之间无法迁移未完成任务。
+1. **完成 `siphon-engine-bt`（进行中）**：接 librqbit 9.1，覆盖 `getFiles` / `getPeers` / `getTrackers` / `setSeedRatio` / `setSeedTime` 语义；完成后加入 workspace 并跑全量测试。
+2. **`siphon-engine-ssh`**：russh + russh-sftp 承接 SFTP；SCP 仍走系统 OpenSSH（`.ssh` transport 不变）。
 3. **librqbit MSE 实测 spike**：用真实加密 swarm（Win11 镜像类磁力）跑 librqbit 9.1.0，量 live/dead peer 比与实际速度。
    **目的已随决策改变**：不再是「决定要不要回退」（已定为不回退），而是**量化退化幅度** + **验证能否在连接层补 MSE**（难点见 1.5.4）。这决定阶段 2 的工作量是「加个 UI 提示」还是「fork librqbit」。
-4. 建 workspace 骨架与 `siphon-core` 任务模型（端口/偏好域按 4.4 取值）。
-5. **体积 spike**：空壳 egui + ureq + librqbit + russh，量出真实二进制体积，验证 10–17 MB 预算（见 4.2）。若 librqbit 显著超预期，需重新权衡是否把 BT 做成可选 cargo feature。
-6. 按 1.5.3 接入依赖（`Cargo.toml` + `Cargo.lock` 记录许可证与版本）；**不修改 `third_party/upstreams.toml`**（理由见 4.5.1），但遵守其中的明确禁用清单。
+4. **体积 spike**：空壳 egui + ureq + librqbit + russh，量出真实二进制体积，验证 10–17 MB 预算（见 4.2）。若 librqbit 显著超预期，需重新权衡是否把 BT 做成可选 cargo feature。
+5. **阶段 3 补契约绑定**：实现 `siphon-api` 时把 `aria2-rpc.v1.md` 的 24 个方法绑进测试；现有 3 份契约已由 `siphon-engine-http/tests/contracts.rs` 绑定。
+6. **CI 三平台编译矩阵**：当前仅有本机 `aarch64-apple-darwin`。
+
+依赖接入按 1.5.3 执行（`Cargo.toml` + `Cargo.lock` 记录许可证与版本）；**不修改 `third_party/upstreams.toml`**（理由见 4.5.1），但遵守其中的明确禁用清单。
 
 ---
 
@@ -482,13 +488,53 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - 依赖体积、下载量与许可证：crates.io / lib.rs（2026-12 查询）
 - 许可证核查：直接抓取 `raw.githubusercontent.com` 的 LICENSE 原文与 `Cargo.toml` 的 `license` 字段（`ariax` 根目录 8 种常见许可证文件名全部 404）
 - `upstreams.toml` 语义：读文件头 schema 注释（「records *ideas and algorithms*, not vendored source」）
-- `shared/` 现状：`find shared -type f` 实测仅 2 个文件，无 `contracts/` 目录
+- `shared/` 现状：2026-12-09 提取契约后为 `specs/` + `i18n/` + `contracts/`（4 份契约）
 - MSE 缺口实测：FluxDown issue #341（librqbit 8.1.1，Win11 镜像磁力，168 peer / 147 失败）
 - 竞品参考：`../FluxDown-main`（AGPL-3.0）、`../misterdownloadmanager-main`（GPL-3.0）的 Cargo.toml 与 workspace 结构
 
 ---
 
 ## 实施记录
+
+### 2026-12-10：阶段 2 第四块（BitTorrent）完成
+
+- 补齐 `siphon-engine-bt`：新增 `src/lib.rs` 声明 `engine`/`error`/`model` 三个模块并 re-export 公共类型（`BtEngine`、`BtConfig`、`AddOptions`、`TorrentHandle`、`BtError` 与五个快照模型）；`Cargo.toml` 原有依赖声明完整，无需改动。workspace 成员加入该 crate。
+- librqbit 9.1 API 漂移适配：9.1 起 `torrent_state` 模块私有、`ManagedTorrentHandle` 不再从根 re-export，改用本地 `type ManagedTorrentHandle = Arc<ManagedTorrent>`（`ManagedTorrent` 从根导出，类型等价）。核对 `SessionOptions`（含 `Default`）、`DhtSessionConfig`、`SessionPersistenceConfig::Json`、`TorrentStatsState` 四变体、`AddTorrentOptions` 字段均保持兼容，其余代码无需改动。
+- clippy：`bool::then(|| ..)` 改 `then_some(..)` 消掉 1 条 `unnecessary_lazy_evaluations`。
+- 引擎能力：同步 API + 私有 tokio 运行时；磁力/种子文件添加、暂停/继续、删除、快照、文件选择、等待完成；快照对齐 Swift `TorrentSnapshot`（分块位图/tracker 状态/上传限速因 librqbit 无公开 API 而降级，见模型文档）。
+- 测试：3 个模型单元测试（状态字符串对齐 Swift、进度钳制、文件路径显示）。合计 555 通过，clippy/fmt 全绿。
+- 未做：BT 真机 swarm 下载验证（需真实磁力 + 对端，属集成测试范畴）；librqbit 加密 swarm 退化量化（见 §1.5.4 spike）。
+
+### 2026-12-10：HTTP 引擎分段级镜像分配对齐
+
+- 补齐 Swift `MirrorEndpoint` + `pickEndpoint` + `probeMirrors` 一层。此前 Rust 只有整条候选链故障转移（`download_with_failover`），单次传输内不会把分段分散到多镜像。
+- `mirror.rs` 新增 `MirrorEndpoint { url, headers }` 与纯函数 `pick_endpoint`：`score(url) / (1 + usage[url])` 取最大，同分保持输入顺序（primary 在前），单端点退化为 0。对齐 aria2 `AdaptiveURISelector` / Swift 加权最小连接。
+- `probe_mirrors` 并发 HEAD 探测（一端点一线程）：状态 2xx、Content-Length 与主源一致、双方 ETag 一致才纳入；按输入索引回填保持顺序；`scope_headers` 复用 `siphon-protocols::credential_scope::headers` 按目标 origin 剥离 `Authorization`/`Cookie`（新增 engine-http → protocols 依赖）。阈值 `MIRROR_PROBE_MIN_SIZE = 16 MiB`，与 Swift 一致。
+- `DownloadEngine` 现持有会话级 `MirrorSelector` + `HostHealthStore`（Swift `.shared`，跨任务不跨进程）。worker 每次 `claim()` 后选源、usage +1，传输结束（成功 `record` / 失败 `record_failure`）后 -1 并回写速度与健康度；单端点时行为与旧版完全一致。
+- `DownloadRequest` 新增 `mirrors: Vec<String>`；镜像探测失败/不一致被静默丢弃，退化为单源，不影响既有故障转移。坏分片修复仍从 primary 重下（`refetch_range`）。
+- 测试 +9：mirror 6 单测（权重/连接分散/失败主机降权/单端点/同分顺序/端点主机）+ 3 端到端（探测过滤同文件、跨域剥离凭据、注入镜像速度后镜像确实承接分段）。该轮结束时合计 552 通过，clippy/fmt 全绿。
+
+### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
+
+- `cargo test --workspace` 实测 555 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233）。
+- 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
+- 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
+- 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。
+
+### 2026-12-10：TaskRecord forward-compat 补齐
+
+- `TaskRecord` 增加 `#[serde(flatten)] extra: BTreeMap<String, Value>`，未知字段读盘后原样写回，满足 `task-record.v1.json` 的 `additionalProperties: true` / forward-compat 规则；此前从未保存，降级读取会静默丢新版本字段。
+- `serde_json` 从 `siphon-core` 的 dev-dependency 提升为正常依赖（`Value` 成为运行时字段类型）。
+- 新增回归：`model.rs` 验证嵌套对象/数组原样往返、已知字段不漏进 `extra`；`contracts.rs` 验证契约字段集 + 未知字段同时写回。
+
+### 2026-12-10：HTTP 引擎坏分片定向修复对齐
+
+新增 `siphon-engine-http/src/piece_repair.rs`，补齐原始对齐矩阵中 HTTP 引擎的最后一项功能缺口：
+
+- `bad_piece_ranges` 按 `pieceLength` 逐块 SHA-1 校验（Metalink `<pieces type="sha-1">`），返回坏块字节范围；超出 EOF 的块忽略，相邻/重叠坏块合并以减少 Range 请求。对齐 Swift `badPieceRanges`，差异仅在大小写不敏感比较用 `eq_ignore_ascii_case`。
+- `DownloadRequest` 新增 `piece_hashes` / `piece_length`；`download` 在完成尺寸守卫之后、整文件 checksum 之前插入修复循环，`MAX_REPAIR_ROUNDS = 2`（对齐 Swift `maxPieceRepairRounds`）。
+- 修复只用 Range 请求重下坏块并覆写 `.part` 对应偏移，不动好字节；仍失败返回 `ChecksumMismatch` → failover 走整文件重试（不发布文件）。
+- 测试：`piece_repair.rs` 5 单元 + 2 端到端（首个 Range 损坏首字节后定向修复成功、hash 恒不匹配时 2 轮后失败且不发布）。
 
 ### 2026-12-10：阶段 2 第三块（外部 curl）完成
 

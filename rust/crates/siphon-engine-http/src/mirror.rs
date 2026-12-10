@@ -122,6 +122,62 @@ impl MirrorSelector {
     }
 }
 
+/// 一个可供分段下载的源：URL + 已按该源 origin 重定界过的请求头。
+///
+/// 移植自 Swift `MirrorEndpoint`（`HTTPDownloadEngine.swift`）。primary 与每个
+/// 通过探测的镜像各占一个端点；镜像的 `headers` 已经过 [`credential_scope::headers`]
+/// 过滤，绝不会把 primary 的 `Authorization` / `Cookie` 发给第三方主机。
+///
+/// [`credential_scope::headers`]: siphon_protocols::credential_scope::headers
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MirrorEndpoint {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+impl MirrorEndpoint {
+    pub fn new(url: impl Into<String>, headers: Vec<(String, String)>) -> Self {
+        Self {
+            url: url.into(),
+            headers,
+        }
+    }
+
+    /// 该端点的主机名（供 `HostHealthStore` 记账）。
+    pub fn host(&self) -> &str {
+        host_of(&self.url)
+    }
+}
+
+/// 加权最小连接选源（aria2 `AdaptiveURISelector` / Swift `pickEndpoint`）。
+///
+/// 选 `score(url) / (1 + usage[url])` 最大的端点：观测速度越高越优先，但活跃
+/// 连接堆积后分母变大，自动把后续分段分散到其他源。未测试源 `score = 0`，
+/// 同分时保持输入顺序（primary 在前），与 Swift `endpoints[0]` 兜底一致。
+///
+/// `usage` 由调用方（worker 池）维护：认领分段时 +1，传输结束（成功或失败）时 -1。
+/// 选择本身是纯函数，便于离线验证权重与分散行为。
+pub fn pick_endpoint(
+    endpoints: &[MirrorEndpoint],
+    usage: &BTreeMap<String, usize>,
+    selector: &MirrorSelector,
+    health: &HostHealthStore,
+    now: i64,
+) -> usize {
+    debug_assert!(!endpoints.is_empty(), "至少要有 primary 一个端点");
+    let mut best = 0usize;
+    let mut best_score = f64::NEG_INFINITY;
+    for (i, ep) in endpoints.iter().enumerate() {
+        let active = usage.get(&ep.url).copied().unwrap_or(0) as f64;
+        let s = selector.score(&ep.url, health, now) / (1.0 + active);
+        if s > best_score {
+            best_score = s;
+            best = i;
+        }
+    }
+    best
+}
+
 /// 从 URL 里取主机名（不含端口与用户信息）。
 ///
 /// 刻意手写而不引入 `url` crate：这里只需要「scheme://[userinfo@]host[:port]」
@@ -254,5 +310,80 @@ mod tests {
         sel.record("https://a/x", 0, 1.0, NOW);
         sel.record("https://a/x", 100, 0.01, NOW);
         assert!(sel.is_empty());
+    }
+
+    fn endpoints(v: &[&str]) -> Vec<MirrorEndpoint> {
+        v.iter()
+            .map(|u| MirrorEndpoint::new(*u, Vec::new()))
+            .collect()
+    }
+
+    #[test]
+    fn endpoint_host_uses_host_of() {
+        let ep = MirrorEndpoint::new("https://u:p@cdn.example.com:8443/a", Vec::new());
+        assert_eq!(ep.host(), "cdn.example.com");
+    }
+
+    #[test]
+    fn single_endpoint_is_picked_without_selector() {
+        let eps = endpoints(&["https://a/x"]);
+        let usage = BTreeMap::new();
+        let sel = MirrorSelector::new();
+        let health = HostHealthStore::new();
+        assert_eq!(pick_endpoint(&eps, &usage, &sel, &health, NOW), 0);
+    }
+
+    #[test]
+    fn untested_endpoints_pick_primary_first() {
+        // 全部 score=0 → 同分保持输入顺序（primary 在前），对齐 Swift。
+        let eps = endpoints(&["https://primary/x", "https://m1/x", "https://m2/x"]);
+        let usage = BTreeMap::new();
+        let sel = MirrorSelector::new();
+        let health = HostHealthStore::new();
+        assert_eq!(pick_endpoint(&eps, &usage, &sel, &health, NOW), 0);
+    }
+
+    #[test]
+    fn fastest_endpoint_wins_when_idle() {
+        let eps = endpoints(&["https://slow/x", "https://fast/x"]);
+        let mut sel = MirrorSelector::new();
+        let health = HostHealthStore::new();
+        sel.record("https://slow/x", 100_000, 1.0, NOW);
+        sel.record("https://fast/x", 5_000_000, 1.0, NOW);
+        let usage = BTreeMap::new();
+        assert_eq!(pick_endpoint(&eps, &usage, &sel, &health, NOW), 1);
+    }
+
+    #[test]
+    fn active_connections_spread_load_to_slower_mirror() {
+        // 快源已有 20 个活跃连接：score/(1+20) 会跌到慢源之下。
+        let eps = endpoints(&["https://fast/x", "https://slow/x"]);
+        let mut sel = MirrorSelector::new();
+        let health = HostHealthStore::new();
+        sel.record("https://fast/x", 5_000_000, 1.0, NOW);
+        sel.record("https://slow/x", 500_000, 1.0, NOW);
+        let mut usage = BTreeMap::new();
+        usage.insert("https://fast/x".to_string(), 20);
+        assert_eq!(
+            pick_endpoint(&eps, &usage, &sel, &health, NOW),
+            1,
+            "快源连接堆积后应把新分段分给慢源"
+        );
+        // 连接释放后重新回到快源。
+        usage.remove("https://fast/x");
+        assert_eq!(pick_endpoint(&eps, &usage, &sel, &health, NOW), 0);
+    }
+
+    #[test]
+    fn failed_host_is_not_picked() {
+        let eps = endpoints(&["https://good/x", "https://bad/x"]);
+        let mut sel = MirrorSelector::new();
+        let mut health = HostHealthStore::new();
+        sel.record("https://bad/x", 5_000_000, 1.0, NOW);
+        sel.record("https://good/x", 100_000, 1.0, NOW);
+        health.record_failure("bad", NOW);
+        health.record_failure("bad", NOW);
+        let usage = BTreeMap::new();
+        assert_eq!(pick_endpoint(&eps, &usage, &sel, &health, NOW), 0);
     }
 }

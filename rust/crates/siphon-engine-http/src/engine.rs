@@ -18,16 +18,21 @@
 //!
 //! # 与 Swift 版的差异
 //!
-//! - **镜像回退是「整链故障转移」**（[`DownloadEngine::download_with_failover`]），
-//!   而不是把分段 worker 分散到多个镜像：Swift 版还会用 `MirrorSelector` 给
-//!   最快的源分配最多的分段，这一层尚未实现。
-//! - **不实现坏分片修复**（`badPieceRanges`）：校验和失败直接上报，由上层决定
-//!   是否整文件重下（避免在引擎内隐式重跑整条链路）。
+//! - **两级镜像策略均已实现**：[`DownloadEngine::download_with_failover`] 做整条
+//!   候选链的故障转移；单次传输内还会 HEAD 探测 `DownloadRequest::mirrors`
+//!   （同尺寸/同 ETag 且凭据按 origin 重定界），分段 worker 按加权最小连接
+//!   `score/(1+usage)` 把不同区间分散到各源（Swift `pickEndpoint` +
+//!   `probeMirrors`）。速度知识由引擎实例跨任务持有，不跨进程。
+//! - **坏分片定向修复已实现**（[`crate::piece_repair`]）：整文件下载完成后按
+//!   Metalink `<pieces>` 逐块 SHA-1 校验，只重下坏块（最多 2 轮）；仍失败才上报
+//!   [`EngineError::ChecksumMismatch`]，交给 failover 走整文件重试。
 //! - worker 用阻塞线程 + `ureq`，而非 Swift 的 async/await。分段并发度低（≤32），
 //!   线程模型足够，且省掉 async 运行时的体积。
 
+use crate::piece_repair::MAX_REPAIR_ROUNDS;
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -124,6 +129,17 @@ pub struct DownloadRequest {
     /// 多源下载里坏字节可能来自任何一个源；只换源而不丢弃已下的 `.part`
     /// 会把坏数据带进下一次尝试，因此重试前必须先删除 `.part` 与 sidecar。
     pub max_checksum_retries: u32,
+    /// Metalink `<pieces type="sha-1">` 的逐块哈希（小写 hex）。
+    /// 非空且 `piece_length > 0` 时，整文件下载完成后先做逐块校验并定向修复坏块，
+    /// 避免为单个坏块重下整个文件（aria2 ChunkChecksum / Swift `badPieceRanges`）。
+    pub piece_hashes: Vec<String>,
+    /// 单个 piece 的字节数；`piece_hashes` 非空时必须 > 0。
+    pub piece_length: i64,
+    /// 额外镜像 URL（官方源之外的并发源）。只有 primary 支持 Range 且总量
+    /// 达到探测阈值（16 MiB）时才参与；经 HEAD 探测确认是同一文件后，分段
+    /// worker 会按观测速度分散到各源（aria2 混合多源 / Swift `task.mirrors`）。
+    /// 凭据头按各镜像 origin 自动重定界。
+    pub mirrors: Vec<String>,
 }
 
 impl DownloadRequest {
@@ -140,6 +156,9 @@ impl DownloadRequest {
             min_split: 1 << 20,
             steal_threshold: 1 << 20,
             max_checksum_retries: 1,
+            piece_hashes: Vec::new(),
+            piece_length: 0,
+            mirrors: Vec::new(),
         }
     }
 }
@@ -174,6 +193,11 @@ pub type ProgressFn = Arc<dyn Fn(i64, i64) + Send + Sync>;
 /// 引擎入口。
 pub struct DownloadEngine {
     agent: ureq::Agent,
+    /// 跨任务存活的分段速度知识（Swift `MirrorSelector.shared`）。
+    /// 每个端点 URL 的分段吞吐 EWMA 与失败次数；会话内复用，不跨进程。
+    mirror: Arc<Mutex<crate::mirror::MirrorSelector>>,
+    /// 跨任务存活的主机健康度（Swift `HostHealthStore.shared`），提供主机级先验。
+    health: Arc<Mutex<crate::host_health::HostHealthStore>>,
 }
 
 impl Default for DownloadEngine {
@@ -188,7 +212,21 @@ impl DownloadEngine {
             .timeout_connect(std::time::Duration::from_secs(20))
             .timeout_read(std::time::Duration::from_secs(60))
             .build();
-        Self { agent }
+        Self {
+            agent,
+            mirror: Arc::new(Mutex::new(crate::mirror::MirrorSelector::new())),
+            health: Arc::new(Mutex::new(crate::host_health::HostHealthStore::new())),
+        }
+    }
+
+    /// 供上层/测试注入会话级速度知识（例如从持久化偏好恢复的镜像先验）。
+    pub fn mirror_selector(&self) -> Arc<Mutex<crate::mirror::MirrorSelector>> {
+        Arc::clone(&self.mirror)
+    }
+
+    /// 供上层/测试注入会话级主机健康度。
+    pub fn host_health(&self) -> Arc<Mutex<crate::host_health::HostHealthStore>> {
+        Arc::clone(&self.health)
     }
 
     /// `<dest>.part` —— 未完成数据的落点。
@@ -266,6 +304,85 @@ impl DownloadEngine {
             Err(ureq::Error::Status(code, _)) => Err(EngineError::Status(code)),
             Err(e) => Err(EngineError::Http(format!("probe GET failed: {e}"))),
         }
+    }
+
+    /// HEAD 探测候选镜像，返回与主源「同一文件」且可并发分段的端点。
+    ///
+    /// 判定（对齐 Swift `HTTPDownloadEngine.probeMirrors`）：
+    /// - 跳过空 URL 与 primary 自身（去重）；
+    /// - HTTP 状态必须是 2xx；
+    /// - 镜像声明了非零 `Content-Length` 且主源尺寸已知时，两者必须相等；
+    /// - 双方都有非空 ETag 时必须相等。
+    ///
+    /// 请求头按各镜像的 origin 重定界：跨域镜像不会收到 primary 的
+    /// `Authorization` / `Cookie`。探测并发进行；不可达/不一致的镜像被静默丢弃，
+    /// 不影响主源下载。返回列表保持输入顺序（primary 由调用方放在最前）。
+    pub fn probe_mirrors(
+        &self,
+        mirrors: &[String],
+        primary: &str,
+        primary_etag: Option<&str>,
+        total: i64,
+        base_headers: &[(String, String)],
+    ) -> Vec<crate::mirror::MirrorEndpoint> {
+        if mirrors.is_empty() {
+            return Vec::new();
+        }
+        let primary_owned = primary.to_string();
+        let etag_owned = primary_etag.map(str::to_string);
+        let headers_owned = base_headers.to_vec();
+        let agent = self.agent.clone();
+
+        // 并发 HEAD：一端点一线程，结果按输入索引回填以保持顺序。
+        let handles: Vec<_> = mirrors
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.is_empty() && m.as_str() != primary)
+            .map(|(idx, mirror)| {
+                let agent = agent.clone();
+                let primary = primary_owned.clone();
+                let etag = etag_owned.clone();
+                let headers = headers_owned.clone();
+                let mirror = mirror.clone();
+                std::thread::spawn(move || {
+                    let scoped = scope_headers(&headers, &primary, &mirror);
+                    let mut head = agent.head(&mirror);
+                    for (k, v) in scoped.iter().filter(|(k, _)| !is_internal_option(k)) {
+                        head = head.set(k, v);
+                    }
+                    let Ok(resp) = head.call() else { return None };
+                    if !(200..300).contains(&resp.status()) {
+                        return None;
+                    }
+                    if let Some(len) = resp.header("Content-Length")
+                        && let Ok(t) = len.parse::<i64>()
+                        && t > 0
+                        && total > 0
+                        && t != total
+                    {
+                        return None;
+                    }
+                    let mirror_etag = resp.header("ETag").map(str::to_string);
+                    if let (Some(a), Some(b)) = (&mirror_etag, &etag)
+                        && !a.is_empty()
+                        && !b.is_empty()
+                        && a != b
+                    {
+                        return None;
+                    }
+                    Some((idx, crate::mirror::MirrorEndpoint::new(mirror, scoped)))
+                })
+            })
+            .collect();
+
+        let mut found: Vec<(usize, crate::mirror::MirrorEndpoint)> = Vec::new();
+        for h in handles {
+            if let Ok(Some(item)) = h.join() {
+                found.push(item);
+            }
+        }
+        found.sort_by_key(|(idx, _)| *idx);
+        found.into_iter().map(|(_, ep)| ep).collect()
     }
 
     /// 按候选源顺序做故障转移：官方源在前，镜像按 [`crate::mirror::MirrorSelector`]
@@ -370,6 +487,24 @@ impl DownloadEngine {
         let info = self.probe(&req.url, &req.headers)?;
         let writing = Self::writing_path(out);
 
+        // 分段级镜像分配：primary 恒为 endpoints[0]；只有主源支持 Range 且文件
+        // 足够大时才探测镜像（小文件不值得并发 HEAD，对齐 Swift 的阈值）。
+        // 探测失败/不一致的镜像被丢弃，退化为单源，不改变既有故障转移语义。
+        let mut endpoints = vec![crate::mirror::MirrorEndpoint::new(
+            req.url.clone(),
+            req.headers.clone(),
+        )];
+        if info.can_range && info.total >= MIRROR_PROBE_MIN_SIZE && !req.mirrors.is_empty() {
+            endpoints.extend(self.probe_mirrors(
+                &req.mirrors,
+                &req.url,
+                info.etag.as_deref(),
+                info.total,
+                &req.headers,
+            ));
+        }
+        let endpoints = Arc::new(endpoints);
+
         // 续传校验：sidecar 的 etag/lastModified 必须与本次探测一致，
         // 且 .part 必须存在且不小于已记账的字节数。
         let mut resumed = false;
@@ -441,8 +576,10 @@ impl DownloadEngine {
 
         let shared = Shared {
             agent: self.agent.clone(),
-            url: req.url.clone(),
-            headers: req.headers.clone(),
+            endpoints,
+            usage: Arc::new(Mutex::new(BTreeMap::new())),
+            mirror: Arc::clone(&self.mirror),
+            health: Arc::clone(&self.health),
             file: Arc::new(file),
             coordinator: Arc::clone(&coordinator),
             size_plan: Arc::clone(&size_plan),
@@ -505,6 +642,15 @@ impl DownloadEngine {
             return Err(EngineError::Incomplete(reason));
         }
 
+        // 逐块校验 + 定向修复（在整文件校验之前）：只有零星坏块时不必重下整文件。
+        // 修不动时返回 ChecksumMismatch，由上面的 failover 逻辑决定整文件重试。
+        if !req.piece_hashes.is_empty() && req.piece_length > 0 {
+            let fixed = self.repair_bad_pieces(req, &writing, progress.clone())?;
+            if !fixed {
+                return Err(EngineError::ChecksumMismatch);
+            }
+        }
+
         // 校验和（在改名之前 —— 失败时 .part 还在，用户可以重试）。
         if let Some(spec) = &req.checksum {
             let spec = ChecksumSpec::normalize(spec)
@@ -533,6 +679,108 @@ impl DownloadEngine {
             expansions: size_plan.expansions(),
         })
     }
+
+    /// 逐块校验并在最多 [`MAX_REPAIR_ROUNDS`] 轮内定向重下坏块。
+    ///
+    /// 返回 `true` 表示全部 piece 校验通过；`false` 表示达到轮次上限仍有坏块
+    /// （调用方按 `ChecksumMismatch` 处理）。重下只用 Range 请求覆盖坏字节区间，
+    /// 已落盘的好字节不动。
+    fn repair_bad_pieces(
+        &self,
+        req: &DownloadRequest,
+        writing: &Path,
+        progress: Option<ProgressFn>,
+    ) -> Result<bool, EngineError> {
+        for _ in 0..MAX_REPAIR_ROUNDS {
+            let bad = crate::piece_repair::bad_piece_ranges(
+                writing,
+                req.piece_length,
+                &req.piece_hashes,
+            )?;
+            if bad.is_empty() {
+                return Ok(true);
+            }
+            for range in bad {
+                self.refetch_range(req, range, writing)?;
+            }
+            if let Some(p) = &progress {
+                p(1, 1);
+            }
+        }
+        Ok(
+            crate::piece_repair::bad_piece_ranges(writing, req.piece_length, &req.piece_hashes)?
+                .is_empty(),
+        )
+    }
+
+    /// 重下单个半开区间 `[start, end)` 并覆写到 `.part` 的对应偏移。
+    fn refetch_range(
+        &self,
+        req: &DownloadRequest,
+        range: crate::piece_repair::ByteRange,
+        writing: &Path,
+    ) -> Result<(), EngineError> {
+        let mut request = self.agent.get(&req.url);
+        for (k, v) in req.headers.iter().filter(|(k, _)| !is_internal_option(k)) {
+            request = request.set(k, v);
+        }
+        let resp = request
+            .set("Range", &format!("bytes={}-{}", range.start, range.end - 1))
+            .call()
+            .map_err(|e| EngineError::Http(format!("piece repair GET failed: {e}")))?;
+        if resp.status() != 206 {
+            return Err(EngineError::Status(resp.status()));
+        }
+        let mut body = resp.into_reader();
+        let mut file = OpenOptions::new().write(true).open(writing)?;
+        file.seek(io::SeekFrom::Start(range.start as u64))?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut written = 0i64;
+        loop {
+            let n = body.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            written += n as i64;
+        }
+        if written != range.end - range.start {
+            return Err(EngineError::Incomplete(format!(
+                "piece repair got {written} bytes, expected {}",
+                range.end - range.start
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// 镜像探测的最小文件尺寸（16 MiB）。小于此值不值得并发 HEAD 探测，
+/// 对齐 Swift `HTTPDownloadEngine.mirrorProbeMinSize`。
+pub const MIRROR_PROBE_MIN_SIZE: i64 = 16 << 20;
+
+/// 把一个源的请求头按目标 URL 的 origin 重定界：跨域时不把 primary 的
+/// `Authorization` / `Cookie` 发给镜像（Swift `CredentialScope.headers`）。
+/// URI 解析失败时保守地退回原样（本地测试 URL 都是合法绝对 URI）。
+fn scope_headers(
+    headers: &[(String, String)],
+    origin: &str,
+    target: &str,
+) -> Vec<(String, String)> {
+    match (
+        siphon_protocols::uri::Uri::parse_opt(origin),
+        siphon_protocols::uri::Uri::parse_opt(target),
+    ) {
+        (Some(o), Some(t)) => siphon_protocols::credential_scope::headers(headers, &o, &t),
+        _ => headers.to_vec(),
+    }
+}
+
+/// 当前 Unix 秒，供速度知识 / 健康度的 TTL 记账。
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// aria2 内部选项键，不应作为 HTTP 头发送。
@@ -596,8 +844,14 @@ fn parse_content_range_bounds(v: &str) -> Option<(i64, i64)> {
 /// worker 共享状态。
 struct Shared {
     agent: ureq::Agent,
-    url: String,
-    headers: Vec<(String, String)>,
+    /// 可用源列表，primary 恒在索引 0；每个端点的 headers 已按其 origin 重定界。
+    endpoints: Arc<Vec<crate::mirror::MirrorEndpoint>>,
+    /// 每个端点当前的活跃分段数（加权最小连接的“连接”项）。
+    usage: Arc<Mutex<BTreeMap<String, usize>>>,
+    /// 会话级分段速度知识（成功 record / 失败 recordFailure）。
+    mirror: Arc<Mutex<crate::mirror::MirrorSelector>>,
+    /// 会话级主机健康度先验。
+    health: Arc<Mutex<crate::host_health::HostHealthStore>>,
     file: Arc<File>,
     coordinator: Arc<SegmentCoordinator>,
     size_plan: Arc<SizePlan>,
@@ -612,8 +866,10 @@ impl Clone for Shared {
     fn clone(&self) -> Self {
         Self {
             agent: self.agent.clone(),
-            url: self.url.clone(),
-            headers: self.headers.clone(),
+            endpoints: Arc::clone(&self.endpoints),
+            usage: Arc::clone(&self.usage),
+            mirror: Arc::clone(&self.mirror),
+            health: Arc::clone(&self.health),
             file: Arc::clone(&self.file),
             coordinator: Arc::clone(&self.coordinator),
             size_plan: Arc::clone(&self.size_plan),
@@ -636,19 +892,79 @@ fn worker_loop(s: &Shared) {
         let Some(part) = s.coordinator.claim(Instant::now()) else {
             return;
         };
-        if let Err(_e) = stream_part(s, part) {
-            s.coordinator.requeue_remainder(part);
+
+        // 加权最小连接选源：读会话级速度知识 + 主机先验 + 各源活跃连接数。
+        // 单端点时 pick_endpoint 直接返回 0，退化为原来的单源行为。
+        let chosen = {
+            let mirror = s.mirror.lock().unwrap_or_else(PoisonError::into_inner);
+            let health = s.health.lock().unwrap_or_else(PoisonError::into_inner);
+            let usage = s.usage.lock().unwrap_or_else(PoisonError::into_inner);
+            crate::mirror::pick_endpoint(&s.endpoints, &usage, &mirror, &health, unix_now())
+        };
+        let endpoint = &s.endpoints[chosen];
+        {
+            let mut usage = s.usage.lock().unwrap_or_else(PoisonError::into_inner);
+            *usage.entry(endpoint.url.clone()).or_insert(0) += 1;
+        }
+
+        let started = Instant::now();
+        let result = stream_part(s, part, endpoint);
+        let elapsed = started.elapsed().as_secs_f64();
+
+        // 释放活跃连接计数（无论成败）。
+        {
+            let mut usage = s.usage.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(n) = usage.get_mut(&endpoint.url) {
+                *n = n.saturating_sub(1);
+            }
+        }
+
+        // 反馈本次分段的速度/失败，供后续 worker 的加权选择使用
+        // （Swift MirrorSelector.record / recordFailure + HostHealthStore）。
+        match &result {
+            Ok(bytes) => {
+                let now = unix_now();
+                {
+                    let mut mirror = s.mirror.lock().unwrap_or_else(PoisonError::into_inner);
+                    mirror.record(&endpoint.url, *bytes, elapsed, now);
+                }
+                {
+                    let mut health = s.health.lock().unwrap_or_else(PoisonError::into_inner);
+                    health.record(endpoint.host(), *bytes, elapsed, now);
+                }
+            }
+            Err(_) => {
+                let now = unix_now();
+                {
+                    let mut mirror = s.mirror.lock().unwrap_or_else(PoisonError::into_inner);
+                    mirror.record_failure(&endpoint.url, now);
+                }
+                {
+                    let mut health = s.health.lock().unwrap_or_else(PoisonError::into_inner);
+                    health.record_failure(endpoint.host(), now);
+                }
+                s.coordinator.requeue_remainder(part);
+            }
         }
     }
 }
 
-/// 拉取一个分段并落盘。
-fn stream_part(s: &Shared, part: Part) -> Result<(), EngineError> {
+/// 拉取一个分段并落盘。返回本次实际写入的字节数（供速度反馈）。
+fn stream_part(
+    s: &Shared,
+    part: Part,
+    endpoint: &crate::mirror::MirrorEndpoint,
+) -> Result<i64, EngineError> {
     let mut offset = part.cursor;
-    let mut req = s.agent.get(&s.url);
-    for (k, v) in s.headers.iter().filter(|(k, _)| !is_internal_option(k)) {
-        req = req.set(k, v);
+    let mut request = s.agent.get(&endpoint.url);
+    for (k, v) in endpoint
+        .headers
+        .iter()
+        .filter(|(k, _)| !is_internal_option(k))
+    {
+        request = request.set(k, v);
     }
+    let mut req = request;
     if !part.is_unknown_size() {
         req = req.set("Range", &format!("bytes={}-{}", part.cursor, part.end));
     }
@@ -709,6 +1025,7 @@ fn stream_part(s: &Shared, part: Part) -> Result<(), EngineError> {
     let mut reader = resp.into_reader();
     let chunk_cap = s.throttle.suggested_chunk();
     let mut buf = vec![0u8; chunk_cap];
+    let mut written_bytes: i64 = 0;
 
     loop {
         let n = reader.read(&mut buf)?;
@@ -728,6 +1045,7 @@ fn stream_part(s: &Shared, part: Part) -> Result<(), EngineError> {
         write_at(&s.file, &buf[..take], offset as u64)?;
         offset += approved;
 
+        written_bytes += approved;
         let done = s.downloaded.fetch_add(approved, Ordering::Relaxed) + approved;
         if let Some(p) = &s.progress {
             let total = s.size_plan.planned_total();
@@ -749,7 +1067,7 @@ fn stream_part(s: &Shared, part: Part) -> Result<(), EngineError> {
     if let Some(sv) = &s.saver {
         sv.force_save()?;
     }
-    Ok(())
+    Ok(written_bytes)
 }
 
 /// 定位写（Unix `pwrite` / Windows `seek_write`），避免共享文件句柄上的 seek 竞争。
