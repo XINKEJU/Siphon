@@ -150,6 +150,13 @@ public sealed class ProxyRouter
 
     /// <summary>按 URL 与 host 匹配第一条规则；回环地址永远直连。</summary>
     public ProxySelection Resolve(string url, string? host = null)
+        => TryResolve(url, host) ?? new ProxySelection(Direct, null, 0);
+
+    /// <summary>
+    /// 与 <see cref="Resolve"/> 相同的匹配，但「没有规则命中」返回 null，
+    /// 便于调用方区分「显式直连规则」和「交给全局代理」。
+    /// </summary>
+    public ProxySelection? TryResolve(string url, string? host = null)
     {
         var effectiveHost = host;
         if (string.IsNullOrWhiteSpace(effectiveHost) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -175,7 +182,7 @@ public sealed class ProxyRouter
                 : new ProxySelection(rule.Kind, rule.Host, rule.Port);
         }
 
-        return new ProxySelection(Direct, null, 0);
+        return null;
     }
 
     private static bool IsLoopback(string? host)
@@ -950,17 +957,26 @@ public sealed class NetworkInterfacesService : IFeatureService
 public sealed class TaskProxyService : IFeatureService
 {
     public string Name => "task-proxy";
-    public string Description => "解析按任务代理（direct/system/URL/host:port）到 aria2 选项值";
+    public string Description => "解析按任务代理（direct/继承/URL/host:port）到 aria2 选项值与全局代理";
 
-    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
     {
         var raw = FeatureResult.String(args, "proxy");
+        var url = FeatureResult.String(args, "url");
         var aria2 = Aria2Engine.Aria2ProxyOverride(raw);
-        return Task.FromResult(FeatureResult.Ok(node =>
+
+        ProxyDecision? resolved = null;
+        if (aria2 is null && !string.IsNullOrWhiteSpace(url))
+        {
+            resolved = await GlobalProxy.ResolveAsync(url, null, cancellationToken).ConfigureAwait(false);
+        }
+
+        return FeatureResult.Ok(node =>
         {
             node["proxy"] = raw;
-            node["aria2"] = aria2 ?? "(inherit)";
+            node["aria2"] = aria2 ?? resolved?.ProxyUrl ?? "(inherit)";
             node["bypassGlobal"] = aria2 is "";
-        }));
+            node["source"] = aria2 is null ? resolved?.Source ?? "inherit" : "task";
+        });
     }
 }

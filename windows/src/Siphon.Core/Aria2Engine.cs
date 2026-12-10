@@ -144,7 +144,8 @@ public sealed class Aria2Engine : IDownloadEngine
     }
 
     /// <summary>
-    /// 按任务代理 → aria2 选项值。空串表示显式绕过全局代理；null 表示继承全局设置。
+    /// 按任务代理 → aria2 选项值。空串表示显式绕过代理；null 表示继承全局设置。
+    /// system / auto_detect 也视为继承：由 GlobalProxy 统一决定走系统代理还是手动代理。
     /// </summary>
     internal static string? Aria2ProxyOverride(string? raw)
     {
@@ -154,9 +155,14 @@ public sealed class Aria2Engine : IDownloadEngine
         }
 
         var value = raw.Trim();
-        if (value is "direct" or "system" or "auto_detect")
+        if (value is "direct")
         {
             return "";
+        }
+
+        if (value is "system" or "auto_detect")
+        {
+            return null;
         }
 
         if (Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
@@ -174,6 +180,25 @@ public sealed class Aria2Engine : IDownloadEngine
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 任务没有显式代理时，按全局设置解析（规则 → 手动 / 系统，PAC 需要按 URL 求值）。
+    /// </summary>
+    private static async Task<string?> ResolveProxyAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        var explicitValue = Aria2ProxyOverride(task.Proxy);
+        if (explicitValue is not null)
+        {
+            return explicitValue;
+        }
+
+        var isHttp = Uri.TryCreate(task.Source, UriKind.Absolute, out var uri) &&
+                     uri.Scheme is "http" or "https";
+        var decision = isHttp
+            ? await GlobalProxy.ResolveAsync(task.Source, uri!.Host, cancellationToken).ConfigureAwait(false)
+            : GlobalProxy.ResolveStatic(task.Source);
+        return decision.ProxyUrl;
     }
 
     /// <summary>0.6.0 BT 做种：按 GID 调整单任务选项，绝不修改全局设置。</summary>
@@ -257,7 +282,8 @@ public sealed class Aria2Engine : IDownloadEngine
         }
 
         // 0.6.0：siphon.* 是交接控制键，aria2 会静默接受未知选项，必须翻译后剥离。
-        var proxy = Aria2ProxyOverride(task.Proxy);
+        // 任务显式 direct 时传空串，覆盖可能存在的全局代理；继承时按全局设置解析。
+        var proxy = await ResolveProxyAsync(task, cancellationToken).ConfigureAwait(false);
         if (proxy is not null)
         {
             options["all-proxy"] = proxy;

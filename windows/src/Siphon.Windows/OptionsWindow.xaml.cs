@@ -1877,13 +1877,441 @@ public sealed partial class OptionsWindow : Window
 
     private void BuildProxyPage()
     {
-        AddHeader("代理与 DNS", "当前使用系统默认代理与 DNS，页面中的高级选项均为待实现。");
+        AddHeader("代理与 DNS",
+            "全局代理支持直连、系统代理与手动 HTTP / SOCKS5；规则按域名或 URL 覆盖全局，PAC 与 WPAD 会自动求值。" +
+            "所有设置写入 config.json，对之后添加的任务立即生效。");
+
+        var config = _manager.Config;
+        var currentMode = ProxyModeExtensions.Parse(config.ProxyMode);
+
+        // ---------------- 手动代理字段（模式为「手动」时可编辑） ----------------
+        var manualType = new ComboBox { Width = 150 };
+        manualType.Items.Add(new ComboBoxItem { Content = "HTTP / HTTPS", Tag = "http" });
+        manualType.Items.Add(new ComboBoxItem { Content = "SOCKS5", Tag = "socks" });
+
+        var hostBox = new TextBox { Width = 220, PlaceholderText = "127.0.0.1" };
+        var portBox = new NumberBox
+        {
+            Width = 110,
+            Minimum = 1,
+            Maximum = 65535,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = 8080
+        };
+        var userBox = new TextBox { Width = 150, PlaceholderText = "用户名（可选）" };
+        var passBox = new PasswordBox { Width = 150, PlaceholderText = "口令（可选）" };
+        var bypassBox = new TextBox
+        {
+            Text = config.ProxyBypass,
+            PlaceholderText = "<local>;*.internal.example.com;10.*"
+        };
+
+        var scheme = "http";
+        var initialHost = "";
+        var initialPort = 8080;
+        var initialUser = "";
+        var initialPass = "";
+        if (Uri.TryCreate(config.ProxyUrl, UriKind.Absolute, out var savedProxy))
+        {
+            scheme = savedProxy.Scheme.StartsWith("socks", StringComparison.OrdinalIgnoreCase) ? "socks" : "http";
+            initialHost = savedProxy.Host;
+            if (!savedProxy.IsDefaultPort)
+            {
+                initialPort = savedProxy.Port;
+            }
+
+            if (!string.IsNullOrEmpty(savedProxy.UserInfo))
+            {
+                var split = savedProxy.UserInfo.IndexOf(':');
+                initialUser = split < 0 ? savedProxy.UserInfo : savedProxy.UserInfo[..split];
+                initialPass = split < 0 ? "" : savedProxy.UserInfo[(split + 1)..];
+            }
+        }
+
+        manualType.SelectedIndex = scheme == "socks" ? 1 : 0;
+        hostBox.Text = initialHost;
+        portBox.Value = initialPort;
+        userBox.Text = Uri.UnescapeDataString(initialUser);
+        passBox.Password = Uri.UnescapeDataString(initialPass);
+
+        var manualPanel = new StackPanel { Spacing = 10 };
+        manualPanel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children =
+            {
+                Field("类型", manualType),
+                Field("主机", hostBox),
+                Field("端口", portBox)
+            }
+        });
+        manualPanel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children =
+            {
+                Field("用户名", userBox, "留空表示代理不需要认证"),
+                Field("口令", passBox)
+            }
+        });
+        manualPanel.Children.Add(Field("绕过列表", bypassBox,
+            "分号或逗号分隔；<local> 表示无点号的内网主机，支持 * 与 ? 通配符。对系统代理与手动代理都生效。"));
+
+        // ---------------- 模式选择 ----------------
+        var modeCombo = new ComboBox { Width = 260 };
+        modeCombo.Items.Add(new ComboBoxItem { Content = "直连（不使用代理）", Tag = "direct" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = "使用系统代理（含 PAC / WPAD）", Tag = "system" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = "手动代理（HTTP / SOCKS5）", Tag = "manual" });
+        modeCombo.SelectedIndex = currentMode switch
+        {
+            ProxyMode.System => 1,
+            ProxyMode.Manual => 2,
+            _ => 0
+        };
+
+        var applyStatus = InfoLine("");
+        void SyncManualEnabled()
+        {
+            var isManual = modeCombo.SelectedItem is ComboBoxItem { Tag: "manual" };
+            manualPanel.Opacity = isManual ? 1 : 0.5;
+            manualPanel.IsHitTestVisible = isManual;
+        }
+
+        SyncManualEnabled();
+        modeCombo.SelectionChanged += (_, _) => SyncManualEnabled();
+
+        var apply = new Button { Content = "应用代理设置", HorizontalAlignment = HorizontalAlignment.Left };
+        apply.Click += (_, _) =>
+        {
+            var modeId = modeCombo.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "direct";
+            var manualUrl = "";
+            if (modeId == "manual")
+            {
+                var typeId = manualType.SelectedItem is ComboBoxItem { Tag: string typeTag } ? typeTag : "http";
+                var host = hostBox.Text.Trim();
+                var port = double.IsNaN(portBox.Value) ? 0 : (int)portBox.Value;
+                if (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535)
+                {
+                    applyStatus.Text = "手动代理需要填写主机与有效端口（1–65535）。";
+                    return;
+                }
+
+                var auth = string.IsNullOrWhiteSpace(userBox.Text)
+                    ? ""
+                    : $"{Uri.EscapeDataString(userBox.Text.Trim())}:{Uri.EscapeDataString(passBox.Password)}@";
+                manualUrl = $"{(typeId == "socks" ? "socks5" : "http")}://{auth}{host}:{port}";
+            }
+
+            var normalized = _manager.SetProxy(modeId, manualUrl, bypassBox.Text);
+            _settingsSaved?.Invoke();
+            applyStatus.Text = modeId == "manual" && normalized is null
+                ? "已保存，但代理地址无法识别，请检查主机与端口。"
+                : "已保存到 config.json — " + GlobalProxy.Current.Describe();
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("代理模式", modeCombo),
+            manualPanel,
+            apply,
+            applyStatus,
+            InfoLine("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。")));
+
+        // ---------------- 系统代理探测 ----------------
+        var detectStatus = InfoLine("");
+        void RefreshDetect(bool force)
+        {
+            var info = SystemProxy.Detect(force);
+            var lines = new List<string> { info.Summary };
+            if (info.Enabled)
+            {
+                lines.Add($"自动检测（WPAD）：{(info.AutoDetect ? "是" : "否")}");
+                lines.Add($"PAC 脚本：{(string.IsNullOrWhiteSpace(info.AutoConfigUrl) ? "无" : info.AutoConfigUrl)}");
+                var normalized = SystemProxy.NormalizeProxyServer(info.ProxyServer);
+                lines.Add($"代理服务器：{(string.IsNullOrWhiteSpace(info.ProxyServer) ? "无" : info.ProxyServer)}" +
+                          (normalized is null ? "" : $"（归一化 {normalized}）"));
+                lines.Add($"绕过列表：{(string.IsNullOrWhiteSpace(info.Bypass) ? "无" : info.Bypass)}");
+            }
+
+            if (info.Error is not null)
+            {
+                lines.Add("错误：" + info.Error);
+            }
+
+            lines.Add($"来源：{info.Source}；探测时间 {DateTime.Now:HH:mm:ss}");
+            detectStatus.Text = string.Join("\n", lines);
+        }
+
+        RefreshDetect(force: false);
+
+        var refreshDetect = new Button { Content = "重新探测" };
+        refreshDetect.Click += (_, _) =>
+        {
+            SystemProxy.Invalidate();
+            RefreshDetect(force: true);
+        };
+
+        var useDetected = new Button { Content = "填入手动代理", Margin = new Thickness(8, 0, 0, 0) };
+        useDetected.Click += (_, _) =>
+        {
+            var info = SystemProxy.Detect(force: true);
+            var normalized = SystemProxy.NormalizeProxyServer(info.ProxyServer);
+            if (normalized is null)
+            {
+                detectStatus.Text = !string.IsNullOrWhiteSpace(info.AutoConfigUrl) || info.AutoDetect
+                    ? "系统使用 PAC / 自动检测，无法静态填入手动代理；请把模式设为「使用系统代理」。"
+                    : "系统没有可用的静态代理，请先在 Windows「Internet 选项」里配置。";
+                return;
+            }
+
+            if (Uri.TryCreate(normalized, UriKind.Absolute, out var proxyUri))
+            {
+                manualType.SelectedIndex = proxyUri.Scheme.StartsWith("socks", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                hostBox.Text = proxyUri.Host;
+                portBox.Value = proxyUri.IsDefaultPort ? 8080 : proxyUri.Port;
+                userBox.Text = "";
+                passBox.Password = "";
+                if (!string.IsNullOrWhiteSpace(info.Bypass))
+                {
+                    bypassBox.Text = info.Bypass;
+                }
+
+                modeCombo.SelectedIndex = 2;
+                SyncManualEnabled();
+                detectStatus.Text = $"已填入 {normalized}；点「应用代理设置」保存。";
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            detectStatus,
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { refreshDetect, useDetected }
+            }));
+
+        // ---------------- 按域名 / URL 的代理规则 ----------------
+        var rulesPanel = new StackPanel { Spacing = 4 };
+        var ruleStatus = InfoLine("");
+        void RefreshRules()
+        {
+            rulesPanel.Children.Clear();
+            IReadOnlyList<ProxyRule> rules;
+            try
+            {
+                rules = ProxyRouter.Shared.Rules;
+            }
+            catch (Exception ex)
+            {
+                rulesPanel.Children.Add(InfoLine("读取 proxy-rules.json 失败：" + ex.Message));
+                return;
+            }
+
+            if (rules.Count == 0)
+            {
+                rulesPanel.Children.Add(InfoLine("还没有规则；未命中的主机走上面的全局模式。"));
+                return;
+            }
+
+            foreach (var rule in rules)
+            {
+                var target = rule.Kind == "direct"
+                    ? "直连"
+                    : $"{rule.Kind.ToUpperInvariant()} {rule.Host}:{rule.Port}";
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"{rule.Pattern} → {target}",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                });
+                var remove = new Button { Content = "删除", FontSize = 12 };
+                var pattern = rule.Pattern;
+                remove.Click += (_, _) =>
+                {
+                    ProxyRouter.Shared.RemoveRule(pattern);
+                    RefreshRules();
+                    ruleStatus.Text = $"已删除规则 {pattern}。";
+                };
+                row.Children.Add(remove);
+                rulesPanel.Children.Add(row);
+            }
+        }
+
+        RefreshRules();
+
+        var rulePattern = new TextBox { Width = 220, PlaceholderText = "*.example.com 或 https://host/path" };
+        var ruleKind = new ComboBox { Width = 110 };
+        ruleKind.Items.Add(new ComboBoxItem { Content = "HTTP", Tag = "http" });
+        ruleKind.Items.Add(new ComboBoxItem { Content = "SOCKS", Tag = "socks" });
+        ruleKind.Items.Add(new ComboBoxItem { Content = "直连", Tag = "direct" });
+        ruleKind.SelectedIndex = 0;
+        var ruleHost = new TextBox { Width = 160, PlaceholderText = "127.0.0.1" };
+        var rulePort = new NumberBox
+        {
+            Width = 100,
+            Minimum = 1,
+            Maximum = 65535,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = 8080
+        };
+        var addRule = new Button { Content = "添加规则" };
+        addRule.Click += (_, _) =>
+        {
+            var pattern = rulePattern.Text.Trim();
+            if (string.IsNullOrWhiteSpace(pattern))
+            {
+                ruleStatus.Text = "规则需要匹配模式（域名或 URL，支持 * 与 ?）。";
+                return;
+            }
+
+            var kind = ruleKind.SelectedItem is ComboBoxItem { Tag: string kindTag } ? kindTag : "http";
+            var host = kind == "direct" ? "" : ruleHost.Text.Trim();
+            var port = kind == "direct" ? 0 : (int)(double.IsNaN(rulePort.Value) ? 0 : rulePort.Value);
+            if (kind != "direct" && (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535))
+            {
+                ruleStatus.Text = "HTTP / SOCKS 规则需要主机与有效端口。";
+                return;
+            }
+
+            try
+            {
+                ProxyRouter.Shared.AddRule(new ProxyRule(pattern, kind, host, port, 0));
+                RefreshRules();
+                ruleStatus.Text = $"已添加：{pattern} → {(kind == "direct" ? "直连" : $"{kind.ToUpperInvariant()} {host}:{port}")}";
+            }
+            catch (Exception ex)
+            {
+                ruleStatus.Text = "添加失败：" + ex.Message;
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            InfoLine("规则按优先级匹配完整 URL 或主机名；命中即覆盖全局代理，回环地址永远直连。规则保存在 proxy-rules.json。"),
+            rulesPanel,
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 10,
+                Children =
+                {
+                    Field("匹配", rulePattern),
+                    Field("类型", ruleKind),
+                    Field("主机", ruleHost),
+                    Field("端口", rulePort)
+                }
+            },
+            addRule,
+            ruleStatus));
+
+        // ---------------- DNS 查询（DoH / DoT） ----------------
+        var dnsName = new TextBox { Width = 220, PlaceholderText = "example.com" };
+        var dnsType = new ComboBox { Width = 110 };
+        dnsType.Items.Add("A（IPv4）");
+        dnsType.Items.Add("AAAA（IPv6）");
+        dnsType.SelectedIndex = 0;
+        var dnsMode = new ComboBox { Width = 150 };
+        dnsMode.Items.Add("DoH（HTTPS）");
+        dnsMode.Items.Add("DoT（853）");
+        dnsMode.SelectedIndex = 0;
+        var dnsEndpoint = new TextBox
+        {
+            Width = 300,
+            PlaceholderText = $"留空用默认：{DnsResolver.DefaultDohEndpoint}"
+        };
+        var dnsResult = InfoLine("");
+        var dnsQuery = new Button { Content = "查询" };
+
+        dnsMode.SelectionChanged += (_, _) =>
+        {
+            dnsEndpoint.PlaceholderText = dnsMode.SelectedIndex == 1
+                ? $"留空用默认：{DnsResolver.DefaultDotEndpoint}"
+                : $"留空用默认：{DnsResolver.DefaultDohEndpoint}";
+        };
+
+        dnsQuery.Click += async (_, _) =>
+        {
+            var name = dnsName.Text.Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                dnsResult.Text = "请输入域名。";
+                return;
+            }
+
+            dnsQuery.IsEnabled = false;
+            dnsResult.Text = "查询中…";
+            try
+            {
+                var type = dnsType.SelectedIndex == 1 ? DnsRecordType.AAAA : DnsRecordType.A;
+                var mode = dnsMode.SelectedIndex == 1 ? DnsQueryMode.Dot : DnsQueryMode.Doh;
+                var endpoint = string.IsNullOrWhiteSpace(dnsEndpoint.Text) ? null : dnsEndpoint.Text.Trim();
+                var answer = await DnsResolver.QueryAsync(name, type, mode, endpoint);
+                var lines = new List<string>
+                {
+                    $"{name}  {type}  共 {answer.Answers.Count} 条应答"
+                };
+                lines.AddRange(answer.Addresses.Count == 0
+                    ? new[] { "没有匹配的地址记录。" }
+                    : answer.Addresses.Select(address => "• " + address));
+                dnsResult.Text = string.Join("\n", lines);
+            }
+            catch (Exception ex)
+            {
+                dnsResult.Text = "查询失败：" + ex.Message;
+            }
+            finally
+            {
+                dnsQuery.IsEnabled = true;
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 10,
+                Children =
+                {
+                    Field("域名", dnsName),
+                    Field("记录", dnsType),
+                    Field("协议", dnsMode),
+                    Field("Endpoint", dnsEndpoint)
+                }
+            },
+            dnsQuery,
+            dnsResult,
+            InfoLine("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。查询只用于诊断与连通性验证，不改变系统 DNS。")));
+
+        // ---------------- 网卡 ----------------
+        var nicPanel = new StackPanel { Spacing = 3 };
+        try
+        {
+            foreach (var nic in NetworkInterfaces.Enumerate())
+            {
+                var addresses = nic.Addresses.Count == 0 ? "无地址" : string.Join(", ", nic.Addresses);
+                nicPanel.Children.Add(InfoLine(
+                    $"• {nic.Name}（{nic.Description}）— {nic.Status}" + (nic.IsLoopback ? "，回环" : "") + $"；{addresses}"));
+            }
+        }
+        catch (Exception ex)
+        {
+            nicPanel.Children.Add(InfoLine("枚举网卡失败：" + ex.Message));
+        }
+
+        PagePanel.Children.Add(Card(
+            InfoLine("本机网卡（只读；出站地址绑定尚未实现，下载始终使用系统默认路由）："),
+            nicPanel));
+
         AddNotImplemented(
-            "PAC 脚本解析与 WinHttpGetProxyForUrl（B12）",
-            "按规则/域名代理路由（B13）",
-            "DoH / DoT 与自定义 DNS（B13）",
             "多网卡绑定与出站地址选择（B13）",
-            "SOCKS / HTTP 代理认证界面");
+            "多 CDN 故障转移与主机健康度评分（B14）");
     }
 
     // ------------------------------------------------------------------

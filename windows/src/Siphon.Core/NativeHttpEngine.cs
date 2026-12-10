@@ -56,7 +56,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         ApplyHeaders(request, task);
 
-        var client = CreateClient(task, uri);
+        var client = await CreateClientAsync(task, uri, cancellationToken).ConfigureAwait(false);
         HttpResponseMessage response;
         try
         {
@@ -329,30 +329,33 @@ public sealed class NativeHttpEngine : IDownloadEngine
     }
 
     /// <summary>
-    /// 0.6.0：按任务代理优先于全局规则；direct/system/auto_detect 表示显式绕过全局代理。
-    /// 没有代理需求时复用静态客户端，保留连接池。
+    /// 0.6.0：按任务代理优先；空值 / system / auto_detect 交给全局代理（规则 → 手动 / 系统）。
+    /// direct 表示显式绕过。没有代理需求时复用静态客户端，保留连接池。
     /// </summary>
-    private static HttpClient CreateClient(DownloadTask task, Uri uri)
+    private static async Task<HttpClient> CreateClientAsync(DownloadTask task, Uri uri, CancellationToken cancellationToken)
     {
         var raw = task.Proxy?.Trim();
-        var selection = ProxyRouter.Shared.Resolve(uri.ToString(), uri.Host);
-        string? proxy;
 
-        if (string.IsNullOrEmpty(raw) || raw is "system" or "auto_detect")
-        {
-            proxy = selection.Proxy;
-        }
-        else if (raw is "direct")
+        if (raw is "direct")
         {
             return Client;
         }
+
+        ProxyDecision decision;
+        if (string.IsNullOrEmpty(raw) || raw is "system" or "auto_detect")
+        {
+            decision = await GlobalProxy.ResolveAsync(uri.ToString(), uri.Host, cancellationToken).ConfigureAwait(false);
+        }
         else
         {
-            proxy = Uri.TryCreate(raw, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0
-                ? raw
-                : $"http://{raw}";
+            var normalized = SystemProxy.NormalizeProxyUrl(raw);
+            decision = normalized is null
+                ? ProxyDecision.Direct
+                : new ProxyDecision(normalized,
+                    normalized.StartsWith("socks", StringComparison.OrdinalIgnoreCase) ? "socks" : "http", "task");
         }
 
+        var proxy = decision.ProxyUrl;
         if (string.IsNullOrWhiteSpace(proxy))
         {
             return Client;

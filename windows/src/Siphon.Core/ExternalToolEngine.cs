@@ -73,6 +73,13 @@ public sealed class ExternalToolEngine : IDownloadEngine
             task.Source
         };
 
+        // B13：全局代理也要覆盖 yt-dlp，否则系统代理只对 aria2 / 原生引擎生效。
+        if (await ResolveProxyForTaskAsync(task, cancellationToken).ConfigureAwait(false) is { } proxy)
+        {
+            arguments.Add("--proxy");
+            arguments.Add(proxy);
+        }
+
         var (exitCode, error) = await RunProcessAsync(exe, arguments, directory, line =>
         {
             if (!TryParseYtDlpProgress(line, out var downloaded, out var total))
@@ -107,6 +114,27 @@ public sealed class ExternalToolEngine : IDownloadEngine
         progress.Report(new TransferProgress(size, size, 0, 0));
     }
 
+    /// <summary>
+    /// B13：外部工具（yt-dlp / gallery-dl）的代理：任务显式 direct 时不传，
+    /// 其余情况按全局代理（规则 → 手动 / 系统，含 PAC）解析；解析不出就不加参数。
+    /// </summary>
+    private static async Task<string?> ResolveProxyForTaskAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        var raw = task.Proxy?.Trim();
+        if (raw is "direct")
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(raw) && raw is not ("system" or "auto_detect"))
+        {
+            return SystemProxy.NormalizeProxyUrl(raw);
+        }
+
+        var decision = await GlobalProxy.ResolveAsync(task.Source, null, cancellationToken).ConfigureAwait(false);
+        return decision.ProxyUrl;
+    }
+
     private async Task RunGalleryDlAsync(DownloadTask task, IProgress<TransferProgress> progress,
         CancellationToken cancellationToken)
     {
@@ -118,6 +146,11 @@ public sealed class ExternalToolEngine : IDownloadEngine
 
         var before = SnapshotFiles(directory);
         var arguments = new List<string> { "--directory", directory, "--no-colors", task.Source };
+        if (await ResolveProxyForTaskAsync(task, cancellationToken).ConfigureAwait(false) is { } proxy)
+        {
+            arguments.Add("--proxy");
+            arguments.Add(proxy);
+        }
 
         using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var monitor = Task.Run(async () =>

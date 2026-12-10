@@ -63,6 +63,8 @@ public sealed class DownloadManager : IAsyncDisposable
         Aria2Bootstrap? aria2Bootstrap = null)
     {
         Config = config ?? SiphonConfig.Load();
+        // B13：启动时把配置里的代理模式同步到全局决策中心，引擎按 URL 求值。
+        GlobalProxy.Apply(Config);
         _store = store ?? new TaskStore();
         _native = new NativeHttpEngine();
         _streaming = new StreamingEngine();
@@ -804,6 +806,36 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         RaiseChanged();
+    }
+
+    /// <summary>
+    /// B13：保存全局代理模式（direct / system / manual）与手动地址、绕过列表。
+    /// 返回归一化后的手动代理 URL（null 表示无效或不适用），供设置页显示提示。
+    /// </summary>
+    public string? SetProxy(string mode, string manualUrl, string bypass)
+    {
+        var parsedMode = ProxyModeExtensions.Parse(mode);
+        var url = (manualUrl ?? "").Trim();
+        var bypassList = (bypass ?? "").Trim();
+        var normalized = SystemProxy.NormalizeProxyUrl(url);
+
+        lock (_gate)
+        {
+            Config.ProxyMode = parsedMode.ToId();
+            Config.ProxyUrl = url;
+            Config.ProxyBypass = bypassList;
+            Config.Save();
+        }
+
+        // 切到系统模式时强制重新探测，避免沿用旧的系统代理快照。
+        if (parsedMode == ProxyMode.System)
+        {
+            SystemProxy.Invalidate();
+        }
+
+        GlobalProxy.Apply(Config);
+        RaiseChanged();
+        return parsedMode == ProxyMode.Manual ? normalized : null;
     }
 
     public void SetWebhook(string url, string secret, bool onComplete, bool onError)

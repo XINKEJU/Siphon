@@ -315,6 +315,15 @@ public sealed class SiphonConfig
     /// <summary>E10：独立字号微调系数 1.0–2.0（FollowSystemTextScale = false 时生效）。</summary>
     public double OverrideTextScale { get; set; } = 1.0;
 
+    /// <summary>B13：全局代理模式 direct / system / manual；默认直连，保持旧行为。</summary>
+    public string ProxyMode { get; set; } = "direct";
+
+    /// <summary>B13：手动代理地址（http://host:port 或 socks5://host:port，可含 user:pass）。</summary>
+    public string ProxyUrl { get; set; } = "";
+
+    /// <summary>B13：代理绕过列表（分号分隔，支持 &lt;local&gt; 与通配符）。</summary>
+    public string ProxyBypass { get; set; } = "";
+
     /// <summary>C3：每个队列的并发上限与调度模式；键为队列名，"sequential" 表示顺序模式。</summary>
     public Dictionary<string, QueuePolicy> QueuePolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -416,6 +425,10 @@ public sealed class SiphonConfig
                     loaded.OverrideTextScale = loaded.OverrideTextScale is > 0 and var textScale
                         ? Math.Clamp(textScale, 1.0, 2.0)
                         : 1.0;
+                    // B13：代理模式白名单兜底；手动代理保留原文（设置页负责校验并给出提示）。
+                    loaded.ProxyMode = ProxyModeExtensions.Parse(loaded.ProxyMode).ToId();
+                    loaded.ProxyUrl = (loaded.ProxyUrl ?? "").Trim();
+                    loaded.ProxyBypass = (loaded.ProxyBypass ?? "").Trim();
                     return loaded;
                 }
             }
