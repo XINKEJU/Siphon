@@ -34,7 +34,10 @@ public sealed partial class OptionsWindow : Window
         // 并居中到主窗口、夹进工作区——否则默认落在 (0,0)，标题栏被顶部任务栏盖住，拖不动。
         Siphon.Windows.Interop.WindowSizing.Apply(this, 900, 700, owner);
 
-        ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode, manager.Config.UiScale);
+        // E10：设置窗口与主窗口统一使用「界面缩放 × 动态字号」的组合缩放，
+        // 避免设置页看起来正常、主界面却大一圈的不一致。
+        ThemeManager.Apply(RootGrid, manager.Config.ThemeId, manager.Config.ThemeMode,
+            AccessibilityFont.Combine(manager.Config.UiScale));
         // E9：设置窗口也跟随材质，切换时能当场看到效果。
         MaterialManager.Apply(this, RootGrid, manager.Config.Material);
 
@@ -684,7 +687,7 @@ public sealed partial class OptionsWindow : Window
             var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
 
             _manager.SetTheme(themeId, modeId, scale);
-            ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+            ThemeManager.Apply(RootGrid, themeId, modeId, AccessibilityFont.Combine(scale));
             _applyTheme(themeId, modeId, scale);
             StatusText.Text = $"外观已应用：{ThemeManager.Find(themeId).DisplayName} · {zoomText.Text}";
         };
@@ -715,7 +718,7 @@ public sealed partial class OptionsWindow : Window
                 palette.SelectedItem = palette.Items.OfType<ComboBoxItem>()
                     .FirstOrDefault(item => Equals(item.Tag as string, themeId));
                 _manager.SetTheme(themeId, modeId, scale);
-                ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+                ThemeManager.Apply(RootGrid, themeId, modeId, AccessibilityFont.Combine(scale));
                 _applyTheme(themeId, modeId, scale);
                 StatusText.Text = $"已导入自定义主题：{imported.Name}（{imported.Format}）";
             }
@@ -735,7 +738,7 @@ public sealed partial class OptionsWindow : Window
             palette.SelectedItem = palette.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => Equals(item.Tag as string, themeId));
             _manager.SetTheme(themeId, modeId, scale);
-            ThemeManager.Apply(RootGrid, themeId, modeId, scale);
+            ThemeManager.Apply(RootGrid, themeId, modeId, AccessibilityFont.Combine(scale));
             _applyTheme(themeId, modeId, scale);
             StatusText.Text = "已移除自定义主题，恢复 Siphon 默认配色";
         };
@@ -820,18 +823,19 @@ public sealed partial class OptionsWindow : Window
         {
             AccessibilityFont.FollowSystem = follow.IsOn;
             AccessibilityFont.OverrideScale = Math.Clamp(overrideSlider.Value, 1.0, 2.0);
-            AccessibilityFont.Save();
 
             // 重新走 ApplyThemeSelection：组合缩放 = UiScale × 动态字号。
             var themeId = palette.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : _manager.Config.ThemeId;
             var modeId = mode.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
             var scale = Math.Clamp(zoom.Value, 1.0, 2.0);
+            // 先写进同一份 Config，再由 SetTheme 内部的 Config.Save() 一并落盘到 config.json。
+            AccessibilityFont.SaveTo(_manager.Config);
             _manager.SetTheme(themeId, modeId, scale);
             _applyTheme(themeId, modeId, scale);
 
             StatusText.Text = follow.IsOn
-                ? $"动态字号：跟随系统（{AccessibilityFont.SystemTextScale * 100:0}%）× 界面缩放"
-                : $"动态字号：独立微调 {AccessibilityFont.OverrideScale * 100:0}% × 界面缩放";
+                ? $"动态字号：跟随系统（{AccessibilityFont.SystemTextScale * 100:0}%）× 界面缩放（已写入 config.json）"
+                : $"动态字号：独立微调 {AccessibilityFont.OverrideScale * 100:0}% × 界面缩放（已写入 config.json）";
         };
 
         PagePanel.Children.Add(Card(follow, overrideSlider, overrideText, apply, systemLine));

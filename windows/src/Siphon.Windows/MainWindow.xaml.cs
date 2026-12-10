@@ -1946,8 +1946,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Options 页回调：同时应用配色、组合缩放（UiScale × 动态字号）与行高 Metrics。</summary>
     private void ApplyThemeSelection(string themeId, string mode, double scale)
     {
-        // E10：动态字号与界面缩放相乘；ThemeManager 内部会收敛到 1.0–2.0。
-        var combined = Math.Clamp(scale * AccessibilityFont.EffectiveScale, 1.0, 2.0);
+        // E10：动态字号与界面缩放相乘，收敛到 1.0–2.0（与设置窗口共用同一算法）。
+        var combined = AccessibilityFont.Combine(scale);
         ThemeManager.Apply(RootLayout, themeId, mode, combined);
         ThemeLabel.Text = $"{ThemeManager.Find(themeId).DisplayName} · " + (mode switch
         {

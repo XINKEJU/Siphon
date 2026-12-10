@@ -309,6 +309,12 @@ public sealed class SiphonConfig
     /// <summary>E5：界面缩放 1.0–2.0。</summary>
     public double UiScale { get; set; } = 1.0;
 
+    /// <summary>E10：是否跟随系统文本缩放。默认 false，恢复 v0.6.4 引入动态字号前的行为。</summary>
+    public bool FollowSystemTextScale { get; set; } = false;
+
+    /// <summary>E10：独立字号微调系数 1.0–2.0（FollowSystemTextScale = false 时生效）。</summary>
+    public double OverrideTextScale { get; set; } = 1.0;
+
     /// <summary>C3：每个队列的并发上限与调度模式；键为队列名，"sequential" 表示顺序模式。</summary>
     public Dictionary<string, QueuePolicy> QueuePolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -407,6 +413,9 @@ public sealed class SiphonConfig
 
                     loaded.GlobalConcurrent = Math.Clamp(loaded.GlobalConcurrent, 1, 32);
                     loaded.UiScale = loaded.UiScale is > 0 and var scale ? Math.Clamp(scale, 1.0, 2.0) : 1.0;
+                    loaded.OverrideTextScale = loaded.OverrideTextScale is > 0 and var textScale
+                        ? Math.Clamp(textScale, 1.0, 2.0)
+                        : 1.0;
                     return loaded;
                 }
             }
