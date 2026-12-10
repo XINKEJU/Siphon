@@ -14,9 +14,14 @@
 //!   完全离线、确定性地测试 —— 这正是本项目最需要回归保护的部分；
 //! - 真实网络访问由上层实现 [`Fetcher`]，与协议判定解耦。
 //!
-//! 目录展开（WebDAV PROPFIND / FTP MLSD）**未**放进本 crate：它们是引擎能力，
-//! 属于 `siphon-engine-*`。因此 `webdav` / `ftp` 的目录 URL 在这里返回
-//! [`NormalizeError::DirectoryListingUnavailable`]，由调用方决定是展开还是直接透传。
+//! 目录**枚举**（真的发 `PROPFIND` / 跑 `curl --list-only`）不在本 crate：那需要
+//! 子进程与网络。因此 `webdav` / `ftp` 的目录 URL 在这里返回
+//! [`NormalizeError::DirectoryListingUnavailable`]，由调用方先展开再交回来。
+//!
+//! 但目录的**判定与解析**在本 crate 的 [`crate::listing`]：`looks_like_directory`
+//! 判断是不是目录、`webdav::parse_multistatus` / `ftp::parse_listing` 把响应变成
+//! 条目。真实 I/O 在 `siphon-engine-external::lister`，编排在
+//! `siphon_runtime::DownloadManager::add_url`（目录 → 每个文件一条任务）。
 
 use crate::metalink;
 use crate::playlist::{self, Entry};
@@ -81,6 +86,12 @@ pub enum NormalizeError {
     FetchFailed(String),
     #[error("目录展开不可用：{0}")]
     DirectoryListingUnavailable(String),
+    /// 目录展开**尝试过但失败**（服务器拒绝、凭据不对、工具缺失）。
+    ///
+    /// 与 `DirectoryListingUnavailable` 的区别很重要：前者是「没有实现/没有工具」，
+    /// 后者是「真的列不出来」，错误文案要能直接给用户看。
+    #[error("列出目录失败（{0}）：{1}")]
+    DirectoryListingFailed(String, String),
     #[error("S3 签名失败：{0}")]
     S3(String),
     /// 站点适配器认领了该主机，但解析失败。

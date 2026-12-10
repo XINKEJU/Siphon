@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、**代理运行时（手动 / 系统静态）**，MCP / CLI / UI 未开始。当前 857 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**，MCP / CLI / UI 未开始。当前 876 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -268,6 +268,7 @@ HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` �
 - **MSE 退化处置（必做）**：至少实现「live peer 长期个位数 + dead 占比过高」时的 UI 降级提示；阶段 2 内评估补 MSE 补丁的可行性（难点见 1.5.4）
 - SSH 族 / NFS：**已改为系统工具桥**（`siphon-engine-external::system_transfer`），`scp` / `rsync` / `sftp` / `mount_nfs` 四个外部工具，不引 `russh`（体积优先，见上）
 - Metalink：自写解析，输出镜像 + 校验和，喂给 `siphon-engine-http`
+- WebDAV / FTP 目录展开：**已落地**（`siphon-protocols::listing` 解析 + `siphon-engine-external::lister` 的 PROPFIND / `curl --list-only` + 管理器编排）
 - **必须重映射 `Aria2CompatRouter` 的 24 个方法语义**，保证 AriaNg / Motrix 接入不破；契约已固化到 `shared/contracts/aria2-rpc.v1.md`（见 4.5.2）
 
 ### 阶段 3：本地服务与集成
@@ -625,6 +626,20 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **PAC 的诚实边界**：`pac.rs` 只有指令解析（`"PROXY h:p; DIRECT"` → `[Directive]`），求值要 JS 引擎（`boa_engine` / `rquickjs` 属 C 级依赖，与体积优先冲突）。因此系统里配了 PAC 而没有静态代理时**只能直连**，同时 `ProxySettings::pac_unevaluated()` 为真，经 `/rules` 的 `proxy.pacUnevaluated` 如实报给前端。一旦有上层实现 `PacEvaluator`，接到同一处即可，其余部分不用改。
 - **能力位**：http / stream / curl / yt-dlp / gallery-dl 现在**声明** `ManualProxy`（它们真的会走代理）；`PacProxy` / `CustomDns` / `Doh` / `Dot` 仍然谁都没声明——没有实现就不许诺。
 - 测试 822 → **857**：protocols 243 → 256（13 项：代理串编码/解析、回环、`NO_PROXY` 四种形状、手动优先于系统、直连时环境变量被压掉、PAC 缺口如实上报、默认端口）；runtime 79 → 102（lib 20 → 39：`system_proxy` 10 项（环境变量 / `scutil` / 注册表文本）、`ProxyRouter` 6 项（Agent 缓存、热改、畸形串退回直连）、fetch 2 项（**真代理服务器**：目标主机故意不可解析，证明流量确实走了代理；回环不代理）；端到端 4 项：远端任务带上代理串、回环任务不带、凭据进 URL、`NO_PROXY` 命中与关闭代理）。
+
+### 2026-12-11：WebDAV / FTP 目录展开
+
+- **问题**：`webdav(s)://host/pub/`、`ftp://host/pub/` 这类目录链接过去只会被 `normalize` 拒绝（`DirectoryListingUnavailable`）——用户「复制一个目录地址」这个最常见用法直接失败。而 aria2 本来就只下单个文件，没有递归能力。
+- **分三层**（与代理那次同一个思路：纯逻辑与 I/O 分开）：
+  - `siphon-protocols/src/listing.rs` —— **判定与解析**，零 I/O：`looks_like_directory`、`webdav::parse_multistatus`（手写 XML 扫描）、`ftp::parse_listing`（MLSD / `ls -l` / NLST 三种形状）、`child_url`（目录 + 编码后的名字）。
+  - `siphon-engine-external/src/lister.rs` —— **真实 I/O**：`curl -X PROPFIND -H 'Depth: 1' --data-binary <body>`、`curl --list-only`。不自己写 FTP 客户端：curl 的 FTP 后端已经做完 EPSV 数据连接、`MLSD` 失败回退 `LIST` 这些硬活。
+  - `siphon-runtime::DownloadManager::add_url` —— **编排**：目录 → 每个文件一条链接 → 交给 `normalize`。
+- **`href` 末端的斜杠就是集合**：有些服务器回显目录时既不给 `<collection/>` 也不给尺寸，只给 `/pub/`。不认这条就会把目录自身当成文件去下载。这是移植时踩到的第一个坑。
+- **`; ` 切分位置**：MLSD 事实串是 `type=file;size=10; 名字`，名字里可以有空格，所以必须从**最后一个** `; ` 切。切错了会把名字截断。
+- **不递归**：子目录只识别不展开（`list_files` 过滤掉）。公开 FTP 站点递归下去会瞬间产出上千条任务，而用户想要的往往只是当前这一层。符号链接（`ls -l` 的 `l` 行）也当文件处理，避免链接环。
+- **两条反面语义**：列出成功但没有任何文件 → 报错（`DirectoryListingUnavailable`），不留半条任务；列出失败 → 带服务器原文的 `DirectoryListingFailed`（新增变体，与「没有实现/没有工具」分开）。
+- `webdav://` 的子链接仍会被 `normalize` 改写成等价的 `http://`（curl 只认 http 语义），协议标记保留 `webdav`。
+- 测试 857 → **876**：protocols 256 → 265（9 项：目录形状、子链接拼装与编码、多状态解析（带/不带命名空间、CDATA、注释、截断输入、`href` 尾斜杠、缺 `displayname` 回退）、MLSD、`ls -l` 与 NLST、`.`/`..` 丢弃）；external 46 单测 + 4 真子进程（断言传给 curl 的参数里是 `--list-only` / `PROPFIND` + `Depth: 1`，失败带 stderr，缺 curl 报 `ToolMissing`）；runtime 6 端到端（FTP 目录展开成两条任务且子目录不生成任务、WebDAV 展开、空列表报错、列举失败带原因、没有列表器时原样透传、普通文件链接不触发列表）。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 

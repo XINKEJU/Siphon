@@ -42,6 +42,7 @@ pub mod credential_scope;
 pub mod detect;
 pub mod github_mirror;
 pub mod inflate;
+pub mod listing;
 pub mod metalink;
 pub mod netrc;
 pub mod normalizer;
@@ -60,6 +61,7 @@ pub mod uri;
 
 pub use detect::{REGISTERED, detect, is_known_scheme};
 pub use github_mirror::{Mirror, MirrorKind, candidates as github_mirror_candidates};
+pub use listing::{ListingEntry, child_url, looks_like_directory};
 pub use metalink::MetalinkFile;
 pub use normalizer::{
     FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, expand_braces,

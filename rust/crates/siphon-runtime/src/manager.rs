@@ -36,6 +36,7 @@ use siphon_core::state::DownloadState;
 use siphon_core::store::{StoreError, TaskStore};
 
 use crate::proxy::{ProxyRouter, SharedProxy};
+use siphon_engine_external::DirLister;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ManagerError {
@@ -79,6 +80,8 @@ pub struct ManagerConfig {
     pub normalize_settings: siphon_protocols::Settings,
     /// 文件名探测器（`Content-Disposition`）。`None` 表示不发探测请求。
     pub prober: Option<Prober>,
+    /// 目录列表器（`webdav(s)://` / `ftp(s)://` 的目录展开）。`None` 表示不展开。
+    pub lister: Option<Arc<DirLister>>,
     /// 代理路由器。`None` 表示**直连**（离线测试用）。
     ///
     /// 与 `prober` 同一个理由：默认值不该让测试去碰系统代理设置。
@@ -97,6 +100,7 @@ impl std::fmt::Debug for ManagerConfig {
             .field("only_when_active", &self.only_when_active)
             .field("normalize_settings", &self.normalize_settings)
             .field("prober", &self.prober.is_some())
+            .field("lister", &self.lister.is_some())
             .field("proxy", &self.proxy.is_some())
             .finish()
     }
@@ -120,6 +124,7 @@ impl ManagerConfig {
             // 默认不探测：测试与嵌入式用法不该因为加一个任务就去碰网络。
             // `DownloadManager::open` 会装上真实的 `HttpProbe`。
             prober: None,
+            lister: None,
             // 同上：默认直连，`open` 才读环境变量（并可选读系统设置）。
             proxy: None,
         }
@@ -134,6 +139,12 @@ impl ManagerConfig {
     /// 装上代理路由器。
     pub fn with_proxy(mut self, proxy: Option<SharedProxy>) -> Self {
         self.proxy = proxy;
+        self
+    }
+
+    /// 装上目录列表器。
+    pub fn with_lister(mut self, lister: Option<Arc<DirLister>>) -> Self {
+        self.lister = lister;
         self
     }
 }
@@ -151,6 +162,51 @@ fn default_download_dir(fallback: &std::path::Path) -> PathBuf {
         .map(PathBuf::from)
         .map(|home| home.join("Downloads"))
         .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+/// 目录链接 → 每个文件一条链接。非目录原样返回。
+///
+/// 只有 `webdav(s)://` / `ftp(s)://` 的「以 `/` 结尾」的链接会被展开
+/// （判据见 [`siphon_protocols::looks_like_directory`]）。**不递归子目录**：
+/// 公开 FTP 站点递归下去会瞬间产出上千条任务。
+///
+/// 没有列表器（未配置 curl）时原样返回，让 `normalize` 照旧报
+/// 「需要目录展开」——**不假装**下了一个目录。
+fn expand_directory(
+    input: &str,
+    lister: Option<&DirLister>,
+    options: &BTreeMap<String, String>,
+    proxy: Option<&Arc<ProxyRouter>>,
+) -> Result<Vec<String>, ManagerError> {
+    if !siphon_protocols::looks_like_directory(input) {
+        return Ok(vec![input.to_string()]);
+    }
+    let Some(lister) = lister else {
+        return Ok(vec![input.to_string()]);
+    };
+    let headers: Vec<(String, String)> = options
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let env = match proxy {
+        Some(proxy) => proxy.environment(input),
+        None => Vec::new(),
+    };
+    let entries = lister.list_files(input, &headers, &env).map_err(|error| {
+        ManagerError::Normalize(siphon_protocols::NormalizeError::DirectoryListingFailed(
+            input.to_string(),
+            error.to_string(),
+        ))
+    })?;
+    if entries.is_empty() {
+        return Err(ManagerError::Normalize(
+            siphon_protocols::NormalizeError::DirectoryListingUnavailable(input.to_string()),
+        ));
+    }
+    Ok(entries
+        .iter()
+        .map(|entry| siphon_protocols::child_url(input, &entry.name))
+        .collect())
 }
 
 /// 把「这个任务该走哪个代理」写进引擎视图。
@@ -184,6 +240,8 @@ struct Inner {
     prober: Option<Prober>,
     /// 代理路由器。`None` 时所有任务直连。
     proxy: Option<SharedProxy>,
+    /// 目录列表器。`None` 时目录链接不展开。
+    lister: Option<Arc<DirLister>>,
 }
 
 /// 下载管理器。所有公开方法都可从任意线程调用。
@@ -261,6 +319,7 @@ impl DownloadManager {
             fetcher,
             normalize_settings: config.normalize_settings,
             prober: config.prober,
+            lister: config.lister,
             proxy: config.proxy,
         };
         let manager = Arc::new(Self {
@@ -382,17 +441,29 @@ impl DownloadManager {
         input: &str,
         options: &BTreeMap<String, String>,
     ) -> Result<Vec<TaskId>, ManagerError> {
-        let (settings, fetcher, download_dir, prober) = {
+        let (settings, fetcher, download_dir, prober, lister, proxy) = {
             let inner = self.lock();
             (
                 inner.normalize_settings.clone(),
                 Arc::clone(&inner.fetcher),
                 inner.download_dir.clone(),
                 inner.prober.clone(),
+                inner.lister.clone(),
+                inner.proxy.clone(),
             )
         };
-        let mut requests =
-            siphon_protocols::normalize(input, options, &settings, fetcher.as_ref())?;
+        // 锁外：目录链接先展开成多条文件链接（`webdav(s)://` / `ftp(s)://`）。
+        // 子进程 + 网络，绝不能持锁。
+        let inputs = expand_directory(input, lister.as_deref(), options, proxy.as_ref())?;
+        let mut requests = Vec::new();
+        for url in &inputs {
+            requests.extend(siphon_protocols::normalize(
+                url,
+                options,
+                &settings,
+                fetcher.as_ref(),
+            )?);
+        }
         // 锁外：为「路径点不出文件名」的链接补一次 `Content-Disposition`。
         // 这是网络请求，绝不能持锁（与 normalize 同理）。
         if let Some(prober) = prober {
