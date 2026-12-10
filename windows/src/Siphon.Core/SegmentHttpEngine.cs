@@ -62,7 +62,9 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Range = new RangeHeaderValue(0, 0);
         ApplyHeaders(request, headers);
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+        var http = await ResolveClientAsync(url, cancellationToken).ConfigureAwait(false);
+        using var ownedHttp = ReferenceEquals(http, _http) ? null : http;
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.PartialContent)
@@ -249,6 +251,10 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         int concurrency, IReadOnlyDictionary<string, string>? headers, int slowSegmentSeconds,
         IProgress<TransferProgress>? progress, CancellationToken ct)
     {
+        // B13：分段请求必须走同一个代理客户端，否则每个分段都会直连。
+        var http = await ResolveClientAsync(url, ct).ConfigureAwait(false);
+        using var ownedHttp = ReferenceEquals(http, _http) ? null : http;
+
         var upperBound = (int)Math.Min(Math.Max(total, 1), int.MaxValue);
         var count = Math.Clamp(segments, 1, Math.Min(MaxSegments, upperBound));
         var chunk = total / count;
@@ -335,7 +341,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
                             request.Headers.Range = new RangeHeaderValue(cursorLocal, endLocal);
                             ApplyHeaders(request, headers);
-                            using var response = await _http.SendAsync(request,
+                            using var response = await http.SendAsync(request,
                                 HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
                             if ((int)response.StatusCode is < 200 or >= 300)
                             {
@@ -572,7 +578,9 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
         request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
         ApplyHeaders(request, headers);
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+        var http = await ResolveClientAsync(url, ct).ConfigureAwait(false);
+        using var ownedHttp = ReferenceEquals(http, _http) ? null : http;
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -672,6 +680,43 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         {
             // 清理失败不掩盖真正的下载错误。
         }
+    }
+
+    /// <summary>
+    /// B13：按全局代理为本次下载解析客户端。无代理时复用静态客户端（保留连接池）；
+    /// 有代理时单独建客户端，调用方用 <c>using</c> 释放。
+    /// </summary>
+    private async Task<HttpClient> ResolveClientAsync(string url, CancellationToken cancellationToken)
+    {
+        ProxyDecision decision;
+        try
+        {
+            decision = await GlobalProxy.ResolveAsync(url, null, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 代理解析失败不应让下载失败，退化为直连。
+            return _http;
+        }
+
+        var proxy = decision.ProxyUrl;
+        if (string.IsNullOrWhiteSpace(proxy) || !Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri))
+        {
+            return _http;
+        }
+
+        var handler = new SocketsHttpHandler
+        {
+            Proxy = new WebProxy(proxyUri),
+            UseProxy = true,
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 10,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(30),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static HttpClient CreateClient()

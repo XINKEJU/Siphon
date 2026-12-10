@@ -198,6 +198,17 @@ public sealed class Aria2Engine : IDownloadEngine
         var decision = isHttp
             ? await GlobalProxy.ResolveAsync(task.Source, uri!.Host, cancellationToken).ConfigureAwait(false)
             : GlobalProxy.ResolveStatic(task.Source);
+
+        // aria2 的 --all-proxy 只接受 http:// 代理，socks5:// 会直接报
+        // "unrecognized proxy format" 让任务失败；这里提前给出可操作的错误，
+        // 而不是把代理悄悄丢掉导致直连（那会泄露真实 IP）。
+        if (decision.ProxyUrl is { } proxy && proxy.StartsWith("socks", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException(
+                "aria2 引擎不支持 SOCKS 代理：BT / 磁力 / Metalink 只能走 HTTP 代理。" +
+                "请把全局代理改成 HTTP，或为该任务单独设置 direct。");
+        }
+
         return decision.ProxyUrl;
     }
 

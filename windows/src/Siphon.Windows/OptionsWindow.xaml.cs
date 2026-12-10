@@ -2016,7 +2016,9 @@ public sealed partial class OptionsWindow : Window
             manualPanel,
             apply,
             applyStatus,
-            InfoLine("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。")));
+            InfoLine("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。"),
+            InfoLine("SOCKS5 对 HTTP(S) 下载（多段 / 单流引擎）与 yt-dlp / gallery-dl 生效；aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，" +
+                     "在 SOCKS5 模式下会明确报错而不是悄悄直连。HLS / DASH 与 curl 协议族暂未接入代理。")));
 
         // ---------------- 系统代理探测 ----------------
         var detectStatus = InfoLine("");
