@@ -21,11 +21,18 @@ pub mod aria2;
 pub mod control;
 pub mod control_server;
 pub mod http_io;
+pub mod mcp;
+pub mod mcp_server;
 pub mod server;
 pub mod store;
 
 pub use control::{ActOutcome, AddRequest, ControlBackend, KNOWN_ACTS, Reply, TaskView, dispatch};
 pub use control_server::{ControlConfig, ControlServer};
+pub use mcp::Reply as McpReply;
+pub use mcp::{
+    MCP_PORT, MCP_PROTOCOL_VERSION, handle_request as handle_mcp, server_card, tool_list,
+};
+pub use mcp_server::{MCP_PATH, McpConfig, McpServer, SERVER_CARD_PATH};
 
 /// 回环 REST / JSON-RPC 端口（Swift 版 17801，Rust 版 +1000 错位）。
 pub const LOOPBACK_PORT: u16 = 18801;

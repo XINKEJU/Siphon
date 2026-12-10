@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**、**运行中热改单任务限速**、**aria2 兼容层的真实存储适配**，MCP / CLI / UI 未开始。当前 905 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**、**运行中热改单任务限速**、**aria2 兼容层的真实存储适配**、**MCP 工具面**，CLI / UI 未开始。当前 927 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -640,6 +640,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **两条反面语义**：列出成功但没有任何文件 → 报错（`DirectoryListingUnavailable`），不留半条任务；列出失败 → 带服务器原文的 `DirectoryListingFailed`（新增变体，与「没有实现/没有工具」分开）。
 - `webdav://` 的子链接仍会被 `normalize` 改写成等价的 `http://`（curl 只认 http 语义），协议标记保留 `webdav`。
 - 测试 857 → **876**：protocols 256 → 265（9 项：目录形状、子链接拼装与编码、多状态解析（带/不带命名空间、CDATA、注释、截断输入、`href` 尾斜杠、缺 `displayname` 回退）、MLSD、`ls -l` 与 NLST、`.`/`..` 丢弃）；external 46 单测 + 4 真子进程（断言传给 curl 的参数里是 `--list-only` / `PROPFIND` + `Depth: 1`，失败带 stderr，缺 curl 报 `ToolMissing`）；runtime 6 端到端（FTP 目录展开成两条任务且子目录不生成任务、WebDAV 展开、空列表报错、列举失败带原因、没有列表器时原样透传、普通文件链接不触发列表）。
+
+### 2026-12-11：MCP 工具面（AI 客户端管理下载）
+
+- **对应物**：Swift 的 `BrowserExtension/MCPServer.swift`（305 行）与 `DownloadStore+MCP.swift`（7 个工具）。传输是回环 HTTP + JSON-RPC 2.0，端口同样 +1000 错位：`17802` → `18802`。**独立监听**而不挂在回环控制面上，因为开关是独立的 —— 关掉浏览器接管不该把 AI 接口一起关掉。
+- **只做协议，不碰业务**：7 个工具全部落在 `ControlBackend`（`recent` / `add` / `act`）上，所以 `siphon-api` 里能完全离线测。真暂停、真删除、真加任务由管理器负责，MCP 这层不知道下载内部。
+- **两处刻意与 Swift 不同**：
+  1. **通知不回应答**。Swift 对 `notifications/initialized` 回了 `{"jsonrpc":"2.0","id":null,"result":{}}`。JSON-RPC 2.0 §4.1 规定没有 `id` 的消息是通知、**不得**应答；MCP 客户端按规范解析，多出来的应答会被当成一次无主响应。这里返回 204 且无体。
+  2. **`tools/call` 的 `isError` 写真值**。Swift 永远写 `false`，工具报错只体现在文本的 `error:` 前缀里。规范要求 `isError` 反映失败，否则客户端分不清「工具正常返回了一句带 error 的话」和「工具失败了」。
+- **`list_tasks` 复用 `recent`**：`DownloadInfo` 已经含 id / 文件名 / 状态 / 大小 / 已下 / 类别 / 队列，正好够 state / queue / category / query 四个过滤，不必另做一套任务投影。类别由 `mdm_contract::CategorySet` 派生 —— 与界面和 MDM 同一份规则。
+- **网络边界**（`mcp_server.rs`，与 `control_server.rs` 同构）：只绑 `127.0.0.1`；`Host` 必须是回环名，**缺 Host 也拒**（少一道校验等于没有，这是 DNS rebinding 的唯一防线）；Bearer 鉴权对 `/mcp` 一律要求，唯一例外是 `GET /.well-known/mcp/server-card.json` —— 客户端要靠它发现服务，所以它只含静态元数据（测试断言体里不出现令牌与 `/Users`）。令牌为空时**一律拒绝**，不像 `/ping` 那样敞开。
+- 测试 905 → **927**：`siphon-api` 27 → 48。单测 11 项（协议版本与 Swift 锁在同一修订、通知回 204、7 个工具名与 schema、未知工具 `-32602` / 未知方法 `-32601` / 坏 JSON `-32700`、`add_download` 真的进了后端且缺 url 走 `isError`、后端失败时 `isError` 为真、`list_tasks` 的四种过滤与行格式与空结果文案、按 id 的三个动作把 id 传下去而队列动作不带 id、服务卡片不泄密、端口等于 Swift +1000）+ socket 端 4 项（Host 归一化（含裸 IPv6 不被当 host:port 拆）、只有回环名过闸、鉴权要求非空令牌、默认端口）+ 真 TCP 端到端 7 项（服务卡片免鉴权、无令牌/错令牌 401、非回环 Host 403、`tools/list` 往返、通知 204 无体、未知路径 404、`tools/call` 真到后端）。
 
 ### 2026-12-11：运行中热改单任务限速 + aria2 兼容层接上真实任务表
 

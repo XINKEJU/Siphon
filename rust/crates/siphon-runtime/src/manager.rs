@@ -497,6 +497,27 @@ impl DownloadManager {
                 fetcher.as_ref(),
             )?);
         }
+        // `mirrors` 选项（逗号分隔）当作额外镜像源。aria2 的 `addUri` 把第一个
+        // 之后的 URI 当镜像，控制面与 MCP 用同一个键转达。只对 http(s) 生效：
+        // 其余协议的「镜像」没有对应实现（BT 的多个源是 tracker / peer 的事）。
+        if let Some(list) = options.get("mirrors") {
+            let extra: Vec<siphon_protocols::Uri> = list
+                .split(',')
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .filter_map(|url| siphon_protocols::Uri::parse(url).ok())
+                .collect();
+            if !extra.is_empty() {
+                for request in &mut requests {
+                    if matches!(
+                        request.proto,
+                        DownloadProtocol::Http | DownloadProtocol::Https
+                    ) {
+                        request.mirrors.extend(extra.iter().cloned());
+                    }
+                }
+            }
+        }
         // 锁外：为「路径点不出文件名」的链接补一次 `Content-Disposition`。
         // 这是网络请求，绝不能持锁（与 normalize 同理）。
         if let Some(prober) = prober {

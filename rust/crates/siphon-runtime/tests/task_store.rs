@@ -281,3 +281,27 @@ fn the_whole_rpc_surface_sees_real_tasks() {
     let stopped = call("aria2.tellStopped", json!([0, 100]));
     assert_eq!(stopped.as_array().map(|a| a.len()), Some(0));
 }
+
+#[test]
+fn mirrors_reach_the_http_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, _engine) = harness(dir.path());
+    let store = ManagerStore::new(Arc::clone(&manager));
+
+    let snapshot = store
+        .add(AddRequest {
+            url: "https://example.com/main.bin".into(),
+            name: None,
+            headers: Default::default(),
+            mirrors: vec!["https://mirror.example.com/main.bin".into()],
+            directory: None,
+        })
+        .expect("入队成功");
+
+    let record = manager.get(&snapshot.id).expect("任务真的进了表");
+    assert_eq!(
+        record.mirrors.as_deref(),
+        Some(&["https://mirror.example.com/main.bin".to_string()][..]),
+        "镜像不能被静默丢掉（这条以前只插了个没人认的 `mirror` 键）"
+    );
+}

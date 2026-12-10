@@ -111,7 +111,7 @@ impl TaskStore for ManagerStore {
             options.insert("out".into(), name.clone());
         }
         if !req.mirrors.is_empty() {
-            options.insert("mirror".into(), req.mirrors.join(","));
+            options.insert("mirrors".into(), req.mirrors.join(","));
         }
         if let Some(directory) = &req.directory {
             options.insert("dir".into(), directory.to_string_lossy().into_owned());

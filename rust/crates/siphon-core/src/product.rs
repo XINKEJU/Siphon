@@ -23,6 +23,8 @@ use std::collections::BTreeSet;
 pub mod identity {
     /// 对外名称。
     pub const NAME: &str = "Siphon";
+    /// 版本号。MCP 的 `serverInfo.version` 与 `/ping` 都用它 —— 写死两份必然漂移。
+    pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     /// 完整名称。
     pub const LONG_NAME: &str = "Siphon Download Manager";
     /// 应用标识（偏好域 / bundle id）。
