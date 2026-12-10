@@ -61,4 +61,4 @@ rust/
 `clippy` 警告与部分未格式化文件（均在既有 crate），待统一清理。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-engine-ed2k`、`siphon-engine-bt`、`siphon-engine-ssh`、`siphon-engine-external`、`siphon-api`、`siphon-nm`、`siphon-cli`、`siphon-ui`；HTTP 引擎的镜像回退、坏分片修复、checksum 失败后整文件重试；站点适配器；WebDAV / FTP 目录展开。
+**尚未实现**（阶段 2–5）：`siphon-engine-ed2k`、`siphon-engine-bt`、`siphon-engine-ssh`、`siphon-engine-external`、`siphon-api`、`siphon-nm`、`siphon-cli`、`siphon-ui`；HTTP 引擎的分段级镜像分配、坏分片定向修复；站点适配器；WebDAV / FTP 目录展开。

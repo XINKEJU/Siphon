@@ -23,6 +23,8 @@ struct Behaviour {
     head_without_length: bool,
     /// 拒绝 HEAD（405）。
     reject_head: bool,
+    /// 第一个 Range 响应故意翻转最后一个字节（用于校验失败重试测试）。
+    corrupt_first_range: bool,
 }
 
 struct Server {
@@ -112,10 +114,16 @@ fn handle(
     }
     let honour_range = !b.ignore_range && range.is_some();
     if honour_range {
-        range_hits.fetch_add(1, Ordering::Relaxed);
+        let first_range = range_hits.fetch_add(1, Ordering::Relaxed) == 0;
         let r = range.unwrap();
         let (start, end) = parse_range(&r, total);
-        let body = &data[start..=end];
+        let mut body = data[start..=end].to_vec();
+        if b.corrupt_first_range
+            && first_range
+            && let Some(last) = body.last_mut()
+        {
+            *last ^= 0xFF;
+        }
         let head = format!(
             "HTTP/1.1 206 Partial Content\r\n\
              Content-Length: {}\r\n\
@@ -127,7 +135,7 @@ fn handle(
             body.len()
         );
         stream.write_all(head.as_bytes())?;
-        stream.write_all(body)?;
+        stream.write_all(&body)?;
         return stream.flush();
     }
 
@@ -719,5 +727,39 @@ fn failover_prefers_the_primary_source() {
         mirror.range_hits.load(Ordering::SeqCst) + mirror.plain_hits.load(Ordering::SeqCst),
         0,
         "镜像不应收到任何请求"
+    );
+}
+
+/// 校验失败不能直接放弃：删掉 `.part` 与 sidecar，对同一源整文件再下一次。
+#[test]
+fn checksum_failure_retries_whole_file_once() {
+    fn sha256_hex(data: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    let want = pattern(1 << 18);
+    let behaviour = Behaviour {
+        corrupt_first_range: true,
+        ..Behaviour::default()
+    };
+    let server = spawn_server(want.clone(), behaviour);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dest(&dir, "retry.bin");
+
+    let mut req = DownloadRequest::new(format!("{}/f.bin", server.base), &out);
+    req.max_connections = 2;
+    req.checksum = Some(format!("sha256:{}", sha256_hex(&want)));
+
+    DownloadEngine::new()
+        .download_with_failover(&req, &[], None)
+        .expect("一次校验失败后应自动整文件重下并成功");
+    assert_eq!(std::fs::read(&out).unwrap(), want);
+    assert!(
+        server.range_hits.load(Ordering::SeqCst) >= 2,
+        "重试必须重新抓取分片"
     );
 }

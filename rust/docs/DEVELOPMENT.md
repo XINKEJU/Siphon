@@ -494,6 +494,8 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 新增 `siphon-engine-stream`（25 测试：14 解析 + 11 端到端）。
 
+- **HTTP 引擎补齐**：校验和不匹配时先删 `.part` + sidecar，再对同一源整文件重下一次（`max_checksum_retries`，默认 1）。坏字节可能来自任何一个源，保留已下数据只会把损坏带进重试。新增 1 个端到端回归（首个 Range 响应故意翻转末字节）。
+
 - **解析**：HLS 主/媒体播放列表、`EXT-X-BYTERANGE` 隐式续接、`EXT-X-MAP` fMP4、AUDIO rendition 与变体关联、AES-128 IV；DASH `SegmentTemplate`（`$Number$` 定长 / `SegmentTimeline`）、`SegmentList`、音视频 AdaptationSet 识别。
 - **下载**：有界并发（默认 6）、严格顺序落盘、分片级续传（`<dest>.siphon-resume.json`，指纹校验）、令牌桶限速、磁盘空间守卫。
 - **直播**：无 `EXT-X-ENDLIST` 时按 4 秒轮询追加新分片，直到收尾或取消。

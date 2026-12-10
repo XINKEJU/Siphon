@@ -119,6 +119,11 @@ pub struct DownloadRequest {
     pub min_split: i64,
     /// 剩余量至少为 `2 × steal_threshold` 才可被偷。
     pub steal_threshold: i64,
+    /// 校验和不匹配时，整文件重下的额外次数（默认 1）。
+    ///
+    /// 多源下载里坏字节可能来自任何一个源；只换源而不丢弃已下的 `.part`
+    /// 会把坏数据带进下一次尝试，因此重试前必须先删除 `.part` 与 sidecar。
+    pub max_checksum_retries: u32,
 }
 
 impl DownloadRequest {
@@ -134,6 +139,7 @@ impl DownloadRequest {
             max_retries_per_part: 3,
             min_split: 1 << 20,
             steal_threshold: 1 << 20,
+            max_checksum_retries: 1,
         }
     }
 }
@@ -274,6 +280,9 @@ impl DownloadEngine {
     ///   判定不可信并重新开始。
     /// - 全部失败时返回 [`EngineError::AllSourcesFailed`]，带上每个源的错误，
     ///   便于 UI 展示「官方源 + N 个镜像都失败」。
+    /// - **校验和不匹配**：先删掉 `.part` 与 sidecar，再对同一源整文件重下一次
+    ///   （次数由 [`DownloadRequest::max_checksum_retries`] 控制）。坏字节可能来自
+    ///   任何一个源，保留已下数据只会把损坏带进重试。
     pub fn download_with_failover(
         &self,
         req: &DownloadRequest,
@@ -283,24 +292,35 @@ impl DownloadEngine {
         let mut tried: Vec<&str> = Vec::new();
         let mut attempts: Vec<(String, String)> = Vec::new();
         let mut last_error: Option<EngineError> = None;
+        let mut checksum_retries = req.max_checksum_retries;
 
-        for url in std::iter::once(&req.url).chain(candidates.iter()) {
+        'sources: for url in std::iter::once(&req.url).chain(candidates.iter()) {
             if tried.contains(&url.as_str()) {
                 continue;
             }
             tried.push(url.as_str());
 
-            let mut attempt = req.clone();
-            attempt.url = url.clone();
-            match self.download(&attempt, progress.clone()) {
-                Ok(outcome) => return Ok(outcome),
-                Err(e) => {
-                    let retryable = e.should_try_next_source();
-                    attempts.push((url.clone(), e.to_string()));
-                    if !retryable {
-                        return Err(e);
+            loop {
+                let mut attempt = req.clone();
+                attempt.url = url.clone();
+                match self.download(&attempt, progress.clone()) {
+                    Ok(outcome) => return Ok(outcome),
+                    Err(EngineError::ChecksumMismatch) if checksum_retries > 0 => {
+                        checksum_retries -= 1;
+                        let _ = fs::remove_file(Self::writing_path(&req.destination));
+                        let _ = fs::remove_file(Sidecar::path_for(&req.destination));
+                        attempts.push((url.clone(), "checksum mismatch, retrying".into()));
+                        continue;
                     }
-                    last_error = Some(e);
+                    Err(e) => {
+                        let retryable = e.should_try_next_source();
+                        attempts.push((url.clone(), e.to_string()));
+                        if !retryable {
+                            return Err(e);
+                        }
+                        last_error = Some(e);
+                        continue 'sources;
+                    }
                 }
             }
         }
