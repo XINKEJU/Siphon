@@ -398,10 +398,9 @@ impl DownloadManager {
             ids.into_iter()
                 .filter_map(|id| {
                     let record = inner.store.get(&id)?;
-                    let protocol =
-                        DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
-                    let engine = inner.registry.engine_for(protocol)?;
                     let mut task = EngineTask::from_record(record);
+                    // 任务 → 引擎：显式标记（yt-dlp / gallery-dl）优先于协议路由。
+                    let engine = inner.registry.engine_for_task(&task)?;
                     task.speed_limit = inner.cap_for(record);
                     Some((id, task, engine))
                 })

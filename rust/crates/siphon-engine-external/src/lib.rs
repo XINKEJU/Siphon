@@ -16,13 +16,25 @@
 //!   不把「磁盘上有文件」当成功；
 //! - `dir` / `out` 是内部选项，不作为请求头发给服务器。
 //!
+//! # 另外两个外部工具
+//!
+//! [`ytdlp`] 与 [`gallerydl`] 与 curl 共用同一套子进程机制（[`child`]）与
+//! 可执行文件定位（[`tools`]），但**不参与协议路由**：同一段 https 地址可能是
+//! 网页、视频页或相册页，只有调用方知道该用哪个，因此由上层显式投递。
+//!
 //! # 差异
 //!
 //! - 不移植 DNSConfig（Rust 版尚无 DNS 覆盖层）；
 //! - 进度来自定时轮询目标文件大小（Swift `ExternalRunner` 同样轮询）。
 
+pub mod child;
 mod engine;
 mod error;
+pub mod gallerydl;
+pub mod tools;
+pub mod ytdlp;
 
 pub use engine::{Cancel, CurlEngine, CurlRequest, Outcome, Progress};
 pub use error::CurlError;
+pub use gallerydl::{GalleryDlEngine, GalleryDlRequest};
+pub use ytdlp::{YtDlpEngine, YtDlpRequest};

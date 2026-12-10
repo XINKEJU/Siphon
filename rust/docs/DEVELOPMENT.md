@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 747 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 778 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -531,6 +531,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **已知大小**先写进 `total`（排队时就能显示总量），引擎实测后会覆盖；`origin` 保留用户原文，`options` 保留适配器头。
 - 测试 699 → **720**：core 123 → 124（`TaskRecord::new` 产出能过读盘校验的 pending 行）；runtime 24 → 44（naming 8 单测：净化/截断/保留名/大小写不敏感/点文件/已存在文件；`add_url` 12 项：直链建任务并调度、百分号解码、适配器名/Referer/origin、M3U 展开两条、磁盘同名不覆盖、两次调用不撞、`..%2F` 不越出下载目录、认领失败不留半条、无引擎整批拒绝、option 落表、默认 HttpFetcher 路径）。
 
+### 2026-12-11：外部工具 yt-dlp / gallery-dl
+
+- `siphon-engine-external` 新增三个模块：`child.rs`（子进程：逐行喂回调、kill 取消、stderr 只留尾部 400 字节）、`tools.rs`（可执行文件定位：显式环境变量 → PATH → 常见安装位置）、`ytdlp.rs` / `gallerydl.rs`。
+- **取消后不 join 读取线程**：被 kill 的进程可能留下孙进程（ffmpeg 合并、gallery-dl 的下载器）持有管道写端，`join` 会把取消拖到孙进程退出。
+- **快进程的进度不能丢**：子进程可能在第一次轮询前就跑完，因此退出后再 flush 一次 stdout 线程攒下的进度，否则快任务只剩最后一条「完成」。
+- yt-dlp 关键参数：`--concurrent-fragments 8`（默认 1 太慢）、`--newline --progress --progress-template SIPHONPROG:%(progress.downloaded_bytes)s|…`（默认 `\r` 覆盖同一行，管道里读不到）、`--continue`（目标已存在即续传）、`--merge-output-format` 按扩展名选（认不出给 mkv）。进度解析容 `NA`/空值，总量取 `total` 与 `total_bytes_estimate` 的较大值。
+- 反爬：403/429/Cloudflare 挑战页**只伪装重试一次**（`--impersonate`，借 yt-dlp 的 curl_cffi 浏览器指纹），再失败就把原始 stderr 报上去，不掩盖原因、不无限重试。
+- gallery-dl：落点是**目录**（`-d 父` + `-D 子`），进度是**文件计数**（`3/12`），完成判定看目录总字节数 > 0；限速按 KiB 传（文档写的是 `500k`，裸整数单位不同）；`remove` 不删已下载图片。
+- 路由：两者 `supports()` 恒为 false（同一段 https 可能是网页/视频页/相册页），新增 `EngineRegistry::engine_for_task(&EngineTask)` —— 显式标记 `ytdlp` / `gallerydl` 压过协议路由。管理器调度改用该入口。
+- 测试 747 → **778**：external 7 → 34（child 4、tools 3、ytdlp 10 + 5 真子进程、gallery-dl 5 + 5 真子进程），runtime 54 → 58（yt-dlp 标记压过协议路由、gallery-dl 落目录、工具缺失报错、无标记仍走协议路由）。真子进程用例用 `/bin/sh` 脚本冒充工具，从 `-o` / `-d` / `-D` 推落点，不注入环境变量。
+
 ### 2026-12-11：本地导入引擎（`siphon-engine-local`）
 
 - 新 crate `siphon-engine-local`，对应 Swift `Engines/Local/LocalEngine.swift`：`file://` 流式拷贝 + `data:` URI 落盘。aria2 的 `addUri` 不接受本地文件，`data:` 也没有网络栈，所以这两类必须自己实现。
@@ -607,7 +618,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 727（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 778（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。

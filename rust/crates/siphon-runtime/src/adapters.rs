@@ -194,6 +194,106 @@ pub fn local_driver() -> BlockingDriver {
     .with_cleanup(|task| remove_sidecars(&task.destination))
 }
 
+/// yt-dlp：视频页面 → 媒体文件。
+///
+/// `protocols` 是**空的**：同一段 https 地址可能是网页也可能是视频页，
+/// 协议路由分辨不出来，只有任务上的 `ytdlp` 标记能。见
+/// [`siphon_core::engine::EngineRegistry::engine_for_task`]。
+pub fn ytdlp_driver() -> BlockingDriver {
+    ytdlp_driver_with(None, None)
+}
+
+/// 同上，可指定可执行文件与伪装目标（设置页「自定义路径」与测试用）。
+pub fn ytdlp_driver_with(binary: Option<String>, impersonate: Option<String>) -> BlockingDriver {
+    let engine = Arc::new(
+        siphon_engine_external::YtDlpEngine::new()
+            .with_binary(binary)
+            .with_impersonation(impersonate),
+    );
+    BlockingDriver::new(
+        "yt-dlp",
+        Vec::new(),
+        Capabilities::none(),
+        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+            let mut req =
+                siphon_engine_external::YtDlpRequest::new(&task.source, &task.destination);
+            req.headers = task.headers.clone();
+            req.speed_limit = task.speed_limit;
+            req.format = task.ytdlp_format.clone();
+            // 续传：目标已存在时自动加 `--continue`（与 Swift 版一致）。
+            req.resume = true;
+            let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
+            let mut callback = |p: siphon_engine_external::Progress| {
+                progress(p.downloaded, p.total.unwrap_or(0));
+            };
+            let outcome =
+                engine
+                    .download(&req, &token, &mut callback)
+                    .map_err(|error| match error {
+                        siphon_engine_external::CurlError::ToolMissing { .. } => {
+                            EngineError::Unavailable {
+                                engine: "yt-dlp".to_string(),
+                                reason: error.to_string(),
+                            }
+                        }
+                        other => EngineError::Failed(other.to_string()),
+                    })?;
+            Ok(EngineOutcome {
+                total: outcome.bytes + outcome.resumed_from.max(0),
+                downloaded: outcome.bytes,
+                resumed: outcome.resumed_from > 0,
+                peak_connections: 1,
+            })
+        },
+    )
+}
+
+/// gallery-dl：相册页 → 一个目录。落点是**目录**，进度按张数。
+pub fn gallerydl_driver() -> BlockingDriver {
+    gallerydl_driver_with(None)
+}
+
+pub fn gallerydl_driver_with(binary: Option<String>) -> BlockingDriver {
+    let engine = Arc::new(siphon_engine_external::GalleryDlEngine::new().with_binary(binary));
+    BlockingDriver::new(
+        "gallery-dl",
+        Vec::new(),
+        Capabilities::none(),
+        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+            let mut req =
+                siphon_engine_external::GalleryDlRequest::new(&task.source, &task.destination);
+            req.user_agent = task
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+                .map(|(_, value)| value.clone());
+            req.speed_limit = task.speed_limit;
+            let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
+            let mut callback = |p: siphon_engine_external::Progress| {
+                progress(p.downloaded, p.total.unwrap_or(0));
+            };
+            let outcome =
+                engine
+                    .download(&req, &token, &mut callback)
+                    .map_err(|error| match error {
+                        siphon_engine_external::CurlError::ToolMissing { .. } => {
+                            EngineError::Unavailable {
+                                engine: "gallery-dl".to_string(),
+                                reason: error.to_string(),
+                            }
+                        }
+                        other => EngineError::Failed(other.to_string()),
+                    })?;
+            Ok(EngineOutcome {
+                total: outcome.bytes,
+                downloaded: outcome.bytes,
+                resumed: false,
+                peak_connections: 1,
+            })
+        },
+    )
+}
+
 // ---------------------------------------------------------------- 错误映射
 //
 // 只保留一条信息：取消要能被上层识别（否则暂停会被记成失败）。
@@ -241,5 +341,9 @@ pub fn default_registry(
         siphon_engine_ed2k::ClientConfig::default(),
     )));
     engines.push(Arc::new(curl_driver()));
+    // 这两个不参与协议路由（`supports()` 恒为 false），注册只是为了能被
+    // `engine_for_task` 按名字找到。
+    engines.push(Arc::new(ytdlp_driver()));
+    engines.push(Arc::new(gallerydl_driver()));
     siphon_core::engine::EngineRegistry::new(engines)
 }

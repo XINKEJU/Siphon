@@ -492,6 +492,22 @@ impl EngineRegistry {
             .find(|e| e.name() == name)
             .map(Arc::clone)
     }
+
+    /// 按**任务**找引擎：显式投递优先于协议路由。
+    ///
+    /// `yt-dlp` / `gallery-dl` 不参与协议路由（同一段 https 地址可能是网页、
+    /// 视频页或相册页，`supports()` 对它们永远返回 `false`），只有任务上的
+    /// `ytdlp` / `gallerydl` 标记能说清该用哪个。因此这里是任务 → 引擎的
+    /// **唯一**入口，调度器不该自己拿 `engine_for(protocol)`。
+    pub fn engine_for_task(&self, task: &EngineTask) -> Option<Arc<dyn DownloadEngine>> {
+        if task.ytdlp {
+            return self.by_name("yt-dlp");
+        }
+        if task.gallerydl {
+            return self.by_name("gallery-dl");
+        }
+        self.engine_for(task.protocol)
+    }
 }
 
 #[cfg(test)]
