@@ -11,6 +11,9 @@
 //!   并且天然大小写不敏感。
 //! - 网络访问抽成 [`PageFetcher`] trait，使六个适配器的解析逻辑可完全离线测试。
 //! - 未匹配的 host 原样透传（与 Swift 版对未适配 host 的既有行为一致）。
+//! - **直链不再抓页面**：同一主机既有文件页面也有直链端点，Swift 版对直链也会
+//!   先抓一遍页面（无大小上限，等于把整个文件读进内存）。这里用
+//!   [`AdapterId::is_direct_download`] 提前判定，直链直接透传。
 
 use crate::percent;
 use crate::uri::Uri;
@@ -134,6 +137,35 @@ impl AdapterId {
     pub fn matches(self, url: &Uri) -> bool {
         host_matches(url.host(), self.patterns())
     }
+
+    /// 这个 URL 是否**已经是**直链（因此不该再抓页面解析）。
+    ///
+    /// 为什么需要：适配器认领的是**主机**，而同一主机既有「文件页面」也有
+    /// 「直链端点」。对直链再抓一次页面，会把整个文件读进内存再拿 HTML 解析器
+    /// 去啃二进制 —— Swift 版在这里确实会这么做（`SiteAdapterHTTP.fetch` 无
+    /// 大小上限）。这里按各站点的直链形状提前判定，交给调用方原样透传。
+    ///
+    /// 只列「有把握」的形状；判不准的一律返回 `false`（仍走页面解析），
+    /// 因为放弃解析的代价是用户拿到一个 HTML 页。
+    pub fn is_direct_download(self, url: &Uri) -> bool {
+        match self {
+            // `drive.usercontent.google.com` 只用于直出文件，没有页面形态。
+            Self::GoogleDrive => url
+                .host()
+                .eq_ignore_ascii_case("drive.usercontent.google.com"),
+            // 直链在 `download1234.mediafire.com` 这类子域上；主站是 `www.mediafire.com`。
+            Self::MediaFire => url
+                .host()
+                .split('.')
+                .next()
+                .is_some_and(|label| label.to_ascii_lowercase().starts_with("download")),
+            // `archive.org/download/<id>/<file>` 直接返回文件；
+            // `archive.org/details/<id>` 才是条目页面。
+            Self::ArchiveOrg => url.path().starts_with("/download/"),
+            // 其余站点的直链带一次性 token，无法从形状判定，只能走解析。
+            Self::Rapidgator | Self::Lulustream | Self::Gofile => false,
+        }
+    }
 }
 
 /// 匹配主机。模式可以是精确主机或 `*.example.com`；比较大小写不敏感，
@@ -189,6 +221,10 @@ pub fn resolve(
     let Some(adapter) = adapter_for(&parsed) else {
         return Ok(None);
     };
+    // 已经是直链：交给调用方透传，不要为解析而下载整个文件。
+    if adapter.is_direct_download(&parsed) {
+        return Ok(None);
+    }
     let body = fetcher.fetch(url, options)?;
     let html = String::from_utf8_lossy(&body).into_owned();
     let out = match adapter {
@@ -844,6 +880,64 @@ mod tests {
             "example.com",
             AdapterId::ArchiveOrg.patterns()
         ));
+    }
+
+    #[test]
+    fn direct_link_shapes_are_recognised_per_adapter() {
+        // 直链：不该再抓页面（否则会把整个文件读进内存）。
+        assert!(AdapterId::GoogleDrive.is_direct_download(&u(
+            "https://drive.usercontent.google.com/download?id=A&export=download"
+        )));
+        assert!(
+            AdapterId::MediaFire
+                .is_direct_download(&u("https://download1234.mediafire.com/x/y/report.pdf"))
+        );
+        assert!(
+            AdapterId::ArchiveOrg
+                .is_direct_download(&u("https://archive.org/download/item/file.zip"))
+        );
+        // 页面：仍需解析。
+        assert!(
+            !AdapterId::GoogleDrive
+                .is_direct_download(&u("https://drive.google.com/file/d/A/view"))
+        );
+        assert!(
+            !AdapterId::MediaFire
+                .is_direct_download(&u("https://www.mediafire.com/file/abc/report.pdf/file"))
+        );
+        assert!(!AdapterId::ArchiveOrg.is_direct_download(&u("https://archive.org/details/item")));
+        // 带一次性 token 的直链判不出来，宁可继续解析。
+        assert!(
+            !AdapterId::Gofile
+                .is_direct_download(&u("https://store1.gofile.io/download/abc/report.pdf"))
+        );
+    }
+
+    #[test]
+    fn direct_links_are_returned_as_none_without_fetching() {
+        /// 被调用即 panics：证明「直链不抓页面」不是靠错误吞掉实现的。
+        struct Panic;
+        impl PageFetcher for Panic {
+            fn fetch(
+                &self,
+                _url: &str,
+                _headers: &[(String, String)],
+            ) -> Result<Vec<u8>, AdapterError> {
+                panic!("直链不应触发页面抓取");
+            }
+        }
+        assert_eq!(
+            resolve(
+                &Panic,
+                "https://download1234.mediafire.com/x/y/report.pdf",
+                &[]
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            resolve(&Panic, "https://archive.org/download/item/file.zip", &[]),
+            Ok(None)
+        );
     }
 
     #[test]

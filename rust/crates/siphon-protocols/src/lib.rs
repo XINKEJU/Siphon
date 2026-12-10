@@ -29,8 +29,9 @@
 //! 1. **I/O 抽象化**（[`normalizer::Fetcher`]）—— 使 `normalize` 从 `async` 变为同步可测。
 //! 2. **目录展开不在本层** —— WebDAV PROPFIND / FTP MLSD 是引擎能力，
 //!    目录 URL 返回 [`normalizer::NormalizeError::DirectoryListingUnavailable`]。
-//! 3. **站点适配器未移植** —— 未匹配的 host 原样透传，与 Swift 版对未适配 host 的
-//!    既有行为一致，不构成退化。
+//! 3. **站点适配器已移植并接入归一化** —— 见 [`site_adapters`]；`http`/`https`
+//!    输入若被适配器认领，会被解析成直链 + 头部 + 元数据，再进入
+//!    [`normalizer::normalize`] 的产出。
 //! 4. **自有 scheme 改为 `siphon-rust`** —— 见 [`detect::REGISTERED`]。
 
 pub mod aes;
@@ -60,7 +61,8 @@ pub use detect::{REGISTERED, detect, is_known_scheme};
 pub use github_mirror::{Mirror, MirrorKind, candidates as github_mirror_candidates};
 pub use metalink::MetalinkFile;
 pub use normalizer::{
-    Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, expand_braces, normalize,
+    FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, expand_braces,
+    normalize,
 };
 pub use playlist::Entry;
 pub use special_links::SpecialLinkError;

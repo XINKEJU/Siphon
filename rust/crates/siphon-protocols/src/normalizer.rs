@@ -21,6 +21,7 @@
 use crate::metalink;
 use crate::playlist::{self, Entry};
 use crate::s3;
+use crate::site_adapters;
 use crate::special_links;
 use crate::uri::Uri;
 use siphon_core::DownloadProtocol;
@@ -82,20 +83,61 @@ pub enum NormalizeError {
     DirectoryListingUnavailable(String),
     #[error("S3 签名失败：{0}")]
     S3(String),
+    /// 站点适配器认领了该主机，但解析失败。
+    ///
+    /// 刻意**不**降级成原样透传：认领意味着「这是个网页」而不是文件，透传只会
+    /// 排一个注定下回 HTML 的任务。错误文案来自适配器（「文件已删除」「需要登录」），
+    /// 直接呈现给用户比静默失败有用。
+    #[error("{0}")]
+    SiteAdapter(#[from] site_adapters::AdapterError),
 }
+
+/// 抓取失败的原因。
+///
+/// 刻意区分「状态码」与「传输失败」：站点适配器对前者要报 `Upstream`（站点明确
+/// 说没有），对后者要报 `Network`（网络不通），用户看到的处理建议不同。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// 非 2xx/3xx 响应。
+    Status(u16),
+    /// 传输层失败：DNS、连接、TLS、超时、响应超限。
+    Transport(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Status(code) => write!(f, "HTTP {code}"),
+            Self::Transport(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {}
 
 /// 取文本的抽象。真实实现走 HTTP；测试用内存实现。
 pub trait Fetcher {
     /// 取 `url` 的文本内容。`headers` 已剔除非 HTTP option（`dir` / `out`）。
-    fn fetch_text(&self, url: &Uri, headers: &[(String, String)]) -> Result<String, String>;
+    fn fetch_text(&self, url: &Uri, headers: &[(String, String)]) -> Result<String, FetchError>;
+
+    /// 取 `url` 的原始字节。
+    ///
+    /// 默认实现经由 [`Self::fetch_text`] 转字节，够用于「页面/JSON」类抓取；
+    /// 需要保留原始编码（站点页面的 charset 声明、API 响应的 BOM）的实现应当
+    /// 覆盖它 —— 站点适配器走这条路。
+    fn fetch_bytes(&self, url: &Uri, headers: &[(String, String)]) -> Result<Vec<u8>, FetchError> {
+        self.fetch_text(url, headers).map(String::into_bytes)
+    }
 }
 
 /// 恒失败的 fetcher：让纯逻辑路径可以在无网络环境下测试。
 pub struct NoFetcher;
 
 impl Fetcher for NoFetcher {
-    fn fetch_text(&self, url: &Uri, _headers: &[(String, String)]) -> Result<String, String> {
-        Err(format!("no fetcher configured for {url}"))
+    fn fetch_text(&self, url: &Uri, _headers: &[(String, String)]) -> Result<String, FetchError> {
+        Err(FetchError::Transport(format!(
+            "no fetcher configured for {url}"
+        )))
     }
 }
 
@@ -275,7 +317,7 @@ fn normalize_at(
             } else {
                 fetcher
                     .fetch_text(&url, &http_headers(options))
-                    .map_err(NormalizeError::FetchFailed)?
+                    .map_err(|e| NormalizeError::FetchFailed(e.to_string()))?
             };
             let base = if url.scheme() == "file" {
                 None
@@ -312,17 +354,91 @@ fn normalize_at(
             Ok(vec![req])
         }
 
-        _ => {
-            // http/https/sftp/bittorrent/magnet/ed2k/hls/dash/ftps/smb/smbs/nfs/
-            // scp/rsync/file/data/curl：直接透传。
-            //
-            // Swift 版在这里还会跑站点适配器（Google Drive / MediaFire …）。
-            // 适配器是独立子系统，尚未移植；未匹配的 host 原样透传正是 Swift 版
-            // 对「未适配 host」的既有行为，因此此处不引入行为退化。
+        DownloadProtocol::Http | DownloadProtocol::Https => {
+            // 站点适配器：把 Google Drive / MediaFire 这类「主机页面」解析成
+            // 真实文件 URL + 头部 + 元数据。只对 HTTP(S) 生效（页面就是网页）；
+            // 未认领的 host 原样透传，认领但解析失败则**报错**而不是排个死任务。
+            if let Some(reqs) = resolve_site(&url, proto, input, options, fetcher)? {
+                return Ok(reqs);
+            }
             let mut req = NormalizedRequest::new(url, proto, input);
             req.options = options.clone();
             Ok(vec![req])
         }
+
+        _ => {
+            // http/https 之外的 sftp/bittorrent/magnet/ed2k/hls/dash/ftps/smb/smbs/
+            // nfs/scp/rsync/file/data/curl：直接透传（这些 scheme 没有「主机页面」
+            // 这一说，站点适配器不适用）。
+            let mut req = NormalizedRequest::new(url, proto, input);
+            req.options = options.clone();
+            Ok(vec![req])
+        }
+    }
+}
+
+/// 用站点适配器解析；没有适配器认领时返回 `Ok(None)`。
+///
+/// 解析结果是**短命**的（签名 / 会过期的直链），所以 `origin` 始终保留用户
+/// 粘贴的原文 —— 直链失效后可以重新解析，这也是 Swift 版的做法。
+fn resolve_site(
+    url: &Uri,
+    proto: DownloadProtocol,
+    input: &str,
+    options: &BTreeMap<String, String>,
+    fetcher: &dyn Fetcher,
+) -> Result<Option<Vec<NormalizedRequest>>, NormalizeError> {
+    let headers = http_headers(options);
+    let target = url.to_string();
+    let Some(resolutions) = site_adapters::resolve(&SitePage(fetcher), &target, &headers)? else {
+        return Ok(None);
+    };
+    if resolutions.is_empty() {
+        // 认领了却一条都没解析出来：报错，不静默排空。
+        return Err(NormalizeError::SiteAdapter(
+            site_adapters::AdapterError::ParseFailed("适配器没有解析出可下载文件".into()),
+        ));
+    }
+    let mut out = Vec::with_capacity(resolutions.len());
+    for r in resolutions.into_iter().take(site_adapters::MAX_RESOLUTIONS) {
+        let target = Uri::parse(&r.url).map_err(|_| NormalizeError::MalformedUrl(r.url.clone()))?;
+        let mut req = NormalizedRequest::new(target, proto, input);
+        // 适配器带来的头（Drive 的 Referer 之类）叠加在调用方 option 之上；
+        // 同名键以适配器为准 —— 它知道该站点要什么，而用户给的 `referer`
+        // 通常只是从浏览器复制时的残留。用户独有的头（Cookie/Authorization）
+        // 适配器不产出，因此原样保留。
+        req.options = options.clone();
+        for (k, v) in r.headers {
+            req.options.insert(k.to_ascii_lowercase(), v);
+        }
+        req.suggested_name = r.suggested_name;
+        req.checksum = r.checksum;
+        req.expected_size = r.size;
+        out.push(req);
+    }
+    Ok(Some(out))
+}
+
+/// 把 [`Fetcher`] 桥接成站点适配器要的 [`site_adapters::PageFetcher`]。
+///
+/// 适配器把「站点明确说没有（4xx/5xx）」跟「网络不通」分开报，因此这里必须
+/// 保留 [`FetchError`] 的区分，而不是把一切都压成一条字符串。
+struct SitePage<'a>(&'a dyn Fetcher);
+
+impl site_adapters::PageFetcher for SitePage<'_> {
+    fn fetch(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<Vec<u8>, site_adapters::AdapterError> {
+        let parsed = Uri::parse(url)
+            .map_err(|e| site_adapters::AdapterError::Network(format!("{url}：{e}")))?;
+        self.0.fetch_bytes(&parsed, headers).map_err(|e| match e {
+            FetchError::Status(code) => {
+                site_adapters::AdapterError::Upstream(format!("HTTP {code}：{url}"))
+            }
+            FetchError::Transport(msg) => site_adapters::AdapterError::Network(msg),
+        })
     }
 }
 
@@ -502,12 +618,16 @@ mod tests {
     }
 
     impl Fetcher for MapFetcher {
-        fn fetch_text(&self, url: &Uri, _headers: &[(String, String)]) -> Result<String, String> {
+        fn fetch_text(
+            &self,
+            url: &Uri,
+            _headers: &[(String, String)],
+        ) -> Result<String, FetchError> {
             self.0
                 .borrow()
                 .get(&url.to_string())
                 .cloned()
-                .ok_or_else(|| format!("404 {url}"))
+                .ok_or(FetchError::Status(404))
         }
     }
 
@@ -808,5 +928,154 @@ mod tests {
         )]);
         let r = norm_with("https://a.example/list.m3u", &f);
         assert_eq!(r[0].suggested_name.as_deref(), Some("Track One"));
+    }
+
+    // ------------------------------------------------ 站点适配器（预解析阶段）
+
+    const DRIVE_PAGE: &str = r#"<html><head>
+        <title>quarterly-report.pdf - Google Drive</title>
+        <meta property="og:title" content="quarterly-report.pdf">
+        </head><body><form><input name="confirm" value="v2"></form></body></html>"#;
+
+    fn drive() -> &'static str {
+        "https://drive.google.com/file/d/1AbCdEfGh/view"
+    }
+
+    #[test]
+    fn site_adapter_resolves_page_into_direct_url_with_metadata() {
+        let f = MapFetcher::new(&[(drive(), DRIVE_PAGE)]);
+        let r = norm_with(drive(), &f);
+        assert_eq!(r.len(), 1);
+        assert_eq!(
+            r[0].url.to_string(),
+            "https://drive.usercontent.google.com/download?id=1AbCdEfGh&export=download&confirm=v2"
+        );
+        assert_eq!(r[0].suggested_name.as_deref(), Some("quarterly-report.pdf"));
+        // 适配器带来的 Referer 走 option 通道（小写键，与 aria2 兼容层一致）。
+        assert_eq!(
+            r[0].options.get("referer").map(String::as_str),
+            Some("https://drive.google.com/")
+        );
+        // 原始链接保留在 origin：直链会过期，重试时要用它重新解析。
+        assert_eq!(r[0].origin, drive());
+        assert_eq!(r[0].proto, DownloadProtocol::Https);
+    }
+
+    #[test]
+    fn site_adapter_headers_override_user_headers_for_the_same_key() {
+        let mut opts = BTreeMap::new();
+        opts.insert("referer".to_string(), "https://stale.example/".to_string());
+        opts.insert("cookie".to_string(), "sid=abc".to_string());
+        let f = MapFetcher::new(&[(drive(), DRIVE_PAGE)]);
+        let r = normalize(drive(), &opts, &settings(), &f).unwrap();
+        // 站点知道该要什么：同名键以适配器为准，其余用户 option 原样保留。
+        assert_eq!(
+            r[0].options.get("referer").map(String::as_str),
+            Some("https://drive.google.com/")
+        );
+        assert_eq!(
+            r[0].options.get("cookie").map(String::as_str),
+            Some("sid=abc")
+        );
+    }
+
+    #[test]
+    fn claimed_site_failure_is_reported_instead_of_enqueued() {
+        // mediafire 页面里没有任何下载链接（文件被删 / 需要登录）。
+        let f = MapFetcher::new(&[(
+            "https://www.mediafire.com/file/abc/report.pdf/file",
+            "<html><title>report.pdf | MediaFire</title></html>",
+        )]);
+        let err = normalize(
+            "https://www.mediafire.com/file/abc/report.pdf/file",
+            &BTreeMap::new(),
+            &settings(),
+            &f,
+        )
+        .unwrap_err();
+        let text = err.to_string();
+        assert!(matches!(err, NormalizeError::SiteAdapter(_)), "{text}");
+        assert!(text.contains("下载链接"), "{text}");
+    }
+
+    #[test]
+    fn site_adapter_keeps_status_and_transport_failures_apart() {
+        struct Failing(FetchError);
+        impl Fetcher for Failing {
+            fn fetch_text(
+                &self,
+                _url: &Uri,
+                _headers: &[(String, String)],
+            ) -> Result<String, FetchError> {
+                Err(self.0.clone())
+            }
+        }
+
+        // 站点明确回 404：适配器报「站点返回错误」，文案里带状态码。
+        let err = normalize(
+            drive(),
+            &BTreeMap::new(),
+            &settings(),
+            &Failing(FetchError::Status(404)),
+        )
+        .unwrap_err();
+        match err {
+            NormalizeError::SiteAdapter(site_adapters::AdapterError::Upstream(msg)) => {
+                assert!(msg.contains("404"), "{msg}");
+            }
+            other => panic!("期望 Upstream，实际 {other:?}"),
+        }
+
+        // 网络不通：报传输错误，不伪装成「文件没了」。
+        let err = normalize(
+            drive(),
+            &BTreeMap::new(),
+            &settings(),
+            &Failing(FetchError::Transport("连接被重置".into())),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NormalizeError::SiteAdapter(site_adapters::AdapterError::Network(_))
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn unclaimed_host_passes_through_without_touching_the_fetcher() {
+        // NoFetcher 恒失败：能跑通就说明没有为未认领的 host 发请求。
+        let r = norm("https://example.com/a.zip");
+        assert_eq!(r[0].url.to_string(), "https://example.com/a.zip");
+        assert!(r[0].options.is_empty());
+    }
+
+    #[test]
+    fn direct_site_link_passes_through_without_touching_the_fetcher() {
+        // 已是直链：不再抓页面（否则等于把整个文件读进内存）。
+        let r = norm("https://download1234.mediafire.com/x/y/report.pdf");
+        assert_eq!(
+            r[0].url.to_string(),
+            "https://download1234.mediafire.com/x/y/report.pdf"
+        );
+    }
+
+    #[test]
+    fn site_adapters_also_apply_to_playlist_entries() {
+        let f = MapFetcher::new(&[
+            (
+                "https://a.example/list.m3u",
+                "#EXTINF:1,Track\nhttps://drive.google.com/file/d/1AbCdEfGh/view\n",
+            ),
+            (drive(), DRIVE_PAGE),
+        ]);
+        let r = norm_with("https://a.example/list.m3u", &f);
+        assert_eq!(
+            r[0].url.to_string(),
+            "https://drive.usercontent.google.com/download?id=1AbCdEfGh&export=download&confirm=v2"
+        );
+        // 列表里的标题不覆盖适配器解析出的文件名。
+        assert_eq!(r[0].suggested_name.as_deref(), Some("quarterly-report.pdf"));
     }
 }

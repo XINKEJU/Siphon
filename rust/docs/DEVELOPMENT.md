@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 686 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 699 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -509,7 +509,16 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
 - 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。eD2K 不声明 `PerTaskLimit`（限速仍空实现）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
 - 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
-- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速；`site_adapters` / `playlist` / `metalink` 仍未接到 `EngineTask` 的预解析阶段（抽象层已留出位置，下一步接入）。
+- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速。~~`site_adapters` 未接预解析~~（见下一条）；`playlist` / `metalink` 已在归一化内展开，但**管理器还没有「按 URL 加任务」的入口**（命名、落点、id 生成属下一步）。
+
+### 2026-12-11：站点适配器接入预解析阶段
+
+- **位置**：`siphon-protocols::normalizer`（即 Swift `URINormalizer` 的对应层）。`http` / `https` 输入先过 `site_adapters::resolve`：认领 → 解析成直链 + 头部 + 元数据；未认领 → 原样透传；**认领但解析失败 → 报错**（`NormalizeError::SiteAdapter`），不再排一个注定下回 HTML 的任务。
+- **I/O 仍然只在 trait 后面**：适配器要的 `PageFetcher` 由 `Fetcher` 桥接（`SitePage`）。`Fetcher` 新增带默认实现的 `fetch_bytes`（默认走 `fetch_text` 转字节），因此既有实现零改动；真实实现 `siphon_runtime::HttpFetcher` 覆盖它，保住原始编码。
+- **直链不再抓页面**：同一主机既有页面也有直链端点，Swift 版对直链也会先抓一遍页面（`SiteAdapterHTTP.fetch` 无大小上限 = 把整个文件读进内存）。新增 `AdapterId::is_direct_download`：`drive.usercontent.google.com`、`download*.mediafire.com`、`archive.org/download/...` 三个有把握的形状直接透传；判不准的仍走解析。
+- **合并规则**：适配器产出的头叠加在调用方 option 之上（同名键以适配器为准，它知道该站点要什么）；用户独有的 `cookie` / `authorization` 适配器不产出，原样保留。`origin` 始终是用户粘贴的原文 —— 直链会过期，重试要重新解析。
+- **真实抓取器** `siphon-runtime/src/fetch.rs`：ureq + 10 s 连接 / 20 s 读超时、默认桌面 UA（调用方可覆盖）、**16 MiB 响应上限**（多读 1 字节判定超限，不把大文件读进内存）、非 2xx/3xx 一律错误。
+- 测试 686 → **699**：protocols 233 → 242（直链形状、直链不抓取、Drive 页面 → 直链 + Referer + 文件名、同键覆盖、认领失败报错、状态码与传输失败分开报、未认领 host 不透传抓取、播放列表条目同样过适配器），runtime 20 → 24（9 单测 + 14 端到端 + 1 doctest：默认 UA、调用方 UA 优先、404 是状态错误而非正文）。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 
@@ -565,7 +574,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，当前累计 686（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入（protocols 242、runtime 24），当前累计 699（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。

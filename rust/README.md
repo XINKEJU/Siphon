@@ -93,11 +93,11 @@ rust/
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
 | `siphon-engine-external` | 完成（含 5 个端到端） | 7 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
-| `siphon-protocols` | 完成 | 233 |
+| `siphon-protocols` | 完成（含 **站点适配器接入归一化**） | 242 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager；6 单测 + 14 端到端） | 20 |
-| **合计** | | **686** |
+| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager + **HttpFetcher**；9 单测 + 14 端到端 + 1 doctest） | 24 |
+| **合计** | | **699** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。

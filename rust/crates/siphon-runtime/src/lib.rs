@@ -29,13 +29,44 @@
 //! 的引擎（`siphon-engine-ssh` 尚未实现），也不注册本地文件与播放列表引擎。
 //! 因此 `EngineRegistry::can_accept` 对这些协议返回 `false` —— 浏览器接管前
 //! 能拿到诚实的「不接受」，而不是先答应再失败。
+//!
+//! # 预解析：`siphon_protocols::normalize` + [`HttpFetcher`]
+//!
+//! 用户粘贴的是「链接」，不一定是「文件」。站点适配器（Google Drive、MediaFire…）、
+//! 播放列表、Metalink 都在 `normalize` 里降解成朴素 URL + 头部 + 元数据，
+//! 网络访问由 [`HttpFetcher`] 提供（协议层自身零 I/O，因此可离线测试）。
+//!
+//! ```
+//! use siphon_protocols::{NoFetcher, Settings, normalize};
+//! use std::collections::BTreeMap;
+//!
+//! // 未认领的 host 原样透传，不需要网络。
+//! let reqs = normalize(
+//!     "https://example.com/a.zip",
+//!     &BTreeMap::new(),
+//!     &Settings::default(),
+//!     &NoFetcher,
+//! )
+//! .unwrap();
+//! assert_eq!(reqs.len(), 1);
+//! assert_eq!(reqs[0].url.to_string(), "https://example.com/a.zip");
+//! ```
+//!
+//! 真实路径把 `NoFetcher` 换成 `HttpFetcher::new()`；认领的 host 会额外发一次
+//! 页面请求（上限 16 MiB），失败**报告**而不是排个死任务。
 
 pub mod adapters;
 pub mod blocking;
 pub mod bt;
+pub mod fetch;
 pub mod manager;
 
 pub use adapters::{curl_driver, default_registry, ed2k_driver, http_driver, stream_driver};
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 pub use bt::BtDriver;
+pub use fetch::HttpFetcher;
 pub use manager::{DownloadManager, ManagerConfig, ManagerError};
+// 预解析入口的再导出：调用方（CLI / REST / UI）不必直接依赖 siphon-protocols。
+pub use siphon_protocols::{
+    FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, normalize,
+};
