@@ -211,7 +211,9 @@ fn downloads_blocks_from_local_peer_and_writes_file() {
     let cancel = Cancel::default();
     let mut events: Vec<Progress> = Vec::new();
     let outcome = Ed2kClient::new()
-        .download(&link, &dest, &cancel, &mut |progress| events.push(progress))
+        .download(&link, &dest, &cancel, None, &mut |progress| {
+            events.push(progress)
+        })
         .expect("本地 peer 下载必须成功");
     peer.join().unwrap();
 
@@ -248,7 +250,7 @@ fn discovers_sources_from_server_then_downloads() {
         port: server_port,
     }]);
     let outcome = client
-        .download(&link, &dest, &Cancel::default(), &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
         .expect("服务器寻源后必须能下载");
     peer.join().unwrap();
     server.join().unwrap();
@@ -265,7 +267,7 @@ fn source_less_link_fails_explicitly_without_output() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dest_in(&dir);
     let error = Ed2kClient::new()
-        .download(&link, &dest, &Cancel::default(), &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
         .unwrap_err();
     assert!(
         matches!(error, Ed2kError::NoSources(_)),
@@ -282,7 +284,7 @@ fn cancelled_before_start_stops_immediately() {
     let cancel = Cancel::default();
     cancel.cancel();
     let error = Ed2kClient::new()
-        .download(&link, &dest_in(&dir), &cancel, &mut |_| {})
+        .download(&link, &dest_in(&dir), &cancel, None, &mut |_| {})
         .unwrap_err();
     assert!(matches!(error, Ed2kError::Cancelled), "{error}");
 }
@@ -309,11 +311,44 @@ fn hash_mismatch_is_isolated_as_corrupt_file() {
     let dest = dest_in(&dir);
 
     let err = Ed2kClient::new()
-        .download(&link, &dest, &Cancel::default(), &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
         .unwrap_err();
     assert!(matches!(err, Ed2kError::HashMismatch { .. }), "got {err:?}");
     assert!(!dest.exists(), "损坏文件不能留在目标路径");
     let isolated = PathBuf::from(format!("{}.corrupt", dest.display()));
     assert!(isolated.exists(), "损坏文件应改名 .corrupt");
     peer.join().unwrap();
+}
+
+#[test]
+fn a_speed_limit_slows_the_transfer_down() {
+    // 一个整块（180 KiB）配 512 KiB/s：理论 0.35 s。断言下界而不是精确值，
+    // 因此不会因为机器快慢而抖；不限速的同一份数据在毫秒级完成。
+    let data = vec![0x5Au8; BLOCK];
+    let digest = hash_hex(&ed2k_hash(&data));
+    let (port, peer) = spawn_peer(data.clone());
+    let link = link_for(&data, &format!("|sources,127.0.0.1:{port}|/"));
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dest_in(&dir);
+
+    let started = std::time::Instant::now();
+    let outcome = Ed2kClient::new()
+        .download(
+            &link,
+            &dest,
+            &Cancel::default(),
+            Some(512 * 1024),
+            &mut |_| {},
+        )
+        .expect("限速下载仍必须成功");
+    let elapsed = started.elapsed();
+    peer.join().unwrap();
+
+    assert_eq!(outcome.bytes, data.len() as i64);
+    assert_eq!(std::fs::read(&dest).unwrap(), data, "限速不影响落盘内容");
+    assert!(verify_file(&dest, &digest).unwrap());
+    assert!(
+        elapsed >= std::time::Duration::from_millis(250),
+        "限速应当真的拖慢传输，实测 {elapsed:?}"
+    );
 }

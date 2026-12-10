@@ -35,6 +35,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use siphon_core::throttle::TokenBucket;
+
 use crate::error::Ed2kError;
 use crate::hash::from_hex;
 use crate::link::{Ed2kLink, Source};
@@ -154,11 +156,18 @@ impl Ed2kClient {
     /// 返回 [`Ed2kError::NoSources`] 表示链接无内嵌源且服务器寻源失败；
     /// 返回 [`Ed2kError::Incomplete`] 表示仍有分块未取到（文件已按总大小预分配，
     /// 内容不完整）。取消返回 [`Ed2kError::Cancelled`]。
+    /// 下载一个 eD2K 文件。
+    ///
+    /// `speed_limit` 是字节/秒（`None` / `<= 0` 表示不限速）。限速用令牌桶，
+    /// **按块消费**：eD2K 的块是 180 KiB，所以实际速率的下界是「一块 / 桶容量」，
+    /// 每小时级别的限速对单个源不再线性生效 —— 这是分块协议的固有限制，
+    /// 与 Swift 版一致（那边也是按块 sleep）。
     pub fn download(
         &self,
         link: &Ed2kLink,
         destination: &Path,
         cancel: &Cancel,
+        speed_limit: Option<i64>,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Outcome, Ed2kError> {
         let file_hash = from_hex(&link.hash_hex)?;
@@ -206,6 +215,8 @@ impl Ed2kClient {
         let mut written = 0i64;
         let mut peers = 0usize;
         let started = Instant::now();
+        // 限速：单个源顺序取块，按块消费即可（多源时各源串行，桶是共享的）。
+        let bucket = TokenBucket::new(speed_limit, Instant::now());
 
         for source in &sources {
             if !transfer.has_pending() {
@@ -215,6 +226,7 @@ impl Ed2kClient {
                 return Err(Ed2kError::Cancelled);
             }
             let mut on_bytes = |bytes: i64| {
+                bucket.consume(bytes.max(0) as u64);
                 written += bytes;
                 let elapsed = started.elapsed().as_secs_f64();
                 let speed = if elapsed > 0.0 {

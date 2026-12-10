@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+siphon-core = { path = "../siphon-core" }
 thiserror.workspace = true
 
 [dev-dependencies]

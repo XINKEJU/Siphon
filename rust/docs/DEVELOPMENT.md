@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**，MCP / CLI / UI 未开始。当前 876 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**，MCP / CLI / UI 未开始。当前 877 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -528,7 +528,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **给 HTTP 引擎补取消**：`DownloadRequest.cancel` 是**字段**而非参数，所以既有调用点与测试零改动；worker 取活前与读循环各检查一次，取消时 `return Err(Cancelled)` 而**不是 break**（break 会把半截分段 `complete_part` 标记完成，续传就会跳过缺失尾部）。取消不记源健康度、不触发换源、不参与完成判定。
 - `siphon-runtime`（新增 crate）：`BlockingDriver`（HTTP / HLS-DASH / eD2K / curl 共用，pause = 置标志并 **join 线程**后才返回）+ `BtDriver`（会话式，250 ms 轮询快照）+ `DownloadManager`（任务表 + 调度 + 引擎粘合）。
 - **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
-- 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。eD2K 不声明 `PerTaskLimit`（限速仍空实现）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
+- 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。~~eD2K 不声明 `PerTaskLimit`（限速仍空实现）~~（2026-12-11 补上）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
 - 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
 - 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
 
@@ -640,6 +640,15 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **两条反面语义**：列出成功但没有任何文件 → 报错（`DirectoryListingUnavailable`），不留半条任务；列出失败 → 带服务器原文的 `DirectoryListingFailed`（新增变体，与「没有实现/没有工具」分开）。
 - `webdav://` 的子链接仍会被 `normalize` 改写成等价的 `http://`（curl 只认 http 语义），协议标记保留 `webdav`。
 - 测试 857 → **876**：protocols 256 → 265（9 项：目录形状、子链接拼装与编码、多状态解析（带/不带命名空间、CDATA、注释、截断输入、`href` 尾斜杠、缺 `displayname` 回退）、MLSD、`ls -l` 与 NLST、`.`/`..` 丢弃）；external 46 单测 + 4 真子进程（断言传给 curl 的参数里是 `--list-only` / `PROPFIND` + `Depth: 1`，失败带 stderr，缺 curl 报 `ToolMissing`）；runtime 6 端到端（FTP 目录展开成两条任务且子目录不生成任务、WebDAV 展开、空列表报错、列举失败带原因、没有列表器时原样透传、普通文件链接不触发列表）。
+
+### 2026-12-11：eD2K 按块限速（限速能力位补齐）
+
+- **问题**：`siphon-engine-ed2k` 一直是 `default_registry` 里唯一不声明 `PerTaskLimit` 的引擎 —— 界面切「限速」对它是空转，文案也不能承诺。这是 `EngineCapability` 能力矩阵里最后一处「声明了但没实现」的缺口。
+- **位置**：`siphon-engine-ed2k/src/client.rs` 的 `download()` 多一个 `speed_limit: Option<i64>` 参数，主循环开头用 `siphon_core::throttle::TokenBucket::new(speed_limit, Instant::now())` 建桶，`on_bytes` 回调里 `bucket.consume(bytes)`。**没有新写限速算法** —— HTTP 引擎的令牌桶早已下沉到 `siphon-core::throttle`，这正是当初下沉的目的（新增消费者零成本）。
+- **精度是「一块」而不是「一秒」**：eD2K 的传输单位是 180 KiB 的块，回调按块到达，所以桶只能在块边界上消费。设 512 KiB/s 时实际观测是「先突发约一块、然后按块节流」，与 HTTP 引擎按 worker 读循环消费的粒度不同。这**不是**实现缺陷：要在块内节流就必须把 socket 读拆成小块，而那会让 peer 协议状态机复杂化、收益为零。
+- **能力位同时更正**：`siphon-runtime/src/adapters.rs` 的 `ed2k_driver` 补 `Capability::PerTaskLimit`，并把 `task.speed_limit` 传下去。因此上层那套「`min(全局, 单任务)` 折叠进 `task.speed_limit`」的既有权重逻辑对它自动生效，无需管理器改动。
+- **仍然不支持热改**：与 HTTP 引擎同一个边界 —— 桶在开跑时建好，`set_task_speed_limit` 对运行中的 eD2K 任务仍返回 `NotSupported`（暂停再恢复才生效）。
+- 测试 876 → **877**：`tests/ed2k_download.rs` 新增 `a_speed_limit_slows_the_transfer_down`（192 KiB、512 KiB/s，断言 `elapsed >= 250ms`；不限速时同一路径约 0ms），旧调用点全部补 `None`。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 

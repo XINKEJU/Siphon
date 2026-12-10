@@ -31,7 +31,7 @@ rust/
     siphon-protocols/    URI 归一化、专用链、播放列表、Metalink、S3 SigV4、NetRC、代理路由决策
     siphon-engine-http/  原生分段 HTTP：动态分段、sidecar、令牌桶限速
     siphon-engine-stream/ HLS / DASH：播放列表解析、AES-128、分片组装、直播录制
-    siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
+    siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输、按块限速
     siphon-engine-external/ 外部工具：curl（FTPS/SMB…）+ yt-dlp + gallery-dl + scp/rsync/sftp/NFS
                            + 目录列表器（PROPFIND / curl --list-only）
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
@@ -93,7 +93,7 @@ rust/
 | `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶**） | 134 |
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
-| `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
+| `siphon-engine-ed2k` | 完成（含 6 个端到端 + **按块令牌桶限速**，7 个端到端） | 37 |
 | `siphon-engine-external` | 完成（curl + yt-dlp + gallery-dl + SSH 族 / NFS 系统工具桥 + **目录列表器**，共用子进程机制与工具定位；34 单测 + 12 真子进程 + 5 集成） | 51 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
@@ -101,14 +101,14 @@ rust/
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + **控制面路由与 socket 层**，含 `http_io`；21 单测 + 6 端到端） | 27 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
 | `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面 + **代理路由（`ProxyRouter` / 系统代理发现）** + HttpFetcher + HttpProbe + 命名净化 + **目录展开编排**；38 单测 + 68 端到端 + 1 doctest） | 107 |
-| **合计** | | **876** |
+| **合计** | | **877** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
 **尚未实现**（阶段 2–5）：`siphon-cli`、`siphon-ui`；
-MCP 控制面、运行中热改单任务限速、eD2K 限速、
+MCP 控制面、运行中热改单任务限速、
 BT 的 `getTrackers` / `setSeedRatio` / `setSeedTime`；
 DNS 侧四项能力位（`PacProxy` / `CustomDns` / `Doh` / `Dot`）仍**没有实现者**
 —— PAC 要执行 JS，DoH/DoT 要自己的 DNS 客户端，见 DEVELOPMENT.md §1.5.5。

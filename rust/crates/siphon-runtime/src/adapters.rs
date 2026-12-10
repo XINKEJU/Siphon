@@ -103,20 +103,28 @@ pub fn stream_driver() -> BlockingDriver {
     .with_cleanup(|task| remove_sidecars(&task.destination))
 }
 
-/// eD2K：TCP 客户端 + MD4 分块哈希。**不声明限速能力**（至今空实现）。
+/// eD2K：TCP 客户端 + MD4 分块哈希 + 按块消费的令牌桶限速。
 pub fn ed2k_driver(config: siphon_engine_ed2k::ClientConfig) -> BlockingDriver {
     let engine = Arc::new(siphon_engine_ed2k::Ed2kClient::with_config(config));
+    // 限速是**按块**消费的：eD2K 的块是 180 KiB，所以真正生效的精度是「一块」。
+    let capabilities = Capabilities::none().with(Capability::PerTaskLimit);
     BlockingDriver::new(
         "ed2k",
         vec![DownloadProtocol::Ed2k],
-        Capabilities::none(),
+        capabilities,
         move |task: &EngineTask, cancel, progress: &ProgressFn| {
             let link = siphon_engine_ed2k::link::parse(&task.source)
                 .map_err(|error| EngineError::Failed(format!("eD2K 链接无效：{error}")))?;
             let token = siphon_engine_ed2k::Cancel::from_flag(Arc::clone(cancel));
             let mut callback = |p: siphon_engine_ed2k::Progress| progress(p.downloaded, p.total);
             let outcome = engine
-                .download(&link, &task.destination, &token, &mut callback)
+                .download(
+                    &link,
+                    &task.destination,
+                    &token,
+                    task.speed_limit,
+                    &mut callback,
+                )
                 .map_err(map_ed2k_error)?;
             Ok(EngineOutcome {
                 total: outcome.bytes,
