@@ -404,14 +404,17 @@ pub trait DownloadEngine: Send + Sync {
     /// 删除任务。`delete_partial` 为真时连 `.part` 与 sidecar 一起清掉。
     fn remove(&self, handle: &EngineHandle, delete_partial: bool) -> Result<(), EngineError>;
 
-    /// 热更新单任务限速；`None` 表示解除。不支持单任务限速的引擎可保持默认实现
-    /// （此时[`Self::capabilities`] 不应声明 `PerTaskLimit`）。
+    /// 热更新单任务限速；`None` 表示解除。
+    ///
+    /// 默认实现返回 [`EngineError::NotSupported`] 而**不是** `Ok(())`：
+    /// 静默成功会让上层以为限速已经生效，实际还在全速跑 —— 这类「假装做到了」
+    /// 比明确拒绝危险得多。真正支持的引擎（令牌桶可以就地改）自己覆盖。
     fn set_task_speed_limit(
         &self,
         _handle: &EngineHandle,
         _limit: Option<i64>,
     ) -> Result<(), EngineError> {
-        Ok(())
+        Err(EngineError::NotSupported("运行中修改单任务限速"))
     }
 
     /// 更新全局限速。同样：不支持就不要声明 `GlobalLimit`。

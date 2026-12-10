@@ -27,18 +27,25 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use siphon_core::engine::{
     Capabilities, DownloadEngine, EngineError, EngineHandle, EngineOutcome, EngineProgress,
     EngineSink, EngineTask,
 };
 use siphon_core::model::DownloadProtocol;
+use siphon_core::throttle::TokenBucket;
 
 /// 引擎进度回调，形状与 `siphon-engine-http::ProgressFn` 一致。
 pub type ProgressFn = Arc<dyn Fn(i64, i64) + Send + Sync>;
 
-/// 一次阻塞下载：拿到任务与取消标志，跑到结束或取消。
-type RunFn = dyn Fn(&EngineTask, &Arc<AtomicBool>, &ProgressFn) -> Result<EngineOutcome, EngineError>
+/// 本次调用独占的令牌桶。驱动建它、引擎用它、`set_task_speed_limit` 改它 ——
+/// 三方共享同一个对象是「运行中改限速」能成立的唯一原因：桶的速率是
+/// `Mutex` 后面的一个字段，改了下一次 `consume` 就按新值算，不需要重启传输。
+pub type Limiter = Arc<TokenBucket>;
+
+/// 一次阻塞下载：拿到任务、取消标志、进度回调与限速桶，跑到结束或取消。
+type RunFn = dyn Fn(&EngineTask, &Arc<AtomicBool>, &ProgressFn, &Limiter) -> Result<EngineOutcome, EngineError>
     + Send
     + Sync;
 
@@ -48,6 +55,8 @@ type CleanupFn = dyn Fn(&EngineTask) + Send + Sync;
 struct Slot {
     cancel: Arc<AtomicBool>,
     task: EngineTask,
+    /// 本任务的令牌桶。引擎用的是同一个对象，所以这里改速率立刻生效。
+    limiter: Limiter,
     join: Option<JoinHandle<()>>,
 }
 
@@ -64,6 +73,12 @@ pub struct BlockingDriver {
     capabilities: Capabilities,
     run: Arc<RunFn>,
     cleanup: Option<Arc<CleanupFn>>,
+    /// 引擎是否真的从传入的 [`Limiter`] 消费令牌。
+    ///
+    /// 与 `PerTaskLimit` 能力位不是一回事：子进程引擎（curl / yt-dlp /
+    /// rsync / scp）的限速是**启动参数**（`--limit-rate` / `--bwlimit` / `-l`），
+    /// 它们声明了单任务限速，但没有可就地改的桶，热改必须重启进程。
+    live_limit: bool,
     slots: Mutex<BTreeMap<u64, Slot>>,
     next_token: AtomicU64,
 }
@@ -73,7 +88,12 @@ impl BlockingDriver {
         name: &'static str,
         protocols: Vec<DownloadProtocol>,
         capabilities: Capabilities,
-        run: impl Fn(&EngineTask, &Arc<AtomicBool>, &ProgressFn) -> Result<EngineOutcome, EngineError>
+        run: impl Fn(
+            &EngineTask,
+            &Arc<AtomicBool>,
+            &ProgressFn,
+            &Limiter,
+        ) -> Result<EngineOutcome, EngineError>
         + Send
         + Sync
         + 'static,
@@ -84,9 +104,20 @@ impl BlockingDriver {
             capabilities,
             run: Arc::new(run),
             cleanup: None,
+            live_limit: false,
             slots: Mutex::new(BTreeMap::new()),
             next_token: AtomicU64::new(1),
         }
+    }
+
+    /// 声明「引擎会从传入的令牌桶取令牌」，从而允许运行中改单任务限速。
+    ///
+    /// 只有把 `limiter` 真正递进引擎请求的实现才可以调它 —— 否则
+    /// `set_task_speed_limit` 会改一个没人读的桶，等于假装限速生效。
+    #[must_use]
+    pub fn with_live_limit(mut self) -> Self {
+        self.live_limit = true;
+        self
     }
 
     /// 设置 `remove(delete_partial = true)` 时执行的清理。
@@ -105,6 +136,7 @@ impl BlockingDriver {
         cancel: &Arc<AtomicBool>,
         task: EngineTask,
         sink: Arc<dyn EngineSink>,
+        limiter: Limiter,
     ) -> Result<JoinHandle<()>, EngineError> {
         let run = Arc::clone(&self.run);
         let cancel = Arc::clone(cancel);
@@ -128,7 +160,7 @@ impl BlockingDriver {
         };
         thread::Builder::new()
             .name(format!("siphon-{}", self.name))
-            .spawn(move || match run(&task, &cancel, &progress) {
+            .spawn(move || match run(&task, &cancel, &progress, &limiter) {
                 Ok(outcome) => {
                     // 引擎可能因为取消而提前返回 Ok（curl 就是这样）：统一按
                     // 「停」上报，避免把暂停当成完成。
@@ -170,12 +202,16 @@ impl DownloadEngine for BlockingDriver {
     ) -> Result<EngineHandle, EngineError> {
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
-        let join = self.spawn(&cancel, task.clone(), sink)?;
+        // 桶在这里建、在这里存：引擎只拿到引用，之后就由本驱动持有，
+        // 于是 `set_task_speed_limit` 与传输线程共用同一个对象。
+        let limiter = Arc::new(TokenBucket::new(task.speed_limit, Instant::now()));
+        let join = self.spawn(&cancel, task.clone(), sink, Arc::clone(&limiter))?;
         self.lock().insert(
             token,
             Slot {
                 cancel,
                 task,
+                limiter,
                 join: Some(join),
             },
         );
@@ -200,15 +236,18 @@ impl DownloadEngine for BlockingDriver {
     }
 
     fn resume(&self, handle: &EngineHandle, sink: Arc<dyn EngineSink>) -> Result<(), EngineError> {
-        let task = {
+        // 复用原来的桶：暂停期间上层可能改过限速，恢复前先同步一次，
+        // 否则「暂停 → 改限速 → 继续」会带着旧速率继续跑。
+        let (task, limiter) = {
             let slots = self.lock();
-            slots
+            let slot = slots
                 .get(&handle.token)
-                .map(|slot| slot.task.clone())
-                .ok_or(EngineError::UnknownHandle(handle.token))?
+                .ok_or(EngineError::UnknownHandle(handle.token))?;
+            (slot.task.clone(), Arc::clone(&slot.limiter))
         };
+        limiter.set_limit(task.speed_limit);
         let cancel = Arc::new(AtomicBool::new(false));
-        let join = self.spawn(&cancel, task, sink)?;
+        let join = self.spawn(&cancel, task, sink, limiter)?;
         let mut slots = self.lock();
         let slot = slots
             .get_mut(&handle.token)
@@ -233,12 +272,24 @@ impl DownloadEngine for BlockingDriver {
 
     fn set_task_speed_limit(
         &self,
-        _handle: &EngineHandle,
-        _limit: Option<i64>,
+        handle: &EngineHandle,
+        limit: Option<i64>,
     ) -> Result<(), EngineError> {
-        // 阻塞引擎的令牌桶在开跑时按 `task.speed_limit` 建好，运行中无法改。
-        // 上层在 submit 之前把队列份额写进任务即可（见 manager）。
-        Err(EngineError::NotSupported("运行中修改单任务限速"))
+        if !self.live_limit {
+            // 子进程引擎的限速是命令行参数（`--limit-rate` / `--bwlimit` / `-l`），
+            // 改不了运行中的进程；在这里返回成功就等于假装限速生效。
+            return Err(EngineError::NotSupported(
+                "该引擎的限速是子进程启动参数，运行中不能修改",
+            ));
+        }
+        let mut slots = self.lock();
+        let slot = slots
+            .get_mut(&handle.token)
+            .ok_or(EngineError::UnknownHandle(handle.token))?;
+        slot.limiter.set_limit(limit);
+        // 同步到任务，恢复或重启时口径一致。
+        slot.task.speed_limit = limit;
+        Ok(())
     }
 }
 

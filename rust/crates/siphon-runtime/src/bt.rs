@@ -282,6 +282,20 @@ impl DownloadEngine for BtDriver {
         Ok(())
     }
 
+    fn set_task_speed_limit(
+        &self,
+        _handle: &EngineHandle,
+        _limit: Option<i64>,
+    ) -> Result<(), EngineError> {
+        // librqbit 的令牌桶在 `AddTorrentOptions::ratelimits` 里，添加时建好，
+        // 事后没有按任务改的入口（`Session::ratelimits` 只能全会话生效，
+        // 与研究中的「单任务」不是一回事）。所以热改只能靠暂停再继续：
+        // 那样会重新 `add`，桶按新值重建。
+        Err(EngineError::NotSupported(
+            "BT 的单任务限速在添加种子时生效，运行中修改需要暂停再继续",
+        ))
+    }
+
     fn segments(&self, _handle: &EngineHandle) -> Vec<siphon_core::engine::SegmentView> {
         // BT 的「分段」是 piece，与 HTTP 的字节区间语义不同，不做假映射。
         Vec::new()

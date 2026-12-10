@@ -28,7 +28,7 @@ fn capture_driver(seen: Arc<Mutex<Vec<String>>>) -> BlockingDriver {
         "capture",
         vec![DownloadProtocol::Ftp, DownloadProtocol::Webdav],
         Capabilities::none(),
-        move |task: &EngineTask, _cancel, progress: &siphon_runtime::ProgressFn| {
+        move |task: &EngineTask, _cancel, progress: &siphon_runtime::ProgressFn, _limiter| {
             seen.lock().unwrap().push(task.source.clone());
             fs::write(&task.destination, b"x").map_err(|e| EngineError::Failed(e.to_string()))?;
             progress(1, 1);

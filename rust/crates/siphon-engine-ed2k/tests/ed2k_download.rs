@@ -211,7 +211,7 @@ fn downloads_blocks_from_local_peer_and_writes_file() {
     let cancel = Cancel::default();
     let mut events: Vec<Progress> = Vec::new();
     let outcome = Ed2kClient::new()
-        .download(&link, &dest, &cancel, None, &mut |progress| {
+        .download(&link, &dest, &cancel, None, None, &mut |progress| {
             events.push(progress)
         })
         .expect("本地 peer 下载必须成功");
@@ -250,7 +250,7 @@ fn discovers_sources_from_server_then_downloads() {
         port: server_port,
     }]);
     let outcome = client
-        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, None, &mut |_| {})
         .expect("服务器寻源后必须能下载");
     peer.join().unwrap();
     server.join().unwrap();
@@ -267,7 +267,7 @@ fn source_less_link_fails_explicitly_without_output() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dest_in(&dir);
     let error = Ed2kClient::new()
-        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, None, &mut |_| {})
         .unwrap_err();
     assert!(
         matches!(error, Ed2kError::NoSources(_)),
@@ -284,7 +284,7 @@ fn cancelled_before_start_stops_immediately() {
     let cancel = Cancel::default();
     cancel.cancel();
     let error = Ed2kClient::new()
-        .download(&link, &dest_in(&dir), &cancel, None, &mut |_| {})
+        .download(&link, &dest_in(&dir), &cancel, None, None, &mut |_| {})
         .unwrap_err();
     assert!(matches!(error, Ed2kError::Cancelled), "{error}");
 }
@@ -311,7 +311,7 @@ fn hash_mismatch_is_isolated_as_corrupt_file() {
     let dest = dest_in(&dir);
 
     let err = Ed2kClient::new()
-        .download(&link, &dest, &Cancel::default(), None, &mut |_| {})
+        .download(&link, &dest, &Cancel::default(), None, None, &mut |_| {})
         .unwrap_err();
     assert!(matches!(err, Ed2kError::HashMismatch { .. }), "got {err:?}");
     assert!(!dest.exists(), "损坏文件不能留在目标路径");
@@ -338,6 +338,7 @@ fn a_speed_limit_slows_the_transfer_down() {
             &dest,
             &Cancel::default(),
             Some(512 * 1024),
+            None,
             &mut |_| {},
         )
         .expect("限速下载仍必须成功");

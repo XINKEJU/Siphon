@@ -23,7 +23,7 @@ fn capture_driver(seen: Seen) -> BlockingDriver {
         "capture",
         vec![DownloadProtocol::Https],
         Capabilities::none(),
-        move |task: &EngineTask, _cancel, progress: &siphon_runtime::ProgressFn| {
+        move |task: &EngineTask, _cancel, progress: &siphon_runtime::ProgressFn, _limiter| {
             seen.lock()
                 .unwrap()
                 .push((task.source.clone(), task.proxy.clone()));

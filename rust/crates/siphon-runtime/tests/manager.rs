@@ -36,6 +36,8 @@ struct Fake {
     paused: Mutex<Vec<u64>>,
     resumed: Mutex<Vec<u64>>,
     removed: Mutex<Vec<(u64, bool)>>,
+    /// 热改单任务限速的调用记录：(句柄 token, 新值)。
+    limits: Mutex<Vec<(u64, Option<i64>)>>,
     next_token: AtomicU64,
 }
 
@@ -49,6 +51,7 @@ impl Fake {
             paused: Mutex::new(Vec::new()),
             resumed: Mutex::new(Vec::new()),
             removed: Mutex::new(Vec::new()),
+            limits: Mutex::new(Vec::new()),
             next_token: AtomicU64::new(1),
         })
     }
@@ -128,6 +131,15 @@ impl DownloadEngine for Fake {
             .lock()
             .unwrap()
             .push((handle.token, delete_partial));
+        Ok(())
+    }
+
+    fn set_task_speed_limit(
+        &self,
+        handle: &EngineHandle,
+        limit: Option<i64>,
+    ) -> Result<(), EngineError> {
+        self.limits.lock().unwrap().push((handle.token, limit));
         Ok(())
     }
 }
@@ -468,4 +480,126 @@ fn scheduled_task_waits_for_its_time() {
     now.start_at = Some("2020-01-01T00:00:00Z".into());
     manager.add(now).unwrap();
     assert!(wait_for(|| manager.get("now").unwrap().state == "active"));
+}
+
+// ---------------------------------------------------------------- 热改限速
+
+/// 不支持热改的引擎：如实报 `NotSupported`，管理器要把它列进 `deferred`。
+struct Frozen {
+    inner: Arc<Fake>,
+}
+
+impl DownloadEngine for Frozen {
+    fn name(&self) -> &'static str {
+        self.inner.name
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        self.inner.protocols.contains(&protocol)
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        self.inner.submit(task, sink)
+    }
+
+    fn pause(&self, handle: &EngineHandle) -> Result<(), EngineError> {
+        self.inner.pause(handle)
+    }
+
+    fn resume(&self, handle: &EngineHandle, sink: Arc<dyn EngineSink>) -> Result<(), EngineError> {
+        self.inner.resume(handle, sink)
+    }
+
+    fn remove(&self, handle: &EngineHandle, delete_partial: bool) -> Result<(), EngineError> {
+        self.inner.remove(handle, delete_partial)
+    }
+    // 不覆盖 `set_task_speed_limit`：用 trait 默认实现，也就是 NotSupported。
+}
+
+#[test]
+fn hot_changing_a_limit_reaches_the_running_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new("http", vec![DownloadProtocol::Https], Act::Hang);
+    let manager = open(dir.path(), vec![Fake::as_engine(&fake)]);
+
+    manager.add(record("a", "https")).unwrap();
+    manager.start_pending();
+    assert!(wait_for(|| manager.get("a").unwrap().state == "active"));
+
+    // 任务自己的限速。
+    let change = manager.set_task_limit("a", Some(2048)).unwrap();
+    assert_eq!(change.applied, vec!["a".to_string()]);
+    assert!(change.deferred.is_empty());
+    assert_eq!(manager.applied_limit("a"), Some(Some(2048)));
+    assert_eq!(
+        fake.limits.lock().unwrap().last().copied().map(|(_, l)| l),
+        Some(Some(2048)),
+        "引擎必须真的收到新值"
+    );
+
+    // 同样的值再来一次不该再打扰引擎：UI 拖一次滑块会连发十几个设置。
+    let before = fake.limits.lock().unwrap().len();
+    let again = manager.set_task_limit("a", Some(2048)).unwrap();
+    assert!(again.applied.is_empty(), "值没变就不该再推一次");
+    assert_eq!(fake.limits.lock().unwrap().len(), before);
+
+    // 全局限速比单任务更小 → 实际生效值取更小的那个。
+    let change = manager.set_global_limit(Some(1000));
+    assert_eq!(change.applied, vec!["a".to_string()]);
+    assert_eq!(
+        manager.applied_limit("a"),
+        Some(Some(1000)),
+        "全局 1000 应该压过单任务 2048"
+    );
+
+    // 解除全局限速：回到任务自己的 2048。
+    let change = manager.set_global_limit(None);
+    assert_eq!(change.applied, vec!["a".to_string()]);
+    assert_eq!(manager.applied_limit("a"), Some(Some(2048)));
+}
+
+#[test]
+fn engines_that_cannot_hot_change_are_reported_not_silently_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new("frozen", vec![DownloadProtocol::Https], Act::Hang);
+    let frozen = Arc::new(Frozen {
+        inner: Arc::clone(&fake),
+    });
+    let manager = open(dir.path(), vec![frozen as Arc<dyn DownloadEngine>]);
+
+    manager.add(record("a", "https")).unwrap();
+    manager.start_pending();
+    assert!(wait_for(|| manager.get("a").unwrap().state == "active"));
+
+    let change = manager.set_global_limit(Some(5000));
+    assert!(change.applied.is_empty());
+    assert!(change.has_deferred());
+    assert_eq!(change.deferred.len(), 1);
+    assert!(
+        change.deferred[0].1.contains("运行中"),
+        "原因要能看懂，实得：{}",
+        change.deferred[0].1
+    );
+    // 没生效就不该记进 applied —— 否则下次真改到这里会被当成「没变化」。
+    assert_eq!(manager.applied_limit("a"), None);
+}
+
+#[test]
+fn limit_change_ignores_finished_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new("http", vec![DownloadProtocol::Https], Act::Finish);
+    let manager = open(dir.path(), vec![Fake::as_engine(&fake)]);
+
+    manager.add(record("done", "https")).unwrap();
+    manager.start_pending();
+    assert!(wait_for(
+        || manager.get("done").unwrap().state == "completed"
+    ));
+
+    let change = manager.set_global_limit(Some(123));
+    assert!(change.applied.is_empty(), "已完成的任务没有传输可限速");
 }

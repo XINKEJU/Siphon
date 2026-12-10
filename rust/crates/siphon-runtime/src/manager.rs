@@ -242,7 +242,34 @@ struct Inner {
     proxy: Option<SharedProxy>,
     /// 目录列表器。`None` 时目录链接不展开。
     lister: Option<Arc<DirLister>>,
+    /// 已经推给引擎生效的单任务限速。
+    ///
+    /// 与实际生效值分开记，是为了「只在真变化时才动手」：UI 滑块拖一次会连发
+    /// 十几个全局限速设置，每次都去热改一遍运行中的传输等于反复重置令牌桶。
+    applied: BTreeMap<TaskId, Option<i64>>,
 }
+
+/// 一次限速热更新的结果。
+///
+/// 两个方向都报出来，是因为「限速改了但没生效」必须可见：静默成功会让用户
+/// 以为已经在按新速率跑，实际还在全速下载。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LimitChange {
+    /// 在运行中直接生效的任务。
+    pub applied: Vec<TaskId>,
+    /// 引擎做不到热改、要等下次启动才生效的任务，附原因。
+    pub deferred: Vec<(TaskId, String)>,
+}
+
+impl LimitChange {
+    /// 有没有需要调用方决定「要不要重启」的任务。
+    pub fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+}
+
+/// 一次热改的一条计划：(任务, 目标值, 引擎, 句柄)。
+type LimitPlan = (TaskId, Option<i64>, Arc<dyn DownloadEngine>, EngineHandle);
 
 /// 下载管理器。所有公开方法都可从任意线程调用。
 pub struct DownloadManager {
@@ -321,6 +348,7 @@ impl DownloadManager {
             prober: config.prober,
             lister: config.lister,
             proxy: config.proxy,
+            applied: BTreeMap::new(),
         };
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
@@ -375,6 +403,11 @@ impl DownloadManager {
     }
 
     /// 下载文件落点（`add_url` 用的目录）。
+    /// 全局并发上限（`aria2.getGlobalOption` 的 `max-concurrent-downloads`）。
+    pub fn global_concurrent(&self) -> usize {
+        self.lock().scheduler.global_concurrent()
+    }
+
     pub fn download_dir(&self) -> PathBuf {
         self.lock().download_dir.clone()
     }
@@ -494,10 +527,23 @@ impl DownloadManager {
             let mut ids: BTreeSet<TaskId> =
                 inner.store.records().iter().map(|r| r.id.clone()).collect();
 
+            // aria2 的 `out` 指定输出文件名。只在「一次输入只产出一条」时采用：
+            // 播放列表一次产出几十条，共用一个名字会让它们挤成 `a (1)`、`a (2)`……
+            // 那既不是用户要的，也掩盖了「名字本来就不该共用」这件事。
+            let requested_out = (requests.len() == 1)
+                .then(|| {
+                    options
+                        .get("out")
+                        .and_then(|raw| crate::naming::sanitize_file_name(raw))
+                })
+                .flatten();
+
             for req in requests {
                 let id = fresh_id(&ids);
                 ids.insert(id.clone());
-                let name = task_name(&req, &id);
+                let name = requested_out
+                    .clone()
+                    .unwrap_or_else(|| task_name(&req, &id));
                 let destination =
                     crate::naming::unique_destination(&download_dir, &name, &mut taken);
                 let mut record = TaskRecord::new(
@@ -804,20 +850,97 @@ impl DownloadManager {
 
     // ------------------------------------------------------------ 限速
 
-    pub fn set_global_limit(&self, limit: Option<i64>) {
-        let mut inner = self.lock();
-        inner.global_limit = limit.filter(|n| *n > 0);
-        inner.dirty = true;
+    /// 改全局限速，并让运行中的任务立即按新上限跑。
+    ///
+    /// 返回 [`LimitChange`]：能热改的引擎当场生效，做不到的列进 `deferred`
+    /// 等下次启动 —— 这里**不**替用户重启任务。子进程引擎（curl / yt-dlp /
+    /// rsync / scp）的限速是启动参数，重启是最直接的生效方式，但 scp 不支持
+    /// 续传，重启会从头再来；这种代价必须由调用方决定，不能静默发生。
+    pub fn set_global_limit(&self, limit: Option<i64>) -> LimitChange {
+        {
+            let mut inner = self.lock();
+            inner.global_limit = limit.filter(|n| *n > 0);
+            inner.dirty = true;
+        }
+        self.apply_effective_limits()
     }
 
-    pub fn set_turtle_limit(&self, limit: Option<i64>) {
-        let mut inner = self.lock();
-        inner.turtle_limit = limit.filter(|n| *n > 0);
+    pub fn set_turtle_limit(&self, limit: Option<i64>) -> LimitChange {
+        {
+            let mut inner = self.lock();
+            inner.turtle_limit = limit.filter(|n| *n > 0);
+        }
+        self.apply_effective_limits()
     }
 
-    pub fn set_user_active(&self, active: bool) {
-        let mut inner = self.lock();
-        inner.user_active = active;
+    pub fn set_user_active(&self, active: bool) -> LimitChange {
+        {
+            let mut inner = self.lock();
+            inner.user_active = active;
+        }
+        self.apply_effective_limits()
+    }
+
+    /// 改单个任务自己的限速（队列份额与全局上限仍在上面折叠）。
+    pub fn set_task_limit(
+        &self,
+        id: &str,
+        limit: Option<i64>,
+    ) -> Result<LimitChange, ManagerError> {
+        {
+            let mut inner = self.lock();
+            let record = inner
+                .store
+                .get_mut(id)
+                .ok_or_else(|| ManagerError::UnknownTask(id.to_string()))?;
+            record.speed_limit = limit.filter(|n| *n > 0);
+            inner.dirty = true;
+        }
+        Ok(self.apply_effective_limits())
+    }
+
+    /// 把当前生效的限速推给所有**运行中**任务。
+    ///
+    /// 三段式纪律照旧：锁内算出「谁该是多少」，**锁外**调引擎（引擎可能自己
+    /// 持锁），最后锁内回写 `applied`。只处理与上次生效值不同的任务 ——
+    /// UI 拖一次滑块会连发十几个设置，每次都重置令牌桶等于让传输一直重新起步。
+    pub fn apply_effective_limits(&self) -> LimitChange {
+        let plan: Vec<LimitPlan> = {
+            let inner = self.lock();
+            inner
+                .store
+                .records()
+                .iter()
+                .filter(|record| DownloadState::parse(&record.state) == Some(DownloadState::Active))
+                .filter_map(|record| {
+                    let handle = inner.handles.get(&record.id)?.clone();
+                    let cap = inner.cap_for(record);
+                    if inner.applied.get(&record.id).copied() == Some(cap) {
+                        return None;
+                    }
+                    let engine = inner.registry.by_name(handle.engine)?;
+                    Some((record.id.clone(), cap, engine, handle))
+                })
+                .collect()
+        };
+
+        let mut change = LimitChange::default();
+        for (id, cap, engine, handle) in plan {
+            match engine.set_task_speed_limit(&handle, cap) {
+                Ok(()) => {
+                    let mut inner = self.lock();
+                    inner.applied.insert(id.clone(), cap);
+                    change.applied.push(id);
+                }
+                Err(error) => change.deferred.push((id, error.to_string())),
+            }
+        }
+        change
+    }
+
+    /// 某个任务当前实际生效的单任务上限（诊断与测试用）。
+    pub fn applied_limit(&self, id: &str) -> Option<Option<i64>> {
+        self.lock().applied.get(id).copied()
     }
 
     /// 当前生效的全局限速（手动 + 乌龟 + 只在用电脑时）。

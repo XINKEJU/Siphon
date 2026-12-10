@@ -47,7 +47,11 @@ pub struct LocalRequest {
     pub source: String,
     pub destination: PathBuf,
     /// 字节/秒；`None` 或 `<= 0` 表示不限速。
+    ///
+    /// 只作用于本次调用；要运行中改速率，用 [`LocalRequest::limiter`]。
     pub speed_limit: Option<i64>,
+    /// 调用方持有、可就地改速率的令牌桶。传了就优先用它。
+    pub limiter: Option<Arc<siphon_core::throttle::TokenBucket>>,
     pub cancel: Option<Arc<AtomicBool>>,
     pub progress: Option<ProgressFn>,
 }
@@ -58,6 +62,7 @@ impl LocalRequest {
             source: source.into(),
             destination: destination.into(),
             speed_limit: None,
+            limiter: None,
             cancel: None,
             progress: None,
         }
@@ -126,12 +131,23 @@ fn is_cancelled(flag: &Option<Arc<AtomicBool>>) -> bool {
     flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
 }
 
+/// 取本次要用的令牌桶：调用方给了可热改的那个就用它，否则按 `speed_limit` 新建。
+fn throttle_of(req: &LocalRequest) -> Arc<TokenBucket> {
+    match req.limiter.clone() {
+        Some(limiter) => {
+            limiter.set_limit(req.speed_limit);
+            limiter
+        }
+        None => Arc::new(TokenBucket::new(req.speed_limit, Instant::now())),
+    }
+}
+
 fn run_data(req: &LocalRequest) -> Result<Outcome, LocalError> {
     let (payload, _media) = data_uri::decode(&req.source)?;
     let total = payload.len() as i64;
     prepare_destination(&req.destination)?;
     let mut output = File::create(&req.destination)?;
-    let bucket = TokenBucket::new(req.speed_limit, Instant::now());
+    let bucket = throttle_of(req);
     let mut written = 0i64;
     for chunk in payload.chunks(CHUNK) {
         if is_cancelled(&req.cancel) {
@@ -165,7 +181,7 @@ fn copy_stream(req: &LocalRequest, source: &Path) -> Result<Outcome, LocalError>
     prepare_destination(&req.destination)?;
     let mut input = File::open(source)?;
     let mut output = File::create(&req.destination)?;
-    let bucket = TokenBucket::new(req.speed_limit, Instant::now());
+    let bucket = throttle_of(req);
     let mut buffer = vec![0u8; CHUNK];
     let mut written = 0i64;
     loop {

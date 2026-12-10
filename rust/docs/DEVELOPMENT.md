@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**，MCP / CLI / UI 未开始。当前 892 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**、**运行中热改单任务限速**、**aria2 兼容层的真实存储适配**，MCP / CLI / UI 未开始。当前 905 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -530,7 +530,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
 - 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。~~eD2K 不声明 `PerTaskLimit`（限速仍空实现）~~（2026-12-11 补上）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
 - 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
-- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP / eD2K / BT 三处同一边界：令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`，暂停再恢复才生效）。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
+- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；~~运行中热改单任务限速不支持~~（2026-12-11 补上，见实施记录）。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
 
 ### 2026-12-11：站点适配器接入预解析阶段
 
@@ -640,6 +640,28 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **两条反面语义**：列出成功但没有任何文件 → 报错（`DirectoryListingUnavailable`），不留半条任务；列出失败 → 带服务器原文的 `DirectoryListingFailed`（新增变体，与「没有实现/没有工具」分开）。
 - `webdav://` 的子链接仍会被 `normalize` 改写成等价的 `http://`（curl 只认 http 语义），协议标记保留 `webdav`。
 - 测试 857 → **876**：protocols 256 → 265（9 项：目录形状、子链接拼装与编码、多状态解析（带/不带命名空间、CDATA、注释、截断输入、`href` 尾斜杠、缺 `displayname` 回退）、MLSD、`ls -l` 与 NLST、`.`/`..` 丢弃）；external 46 单测 + 4 真子进程（断言传给 curl 的参数里是 `--list-only` / `PROPFIND` + `Depth: 1`，失败带 stderr，缺 curl 报 `ToolMissing`）；runtime 6 端到端（FTP 目录展开成两条任务且子目录不生成任务、WebDAV 展开、空列表报错、列举失败带原因、没有列表器时原样透传、普通文件链接不触发列表）。
+
+### 2026-12-11：运行中热改单任务限速 + aria2 兼容层接上真实任务表
+
+两块合在一起的原因：它们各自都是「看着做完了，其实是空的」——限速改了不生效、RPC 全绿但驱动不到任何任务。补完这两处，引擎层才没有「声明了却做不到」的剩余项。
+
+**一、运行中热改单任务限速**
+
+- **为什么以前做不到**：令牌桶在引擎开跑时按 `task.speed_limit` 新建，桶对象在引擎内部，外面拿不到引用 —— 改任务字段对已在跑的传输没有影响。`set_task_speed_limit` 只能返回 `NotSupported`。
+- **解法是换所有权，不是换算法**：`siphon-core::throttle::TokenBucket` 本来就能就地 `set_limit`（模块文档标题就叫「热更新」），缺的只是让**驱动建桶、引擎用桶、热改改桶**这三方指向同一个对象。`BlockingDriver` 新增 `Limiter = Arc<TokenBucket>` 并作为 `RunFn` 的第四个参数传给引擎闭包；四个带桶的引擎（http / stream / local / ed2k）各在请求上加 `limiter: Option<Arc<TokenBucket>>`，传了就用自己的桶改用它。HTTP 的 `suggested_chunk()` 每轮循环都重算，所以改小限速当场就换小读块。
+- **子进程引擎刻意不跟**：curl 的 `--limit-rate`、yt-dlp 的 `--limit-rate`、rsync 的 `--bwlimit`、scp 的 `-l` 都是启动参数，没有可就地改的桶。`BlockingDriver` 因此多一个 `live_limit` 标志（builder `with_live_limit()`），只有真的把桶递进引擎的才许打它；没打就返回 `NotSupported`。**这是防「假装改成功」的闸门**：改了没人读的桶 = 静默失效，比明确拒绝危险。
+- **trait 默认实现从 `Ok(())` 改成 `Err(NotSupported)`**：原来的默认成功等于对任何引擎都撒谎。
+- **管理器侧的 `apply_effective_limits`**：三段式锁照旧（锁内算谁该是多少 → 锁外调引擎 → 锁内回写 `applied`）。只在**生效值真变化**时才动手 —— UI 拖一次滑块会连发十几个设置，每次都重置令牌桶等于让传输反复重新起步。返回 `LimitChange { applied, deferred }`：做不到的进 `deferred` 并带原因，**不替用户重启任务**（scp 不支持续传，重启会从头再来，这个代价得由调用方决定）。`set_global_limit` / `set_turtle_limit` / `set_user_active` 三个入口都接上，另加 `set_task_limit(id, limit)`。
+- **BT 仍是 `NotSupported`**：librqbit 的 `ratelimits` 在 `AddTorrentOptions` 里，事后无按任务改的入口；要热改只能暂停再继续（重 `add` 时桶按新值重建）。错误文案把这条路径说清楚。
+
+**二、`ManagerStore`（aria2 兼容层的真实存储）**
+
+- **问题**：`siphon-api` 落地时 `TaskStore` 只有 `InMemoryStore` —— 24 个方法语义、gid 无状态派生、六态投影全做完并有契约回归，但**驱动不到任何真实任务**，AriaNg / Motrix 接进来只会看到空列表。
+- **做法**：`siphon-runtime/src/task_store.rs` 实现那个 12 方法的小契约，`siphon-api` 因此保持对调度与持久化零依赖。翻译规则写在模块文档里，三条要点：id 就是 `TaskRecord.id`（gid 由它派生，不能另编）；`add` 走 `add_url`（归一化 / 命名 / 落点冲突 / 站点适配器全部复用，重写必然与主路径分歧）；`set_speed_limit` 走 `set_global_limit`（正好对应 aria2 的全局值，而且**真能**立刻推给运行中的任务）。
+- **`aria2` 的 `out` 以前没人认**：`normalize` 会把它从头里剥掉，管理器也没读 —— 客户端指定 `out=xxx` 会被静默忽略。现在 `add_url` 认它，但**只在一次输入只产出一条时**采用：播放列表一次产出几十条，共用一个名字只会挤成 `a (1)`、`a (2)`，既不是用户要的也掩盖了「名字不该共用」。
+- **限速文本宁可报错也不静默当 0**：`"10 MB"`、`"-5"` 一律报错。静默把「限速 10 MB」变成「不限速」是这类解析最坏的失败方式。空串按不限处理（与 aria2 的 `""` = `"0"` 一致）。
+- **全部在跑的任务都没能热改时 `set_speed_limit` 报错**：返回 OK 会让客户端以为限速已生效。部分生效则算成功（已完成/暂停的任务本来没有传输可限）。
+- 测试 892 → **905**：core 143（不变）；runtime 107 → 120（`hot_limit` 3 项：引擎读到的桶与驱动改的桶是同一个对象（假引擎每轮读 `limit()`，改完必须看到新值，解除也必须透传）、没声明 `with_live_limit` 时拒绝且观测值不变（证明拒绝是真的）、未知句柄报错不静默；`task_store` 7 项：list/get 投影、`out` 经真实归一化管线生效并落进配置目录、暂停/恢复/批量动作打到管理器、全局选项报真实生效值、畸形限速报错、限速推给运行中任务、**从 JSON-RPC 入口走 `tellStatus` / `tellActive` / `tellStopped` 看到真实任务**；`manager` 14 → 17：热改打到运行中的任务、同值不重复推、全局压过单任务、解除后回落、不支持热改的引擎进 `deferred` 且不记 `applied`、已完成任务不受影响）。bt 9（不变）。
 
 ### 2026-12-11：BT 做种目标与单任务限速
 

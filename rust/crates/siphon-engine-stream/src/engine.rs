@@ -74,6 +74,8 @@ pub struct StreamRequest {
     pub bandwidth: Option<u64>,
     pub concurrency: usize,
     pub speed_limit: Option<i64>,
+    /// 调用方持有、可就地改速率的令牌桶；`None` 时按 [`Self::speed_limit`] 新建。
+    pub limiter: Option<Arc<siphon_engine_http::TokenBucket>>,
     /// 直播轮询间隔。
     pub live_poll: Duration,
     /// 直播最多轮询次数；`None` 表示一直录到 `ENDLIST`。
@@ -94,6 +96,7 @@ impl StreamRequest {
             bandwidth: None,
             concurrency: 6,
             speed_limit: None,
+            limiter: None,
             live_poll: Duration::from_secs(4),
             max_live_polls: None,
             mux: MuxMode::Auto,
@@ -107,6 +110,7 @@ impl StreamRequest {
         cfg.headers = self.headers.clone();
         cfg.concurrency = self.concurrency;
         cfg.speed_limit = self.speed_limit;
+        cfg.limiter = self.limiter.clone();
         if enable_resume {
             cfg.resume = Some(ResumeContext {
                 kind: kind.to_string(),

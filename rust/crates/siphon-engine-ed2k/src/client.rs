@@ -162,12 +162,16 @@ impl Ed2kClient {
     /// **按块消费**：eD2K 的块是 180 KiB，所以实际速率的下界是「一块 / 桶容量」，
     /// 每小时级别的限速对单个源不再线性生效 —— 这是分块协议的固有限制，
     /// 与 Swift 版一致（那边也是按块 sleep）。
+    ///
+    /// `limiter` 是调用方持有、可就地改速率的令牌桶（热改限速用）：传了就优先用
+    /// 它，`speed_limit` 随之失效。`None` 时按 `speed_limit` 新建。
     pub fn download(
         &self,
         link: &Ed2kLink,
         destination: &Path,
         cancel: &Cancel,
         speed_limit: Option<i64>,
+        limiter: Option<Arc<TokenBucket>>,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Outcome, Ed2kError> {
         let file_hash = from_hex(&link.hash_hex)?;
@@ -216,7 +220,15 @@ impl Ed2kClient {
         let mut peers = 0usize;
         let started = Instant::now();
         // 限速：单个源顺序取块，按块消费即可（多源时各源串行，桶是共享的）。
-        let bucket = TokenBucket::new(speed_limit, Instant::now());
+        // 调用方给了可热改的桶就用它 —— 按块消费读的是每块当下的 `limit`，
+        // 所以运行中改速率对下一块立刻生效。
+        let bucket = match limiter {
+            Some(limiter) => {
+                limiter.set_limit(speed_limit);
+                limiter
+            }
+            None => Arc::new(TokenBucket::new(speed_limit, Instant::now())),
+        };
 
         for source in &sources {
             if !transfer.has_pending() {

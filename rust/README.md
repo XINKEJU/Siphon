@@ -36,7 +36,8 @@ rust/
                            + 目录列表器（PROPFIND / curl --list-only）
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照、限速、做种目标
     siphon-engine-local/  本地导入：file:// 拷贝、data: URI、base64、限速
-    siphon-runtime/      组合根：九个引擎接入统一抽象层 + DownloadManager
+    siphon-runtime/      组合根：九个引擎接入统一抽象层 + DownloadManager + 限速热改
+                         + aria2 兼容层的真实存储适配
     siphon-api/          回环服务：aria2 兼容 24 方法 + 控制面（/ping /rules /act /add /browser/*）
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
@@ -100,15 +101,15 @@ rust/
 | `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 265 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + **控制面路由与 socket 层**，含 `http_io`；21 单测 + 6 端到端） | 27 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面 + **代理路由（`ProxyRouter` / 系统代理发现）** + HttpFetcher + HttpProbe + 命名净化 + **目录展开编排**；38 单测 + 68 端到端 + 1 doctest） | 107 |
-| **合计** | | **892** |
+| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面 + 代理路由（`ProxyRouter` / 系统代理发现）+ HttpFetcher + HttpProbe + 命名净化 + 目录展开编排 + **限速热改** + **aria2 兼容层的真实存储适配（`ManagerStore`）**；38 单测 + 81 端到端 + 1 doctest） | 120 |
+| **合计** | | **905** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
 **尚未实现**（阶段 2–5）：`siphon-cli`、`siphon-ui`；
-MCP 控制面、运行中热改单任务限速（HTTP / eD2K / BT 同一处边界：
-令牌桶在开跑时建好，暂停再恢复才生效）；
+MCP 控制面；子进程引擎（curl / yt-dlp / gallery-dl / SSH 族）的
+运行中限速热改（限速是启动参数，scp 又不支持续传，不能靠重启代替）；
 DNS 侧四项能力位（`PacProxy` / `CustomDns` / `Doh` / `Dot`）仍**没有实现者**
 —— PAC 要执行 JS，DoH/DoT 要自己的 DNS 客户端，见 DEVELOPMENT.md §1.5.5。

@@ -126,7 +126,16 @@ pub struct DownloadRequest {
     /// 独立已知的期望尺寸（浏览器提供的 `Siphon.ExpectedSize`）。
     pub expected_size: Option<i64>,
     /// 单任务限速（字节/秒）；`None` / `<= 0` 表示不限速。
+    ///
+    /// 只作用于**本次调用**：引擎会在开跑时按它新建令牌桶。要在运行中改，见
+    /// [`DownloadRequest::limiter`]。
     pub speed_limit: Option<i64>,
+    /// 由调用方持有、可**就地改速率**的令牌桶。
+    ///
+    /// 传了就优先用它（引擎不再自己建桶），上层因此可以在下载进行中直接
+    /// `set_limit` 生效 —— 这与 [`DownloadRequest::speed_limit`] 的区别只在
+    /// 所有权，桶的语义完全一致。`None` 时引擎按 `speed_limit` 新建一个。
+    pub limiter: Option<Arc<TokenBucket>>,
     /// 单分段无进展重试上限。
     pub max_retries_per_part: u32,
     /// 切分后两侧各自的最小字节数。
@@ -172,6 +181,7 @@ impl DownloadRequest {
             checksum: None,
             expected_size: None,
             speed_limit: None,
+            limiter: None,
             max_retries_per_part: 3,
             min_split: 1 << 20,
             steal_threshold: 1 << 20,
@@ -645,7 +655,14 @@ impl DownloadEngine {
             now,
         ));
         let size_plan = Arc::new(SizePlan::with_default_budget(initial_total));
-        let throttle = Arc::new(TokenBucket::new(req.speed_limit, now));
+        // 上层给了可热改的桶就用它（限速值也以它为准），否则按本次请求新建。
+        let throttle = match req.limiter.clone() {
+            Some(limiter) => {
+                limiter.set_limit(req.speed_limit);
+                limiter
+            }
+            None => Arc::new(TokenBucket::new(req.speed_limit, now)),
+        };
         let downloaded = Arc::new(AtomicI64::new(0));
         let saver = if unknown_size {
             None

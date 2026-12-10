@@ -15,7 +15,7 @@ use std::sync::Arc;
 use siphon_core::engine::{Capabilities, Capability, EngineError, EngineOutcome, EngineTask};
 use siphon_core::model::DownloadProtocol;
 
-use crate::blocking::{BlockingDriver, ProgressFn, remove_sidecars};
+use crate::blocking::{BlockingDriver, Limiter, ProgressFn, remove_sidecars};
 
 /// HTTP 引擎：原生分段 + sidecar 续传 + 镜像分配 + 坏分片定向修复。
 pub fn http_driver() -> BlockingDriver {
@@ -29,12 +29,14 @@ pub fn http_driver() -> BlockingDriver {
         "http",
         vec![DownloadProtocol::Http, DownloadProtocol::Https],
         capabilities,
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, limiter: &Limiter| {
             let mut req = siphon_engine_http::DownloadRequest::new(&task.source, &task.destination);
             req.headers = task.headers.clone();
             req.max_connections = task.connections;
             req.checksum = task.checksum.clone();
             req.speed_limit = task.speed_limit;
+            // 驱动持有的桶：运行中改限速直接改它，无需重启传输。
+            req.limiter = Some(Arc::clone(limiter));
             req.piece_hashes = task.piece_hashes.clone();
             req.piece_length = task.piece_length;
             req.mirrors = task.mirrors.clone();
@@ -55,6 +57,7 @@ pub fn http_driver() -> BlockingDriver {
     )
     // 删除任务时连 `.part` 与 sidecar 一起清掉：否则下次同名下载会命中陈旧进度。
     .with_cleanup(|task| remove_sidecars(&task.destination))
+    .with_live_limit()
 }
 
 /// HLS / DASH 引擎：分片级续传，直播按轮询续录。
@@ -67,13 +70,14 @@ pub fn stream_driver() -> BlockingDriver {
         "stream",
         vec![DownloadProtocol::Hls, DownloadProtocol::Dash],
         capabilities,
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, limiter: &Limiter| {
             let uri = siphon_protocols::uri::Uri::parse(&task.source)
                 .map_err(|error| EngineError::Failed(format!("URL 无法解析：{error}")))?;
             let mut req = siphon_engine_stream::StreamRequest::new(uri, &task.destination);
             req.headers = task.headers.clone();
             req.bandwidth = task.hls_bandwidth;
             req.speed_limit = task.speed_limit;
+            req.limiter = Some(Arc::clone(limiter));
             req.proxy = task.proxy.clone();
             let kind = match task.protocol {
                 DownloadProtocol::Hls => siphon_engine_stream::StreamKind::Hls,
@@ -101,6 +105,7 @@ pub fn stream_driver() -> BlockingDriver {
         },
     )
     .with_cleanup(|task| remove_sidecars(&task.destination))
+    .with_live_limit()
 }
 
 /// eD2K：TCP 客户端 + MD4 分块哈希 + 按块消费的令牌桶限速。
@@ -112,7 +117,7 @@ pub fn ed2k_driver(config: siphon_engine_ed2k::ClientConfig) -> BlockingDriver {
         "ed2k",
         vec![DownloadProtocol::Ed2k],
         capabilities,
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, limiter: &Limiter| {
             let link = siphon_engine_ed2k::link::parse(&task.source)
                 .map_err(|error| EngineError::Failed(format!("eD2K 链接无效：{error}")))?;
             let token = siphon_engine_ed2k::Cancel::from_flag(Arc::clone(cancel));
@@ -123,6 +128,7 @@ pub fn ed2k_driver(config: siphon_engine_ed2k::ClientConfig) -> BlockingDriver {
                     &task.destination,
                     &token,
                     task.speed_limit,
+                    Some(Arc::clone(limiter)),
                     &mut callback,
                 )
                 .map_err(map_ed2k_error)?;
@@ -135,6 +141,7 @@ pub fn ed2k_driver(config: siphon_engine_ed2k::ClientConfig) -> BlockingDriver {
         },
     )
     .with_cleanup(|task| remove_sidecars(&task.destination))
+    .with_live_limit()
 }
 
 /// 外部 curl：FTP / FTPS / WebDAV / S3 / libcurl 其余 scheme 的兜底通道。
@@ -157,7 +164,7 @@ pub fn curl_driver() -> BlockingDriver {
             DownloadProtocol::Curl,
         ],
         capabilities,
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, _limiter: &Limiter| {
             let mut req = siphon_engine_external::CurlRequest::new(&task.source, &task.destination);
             req.headers = task.headers.clone();
             req.speed_limit = task.speed_limit;
@@ -192,9 +199,10 @@ pub fn local_driver() -> BlockingDriver {
         "local",
         vec![DownloadProtocol::File, DownloadProtocol::Data],
         capabilities,
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, limiter: &Limiter| {
             let mut req = siphon_engine_local::LocalRequest::new(&task.source, &task.destination);
             req.speed_limit = task.speed_limit;
+            req.limiter = Some(Arc::clone(limiter));
             req.cancel = Some(Arc::clone(cancel));
             req.progress = Some(Arc::clone(progress));
             let outcome = siphon_engine_local::run(&req).map_err(|error| match error {
@@ -211,6 +219,7 @@ pub fn local_driver() -> BlockingDriver {
     )
     // 删除任务时把落点删掉：本地导入的「半成品」是完整的旧文件，留着无意义。
     .with_cleanup(|task| remove_sidecars(&task.destination))
+    .with_live_limit()
 }
 
 /// SSH 族与 NFS：`scp` / `rsync` / `sftp` 与 `mount_nfs`（系统工具桥）。
@@ -266,7 +275,7 @@ pub fn system_driver_with_tools(
         "system",
         protocols,
         Capabilities::none(),
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, _limiter: &Limiter| {
             let protocol = siphon_engine_external::SystemProtocol::parse(task.protocol.as_str())
                 .ok_or_else(|| {
                     EngineError::Failed(format!(
@@ -331,7 +340,7 @@ pub fn ytdlp_driver_with(binary: Option<String>, impersonate: Option<String>) ->
         Vec::new(),
         // 代理按任务注进子进程环境（`HTTP_PROXY` 等），yt-dlp 与它起的 ffmpeg 都认。
         Capabilities::none().with(Capability::ManualProxy),
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, _limiter: &Limiter| {
             let mut req =
                 siphon_engine_external::YtDlpRequest::new(&task.source, &task.destination);
             req.headers = task.headers.clone();
@@ -378,7 +387,7 @@ pub fn gallerydl_driver_with(binary: Option<String>) -> BlockingDriver {
         "gallery-dl",
         Vec::new(),
         Capabilities::none().with(Capability::ManualProxy),
-        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+        move |task: &EngineTask, cancel, progress: &ProgressFn, _limiter: &Limiter| {
             let mut req =
                 siphon_engine_external::GalleryDlRequest::new(&task.source, &task.destination);
             req.user_agent = task

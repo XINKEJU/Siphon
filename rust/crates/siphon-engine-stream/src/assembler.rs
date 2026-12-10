@@ -27,6 +27,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use siphon_engine_http::{TokenBucket, ensure_capacity};
+
+/// 取本次要用的令牌桶：调用方给了可热改的那个就用它，否则按 `speed_limit` 新建。
+fn throttle_of(cfg: &AssemblyConfig) -> Arc<TokenBucket> {
+    match cfg.limiter.clone() {
+        Some(limiter) => {
+            limiter.set_limit(cfg.speed_limit);
+            limiter
+        }
+        None => Arc::new(TokenBucket::new(cfg.speed_limit, Instant::now())),
+    }
+}
 use siphon_protocols::credential_scope;
 use siphon_protocols::uri::Uri;
 
@@ -103,6 +114,8 @@ pub struct AssemblyConfig {
     pub origin: Uri,
     pub concurrency: usize,
     pub speed_limit: Option<i64>,
+    /// 调用方持有、可就地改速率的令牌桶；`None` 时按 [`Self::speed_limit`] 新建。
+    pub limiter: Option<Arc<TokenBucket>>,
     pub timeout: Duration,
     pub max_retries: u32,
     pub resume: Option<ResumeContext>,
@@ -116,6 +129,7 @@ impl AssemblyConfig {
             origin,
             concurrency: 6,
             speed_limit: None,
+            limiter: None,
             timeout: Duration::from_secs(60),
             max_retries: 2,
             resume: None,
@@ -190,7 +204,7 @@ pub fn assemble(
         let _ = fs::remove_file(&sidecar_path);
     }
 
-    let throttle = TokenBucket::new(cfg.speed_limit, Instant::now());
+    let throttle = throttle_of(cfg);
     let mut state = RunState {
         requests,
         cfg,
@@ -261,7 +275,7 @@ pub fn append_segments(
         return Ok(0);
     }
     let mut file = OpenOptions::new().append(true).open(&cfg.dest)?;
-    let throttle = TokenBucket::new(cfg.speed_limit, Instant::now());
+    let throttle = throttle_of(cfg);
     let mut state = RunState {
         requests,
         cfg,
