@@ -9,11 +9,21 @@
 //!   暴露位图，库层没有公开访问器。进度以文件级 `completed` 呈现。
 //! - **tracker 只有 URL**：librqbit 不公开每个 tracker 的 announce 状态与
 //!   seeder/leecher 数，`status` 固定为 `unknown`。
-//! - Swift 的 `isSequential`、`seedRatioTarget`、`seedTimeTarget`、`uploadLimit`
-//!   在 librqbit 公开 API 中没有对应开关，不纳入模型。
-//! - 没有「按任务上传限速」「blocklist」「远程文件重命名」能力，见 crate 文档。
+//! - Swift 的 `isSequential`、`uploadLimit` 在 librqbit 公开 API 中没有对应开关，
+//!   不纳入模型。librqbit 的 `ratelimits` 既能全会话（`Session::ratelimits`，可热改）
+//!   也能按任务（`AddTorrentOptions::ratelimits`，**只在添加时**生效），但**上传**
+//!   方向没有「运行中改单任务上限」的入口，所以 Swift 的 `setUploadLimit` 只能
+//!   降级为会话级。
+//! - 做种目标（Swift `setSeedRatio` / `setSeedTime`）librqbit 完全没有对应概念，
+//!   由本 crate 自己簿记并在 [`crate::engine`] 侧判定，规则见 `siphon_core::seed`。
+//! - tracker 只有 URL，没有 announce 状态——与 Swift 的 aria2 后端一致：那边
+//!   `getTrackers` 也是自己从 `bt-tracker` 选项合成的，`status` 同样是 `unknown`。
+//! - 没有「blocklist」「远程文件重命名」能力，见 crate 文档。
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+use siphon_core::seed::SeedGoal;
 
 /// 种子的整体状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +124,12 @@ pub struct TorrentSnapshot {
     pub upload_speed: u64,
     /// `0.0..=1.0`。
     pub progress: f64,
+    /// 已上传 / 已下载。只做种没下过时为无穷大，与 qBittorrent 显示的 `∞` 一致。
+    pub share_ratio: f64,
+    /// 下载完成之后又过了多久；未完成时为 0。
+    pub seeding_seconds: u64,
+    /// 该种子当前的做种目标（本 crate 簿记，librqbit 侧无对应状态）。
+    pub seed_goal: SeedGoal,
     pub files: Vec<TorrentFile>,
     pub peers: Vec<TorrentPeer>,
     pub trackers: Vec<TorrentTracker>,
@@ -127,6 +143,24 @@ impl TorrentSnapshot {
         } else {
             (downloaded as f64 / total as f64).clamp(0.0, 1.0)
         }
+    }
+
+    /// 做种时长。
+    pub fn seeding_time(&self) -> Duration {
+        Duration::from_secs(self.seeding_seconds)
+    }
+
+    /// 是否应当停止做种；`None` 表示继续。
+    ///
+    /// 判定本身是 `siphon_core::seed::evaluate` 的纯函数，这里只负责把快照字段
+    /// 喂进去 —— 轮询线程与测试用同一套口径，不会各写一份。
+    pub fn seed_stop(&self) -> Option<siphon_core::seed::SeedStop> {
+        siphon_core::seed::evaluate(
+            self.seed_goal,
+            self.downloaded,
+            self.uploaded,
+            self.seeding_time(),
+        )
     }
 }
 
@@ -170,5 +204,65 @@ mod tests {
         assert_eq!(TorrentState::Live.as_str(), "live");
         assert_eq!(TorrentState::Paused.as_str(), "paused");
         assert_eq!(TorrentState::Error.as_str(), "error");
+    }
+
+    fn snapshot_with(
+        downloaded: u64,
+        uploaded: u64,
+        seeding: u64,
+        goal: SeedGoal,
+    ) -> TorrentSnapshot {
+        TorrentSnapshot {
+            id: 1,
+            info_hash: "0".repeat(40),
+            name: "demo".into(),
+            output_folder: PathBuf::from("/tmp/demo"),
+            state: TorrentState::Live,
+            error: None,
+            finished: true,
+            total_size: 100,
+            downloaded,
+            uploaded,
+            download_speed: 0,
+            upload_speed: 7,
+            progress: 1.0,
+            share_ratio: siphon_core::seed::share_ratio(downloaded, uploaded),
+            seeding_seconds: seeding,
+            seed_goal: goal,
+            files: Vec::new(),
+            peers: Vec::new(),
+            trackers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_reports_ratio_and_seed_stop() {
+        let seeding = snapshot_with(
+            100,
+            250,
+            60,
+            SeedGoal::Until {
+                ratio: Some(2.0),
+                minutes: None,
+            },
+        );
+        assert_eq!(seeding.share_ratio, 2.5);
+        assert_eq!(seeding.seeding_time(), Duration::from_secs(60));
+        assert_eq!(
+            seeding.seed_stop(),
+            Some(siphon_core::seed::SeedStop::Ratio),
+            "2.5 >= 2.0 应当因比率停止"
+        );
+
+        // 默认目标：下完即停。
+        let fresh = snapshot_with(100, 0, 0, SeedGoal::default());
+        assert_eq!(
+            fresh.seed_stop(),
+            Some(siphon_core::seed::SeedStop::Complete)
+        );
+
+        // 一直做种：永不返回停止原因。
+        let forever = snapshot_with(100, 10_000, 100_000, SeedGoal::Forever);
+        assert_eq!(forever.seed_stop(), None);
     }
 }

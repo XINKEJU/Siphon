@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**，MCP / CLI / UI 未开始。当前 877 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**，MCP / CLI / UI 未开始。当前 892 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -530,7 +530,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
 - 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。~~eD2K 不声明 `PerTaskLimit`（限速仍空实现）~~（2026-12-11 补上）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
 - 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
-- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
+- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP / eD2K / BT 三处同一边界：令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`，暂停再恢复才生效）。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
 
 ### 2026-12-11：站点适配器接入预解析阶段
 
@@ -640,6 +640,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **两条反面语义**：列出成功但没有任何文件 → 报错（`DirectoryListingUnavailable`），不留半条任务；列出失败 → 带服务器原文的 `DirectoryListingFailed`（新增变体，与「没有实现/没有工具」分开）。
 - `webdav://` 的子链接仍会被 `normalize` 改写成等价的 `http://`（curl 只认 http 语义），协议标记保留 `webdav`。
 - 测试 857 → **876**：protocols 256 → 265（9 项：目录形状、子链接拼装与编码、多状态解析（带/不带命名空间、CDATA、注释、截断输入、`href` 尾斜杠、缺 `displayname` 回退）、MLSD、`ls -l` 与 NLST、`.`/`..` 丢弃）；external 46 单测 + 4 真子进程（断言传给 curl 的参数里是 `--list-only` / `PROPFIND` + `Depth: 1`，失败带 stderr，缺 curl 报 `ToolMissing`）；runtime 6 端到端（FTP 目录展开成两条任务且子目录不生成任务、WebDAV 展开、空列表报错、列举失败带原因、没有列表器时原样透传、普通文件链接不触发列表）。
+
+### 2026-12-11：BT 做种目标与单任务限速
+
+- **问题**：`siphon-engine-bt` 只声明了 `BtInboundPort`。Swift 侧 `setSeedRatio` / `setSeedTime`（aria2 的 `--seed-ratio` / `--seed-time`）与 `getTrackers` 三件在 Rust 版都缺；更要紧的是**默认行为反了**：Swift 的 aria2 带 `--bt-detach-seed-only=true` 且 `seed-time` 默认 0，所以「下载完成即停」；librqbit 的默认是「完成后一直做种」。不显式对齐的话，Rust 版会静默变成一个永远在上传的客户端，BT 任务也永远进不了 `completed`。
+- **`siphon-core/src/seed.rs`（新增，9 项测试）**：`SeedGoal` 三态枚举 + `evaluate` 纯判定 + `share_ratio`。这里刻意**没有**照搬 aria2 的两个数字，因为那两个 `0` 方向相反：`--seed-ratio=0` 是「不论比率都做种」，`--seed-time=0` 是「下载完成后不做种」。Swift 在 `DownloadStore+SpeedControl.swift` 的注释写「0 = unlimited」对后者是错的（实际生效的永远是 aria2 语义）。数字语义只在 `SeedGoal::from_targets` 一处保留并逐条注明，要用「一直做种」得显式选 `Forever`。
+- **默认值对齐**：`SeedGoal::default_goal() == StopWhenComplete`，`BtConfig::seed_goal` 默认就是它 —— 这是 librqbit 与 aria2 行为差异的落点，不是随意取值。
+- **`siphon-engine-bt`**：`TorrentSnapshot` 补 `share_ratio` / `seeding_seconds` / `seed_goal` 与 `seed_stop()`（把纯规则套到快照字段上，轮询线程与测试共用同一口径）；`BtEngine` 用 `Mutex<HashMap<usize, …>>` 簿记每种子目标与「首次观察到完成」的时刻。目标按 **id** 而不是句柄存：librqbit 侧完全没有这个概念，用 id 才能在没有活种子时单测。`remove` 会调 `forget_seed_goal` 清表 —— librqbit 的会话 id 会回收，留着旧表会让新种子继承上一个目标。改目标时**重置做种计时**，否则「改成 10 分钟」会因已做种两小时而立刻到期。
+- **单任务下载限速顺带接上**：`AddTorrentOptions::ratelimits` 一直都在，之前当成「librqbit 不支持每任务限速」是误判。`AddOptions.speed_limit` → `LimitsConfig{download_bps}`（`NonZeroU32` 约束：0/负值当不限，超 u32 截断而不是溢出成 0 —— 溢出成 0 会被读成「不限速」，正好反了）。`BtDriver` 因此补 `Capability::PerTaskLimit`。
+- **仍不支持的**：按任务**上传**上限的运行中修改（librqbit 只有会话级可热改，按任务只在添加时生效），所以 Swift 的 `setUploadLimit` 降级为会话级；`add_trackers`（librqbit 无追加 tracker 的入口，`SharedOptions.trackers` 是只读集合）。
+- **`siphon-runtime/src/bt.rs` 轮询线程**：完成之后不再直接报 finished，而是先 `snapshot.seed_stop()`：`Some(_)` → **先 `pause` 再报 finished**（只报不暂停会让「已完成」的任务在后台继续上传），`None` → 报满进度 + 上传量、**不报 finished**（任务在管理器里保持 active 才符合「还在上传」）。用 pause 而不用 remove：aria2 的 `bt-detach-seed-only` 是把种子从列表摘掉，摘掉之后「继续」要重新添加，收益为零。`BtDriver` 另加 `set_seed_goal` / `seed_goal` 两个入口（热改不重启轮询，下一帧就生效）。
+- 测试 877 → **892**：core 134 → 143（seed 9 项：默认值、`Forever`、比率/时长阈值「≥ 而非 >」、先到先停、空种子不因比率停、`share_ratio` 的 0/∞、`from_targets` 的六种组合与畸形比率、访问器与稳定名）；bt 3 → 9（`model` 快照的比率与停止判定、`AddOptions::limits` 的单位与截断；集成 4 项：默认目标取会话值、按种子隔离、`BtConfig.seed_goal` 生效、`forget_seed_goal` 回落到默认 —— 会话用「不监听 / 不开 DHT / 不连 tracker」的离线配置，不需要真 swarm）。
 
 ### 2026-12-11：eD2K 按块限速（限速能力位补齐）
 

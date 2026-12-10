@@ -11,17 +11,18 @@
 //! [`BtEngine::add_magnet`] 会等到元数据解析完成才返回（与 librqbit
 //! `add_torrent` 的行为一致）；没有可用对端时会一直等待，调用方应放在工作线程。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use librqbit::api::TorrentIdOrHash;
 use librqbit::{
     AddTorrent, AddTorrentOptions, Api, DhtSessionConfig, ListenerOptions, Magnet, ManagedTorrent,
     Session, SessionOptions, SessionPersistenceConfig, TorrentStatsState,
 };
+use siphon_core::seed::{SeedGoal, share_ratio};
 
 /// 9.1 起 `torrent_state` 模块私有，`ManagedTorrentHandle` 不再从根导出。
 /// 它本身只是 `Arc<ManagedTorrent>` 的别名，这里用公开类型重建等价别名。
@@ -49,6 +50,12 @@ pub struct BtConfig {
     pub persistence: Option<PathBuf>,
     /// tokio 工作线程数；`None` 使用库默认值。
     pub worker_threads: Option<usize>,
+    /// 未单独设置时，每个新种子使用的做种目标。
+    ///
+    /// 默认 [`SeedGoal::StopWhenComplete`]，与 Swift 版一致（aria2 的
+    /// `--bt-detach-seed-only=true` + `seed-time` 默认 0）。librqbit 自己的默认
+    /// 是「完成后一直做种」，两者相反，所以这一项必须显式给。
+    pub seed_goal: SeedGoal,
 }
 
 impl BtConfig {
@@ -63,6 +70,7 @@ impl BtConfig {
             ipv4_only: false,
             persistence: None,
             worker_threads: Some(2),
+            seed_goal: SeedGoal::default_goal(),
         }
     }
 }
@@ -78,6 +86,31 @@ pub struct AddOptions {
     pub only_files: Option<Vec<usize>>,
     /// 初始对端，常用于内网或测试直连。
     pub initial_peers: Vec<SocketAddr>,
+    /// 下载速率上限（字节/秒）。`None` 或非正值表示不限。
+    ///
+    /// librqbit 的令牌桶在**添加时**按 `AddTorrentOptions::ratelimits` 建好，
+    /// 之后没有按任务改的入口（只有会话级 `Session::ratelimits` 可热改，
+    /// 但那是全会话生效，与「单任务限速」不是一回事）。所以与 HTTP / eD2K
+    /// 引擎同一个边界：限速在开跑时生效，热改不支持。
+    pub speed_limit: Option<i64>,
+}
+
+impl AddOptions {
+    /// 把字节/秒转成 librqbit 的 `LimitsConfig`。
+    ///
+    /// `NonZeroU32` 是 librqbit 的类型约束，因此 0 与负值都当作「不限」，
+    /// 超过 4 GiB/s 的值按上限截断（这种值本身没有实际意义，但不能让它溢出）。
+    fn limits(&self) -> librqbit::limits::LimitsConfig {
+        let download_bps = self
+            .speed_limit
+            .filter(|value| *value > 0)
+            .map(|value| value.min(u32::MAX as i64) as u32)
+            .and_then(std::num::NonZeroU32::new);
+        librqbit::limits::LimitsConfig {
+            upload_bps: None,
+            download_bps,
+        }
+    }
 }
 
 /// 会话内某个种子的句柄。
@@ -122,6 +155,14 @@ pub struct BtEngine {
     session: Arc<Session>,
     runtime: tokio::runtime::Runtime,
     download_dir: PathBuf,
+    /// 未单独设置时的做种目标。
+    default_seed_goal: SeedGoal,
+    /// 每种子做种目标。键是会话内 id —— 目标只是本引擎的簿记，
+    /// librqbit 侧没有任何对应状态，所以用 id 而不是句柄索引，也便于
+    /// 在没有活种子时单测。
+    seed_goals: Mutex<HashMap<usize, SeedGoal>>,
+    /// 每个种子「首次观察到下载完成」的时刻，用来算做种时长。
+    seed_started: Mutex<HashMap<usize, Instant>>,
 }
 
 impl std::fmt::Debug for BtEngine {
@@ -180,6 +221,9 @@ impl BtEngine {
             session,
             runtime,
             download_dir: config.download_dir,
+            default_seed_goal: config.seed_goal,
+            seed_goals: Mutex::new(HashMap::new()),
+            seed_started: Mutex::new(HashMap::new()),
         })
     }
 
@@ -233,11 +277,14 @@ impl BtEngine {
     }
 
     fn add(&self, add: AddTorrent<'_>, options: AddOptions) -> Result<TorrentSnapshot, BtError> {
+        // 先算限速再搬 initial_peers：后者是 Vec，移动之后就不能再借用 options 了。
+        let ratelimits = options.limits();
         let add_options = AddTorrentOptions {
             paused: options.paused,
             overwrite: options.overwrite,
             only_files: options.only_files,
             initial_peers: (!options.initial_peers.is_empty()).then_some(options.initial_peers),
+            ratelimits,
             ..Default::default()
         };
 
@@ -281,12 +328,63 @@ impl BtEngine {
 
     /// 从会话移除；`delete_files` 为 `true` 时同时删除已落盘文件。
     pub fn remove(&self, handle: &TorrentHandle, delete_files: bool) -> Result<(), BtError> {
-        self.runtime
-            .block_on(
-                self.session
-                    .delete(TorrentIdOrHash::Id(handle.id()), delete_files),
-            )
-            .map_err(|e| BtError::Torrent(format!("{e:#}")))
+        let id = handle.id();
+        let result = self
+            .runtime
+            .block_on(self.session.delete(TorrentIdOrHash::Id(id), delete_files))
+            .map_err(|e| BtError::Torrent(format!("{e:#}")));
+        // 簿记跟着种子一起消失，否则同 id 复用（librqbit 的 id 会回收）时会继承
+        // 上一个种子的做种目标与做种起始时刻。
+        self.forget_seed_goal(id);
+        result
+    }
+
+    /// 丢弃某个种子的做种目标与计时。`remove` 会自动调用。
+    ///
+    /// 必须真的清掉：librqbit 的会话 id 会回收，留着旧表会让新种子静默继承
+    /// 上一个种子的做种目标与做种起点。
+    pub fn forget_seed_goal(&self, torrent_id: usize) {
+        self.seed_goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&torrent_id);
+        self.seed_started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&torrent_id);
+    }
+
+    /// 该种子当前的做种目标；没单独设置过就是会话默认值。
+    pub fn seed_goal(&self, torrent_id: usize) -> SeedGoal {
+        self.seed_goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&torrent_id)
+            .copied()
+            .unwrap_or(self.default_seed_goal)
+    }
+
+    /// 覆盖单个种子的做种目标。对应 Swift 的 `setSeedRatio` / `setSeedTime`。
+    ///
+    /// 用 id 而不是 [`TorrentHandle`]：目标存的是本引擎的簿记表，librqbit 侧完全
+    /// 没有这个概念（`--seed-ratio` / `--seed-time` 是 aria2 独有的自动停止机制）。
+    /// 判定发生在轮询线程里，见 [`crate::model::TorrentSnapshot::seed_stop`]。
+    pub fn set_seed_goal(&self, torrent_id: usize, goal: SeedGoal) {
+        self.seed_goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(torrent_id, goal);
+        // 目标变了就重开做种计时：从「改成新目标」那一刻起算才符合直觉，
+        // 否则改成 10 分钟目标时可能立刻到期。
+        self.seed_started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&torrent_id);
+    }
+
+    /// 会话级默认做种目标。
+    pub fn default_seed_goal(&self) -> SeedGoal {
+        self.default_seed_goal
     }
 
     /// 重新选择要下载的文件。至少传一个下标；传全部下标等价于全选。
@@ -370,6 +468,10 @@ impl BtEngine {
         };
         let live = stats.live.as_ref();
 
+        // 做种计时：第一次观察到 finished 时落一个起点，之后每次快照都报差值。
+        // 未完成就把起点清掉 —— 重新开始下载的种子不该接着用上一轮的时长。
+        let seeding_seconds = self.seeding_seconds_of(inner.id(), stats.finished);
+
         TorrentSnapshot {
             id: inner.id(),
             info_hash: inner.info_hash().as_string(),
@@ -384,10 +486,27 @@ impl BtEngine {
             download_speed: live.map(|l| l.download_speed.as_bytes()).unwrap_or(0),
             upload_speed: live.map(|l| l.upload_speed.as_bytes()).unwrap_or(0),
             progress: TorrentSnapshot::progress_of(downloaded, total_size),
+            share_ratio: share_ratio(downloaded, stats.uploaded_bytes),
+            seeding_seconds,
+            seed_goal: self.seed_goal(inner.id()),
             files,
             peers: self.peers_of(inner),
             trackers,
         }
+    }
+
+    /// 下载完成之后又过了多少秒。完成前恒为 0，并把起点清掉。
+    fn seeding_seconds_of(&self, id: usize, finished: bool) -> u64 {
+        let mut started = self
+            .seed_started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !finished {
+            started.remove(&id);
+            return 0;
+        }
+        let since = *started.entry(id).or_insert_with(Instant::now);
+        since.elapsed().as_secs()
     }
 
     /// 对端列表来自 `Api::api_peer_stats`；非 live 状态（暂停 / 初始化）返回空。
@@ -412,5 +531,41 @@ impl BtEngine {
             .collect();
         peers.sort_by(|a, b| a.address.cmp(&b.address));
         peers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_limit_maps_to_download_rate_limit_only() {
+        // 不限速 / 0 / 负值：都不建令牌桶。
+        for none in [None, Some(0), Some(-1)] {
+            let options = AddOptions {
+                speed_limit: none,
+                ..Default::default()
+            };
+            let limits = options.limits();
+            assert_eq!(limits.download_bps, None);
+            assert_eq!(limits.upload_bps, None);
+        }
+
+        let options = AddOptions {
+            speed_limit: Some(512 * 1024),
+            ..Default::default()
+        };
+        let limits = options.limits();
+        assert_eq!(limits.download_bps.map(|v| v.get()), Some(512 * 1024));
+        // 上传限速没有对应需求（Swift 的 setUploadLimit 靠 aria2 的
+        // max-upload-limit；librqbit 只有会话级开关），所以这里是 None。
+        assert_eq!(limits.upload_bps, None);
+
+        // 超过 u32 的值按上限截断，不溢出成 0（0 会被当成「不限速」，那就反了）。
+        let huge = AddOptions {
+            speed_limit: Some(i64::MAX),
+            ..Default::default()
+        };
+        assert_eq!(huge.limits().download_bps.map(|v| v.get()), Some(u32::MAX));
     }
 }

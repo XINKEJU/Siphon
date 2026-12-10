@@ -87,17 +87,48 @@ impl BtDriver {
                         return;
                     }
                     if snapshot.finished {
-                        sink.finished(
-                            &id,
-                            EngineOutcome {
-                                total: snapshot.total_size as i64,
-                                downloaded: snapshot.downloaded as i64,
-                                // 种子在会话内续接：有已下载字节就算续传。
-                                resumed: snapshot.downloaded > 0,
-                                peak_connections: 0,
-                            },
-                        );
-                        return;
+                        // 下载完成 ≠ 任务结束：还要按做种目标决定留不留下来上传。
+                        // 默认目标是「完成即停」（对齐 Swift 的 aria2
+                        // `--bt-detach-seed-only` + `seed-time` 默认 0），
+                        // librqbit 自己的默认是「一直做种」，两回事。
+                        // 停止原因（`Ratio` / `Time` / `Complete`）留在快照上供
+                        // 界面取用：`EngineOutcome` 没有文案字段，这里不硬塞。
+                        match snapshot.seed_stop() {
+                            Some(_) => {
+                                // 必须真的暂停：只报 finished 不暂停的话，任务在
+                                // 管理器里显示已完成，librqbit 却还在后台往上传。
+                                // 用 pause 而不是 remove —— remove 会把种子从会话
+                                // 里摘掉，之后「继续」就得重新添加；aria2 的
+                                // bt-detach-seed-only 是摘掉，这里刻意不跟。
+                                let _ = engine.pause(&handle);
+                                sink.finished(
+                                    &id,
+                                    EngineOutcome {
+                                        total: snapshot.total_size as i64,
+                                        downloaded: snapshot.downloaded as i64,
+                                        // 种子在会话内续接：有已下载字节就算续传。
+                                        resumed: snapshot.downloaded > 0,
+                                        peak_connections: 0,
+                                    },
+                                );
+                                return;
+                            }
+                            None => {
+                                // 继续做种：报满进度 + 上传量，**不报 finished**，
+                                // 任务在管理器里保持 active 才符合「还在上传」。
+                                sink.progress(
+                                    &id,
+                                    EngineProgress {
+                                        downloaded: snapshot.total_size as i64,
+                                        total: snapshot.total_size as i64,
+                                        uploaded: snapshot.uploaded as i64,
+                                        speed: snapshot.upload_speed as i64,
+                                    },
+                                );
+                                thread::sleep(POLL_INTERVAL);
+                                continue;
+                            }
+                        }
                     }
                     sink.progress(
                         &id,
@@ -121,6 +152,9 @@ impl BtDriver {
             overwrite: true,
             only_files: None,
             initial_peers: Vec::new(),
+            // 单任务限速：librqbit 的令牌桶在添加时建好，之后不可改，与 HTTP /
+            // eD2K 引擎同一个边界（`set_task_speed_limit` 对运行中的任务仍不支持）。
+            speed_limit: task.speed_limit,
         };
         let snapshot = if task.source.starts_with("magnet:") {
             self.engine
@@ -158,7 +192,10 @@ impl DownloadEngine for BtDriver {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::none().with(Capability::BtInboundPort)
+        // 单任务限速走 librqbit 的 `AddTorrentOptions::ratelimits`（添加时生效）。
+        Capabilities::none()
+            .with(Capability::BtInboundPort)
+            .with(Capability::PerTaskLimit)
     }
 
     fn submit(
@@ -248,6 +285,40 @@ impl DownloadEngine for BtDriver {
     fn segments(&self, _handle: &EngineHandle) -> Vec<siphon_core::engine::SegmentView> {
         // BT 的「分段」是 piece，与 HTTP 的字节区间语义不同，不做假映射。
         Vec::new()
+    }
+}
+
+impl BtDriver {
+    /// 改某个任务的做种目标。对应 Swift 的 `setSeedRatio` / `setSeedTime`。
+    ///
+    /// 只动本引擎的目标表，**不重启轮询**：正在跑的轮询线程下一帧就会用新目标
+    /// 判定，改新目标时引擎会顺带重置做种计时（见
+    /// `BtEngine::set_seed_goal`），所以「把目标改成 10 分钟」不会因为已经做种
+    /// 两小时而立刻结束。
+    pub fn set_seed_goal(
+        &self,
+        handle: &EngineHandle,
+        goal: siphon_core::seed::SeedGoal,
+    ) -> Result<(), EngineError> {
+        let torrent_id = {
+            let slots = self.lock();
+            slots
+                .get(&handle.token)
+                .ok_or(EngineError::UnknownHandle(handle.token))?
+                .handle
+                .id()
+        };
+        self.engine.set_seed_goal(torrent_id, goal);
+        Ok(())
+    }
+
+    /// 某个任务当前的做种目标；句柄无效时返回 `None`。
+    pub fn seed_goal(&self, handle: &EngineHandle) -> Option<siphon_core::seed::SeedGoal> {
+        let torrent_id = {
+            let slots = self.lock();
+            slots.get(&handle.token)?.handle.id()
+        };
+        Some(self.engine.seed_goal(torrent_id))
     }
 }
 

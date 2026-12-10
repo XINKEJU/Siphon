@@ -23,6 +23,7 @@ pub mod model;
 pub mod preference_keys;
 pub mod product;
 pub mod scheduler;
+pub mod seed;
 pub mod speed_limit_recent;
 pub mod state;
 pub mod store;
@@ -37,6 +38,7 @@ pub use engine::{
 };
 pub use model::{DownloadProgress, DownloadProtocol, TaskRecord, TransportKind};
 pub use scheduler::{QueueSpec, QueueTable, Scheduler};
+pub use seed::{SeedGoal, SeedStop};
 pub use state::{DownloadState, MdmStatus, StateError, Transition};
 pub use store::{LoadReport, SaveReport, StoreError, TaskStore};
 

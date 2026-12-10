@@ -14,8 +14,16 @@
 //! # 与 Swift 版的差异
 //!
 //! Swift 侧由 aria2 的 JSON-RPC 承接 BT；Rust 侧改由 librqbit 在进程内承接，
-//! 不再依赖外部进程。librqbit 未公开分块位图、tracker announce 状态与每任务
-//! 上传限速，对应字段在 [`model`] 中降级或省略（见各类型文档）。
+//! 不再依赖外部进程。librqbit 未公开分块位图、tracker announce 状态与「运行中
+//! 改单任务上传上限」，对应字段在 [`model`] 中降级或省略（见各类型文档）。
+//!
+//! 三处曾被当成「做不到」的事项已经落地：
+//!
+//! - **单任务下载限速** —— `AddTorrentOptions::ratelimits` 本来就有，添加时建桶。
+//! - **做种目标**（`setSeedRatio` / `setSeedTime`）—— librqbit 没有这个概念，
+//!   本 crate 自己簿记，判定规则在 `siphon_core::seed`，默认行为对齐 Swift 的
+//!   「下载完成即停」。
+//! - **tracker 列表** —— 与 Swift 的 aria2 后端等价（都是只有 URI、状态未知）。
 
 pub mod engine;
 pub mod error;
@@ -24,3 +32,4 @@ pub mod model;
 pub use engine::{AddOptions, BtConfig, BtEngine, TorrentHandle};
 pub use error::BtError;
 pub use model::{TorrentFile, TorrentPeer, TorrentSnapshot, TorrentState, TorrentTracker};
+pub use siphon_core::seed::{SeedGoal, SeedStop};
