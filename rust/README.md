@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1、2 已完成，阶段 3 进行中**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器已落地；REST / MCP / CLI / UI 未开始；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1、2 已完成，阶段 3 进行中**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器、回环控制面、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）已落地；REST / MCP / CLI / UI 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -10,12 +10,13 @@
 |---|---|
 | 平台范围 | 跨平台三端 |
 | UI | egui / eframe（glow 后端），MIT/Apache-2.0 |
-| 协议覆盖 | BT/magnet 用 librqbit，SFTP 用 russh+russh-sftp，Metalink 自写；**不带 aria2c** |
+| 协议覆盖 | BT/magnet 用 librqbit；SSH 族 / NFS 走**系统工具桥**（`scp` / `rsync` / `sftp` / `mount_nfs`，不引 russh）；Metalink 自写；**不带 aria2c** |
 | 体积目标 | **10–17 MB**（比现状 28 MB 小 39–64%）；代价是 BT 在加密 swarm 上退化，见下 |
 
 移植来源分级、crate 划分、分阶段方案、体积预算与风险见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 > **2026-12-09 修订（三次）**：协议覆盖项原为「全协议自研，不带 aria2」→ 改为「BT/SFTP 走成熟库 + Metalink 自写」→ 曾确认保留 aria2c 回退（体积 21–28 MB）→ **最终定为不保留回退，以体积优先**。
+> **2026-12-11 再修订**：SFTP 的「russh+russh-sftp」也改掉——实测 197 个传递依赖、约 1–2 MB，而 `scp`/`rsync`/`sftp`/`mount_nfs` 在 macOS 与主流 Linux 上现成可用。改为系统工具桥，与 Swift 版同一路线（Swift 走 aria2 的 libssh2，Rust 走 OpenSSH 客户端）。
 > **代价必须知情**：librqbit 无 MSE 协议加密，实测加密 swarm 中 168 peer 有 147 连接失败、速度 <1 MB/s（FluxDown issue #341）。详见 DEVELOPMENT.md §1.5.4。
 
 ## 目录约定
@@ -31,10 +32,10 @@ rust/
     siphon-engine-http/  原生分段 HTTP：动态分段、sidecar、令牌桶限速
     siphon-engine-stream/ HLS / DASH：播放列表解析、AES-128、分片组装、直播录制
     siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
-    siphon-engine-external/ 外部工具：curl（FTPS/SMB…）+ yt-dlp + gallery-dl
+    siphon-engine-external/ 外部工具：curl（FTPS/SMB…）+ yt-dlp + gallery-dl + scp/rsync/sftp/NFS
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
     siphon-engine-local/  本地导入：file:// 拷贝、data: URI、base64、限速
-    siphon-runtime/      组合根：八个引擎接入统一抽象层 + DownloadManager
+    siphon-runtime/      组合根：九个引擎接入统一抽象层 + DownloadManager
     siphon-api/          回环服务：aria2 兼容 24 方法 + 控制面（/ping /rules /act /add /browser/*）
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
@@ -92,19 +93,20 @@ rust/
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
-| `siphon-engine-external` | 完成（curl + **yt-dlp** + **gallery-dl**，共用子进程机制与工具定位；27 单测含 5 个真子进程） | 34 |
+| `siphon-engine-external` | 完成（curl + yt-dlp + gallery-dl + **SSH 族 / NFS 系统工具桥**，共用子进程机制与工具定位；30 单测 + 12 真子进程 + 5 集成） | 47 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
 | `siphon-protocols` | 完成（含 **站点适配器接入归一化**、**文件名探测判定**） | 243 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + **控制面路由与 socket 层**，含 `http_io`；21 单测 + 6 端到端） | 27 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**八条路**的 trait 适配（含 yt-dlp / gallery-dl）+ DownloadManager（含 **add_url** / **视频入口** / **Content-Disposition 探测**）+ **控制面门面** + HttpFetcher + HttpProbe + 命名净化；20 单测 + 46 端到端 + 1 doctest） | 67 |
-| **合计** | | **797** |
+| `siphon-runtime` | 完成（**九个引擎**的 trait 适配（含 yt-dlp / gallery-dl / scp·rsync·sftp·nfs）+ DownloadManager（含 `add_url` / 视频入口 / `Content-Disposition` 探测）+ **控制面门面** + HttpFetcher + HttpProbe + 命名净化；20 单测 + 57 端到端 + 1 doctest） | 79 |
+| **合计** | | **822** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-engine-ssh`、`siphon-cli`、`siphon-ui`；
-REST / MCP 控制面、yt-dlp / gallery-dl 外部引擎、本地文件与播放列表引擎、
-WebDAV / FTP 目录展开、运行中热改单任务限速。
+**尚未实现**（阶段 2–5）：`siphon-cli`、`siphon-ui`；
+MCP 控制面、WebDAV / FTP 目录展开、代理运行时（`ManualProxy` / `PacProxy` /
+`CustomDns` / `Doh` / `Dot` 五项能力位仍无实现者）、运行中热改单任务限速、
+eD2K 限速、BT 的 `getTrackers` / `setSeedRatio` / `setSeedTime`。

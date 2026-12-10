@@ -589,6 +589,46 @@ impl DownloadManager {
         Ok(())
     }
 
+    /// 启动队列：把该队列里 `paused` / `error` 的任务全部恢复。
+    ///
+    /// `name` 为 `None` 表示所有队列。与 Swift `startQueue` 一致：**不是**调度器
+    /// 上的持久开关，而是「把这些任务放回可调度状态」的一次性动作 —— 之后新加
+    /// 的任务照常启动。
+    pub fn start_queue(self: &Arc<Self>, name: Option<&str>) -> usize {
+        let ids: Vec<TaskId> = self
+            .tasks()
+            .into_iter()
+            .filter(|record| {
+                name.is_none_or(|n| record.queue_name == n)
+                    && matches!(record.state.as_str(), "paused" | "error")
+            })
+            .map(|record| record.id)
+            .collect();
+        for id in &ids {
+            let _ = self.resume(id);
+        }
+        ids.len()
+    }
+
+    /// 停止队列：把该队列里 `active` / `pending` 的任务全部暂停。
+    ///
+    /// 暂停是逐任务的（句柄要等线程收尾），因此这里会阻塞到每个任务真的停下。
+    pub fn stop_queue(&self, name: Option<&str>) -> usize {
+        let ids: Vec<TaskId> = self
+            .tasks()
+            .into_iter()
+            .filter(|record| {
+                name.is_none_or(|n| record.queue_name == n)
+                    && matches!(record.state.as_str(), "active" | "pending")
+            })
+            .map(|record| record.id)
+            .collect();
+        for id in &ids {
+            let _ = self.pause(id);
+        }
+        ids.len()
+    }
+
     /// 删除。`delete_partial` 决定是否连 `.part` 与 sidecar 一起清。
     pub fn remove(&self, id: &str, delete_partial: bool) -> Result<(), ManagerError> {
         let (handle, engine) = {

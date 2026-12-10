@@ -31,10 +31,12 @@ pub mod child;
 mod engine;
 mod error;
 pub mod gallerydl;
+pub mod system_transfer;
 pub mod tools;
 pub mod ytdlp;
 
 pub use engine::{Cancel, CurlEngine, CurlRequest, Outcome, Progress};
 pub use error::CurlError;
 pub use gallerydl::{GalleryDlEngine, GalleryDlRequest};
+pub use system_transfer::{SystemProtocol, SystemRequest, SystemTransferEngine};
 pub use ytdlp::{YtDlpEngine, YtDlpRequest};

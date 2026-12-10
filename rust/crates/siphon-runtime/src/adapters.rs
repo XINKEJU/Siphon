@@ -194,6 +194,100 @@ pub fn local_driver() -> BlockingDriver {
     .with_cleanup(|task| remove_sidecars(&task.destination))
 }
 
+/// SSH 族与 NFS：`scp` / `rsync` / `sftp` 与 `mount_nfs`（系统工具桥）。
+///
+/// 承接的协议**按本机实际装了什么决定**：没装 `sftp` 时 `can_accept(sftp)`
+/// 就是 `false`，浏览器接管前能拿到诚实的答案，而不是先答应再失败。
+///
+/// 能力位刻意**不声明 `PerTaskLimit`**：scp/rsync 的限速是启动参数（生效），
+/// 但 sftp 没有限速参数。引擎级能力位是「整个引擎」的承诺，不能因为 3/4 个
+/// 协议支持就替 sftp 答应下来。
+pub fn system_driver() -> BlockingDriver {
+    system_driver_with(None::<String>, None::<String>, None::<String>)
+}
+
+pub fn system_driver_with(
+    scp: Option<String>,
+    rsync: Option<String>,
+    sftp: Option<String>,
+) -> BlockingDriver {
+    system_driver_with_tools(scp, rsync, sftp, None::<String>, None::<String>)
+}
+
+/// 同上，额外可指定 `mount_nfs` / `umount`（NFS 是挂载+拷贝，与 SSH 族两套参数）。
+pub fn system_driver_with_tools(
+    scp: Option<String>,
+    rsync: Option<String>,
+    sftp: Option<String>,
+    mount_nfs: Option<String>,
+    umount: Option<String>,
+) -> BlockingDriver {
+    let engine = Arc::new(
+        siphon_engine_external::SystemTransferEngine::new()
+            .with_tools(scp, rsync, sftp)
+            .with_mount_tools(mount_nfs, umount),
+    );
+    let mut protocols = Vec::new();
+    for protocol in [
+        siphon_engine_external::SystemProtocol::Scp,
+        siphon_engine_external::SystemProtocol::Rsync,
+        siphon_engine_external::SystemProtocol::Sftp,
+        siphon_engine_external::SystemProtocol::Nfs,
+    ] {
+        if engine.available(protocol) {
+            protocols.push(match protocol {
+                siphon_engine_external::SystemProtocol::Scp => DownloadProtocol::Scp,
+                siphon_engine_external::SystemProtocol::Rsync => DownloadProtocol::Rsync,
+                siphon_engine_external::SystemProtocol::Sftp => DownloadProtocol::Sftp,
+                _ => DownloadProtocol::Nfs,
+            });
+        }
+    }
+    BlockingDriver::new(
+        "system",
+        protocols,
+        Capabilities::none(),
+        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+            let protocol = siphon_engine_external::SystemProtocol::parse(task.protocol.as_str())
+                .ok_or_else(|| {
+                    EngineError::Failed(format!(
+                        "system 引擎不处理该协议：{}",
+                        task.protocol.as_str()
+                    ))
+                })?;
+            let mut req = siphon_engine_external::SystemRequest::new(
+                &task.source,
+                &task.destination,
+                protocol,
+            );
+            req.speed_limit = task.speed_limit;
+            req.cancel = Some(Arc::clone(cancel));
+            let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
+            let mut callback = |p: siphon_engine_external::Progress| {
+                progress(p.downloaded, p.total.unwrap_or(0));
+            };
+            let outcome =
+                engine
+                    .transfer(&req, &token, &mut callback)
+                    .map_err(|error| match error {
+                        siphon_engine_external::CurlError::ToolMissing { .. } => {
+                            EngineError::Unavailable {
+                                engine: "system".to_string(),
+                                reason: error.to_string(),
+                            }
+                        }
+                        other => EngineError::Failed(other.to_string()),
+                    })?;
+            Ok(EngineOutcome {
+                total: outcome.bytes + outcome.resumed_from.max(0),
+                downloaded: outcome.bytes,
+                resumed: outcome.resumed_from > 0,
+                peak_connections: 1,
+            })
+        },
+    )
+}
+
 /// yt-dlp：视频页面 → 媒体文件。
 ///
 /// `protocols` 是**空的**：同一段 https 地址可能是网页也可能是视频页，
@@ -340,6 +434,7 @@ pub fn default_registry(
     engines.push(Arc::new(ed2k_driver(
         siphon_engine_ed2k::ClientConfig::default(),
     )));
+    engines.push(Arc::new(system_driver()));
     engines.push(Arc::new(curl_driver()));
     // 这两个不参与协议路由（`supports()` 恒为 false），注册只是为了能被
     // `engine_for_task` 按名字找到。

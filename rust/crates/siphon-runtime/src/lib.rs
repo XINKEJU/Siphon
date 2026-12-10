@@ -70,7 +70,8 @@ pub mod probe;
 
 pub use adapters::{
     curl_driver, default_registry, ed2k_driver, gallerydl_driver, gallerydl_driver_with,
-    http_driver, local_driver, stream_driver, ytdlp_driver, ytdlp_driver_with,
+    http_driver, local_driver, stream_driver, system_driver, system_driver_with,
+    system_driver_with_tools, ytdlp_driver, ytdlp_driver_with,
 };
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 pub use bt::BtDriver;

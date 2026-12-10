@@ -2770,7 +2770,9 @@ dependencies = [
 name = "siphon-engine-external"
 version = "0.1.0"
 dependencies = [
+ "siphon-core",
  "siphon-engine-http",
+ "siphon-protocols",
  "tempfile",
  "thiserror 2.0.21",
 ]

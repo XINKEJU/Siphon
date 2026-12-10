@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），MCP / CLI / UI 未开始；SFTP 未开始。当前 797 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），MCP / CLI / UI 未开始。当前 822 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -193,9 +193,9 @@ rust/
     siphon-engine-stream/    HLS / DASH 解析 + SegmentAssembler（共用）
     siphon-engine-ed2k/      MD4、eD2K 哈希、TCP 客户端
     siphon-engine-bt/        librqbit 封装（BT / Magnet）
-    siphon-engine-ssh/       russh 封装（SFTP / SCP）
-    siphon-engine-external/  外部进程：curl（yt-dlp / gallery-dl / rsync 尚未接入）
-    siphon-runtime/          组合根：五个引擎的 trait 适配 + DownloadManager
+    siphon-engine-local/     本地导入（file:// 拷贝、data: URI）
+    siphon-engine-external/  外部进程：curl + yt-dlp + gallery-dl + scp/rsync/sftp/NFS
+    siphon-runtime/          组合根：九个引擎的 trait 适配 + DownloadManager
     siphon-api/              回环 REST + MCP + aria2 兼容 JSON-RPC + OpenAPI
     siphon-nm/               Native Messaging 网关 + 宿主清单安装器（两个独立二进制）
     siphon-cli/              命令行（独立二进制）
@@ -232,21 +232,25 @@ rust/
 - 校验和 + 完成尺寸策略（**零字节或截断不算成功**）✅
 - 原子改名 `.part → final` ✅
 
-### 阶段 2：流媒体与 P2P —— 部分完成（4/5）
+### 阶段 2：流媒体与 P2P —— 已完成（5/5）
 
-`siphon-engine-stream`（HLS/DASH）+ `siphon-engine-ed2k` + `siphon-engine-bt` + `siphon-engine-ssh`。
+`siphon-engine-stream`（HLS/DASH）+ `siphon-engine-ed2k` + `siphon-engine-bt` + SSH 族（**以系统工具桥的形式落在 `siphon-engine-external`**）。
 
 > 实际进度：`siphon-engine-stream` / `siphon-engine-ed2k` / `siphon-engine-external` /
-> `siphon-engine-bt` 已完成并纳入 workspace，且已通过 `siphon-runtime` 接进统一抽象层；
-> 只剩 `siphon-engine-ssh`（SFTP/SCP/rsync）未开始。下文仍保留原验收标准。
+> `siphon-engine-bt` / `siphon-engine-local` 全部完成并纳入 workspace，且已通过
+> `siphon-runtime` 接进统一抽象层。**SSH 族与 NFS 改走系统工具桥**
+> （`system_transfer.rs`：`scp` / `rsync` / `sftp` / `mount_nfs`），不引 `russh` ——
+> 与 1.5.3 的「SFTP 用 russh」选型相比，这是**体积优先**的最终取舍：三个工具
+> macOS 与主流 Linux 自带，省掉 1–2 MB 与 197 个传递依赖。代价：SFTP 靠 `sftp -b`
+> 批处理（无细粒度进度）、且没有 `russh` 那样的可控重连。
 
 HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` 拒绝、无 `EXT-X-ENDLIST` 判定为直播并轮询。
 
-`siphon-engine-bt` / `siphon-engine-ssh` 是**封装层**而非协议实现，按 1.5.3 节选定方案接入。验收标准：
+`siphon-engine-bt` 是**封装层**而非协议实现，按 1.5.3 节选定方案接入。验收标准：
 - `siphon-engine-bt`：`librqbit` 承接 BT/magnet；覆盖 `getFiles` / `getPeers` / `getTrackers` / `setSeedRatio` / `setSeedTime` 的语义（现有 UI 的五页进度窗口与自动化依赖这些）
 - **不移植 `Aria2Bootstrap`**（已决策不带 aria2c，见 1.5.4）：无进程管理、会话恢复、GID 收养逻辑；BT 状态持久化改由 `siphon-core` 统一管理
 - **MSE 退化处置（必做）**：至少实现「live peer 长期个位数 + dead 占比过高」时的 UI 降级提示；阶段 2 内评估补 MSE 补丁的可行性（难点见 1.5.4）
-- `siphon-engine-ssh`：`russh` + `russh-sftp` 承接 SFTP；SCP 仍走系统 OpenSSH（`.ssh` transport 未变）
+- SSH 族 / NFS：**已改为系统工具桥**（`siphon-engine-external::system_transfer`），`scp` / `rsync` / `sftp` / `mount_nfs` 四个外部工具，不引 `russh`（体积优先，见上）
 - Metalink：自写解析，输出镜像 + 校验和，喂给 `siphon-engine-http`
 - **必须重映射 `Aria2CompatRouter` 的 24 个方法语义**，保证 AriaNg / Motrix 接入不破；契约已固化到 `shared/contracts/aria2-rpc.v1.md`（见 4.5.2）
 
@@ -576,6 +580,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - `DownloadManager`：`ManagerConfig.prober`（`Option<Arc<dyn RangeProbe + Send + Sync>>`，手写 `Debug` 只标有没有），`open` 默认装 `HttpProbe`，`open_with` 不动它，因此测试注入 `None` 完全不碰网络。探测在**锁外**跑（与 `normalize` 同理），用户 option 打底、适配器头覆盖（`referer` 决定站点给不给真名）。
 - 探测失败不影响建任务：名字退化成路径末段或 `download-<id>`，不报错。
 - 测试 720 → **727**：protocols 242 → 243（`needs_probe` 形状表），runtime 44 → 50（probe 3 单测：HEAD 够用、HEAD 被拒走 Range GET、连接失败不当状态码；`add_url` 3 项：端点链接取服务端名、正常链接零探测、探测失败仍可下）。
+
+### 2026-12-11：SSH 族与 NFS 系统工具桥
+
+- `siphon-engine-external/src/system_transfer.rs`（新），对应 Swift `Engines/External/SystemTransferEngine.swift`：`scp` / `rsync` / `sftp` 走 OpenSSH，`nfs://` 走 `mount_nfs -o ro` + 分块拷贝 + `umount`。不内嵌 SSH 栈（`russh` 会拖进整套异步与加密实现），这三个工具 macOS 与主流 Linux 都自带。
+- **与 Swift 版唯一的架构差异是 SFTP**：Swift 借 aria2 的 libssh2，Rust 版没有 aria2，因此走 `sftp` 批处理，或者交给编译带 libssh2 的 curl（`curl --version` 的 Protocols 里有 `sftp`）。
+- 三条踩过的坑：① `sftp` 的 `-c` 是 **cipher** 不是命令，批处理只能走 `-b <file>`（临时文件，跑完删）；② `scp` / `rsync` 都带 `-q`，**退出码 0 也可能什么都没写**，完成判定必须看到「非空普通文件」，否则任务假绿；③ 限速单位各不相同 —— `rsync --bwlimit` 是 KiB/s，`scp -l` 是 Kbit/s（÷128），`sftp` 没有限速参数，所以 `system` 驱动**刻意不声明 `PerTaskLimit`**。
+- **远程路径要百分号解码**：`Uri::path()` 返回的是 URL 编码原文，直接交给 scp/sftp 会去传一个名叫 `a%20b.bin` 的文件。新增 `remote_path()` 用 `percent::decode_lossy` 解一次，`scp` 规格串与 sftp 批处理都用它。
+- NFS 不用 `fs::copy`：那是一次不可打断的内核拷贝，限速器没有介入点。改为 1 MiB 分块 + `TokenBucket`，取消可在块边界响应。挂载点用 `siphon-mount-<pid>-<原子序号>`（用 `pid + 路径长度` 会撞名）；**无论拷贝成败都卸载**，否则下次同名挂载直接失败。
+- AFP 明确报错（现代 macOS 已移除 `mount_afp`），不假装能转。
+- 路由：`default_registry` 把 `system` 插在 `curl` 之前 —— curl 也认 `scp://` / `sftp://`，但它是子进程实现、没有进度回调、取消只能杀进程。协议按 `engine.available()` **动态决定**：没装 `sftp` 就 `can_accept(Sftp) == false`，不静默落到 curl 去猜。
+- 测试 797 → **822**：external 34 → 47（`system_transfer` 6 单测 + 6 真子进程：真 sftp 读批处理、`-b` 内容正确、scp 退出码 0 无文件报错、非零退出带 stderr、取消返回 cancelled、NFS 挂载→拷贝→卸载），runtime 67 → 79（`system_transfer` 8 端到端：scp 落盘、零退出无文件为 error、失败带 stderr、sftp 走批处理且临时文件被清、缺 sftp 时协议不可接、NFS 挂载拷贝卸载、挂载点为空也要卸载，`default_registry` 里 `curl` 排在协议路由末位）。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 

@@ -133,8 +133,15 @@ impl ControlBackend for ControlFace {
                 "pause" => self.0.pause(id),
                 "resume" | "start" => self.0.resume(id),
                 "remove" | "delete" => self.0.remove(id, true),
-                // 队列级动作需要调度器的队列开关，本层尚无对应接口。
-                "start_queue" | "stop_queue" => return ActOutcome::unsupported(),
+                // 队列级动作对整队生效（`/act` 不带队列名，与 Swift 一致）。
+                "start_queue" => {
+                    self.0.start_queue(None);
+                    continue;
+                }
+                "stop_queue" => {
+                    self.0.stop_queue(None);
+                    continue;
+                }
                 _ => return ActOutcome::unsupported(),
             };
             if let Err(error) = result {
