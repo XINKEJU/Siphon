@@ -87,7 +87,7 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并**） | 123 |
+| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并**） | 124 |
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配） | 179 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
@@ -96,8 +96,8 @@ rust/
 | `siphon-protocols` | 完成（含 **站点适配器接入归一化**） | 242 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager + **HttpFetcher**；9 单测 + 14 端到端 + 1 doctest） | 24 |
-| **合计** | | **699** |
+| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager（含 **add_url**）+ HttpFetcher + 命名净化；17 单测 + 26 端到端 + 1 doctest） | 44 |
+| **合计** | | **720** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。

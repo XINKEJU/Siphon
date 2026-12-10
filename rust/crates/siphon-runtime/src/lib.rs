@@ -54,18 +54,24 @@
 //!
 //! 真实路径把 `NoFetcher` 换成 `HttpFetcher::new()`；认领的 host 会额外发一次
 //! 页面请求（上限 16 MiB），失败**报告**而不是排个死任务。
+//!
+//! 这条链路已经接进 [`DownloadManager::add_url`]：一个输入可以产出多条任务
+//! （播放列表 / Metalink / Gofile 多文件），命名与落点由 [`naming`] 负责
+//! （净化远端名字、同名不覆盖、大小写不敏感）。
 
 pub mod adapters;
 pub mod blocking;
 pub mod bt;
 pub mod fetch;
 pub mod manager;
+pub mod naming;
 
 pub use adapters::{curl_driver, default_registry, ed2k_driver, http_driver, stream_driver};
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 pub use bt::BtDriver;
 pub use fetch::HttpFetcher;
 pub use manager::{DownloadManager, ManagerConfig, ManagerError};
+pub use naming::{sanitize_file_name, unique_destination};
 // 预解析入口的再导出：调用方（CLI / REST / UI）不必直接依赖 siphon-protocols。
 pub use siphon_protocols::{
     FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, normalize,

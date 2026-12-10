@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 699 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析与「按 URL 加任务」（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 720 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -509,7 +509,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
 - 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。eD2K 不声明 `PerTaskLimit`（限速仍空实现）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
 - 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
-- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速。~~`site_adapters` 未接预解析~~（见下一条）；`playlist` / `metalink` 已在归一化内展开，但**管理器还没有「按 URL 加任务」的入口**（命名、落点、id 生成属下一步）。
+- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速。~~`site_adapters` 未接预解析~~、~~管理器无「按 URL 加任务」入口~~（均由后续两条实施记录补齐）。仍缺：HTTP 引擎的远端文件名探测（`remote_filename::suggested_name` 需要一个 `RangeProbe` 实现，接上后可在 URL 无文件名时拿到 `Content-Disposition` 里的真名）。
 
 ### 2026-12-11：站点适配器接入预解析阶段
 
@@ -519,6 +519,17 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **合并规则**：适配器产出的头叠加在调用方 option 之上（同名键以适配器为准，它知道该站点要什么）；用户独有的 `cookie` / `authorization` 适配器不产出，原样保留。`origin` 始终是用户粘贴的原文 —— 直链会过期，重试要重新解析。
 - **真实抓取器** `siphon-runtime/src/fetch.rs`：ureq + 10 s 连接 / 20 s 读超时、默认桌面 UA（调用方可覆盖）、**16 MiB 响应上限**（多读 1 字节判定超限，不把大文件读进内存）、非 2xx/3xx 一律错误。
 - 测试 686 → **699**：protocols 233 → 242（直链形状、直链不抓取、Drive 页面 → 直链 + Referer + 文件名、同键覆盖、认领失败报错、状态码与传输失败分开报、未认领 host 不透传抓取、播放列表条目同样过适配器），runtime 20 → 24（9 单测 + 14 端到端 + 1 doctest：默认 UA、调用方 UA 优先、404 是状态错误而非正文）。
+
+### 2026-12-11：`DownloadManager::add_url`（把预解析接进任务表）
+
+- **链路**：`normalize`（站点适配器 / 播放列表 / Metalink）→ 命名与落点 → 入表 → 调度。一个输入可产出多条任务（M3U、Metalink、Gofile 多文件），返回新建 id 列表。
+- **三段锁用法**：锁外归一化（会发网络请求，绝不能持锁）→ 锁内「协议可行性预检 + 命名/落点/建记录」（不碰引擎）→ 锁外 `start_pending`。预检先跑完整批，避免「一半进表、一半报没有引擎」。
+- **命名**（`siphon-runtime/src/naming.rs`）：名字来自远端（`og:title`、`Content-Disposition`、URL 末段），一律净化——路径分隔符与 NUL 换 `_`、控制字符丢弃、尾部点/空格删除、整名全是点时拒绝、Windows 保留名加 `_`、按字符截断到 180（不切坏 UTF-8）。数字与百分号编码的中文名由 `Uri::last_path_component` 解码。
+- **落点**：`a.zip` → `a (1).zip` → `a (2).zip`；比较用**小写路径**（macOS/Windows 默认大小写不敏感），并同时看磁盘已存在文件与「本轮已分配」集合——只看磁盘会在并发 `add_url` 时撞名。
+- **id**：`<毫秒时间戳 hex>-<序号 hex>`，与表内已有 id 比对；不引 UUID 依赖（跨设备合并任务表不是本层目标）。
+- **配置**：`ManagerConfig` 新增 `download_dir`（默认 `<HOME>/Downloads`，取不到 `HOME` 用 `USERPROFILE`，再退回任务库目录）与 `normalize_settings`。`open_with(config, registry, fetcher)` 允许注入抓取后端，`open` 用 `HttpFetcher`。`ManagerError` 新增 `Normalize(#[from] NormalizeError)`。
+- **已知大小**先写进 `total`（排队时就能显示总量），引擎实测后会覆盖；`origin` 保留用户原文，`options` 保留适配器头。
+- 测试 699 → **720**：core 123 → 124（`TaskRecord::new` 产出能过读盘校验的 pending 行）；runtime 24 → 44（naming 8 单测：净化/截断/保留名/大小写不敏感/点文件/已存在文件；`add_url` 12 项：直链建任务并调度、百分号解码、适配器名/Referer/origin、M3U 展开两条、磁盘同名不覆盖、两次调用不撞、`..%2F` 不越出下载目录、认领失败不留半条、无引擎整批拒绝、option 落表、默认 HttpFetcher 路径）。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 
@@ -574,7 +585,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入（protocols 242、runtime 24），当前累计 699（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 720（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。

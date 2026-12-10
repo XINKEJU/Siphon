@@ -45,12 +45,18 @@ pub enum ManagerError {
     NoEngine(String),
     #[error("{0}")]
     Engine(#[from] EngineError),
+    /// 预解析失败（链接写错、站点适配器报「文件已删除」等）。
+    #[error("{0}")]
+    Normalize(#[from] siphon_protocols::NormalizeError),
 }
 
 /// 管理器配置。默认值对齐 Swift 版观感：4 并发、单队列。
 #[derive(Debug, Clone)]
 pub struct ManagerConfig {
+    /// 任务库目录（`tasks.json` 及其备份）。
     pub directory: PathBuf,
+    /// 下载文件落点。默认 `<HOME>/Downloads`，`HOME` 取不到时退回任务库目录。
+    pub download_dir: PathBuf,
     pub global_concurrent: usize,
     pub queues: QueueTable,
     /// 手动全局限速（字节/秒）。
@@ -59,13 +65,17 @@ pub struct ManagerConfig {
     pub turtle_limit: Option<i64>,
     /// 「只在用电脑时限速」：用户离开时不限速。
     pub only_when_active: bool,
+    /// 预解析配置（IPFS 网关 / S3 签名）。
+    pub normalize_settings: siphon_protocols::Settings,
 }
 
 impl ManagerConfig {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
+        let directory = directory.into();
         let global_concurrent = 4;
         Self {
-            directory: directory.into(),
+            download_dir: default_download_dir(&directory),
+            directory,
             global_concurrent,
             // 必须有一个默认队列：任务行总带 `queueName`，队列表为空时
             // 调度器会退化为「单一默认队列」，但显式给出更利于 UI 与诊断。
@@ -73,8 +83,18 @@ impl ManagerConfig {
             global_limit: None,
             turtle_limit: None,
             only_when_active: false,
+            normalize_settings: siphon_protocols::Settings::default(),
         }
     }
+}
+
+/// `<HOME>/Downloads`；取不到 `HOME`（Windows 上常有 `USERPROFILE`）时退回任务库目录。
+fn default_download_dir(fallback: &std::path::Path) -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .map(|home| home.join("Downloads"))
+        .unwrap_or_else(|| fallback.to_path_buf())
 }
 
 struct Inner {
@@ -89,6 +109,11 @@ struct Inner {
     only_when_active: bool,
     user_active: bool,
     dirty: bool,
+    /// 下载文件落点（`add_url` 用）。
+    download_dir: PathBuf,
+    /// 预解析（站点适配器 / 播放列表 / Metalink）的抓取后端。
+    fetcher: Arc<dyn siphon_protocols::Fetcher + Send + Sync>,
+    normalize_settings: siphon_protocols::Settings,
 }
 
 /// 下载管理器。所有公开方法都可从任意线程调用。
@@ -106,6 +131,18 @@ impl DownloadManager {
     pub fn open(
         config: ManagerConfig,
         registry: EngineRegistry,
+    ) -> Result<(Arc<Self>, siphon_core::store::LoadReport), ManagerError> {
+        Self::open_with(config, registry, Arc::new(crate::fetch::HttpFetcher::new()))
+    }
+
+    /// 同 [`Self::open`]，但由调用方决定预解析的抓取后端。
+    ///
+    /// 生产路径用 [`crate::HttpFetcher`]；测试与嵌入式用法注入内存实现，
+    /// 这样「按 URL 加任务」的编排可以在完全离线的条件下验证。
+    pub fn open_with(
+        config: ManagerConfig,
+        registry: EngineRegistry,
+        fetcher: Arc<dyn siphon_protocols::Fetcher + Send + Sync>,
     ) -> Result<(Arc<Self>, siphon_core::store::LoadReport), ManagerError> {
         let (mut store, report) = TaskStore::open(config.directory.clone());
         // 恢复语义：非终态降为 paused（引擎句柄不过夜），并清掉 `wasActive` 以外的
@@ -127,6 +164,9 @@ impl DownloadManager {
             only_when_active: config.only_when_active,
             user_active: true,
             dirty: false,
+            download_dir: config.download_dir,
+            fetcher,
+            normalize_settings: config.normalize_settings,
         };
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
@@ -179,6 +219,11 @@ impl DownloadManager {
         self.lock().store.directory().to_path_buf()
     }
 
+    /// 下载文件落点（`add_url` 用的目录）。
+    pub fn download_dir(&self) -> PathBuf {
+        self.lock().download_dir.clone()
+    }
+
     // ------------------------------------------------------------ 增删改
 
     /// 加入任务。已存在的同 id 视为更新（保持原位置）。
@@ -195,6 +240,100 @@ impl DownloadManager {
         }
         self.start_pending();
         Ok(id)
+    }
+
+    /// 按 URL 加任务：预解析 → 命名与落点 → 入表 → 调度。
+    ///
+    /// 一个输入可能产出多条任务（播放列表、Metalink、Gofile 多文件），返回新建的
+    /// id 列表。三段的锁用法继承 [`Self::start_pending`] 的原则：
+    ///
+    /// ```text
+    ///   锁外： normalize（会发网络请求，绝不能持锁）
+    ///   锁内： 协议可行性预检 + 命名/落点/建记录（无引擎调用）
+    ///   锁外： start_pending（提交引擎、等回调）
+    /// ```
+    ///
+    /// 命名与落点必须在锁内算：两个并发 `add_url` 抢同名文件时，只看磁盘是否
+    /// 存在是不够的（文件还没创建），必须连「本轮已分配」一起比较。
+    pub fn add_url(
+        self: &Arc<Self>,
+        input: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<TaskId>, ManagerError> {
+        let (settings, fetcher, download_dir) = {
+            let inner = self.lock();
+            (
+                inner.normalize_settings.clone(),
+                Arc::clone(&inner.fetcher),
+                inner.download_dir.clone(),
+            )
+        };
+        let requests = siphon_protocols::normalize(input, options, &settings, fetcher.as_ref())?;
+
+        let mut created = Vec::with_capacity(requests.len());
+        {
+            let mut inner = self.lock();
+            // 先整体预检：一半任务进表、一半报「没有引擎」是不可接受的状态。
+            for req in &requests {
+                if !inner.registry.can_accept(req.proto) {
+                    return Err(ManagerError::NoEngine(req.proto.as_str().to_string()));
+                }
+            }
+            let queue_name = inner
+                .scheduler
+                .queues()
+                .default_queue()
+                .map(|q| q.name.clone())
+                .unwrap_or_else(|| "main".to_string());
+            let mut taken: BTreeSet<String> = inner
+                .store
+                .records()
+                .iter()
+                .map(|r| r.destination.to_lowercase())
+                .collect();
+            let mut ids: BTreeSet<TaskId> =
+                inner.store.records().iter().map(|r| r.id.clone()).collect();
+
+            for req in requests {
+                let id = fresh_id(&ids);
+                ids.insert(id.clone());
+                let name = task_name(&req, &id);
+                let destination =
+                    crate::naming::unique_destination(&download_dir, &name, &mut taken);
+                let mut record = TaskRecord::new(
+                    id.clone(),
+                    name,
+                    req.url.to_string(),
+                    destination.to_string_lossy(),
+                    req.proto,
+                );
+                record.queue_name = queue_name.clone();
+                // `origin` 是用户粘贴的原文：适配器给的是短命直链，重试要重新解析。
+                record.origin = Some(req.origin);
+                if !req.options.is_empty() {
+                    record.options = Some(req.options);
+                }
+                record.checksum = req.checksum;
+                if !req.mirrors.is_empty() {
+                    record.mirrors = Some(req.mirrors.iter().map(|u| u.to_string()).collect());
+                }
+                if !req.piece_hashes.is_empty() {
+                    record.piece_hashes = Some(req.piece_hashes);
+                }
+                if req.piece_length > 0 {
+                    record.piece_length = Some(req.piece_length);
+                }
+                // 已知大小先填上：任务在排队时就能显示总量，引擎随后会以实测覆盖。
+                if let Some(size) = req.expected_size.filter(|n| *n > 0) {
+                    record.total = size;
+                }
+                inner.store.upsert(record);
+                created.push(id);
+            }
+            inner.dirty = true;
+        }
+        self.start_pending();
+        Ok(created)
     }
 
     /// 调度一轮：把能启动的 pending 任务交出去。
@@ -519,6 +658,34 @@ impl Inner {
             0,
         )
     }
+}
+
+// ---------------------------------------------------------------- 命名与 id
+
+/// 任务名：适配器给的名字优先，其次 URL 末段，最后退回 id。
+///
+/// 三个来源都不可信（远端页面可任意构造），一律过 [`crate::naming::sanitize_file_name`]。
+fn task_name(req: &siphon_protocols::NormalizedRequest, id: &TaskId) -> String {
+    req.suggested_name
+        .as_deref()
+        .and_then(crate::naming::sanitize_file_name)
+        .or_else(|| crate::naming::sanitize_file_name(&req.url.last_path_component()))
+        .unwrap_or_else(|| format!("download-{id}"))
+}
+
+/// 不与 `existing` 冲突的任务 id：毫秒时间戳（16 进制）+ 进程内自增序号。
+///
+/// 不用 UUID：不引入依赖，本地唯一性足够（跨设备合并任务表不是本层的目标）。
+/// 同一毫秒内连续加任务时靠序号区分，序号已被占用就继续试。
+fn fresh_id(existing: &BTreeSet<TaskId>) -> TaskId {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    (0..10_000u32)
+        .map(|seq| format!("{millis:x}-{seq:x}"))
+        .find(|candidate| !existing.contains(candidate))
+        .unwrap_or_else(|| format!("{millis:x}-x"))
 }
 
 // ---------------------------------------------------------------- 时间

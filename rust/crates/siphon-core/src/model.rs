@@ -307,6 +307,53 @@ impl TaskRecord {
     /// 落盘前必须剥离的敏感 option 键（小写比较）。
     const SENSITIVE_OPTIONS: [&'static str; 2] = ["cookie", "authorization"];
 
+    /// 新建一条**待下载**记录：状态 `pending`、计数清零、可选字段全空。
+    ///
+    /// 队列名先给 `"main"`（调度器对未知队列会回退到默认队列，但显式给出更利于
+    /// 诊断），调用方按需改写。大小、校验和、镜像等由调用方在拿到记录后填。
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        source: impl Into<String>,
+        destination: impl Into<String>,
+        proto: DownloadProtocol,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            source: source.into(),
+            destination: destination.into(),
+            proto: proto.as_str().to_string(),
+            state: crate::state::DownloadState::Pending.as_str().to_string(),
+            queue_name: "main".to_string(),
+            downloaded: 0,
+            total: 0,
+            error: None,
+            last_attempt_at: None,
+            completed_at: None,
+            uploaded: None,
+            origin: None,
+            options: None,
+            checksum: None,
+            mirrors: None,
+            piece_hashes: None,
+            piece_length: None,
+            speed_limit: None,
+            priority: None,
+            boost: None,
+            connections: None,
+            ytdlp: None,
+            ytdlp_format: None,
+            gallerydl: None,
+            hls_bandwidth: None,
+            category: None,
+            note: None,
+            start_at: None,
+            was_active: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
     /// 剥离私密窗口的敏感 option。
     ///
     /// 私密窗口下载的 cookie / authorization **永不落盘**，即使该行被保留。
@@ -552,5 +599,23 @@ mod tests {
         rec.downloaded = 500;
         // total == 0 表示未知大小，不是不一致。
         assert!(rec.validate().is_empty());
+    }
+
+    #[test]
+    fn new_record_is_a_valid_pending_row() {
+        let rec = TaskRecord::new(
+            "t1",
+            "a.zip",
+            "https://example.com/a.zip",
+            "/tmp/a.zip",
+            DownloadProtocol::Https,
+        );
+        assert_eq!(rec.state, "pending");
+        assert_eq!(rec.queue_name, "main");
+        assert_eq!(rec.proto, "https");
+        assert_eq!(rec.downloaded, 0);
+        assert_eq!(rec.total, 0);
+        // 新建行必须能通过读盘的防御性校验（否则一落盘就成了坏行）。
+        assert!(rec.validate().is_empty(), "{:?}", rec.validate());
     }
 }

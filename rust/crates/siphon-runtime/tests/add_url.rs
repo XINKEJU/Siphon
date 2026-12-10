@@ -1,0 +1,345 @@
+//! `add_url`：预解析（站点适配器 / 播放列表）→ 命名与落点 → 入表 → 调度。
+//!
+//! 用可编排的假引擎 + 内存 fetcher：测的是**编排**（谁被建出来、名字与落点怎么
+//! 定、失败会不会留下半条任务），真网络与真传输由各引擎/协议层自己的测试覆盖。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use siphon_core::engine::{
+    Capabilities, DownloadEngine, EngineError, EngineHandle, EngineOutcome, EngineProgress,
+    EngineRegistry, EngineSink, EngineTask,
+};
+use siphon_core::model::DownloadProtocol;
+use siphon_protocols::{FetchError, Fetcher, Uri};
+use siphon_runtime::{DownloadManager, HttpFetcher, ManagerConfig, ManagerError};
+use tempfile::TempDir;
+
+// ---------------------------------------------------------------- 假件
+
+/// 按 URL 返回预置页面；未预置的 URL 一律 404。
+struct MapFetcher(Mutex<BTreeMap<String, String>>);
+
+impl MapFetcher {
+    fn new(pairs: &[(&str, &str)]) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )))
+    }
+}
+
+impl Fetcher for MapFetcher {
+    fn fetch_text(&self, url: &Uri, _headers: &[(String, String)]) -> Result<String, FetchError> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&url.to_string())
+            .cloned()
+            .ok_or(FetchError::Status(404))
+    }
+}
+
+/// 提交即报完成的引擎：验证「加任务」确实走到了调度。
+struct Instant {
+    name: &'static str,
+}
+
+impl DownloadEngine for Instant {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        matches!(protocol, DownloadProtocol::Http | DownloadProtocol::Https)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::none()
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        let id = task.id.clone();
+        let total = 1;
+        thread::spawn(move || {
+            sink.progress(
+                &id,
+                EngineProgress {
+                    downloaded: total,
+                    total,
+                    ..Default::default()
+                },
+            );
+            sink.finished(
+                &id,
+                EngineOutcome {
+                    total,
+                    downloaded: total,
+                    ..Default::default()
+                },
+            );
+        });
+        Ok(EngineHandle::new(self.name, 1))
+    }
+
+    fn pause(&self, _handle: &EngineHandle) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn resume(
+        &self,
+        _handle: &EngineHandle,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn remove(&self, _handle: &EngineHandle, _delete_partial: bool) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
+fn setup(fetcher: Arc<dyn Fetcher + Send + Sync>) -> (Arc<DownloadManager>, TempDir, TempDir) {
+    let store = TempDir::new().unwrap();
+    let downloads = TempDir::new().unwrap();
+    let mut config = ManagerConfig::new(store.path());
+    config.download_dir = downloads.path().to_path_buf();
+    let registry = EngineRegistry::new(vec![Arc::new(Instant { name: "instant" }) as Arc<_>]);
+    let (manager, _report) = DownloadManager::open_with(config, registry, fetcher).unwrap();
+    (manager, store, downloads)
+}
+
+fn opts() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
+// ---------------------------------------------------------------- 用例
+
+#[test]
+fn plain_url_becomes_one_task_and_starts() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+
+    let record = manager.get(&ids[0]).unwrap();
+    assert_eq!(record.name, "a.zip");
+    assert_eq!(record.proto, "https");
+    assert_eq!(record.source, "https://example.com/files/a.zip");
+    assert_eq!(
+        record.origin.as_deref(),
+        Some("https://example.com/files/a.zip")
+    );
+    assert_eq!(
+        record.destination,
+        downloads.path().join("a.zip").to_string_lossy()
+    );
+    // 假引擎提交后立刻报完成：状态只会是 active 或 completed（取决于回调线程
+    // 有没有抢在断言之前跑完），两者都证明任务确实被调度出去了。
+    assert!(
+        matches!(record.state.as_str(), "active" | "completed"),
+        "{}",
+        record.state
+    );
+}
+
+#[test]
+fn percent_encoded_basename_is_decoded() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    let ids = manager
+        .add_url("https://example.com/%E6%8A%A5%E5%91%8A.pdf", &opts())
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    assert_eq!(record.name, "报告.pdf");
+    assert_eq!(
+        record.destination,
+        downloads.path().join("报告.pdf").to_string_lossy()
+    );
+}
+
+const DRIVE_PAGE: &str = r#"<html><head>
+    <title>quarterly-report.pdf - Google Drive</title>
+    <meta property="og:title" content="quarterly-report.pdf">
+    </head><body><form><input name="confirm" value="v2"></form></body></html>"#;
+
+#[test]
+fn site_adapter_output_drives_name_headers_and_origin() {
+    let page = "https://drive.google.com/file/d/1AbCdEfGh/view";
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[(page, DRIVE_PAGE)]));
+    let ids = manager.add_url(page, &opts()).unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+
+    assert_eq!(record.name, "quarterly-report.pdf");
+    assert!(
+        record
+            .source
+            .starts_with("https://drive.usercontent.google.com/download"),
+        "{}",
+        record.source
+    );
+    // 原始链接留在 origin：直链过期后要重新解析。
+    assert_eq!(record.origin.as_deref(), Some(page));
+    // 适配器给的 Referer 进 option（小写键，供 core 的 HEADER_OPTIONS 识别）。
+    let options = record.options.as_ref().expect("options");
+    assert_eq!(
+        options.get("referer").map(String::as_str),
+        Some("https://drive.google.com/")
+    );
+    assert_eq!(
+        record.destination,
+        downloads
+            .path()
+            .join("quarterly-report.pdf")
+            .to_string_lossy()
+    );
+}
+
+#[test]
+fn playlist_expands_into_one_task_per_entry() {
+    let list = "https://a.example/list.m3u";
+    let body = "#EXTINF:1,First Track\nhttps://cdn.example/1.mp3\n#EXTINF:1,Second Track\nhttps://cdn.example/2.mp3\n";
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[(list, body)]));
+    let ids = manager.add_url(list, &opts()).unwrap();
+    assert_eq!(ids.len(), 2);
+
+    let names: Vec<String> = ids.iter().map(|id| manager.get(id).unwrap().name).collect();
+    assert_eq!(names, ["First Track", "Second Track"]);
+}
+
+#[test]
+fn existing_file_on_disk_is_not_overwritten() {
+    let store = TempDir::new().unwrap();
+    let downloads = TempDir::new().unwrap();
+    fs::write(downloads.path().join("a.zip"), b"already here").unwrap();
+
+    let mut config = ManagerConfig::new(store.path());
+    config.download_dir = downloads.path().to_path_buf();
+    let registry = EngineRegistry::new(vec![Arc::new(Instant { name: "instant" }) as Arc<_>]);
+    let (manager, _) = DownloadManager::open_with(config, registry, MapFetcher::new(&[])).unwrap();
+
+    let ids = manager
+        .add_url("https://example.com/a.zip", &opts())
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    assert_eq!(record.name, "a.zip");
+    assert_eq!(
+        record.destination,
+        downloads.path().join("a (1).zip").to_string_lossy()
+    );
+    // 已有文件没被动过。
+    assert_eq!(
+        fs::read_to_string(downloads.path().join("a.zip")).unwrap(),
+        "already here"
+    );
+}
+
+#[test]
+fn two_calls_with_same_name_get_distinct_destinations() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    let first = manager
+        .add_url("https://example.com/a.zip", &opts())
+        .unwrap();
+    let second = manager
+        .add_url("https://example.com/a.zip", &opts())
+        .unwrap();
+    assert_ne!(first[0], second[0], "id 必须不同");
+    let d1 = manager.get(&first[0]).unwrap().destination;
+    let d2 = manager.get(&second[0]).unwrap().destination;
+    assert_eq!(d1, downloads.path().join("a.zip").to_string_lossy());
+    assert_eq!(d2, downloads.path().join("a (1).zip").to_string_lossy());
+}
+
+#[test]
+fn traversal_in_name_stays_inside_download_dir() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    let ids = manager
+        .add_url("https://example.com/..%2F..%2Fetc%2Fpasswd", &opts())
+        .unwrap();
+    let destination = std::path::PathBuf::from(&manager.get(&ids[0]).unwrap().destination);
+    assert_eq!(
+        destination.parent().unwrap(),
+        downloads.path(),
+        "落点必须仍在下载目录里：{destination:?}"
+    );
+    assert!(
+        !destination
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains('/')
+    );
+}
+
+#[test]
+fn claimed_site_failure_leaves_no_half_task() {
+    let page = "https://www.mediafire.com/file/abc/report.pdf/file";
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[(
+        page,
+        "<html><title>report.pdf | MediaFire</title></html>",
+    )]));
+    let err = manager.add_url(page, &opts()).unwrap_err();
+    assert!(matches!(err, ManagerError::Normalize(_)), "{err}");
+    assert!(manager.is_empty(), "失败的输入不该留下任务");
+}
+
+#[test]
+fn unsupported_protocol_is_rejected_before_anything_is_added() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    // sftp 没有注册引擎：整批拒绝，不留半条任务。
+    let input = "sftp://example.com/a.zip";
+    let err = manager.add_url(input, &opts()).unwrap_err();
+    assert!(matches!(err, ManagerError::NoEngine(_)), "{err}");
+    assert!(manager.is_empty());
+}
+
+#[test]
+fn options_reach_the_task_record() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    let mut options = BTreeMap::new();
+    options.insert("user-agent".to_string(), "Siphon/1.0".to_string());
+    options.insert("cookie".to_string(), "sid=abc".to_string());
+    let ids = manager
+        .add_url("https://example.com/a.zip", &options)
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    let saved = record.options.as_ref().unwrap();
+    assert_eq!(
+        saved.get("user-agent").map(String::as_str),
+        Some("Siphon/1.0")
+    );
+    assert_eq!(saved.get("cookie").map(String::as_str), Some("sid=abc"));
+}
+
+#[test]
+fn default_manager_uses_real_http_fetcher() {
+    // 不注入 fetcher 的默认路径：未认领的 host 直接透传，不发请求即可成功。
+    let store = TempDir::new().unwrap();
+    let registry = EngineRegistry::new(vec![Arc::new(Instant { name: "instant" }) as Arc<_>]);
+    let (manager, _report) =
+        DownloadManager::open(ManagerConfig::new(store.path()), registry).unwrap();
+    assert!(manager.download_dir().ends_with("Downloads"));
+    let ids = manager
+        .add_url("https://example.com/offline.zip", &opts())
+        .unwrap();
+    assert_eq!(manager.get(&ids[0]).unwrap().name, "offline.zip");
+}
+
+#[test]
+fn http_fetcher_is_usable_as_the_injected_backend() {
+    // 类型层面确认 HttpFetcher 满足 `Arc<dyn Fetcher + Send + Sync>`。
+    let store = TempDir::new().unwrap();
+    let registry = EngineRegistry::new(vec![Arc::new(Instant { name: "instant" }) as Arc<_>]);
+    let fetcher: Arc<dyn Fetcher + Send + Sync> = Arc::new(HttpFetcher::new());
+    let (manager, _report) =
+        DownloadManager::open_with(ManagerConfig::new(store.path()), registry, fetcher).unwrap();
+    assert_eq!(manager.len(), 0);
+}
