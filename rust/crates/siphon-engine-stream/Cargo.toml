@@ -1,0 +1,19 @@
+[package]
+name = "siphon-engine-stream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+siphon-protocols = { path = "../siphon-protocols" }
+siphon-engine-http = { path = "../siphon-engine-http" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -490,6 +490,18 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ## 实施记录
 
+### 2026-12-10：阶段 2 第一块（HLS / DASH）完成
+
+新增 `siphon-engine-stream`（25 测试：14 解析 + 11 端到端）。
+
+- **解析**：HLS 主/媒体播放列表、`EXT-X-BYTERANGE` 隐式续接、`EXT-X-MAP` fMP4、AUDIO rendition 与变体关联、AES-128 IV；DASH `SegmentTemplate`（`$Number$` 定长 / `SegmentTimeline`）、`SegmentList`、音视频 AdaptationSet 识别。
+- **下载**：有界并发（默认 6）、严格顺序落盘、分片级续传（`<dest>.siphon-resume.json`，指纹校验）、令牌桶限速、磁盘空间守卫。
+- **直播**：无 `EXT-X-ENDLIST` 时按 4 秒轮询追加新分片，直到收尾或取消。
+- **DRM**：`SAMPLE-AES` / `SAMPLE-AES-CTR` / 非 `identity` 的 `KEYFORMAT` 在解析后立即拒绝，绝不抓取分片。
+- **分离音轨**：HLS AUDIO rendition 与 DASH audio AdaptationSet 单独下载；合并只在系统存在 `ffmpeg` 时进行（`-c copy`，不重编码），否则保留视频轨——与 Swift 版「合并失败保留可播放视频」一致。
+
+与 Swift 版的有意差异（均为修补）：`$Time$` / `$Bandwidth$` 占位符、AdaptationSet 级 `SegmentTemplate` 与 MPD/Period/AdaptationSet 三级 `BaseURL` 继承；AES 密钥取不到时报错而不是把密文当成品；DASH 输出保持碎片化 MP4（Swift 在 macOS 上用 AVFoundation 压平）。
+
 ### 2026-12-09：阶段 0 + 阶段 1 完成
 
 **workspace**：`edition = 2024`、`resolver = "3"`、MSRV 1.89；release 用 `opt-level = "z"` + LTO + `codegen-units = 1` + `panic = "abort"` + `strip`。

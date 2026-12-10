@@ -537,6 +537,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "siphon-engine-stream"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "siphon-engine-http",
+ "siphon-protocols",
+ "tempfile",
+ "thiserror",
+ "ureq",
+]
+
+[[package]]
 name = "siphon-protocols"
 version = "0.1.0"
 dependencies = [

@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/siphon-core", "crates/siphon-engine-http", "crates/siphon-protocols"]
+members = [
+    "crates/siphon-core",
+    "crates/siphon-engine-http",
+    "crates/siphon-engine-stream",
+    "crates/siphon-protocols",
+]
 
 [workspace.package]
 version = "0.1.0"
