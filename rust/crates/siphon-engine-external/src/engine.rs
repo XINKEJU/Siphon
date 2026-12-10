@@ -18,6 +18,16 @@ use crate::error::CurlError;
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
+    /// 复用外部标志（统一引擎抽象层用）。
+    pub fn from_flag(flag: Arc<AtomicBool>) -> Self {
+        Self(flag)
+    }
+
+    /// 取出内部标志。
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }

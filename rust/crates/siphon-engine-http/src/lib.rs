@@ -32,7 +32,9 @@ pub use checksum::{Algorithm, ChecksumError, ChecksumSpec};
 pub use completion::{Evidence, failure as completion_failure};
 pub use disk_guard::{ensure_capacity, required_bytes};
 pub use domain_conn::DomainConnPolicy;
-pub use engine::{DownloadEngine, DownloadOutcome, DownloadRequest, EngineError, ProbeInfo};
+pub use engine::{
+    DownloadEngine, DownloadOutcome, DownloadRequest, EngineError, ProbeInfo, ProgressFn,
+};
 pub use host_health::HostHealthStore;
 pub use mirror::{MirrorEndpoint, MirrorSelector, pick_endpoint};
 pub use net_failure::NetFailure;

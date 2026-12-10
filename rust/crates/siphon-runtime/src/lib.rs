@@ -1,0 +1,41 @@
+//! 组合根：把五个引擎接到 [`siphon_core`] 的统一抽象层上。
+//!
+//! # 这一层为什么存在
+//!
+//! 引擎 crate 之间互不认识，`siphon-core` 也不依赖任何引擎（否则核心会被
+//! 五个协议实现绑死）。真正把「任务 → 引擎」连起来的地方**只有这里**：
+//!
+//! ```text
+//!   siphon-core（任务模型 / 状态机 / 存储 / 调度 / 引擎 trait）
+//!        ^                                   ^
+//!        | 实现 trait                        | 使用 trait 对象
+//!   siphon-runtime  ─────────────────────────┘
+//!        |
+//!        +── siphon-engine-http / stream / ed2k / external / bt
+//! ```
+//!
+//! # 两种形态
+//!
+//! - [`BlockingDriver`]：HTTP、HLS/DASH、eD2K、curl —— 一次调用跑到底，
+//!   暂停靠取消标志；
+//! - [`BtDriver`]：会话式，提交拿到句柄，后台轮询快照发进度。
+//!
+//! 两者实现同一个 [`siphon_core::engine::DownloadEngine`]，因此在调度器眼里
+//! 没有区别 —— 这正是抽象层要买到的东西。
+//!
+//! # 能力边界的诚实做法
+//!
+//! [`adapters::default_registry`] 不注册 SFTP / SCP / rsync / SMB / NFS / AFP
+//! 的引擎（`siphon-engine-ssh` 尚未实现），也不注册本地文件与播放列表引擎。
+//! 因此 `EngineRegistry::can_accept` 对这些协议返回 `false` —— 浏览器接管前
+//! 能拿到诚实的「不接受」，而不是先答应再失败。
+
+pub mod adapters;
+pub mod blocking;
+pub mod bt;
+pub mod manager;
+
+pub use adapters::{curl_driver, default_registry, ed2k_driver, http_driver, stream_driver};
+pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
+pub use bt::BtDriver;
+pub use manager::{DownloadManager, ManagerConfig, ManagerError};

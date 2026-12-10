@@ -13,3 +13,7 @@ serde.workspace = true
 # 因此 serde_json::Value 是运行时类型，不能只放在 dev-dependencies。
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# 持久化测试要真实目录（原子改名、备份轮转、坏文件归档都依赖真实 inode 语义）。
+tempfile.workspace = true

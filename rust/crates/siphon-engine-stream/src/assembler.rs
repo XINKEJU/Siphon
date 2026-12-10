@@ -57,6 +57,17 @@ impl SegmentRequest {
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
+    /// 复用外部标志。上层（统一引擎抽象层）用它把自己的取消令牌接进来，
+    /// 不必再起一个转接线程轮询。
+    pub fn from_flag(flag: Arc<AtomicBool>) -> Self {
+        Self(flag)
+    }
+
+    /// 取出内部标志，便于与其它需要同一标志的组件共享。
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }

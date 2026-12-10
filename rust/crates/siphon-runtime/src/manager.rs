@@ -1,0 +1,695 @@
+//! 下载管理器：把「任务表 + 调度 + 引擎」粘成一个可用整体。
+//!
+//! 这是 UI / REST / CLI 唯一需要认识的门面。它负责三件事，且**只做这三件**：
+//!
+//! 1. 决定什么时候把哪个任务交给哪个引擎（调用 [`siphon_core::scheduler`]）；
+//! 2. 接收引擎回调，维护任务状态与进度（实现 [`EngineSink`]）；
+//! 3. 在合适的时候落盘（脏标记 + 每轮 tick 一次写）。
+//!
+//! # 锁的三段式：决策 / 提交 / 回写
+//!
+//! 引擎回调会在**任意线程**上、可能在 `submit` 返回之前就到达。如果持锁调用
+//! `submit`，回调再进来抢同一把锁就是死锁。所以每轮调度拆成三段：
+//!
+//! ```text
+//!   锁内：算出本轮要启动谁（不碰引擎）
+//!   锁外：逐个 submit（回调可以自由进来）
+//!   锁内：按 id 回写状态 —— 只在该任务仍是 pending 时写
+//! ```
+//!
+//! 第三段的「仍是 pending」判断不是防御性代码：任务可能在这几微秒里被用户
+//! 暂停或删除，盲写会把它们改回 active（Swift 版的注释里踩过同一个坑）。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use siphon_core::engine::{
+    DownloadEngine, EngineError, EngineHandle, EngineOutcome, EngineProgress, EngineRegistry,
+    EngineSink, EngineTask, TaskId,
+};
+use siphon_core::model::{DownloadProtocol, TaskRecord};
+use siphon_core::scheduler::{QueueSpec, QueueTable, Scheduler};
+use siphon_core::state::DownloadState;
+use siphon_core::store::{StoreError, TaskStore};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ManagerError {
+    #[error("{0}")]
+    Store(#[from] StoreError),
+    #[error("任务不存在：{0}")]
+    UnknownTask(TaskId),
+    #[error("没有引擎能处理该协议：{0}")]
+    NoEngine(String),
+    #[error("{0}")]
+    Engine(#[from] EngineError),
+}
+
+/// 管理器配置。默认值对齐 Swift 版观感：4 并发、单队列。
+#[derive(Debug, Clone)]
+pub struct ManagerConfig {
+    pub directory: PathBuf,
+    pub global_concurrent: usize,
+    pub queues: QueueTable,
+    /// 手动全局限速（字节/秒）。
+    pub global_limit: Option<i64>,
+    /// 乌龟模式限速。
+    pub turtle_limit: Option<i64>,
+    /// 「只在用电脑时限速」：用户离开时不限速。
+    pub only_when_active: bool,
+}
+
+impl ManagerConfig {
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        let global_concurrent = 4;
+        Self {
+            directory: directory.into(),
+            global_concurrent,
+            // 必须有一个默认队列：任务行总带 `queueName`，队列表为空时
+            // 调度器会退化为「单一默认队列」，但显式给出更利于 UI 与诊断。
+            queues: QueueTable::new(vec![QueueSpec::new("main", global_concurrent)]),
+            global_limit: None,
+            turtle_limit: None,
+            only_when_active: false,
+        }
+    }
+}
+
+struct Inner {
+    store: TaskStore,
+    scheduler: Scheduler,
+    registry: EngineRegistry,
+    handles: BTreeMap<TaskId, EngineHandle>,
+    /// 已经 submit 过的任务。区分「首次提交」与「续接已有句柄」。
+    submitted: BTreeSet<TaskId>,
+    global_limit: Option<i64>,
+    turtle_limit: Option<i64>,
+    only_when_active: bool,
+    user_active: bool,
+    dirty: bool,
+}
+
+/// 下载管理器。所有公开方法都可从任意线程调用。
+pub struct DownloadManager {
+    inner: Mutex<Inner>,
+    /// 写盘计数，供测试与诊断断言「确实合并了写入」。
+    writes: AtomicI64,
+}
+
+impl DownloadManager {
+    /// 打开（或新建）任务库，并立即读盘。
+    ///
+    /// 返回的第二个值是加载报告 —— 里面的 `notices` 应当展示给用户
+    /// （「从二代备份恢复」「现场已归档」这类），不要静默吞掉。
+    pub fn open(
+        config: ManagerConfig,
+        registry: EngineRegistry,
+    ) -> Result<(Arc<Self>, siphon_core::store::LoadReport), ManagerError> {
+        let (mut store, report) = TaskStore::open(config.directory.clone());
+        // 恢复语义：非终态降为 paused（引擎句柄不过夜），并清掉 `wasActive` 以外的
+        // 引擎残留 —— 这里只改内存，下一次保存会写回磁盘。
+        let mut restored = store.records().to_vec();
+        for record in &mut restored {
+            record.state = record.restored_state().as_str().to_owned();
+        }
+        store.replace(restored);
+
+        let inner = Inner {
+            store,
+            scheduler: Scheduler::new(config.global_concurrent, config.queues),
+            registry,
+            handles: BTreeMap::new(),
+            submitted: BTreeSet::new(),
+            global_limit: config.global_limit,
+            turtle_limit: config.turtle_limit,
+            only_when_active: config.only_when_active,
+            user_active: true,
+            dirty: false,
+        };
+        let manager = Arc::new(Self {
+            inner: Mutex::new(inner),
+            writes: AtomicI64::new(0),
+        });
+        Ok((manager, report))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sink(self: &Arc<Self>) -> Arc<dyn EngineSink> {
+        self.clone()
+    }
+
+    // ------------------------------------------------------------ 读
+
+    pub fn tasks(&self) -> Vec<TaskRecord> {
+        self.lock().store.records().to_vec()
+    }
+
+    pub fn get(&self, id: &str) -> Option<TaskRecord> {
+        self.lock().store.get(id).cloned()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().store.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().store.is_empty()
+    }
+
+    pub fn registry(&self) -> EngineRegistry {
+        self.lock().registry.clone()
+    }
+
+    /// 浏览器接管前的同步可行性判断（回 `ok` 之前必须问过）。
+    pub fn can_accept(&self, protocol: DownloadProtocol) -> bool {
+        self.lock().registry.can_accept(protocol)
+    }
+
+    /// 实际执行过的写盘次数（去抖是否生效的观测点）。
+    pub fn writes(&self) -> i64 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
+    pub fn directory(&self) -> PathBuf {
+        self.lock().store.directory().to_path_buf()
+    }
+
+    // ------------------------------------------------------------ 增删改
+
+    /// 加入任务。已存在的同 id 视为更新（保持原位置）。
+    pub fn add(self: &Arc<Self>, record: TaskRecord) -> Result<TaskId, ManagerError> {
+        let id = record.id.clone();
+        let protocol = DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+        {
+            let mut inner = self.lock();
+            if !inner.registry.can_accept(protocol) {
+                return Err(ManagerError::NoEngine(record.proto.clone()));
+            }
+            inner.store.upsert(record);
+            inner.dirty = true;
+        }
+        self.start_pending();
+        Ok(id)
+    }
+
+    /// 调度一轮：把能启动的 pending 任务交出去。
+    pub fn start_pending(self: &Arc<Self>) -> Vec<TaskId> {
+        // 第一段：锁内决策。
+        let plan: Vec<(TaskId, EngineTask, Arc<dyn DownloadEngine>)> = {
+            let inner = self.lock();
+            let records = inner.store.records().to_vec();
+            let startable = |record: &TaskRecord| start_reached(record, now_epoch());
+            let ids = inner.scheduler.next_to_start(
+                &records,
+                inner.scheduler.global_concurrent(),
+                &startable,
+            );
+            ids.into_iter()
+                .filter_map(|id| {
+                    let record = inner.store.get(&id)?;
+                    let protocol =
+                        DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+                    let engine = inner.registry.engine_for(protocol)?;
+                    let mut task = EngineTask::from_record(record);
+                    task.speed_limit = inner.cap_for(record);
+                    Some((id, task, engine))
+                })
+                .collect()
+        };
+
+        // 第二段：锁外提交 —— 回调可能在此刻进来，必须能拿到锁。
+        let sink = self.sink();
+        let mut started = Vec::new();
+        for (id, task, engine) in plan {
+            match engine.submit(task, Arc::clone(&sink)) {
+                Ok(handle) => {
+                    let mut inner = self.lock();
+                    // 第三段：只在该任务仍是 pending 时回写。
+                    let still_pending = inner
+                        .store
+                        .get(&id)
+                        .and_then(|r| DownloadState::parse(&r.state))
+                        == Some(DownloadState::Pending);
+                    if still_pending {
+                        inner.handles.insert(id.clone(), handle);
+                        inner.submitted.insert(id.clone());
+                        let stamp = iso_now();
+                        if let Some(record) = inner.store.get_mut(&id) {
+                            record.state = DownloadState::Active.as_str().to_owned();
+                            record.last_attempt_at = Some(stamp);
+                        }
+                        inner.dirty = true;
+                        started.push(id);
+                    } else {
+                        // 被暂停/删除抢先了：把刚建好的引擎句柄还回去。
+                        let _ = engine.remove(&handle, false);
+                    }
+                }
+                Err(error) => {
+                    let mut inner = self.lock();
+                    let still_pending = inner
+                        .store
+                        .get(&id)
+                        .and_then(|r| DownloadState::parse(&r.state))
+                        == Some(DownloadState::Pending);
+                    if still_pending {
+                        if let Some(record) = inner.store.get_mut(&id) {
+                            record.state = DownloadState::Error.as_str().to_owned();
+                            record.error = Some(error.to_string());
+                        }
+                        inner.dirty = true;
+                    }
+                }
+            }
+        }
+        started
+    }
+
+    /// 暂停。句柄不存在（尚未提交）时只改状态。
+    pub fn pause(&self, id: &str) -> Result<(), ManagerError> {
+        let (handle, engine) = {
+            let inner = self.lock();
+            let record = inner
+                .store
+                .get(id)
+                .ok_or(ManagerError::UnknownTask(id.into()))?;
+            let protocol =
+                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+            let engine = inner.registry.engine_for(protocol);
+            (inner.handles.get(id).cloned(), engine)
+        };
+        if let (Some(handle), Some(engine)) = (handle, engine) {
+            engine.pause(&handle)?;
+        }
+        let mut inner = self.lock();
+        if let Some(record) = inner.store.get_mut(id) {
+            record.state = DownloadState::Paused.as_str().to_owned();
+        }
+        inner.dirty = true;
+        Ok(())
+    }
+
+    /// 恢复：已有句柄就 `resume`，没有就重新调度。
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), ManagerError> {
+        let (handle, engine) = {
+            let inner = self.lock();
+            let record = inner
+                .store
+                .get(id)
+                .ok_or(ManagerError::UnknownTask(id.into()))?;
+            let protocol =
+                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+            let engine = inner.registry.engine_for(protocol);
+            (inner.handles.get(id).cloned(), engine)
+        };
+        let sink = self.sink();
+        match (handle, engine) {
+            (Some(handle), Some(engine)) => {
+                engine.resume(&handle, sink)?;
+                let mut inner = self.lock();
+                if let Some(record) = inner.store.get_mut(id) {
+                    record.state = DownloadState::Active.as_str().to_owned();
+                    record.error = None;
+                }
+                inner.dirty = true;
+            }
+            _ => {
+                let mut inner = self.lock();
+                if let Some(record) = inner.store.get_mut(id) {
+                    record.state = DownloadState::Pending.as_str().to_owned();
+                    record.error = None;
+                }
+                inner.dirty = true;
+                drop(inner);
+                self.start_pending();
+            }
+        }
+        Ok(())
+    }
+
+    /// 删除。`delete_partial` 决定是否连 `.part` 与 sidecar 一起清。
+    pub fn remove(&self, id: &str, delete_partial: bool) -> Result<(), ManagerError> {
+        let (handle, engine) = {
+            let inner = self.lock();
+            let record = inner
+                .store
+                .get(id)
+                .ok_or(ManagerError::UnknownTask(id.into()))?;
+            let protocol =
+                DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+            (
+                inner.handles.get(id).cloned(),
+                inner.registry.engine_for(protocol),
+            )
+        };
+        if let (Some(handle), Some(engine)) = (handle, engine) {
+            engine.remove(&handle, delete_partial)?;
+        }
+        let mut inner = self.lock();
+        inner.store.remove(id);
+        inner.handles.remove(id);
+        inner.submitted.remove(id);
+        inner.dirty = true;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ 限速
+
+    pub fn set_global_limit(&self, limit: Option<i64>) {
+        let mut inner = self.lock();
+        inner.global_limit = limit.filter(|n| *n > 0);
+        inner.dirty = true;
+    }
+
+    pub fn set_turtle_limit(&self, limit: Option<i64>) {
+        let mut inner = self.lock();
+        inner.turtle_limit = limit.filter(|n| *n > 0);
+    }
+
+    pub fn set_user_active(&self, active: bool) {
+        let mut inner = self.lock();
+        inner.user_active = active;
+    }
+
+    /// 当前生效的全局限速（手动 + 乌龟 + 只在用电脑时）。
+    pub fn effective_global_limit(&self) -> Option<i64> {
+        let inner = self.lock();
+        Scheduler::effective_global_limit(
+            inner.global_limit,
+            inner.turtle_limit,
+            inner.only_when_active,
+            inner.user_active,
+        )
+    }
+
+    // ------------------------------------------------------------ 周期
+
+    /// 每轮 tick 调用一次：补调度 + 落盘。
+    ///
+    /// 合并写入就发生在这里：一轮里无论回调把 `dirty` 置了多少次，只写一次。
+    pub fn tick(self: &Arc<Self>) -> Result<(), ManagerError> {
+        self.start_pending();
+        self.flush()
+    }
+
+    /// 立即落盘（退出前调用，语义同 Swift 的 `flush()`）。
+    pub fn flush(&self) -> Result<(), ManagerError> {
+        let mut inner = self.lock();
+        if !inner.dirty {
+            return Ok(());
+        }
+        // 落盘前把「被打断」标记维护正确：只有仍在 active/pending 的才算。
+        inner.store.save()?;
+        inner.dirty = false;
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- 回调
+
+impl EngineSink for DownloadManager {
+    fn progress(&self, task: &TaskId, progress: EngineProgress) {
+        let mut inner = self.lock();
+        if let Some(record) = inner.store.get_mut(task) {
+            record.downloaded = progress.downloaded;
+            if progress.total > 0 {
+                record.total = progress.total;
+            }
+            if progress.uploaded > 0 {
+                record.uploaded = Some(progress.uploaded);
+            }
+        }
+        // 进度不单独打脏：每秒 tick 会顺带保存，避免每个数据块都触发写盘。
+    }
+
+    fn finished(&self, task: &TaskId, outcome: EngineOutcome) {
+        let mut inner = self.lock();
+        inner.finish(task, outcome);
+    }
+
+    fn failed(&self, task: &TaskId, error: EngineError) {
+        let mut inner = self.lock();
+        if error.is_cancelled() {
+            inner.stop(task);
+            return;
+        }
+        if let Some(record) = inner.store.get_mut(task) {
+            record.state = DownloadState::Error.as_str().to_owned();
+            record.error = Some(error.to_string());
+        }
+        inner.handles.remove(task);
+        inner.submitted.remove(task);
+        inner.dirty = true;
+    }
+
+    fn stopped(&self, task: &TaskId) {
+        let mut inner = self.lock();
+        inner.stop(task);
+    }
+}
+
+impl Inner {
+    /// 完成回写。校验和失败的任务不得被改成 completed —— 引擎侧不可能知道
+    /// 这件事，但状态机契约（§1.3 第 3 条）要求它是硬约束。
+    fn finish(&mut self, id: &TaskId, outcome: EngineOutcome) {
+        if let Some(record) = self.store.get_mut(id) {
+            if DownloadState::parse(&record.state) == Some(DownloadState::Error) {
+                // 已判错（例如校验失败）就不再接受完成回调。
+                self.handles.remove(id);
+                self.submitted.remove(id);
+                return;
+            }
+            record.state = DownloadState::Completed.as_str().to_owned();
+            record.downloaded = outcome.downloaded;
+            if outcome.total > 0 {
+                record.total = outcome.total;
+            }
+            record.completed_at = Some(iso_now());
+            record.error = None;
+        }
+        self.handles.remove(id);
+        self.submitted.remove(id);
+        self.dirty = true;
+    }
+
+    fn stop(&mut self, id: &TaskId) {
+        if let Some(record) = self.store.get_mut(id)
+            && DownloadState::parse(&record.state) == Some(DownloadState::Active)
+        {
+            record.state = DownloadState::Paused.as_str().to_owned();
+        }
+        // 句柄保留：`resume` 还要用。
+        self.dirty = true;
+    }
+
+    /// 单任务上限：队列份额与已保存值折叠。
+    fn cap_for(&self, record: &TaskRecord) -> Option<i64> {
+        let task = EngineTask::from_record(record);
+        let queue_limit = self
+            .scheduler
+            .queues()
+            .resolve(&record.queue_name)
+            .map(|q| q.speed_limit)
+            .unwrap_or(0);
+        let active_in_queue = self
+            .store
+            .records()
+            .iter()
+            .filter(|r| {
+                r.queue_name == record.queue_name
+                    && DownloadState::parse(&r.state) == Some(DownloadState::Active)
+            })
+            .count();
+        let global = Scheduler::effective_global_limit(
+            self.global_limit,
+            self.turtle_limit,
+            self.only_when_active,
+            self.user_active,
+        );
+        Scheduler::effective_task_cap(
+            task.effective_limit(global),
+            queue_limit,
+            active_in_queue,
+            0,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 时间
+
+fn now_epoch() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 定时任务到点判定。无 `startAt` 一律可启动。
+fn start_reached(record: &TaskRecord, now: i64) -> bool {
+    match &record.start_at {
+        None => true,
+        Some(text) => parse_iso_epoch(text).is_none_or(|target| target <= now),
+    }
+}
+
+/// `ISO 8601` → Unix 秒。只接受 `YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`。
+///
+/// 解析失败按「到点」处理而不是「永远不到点」：一条写坏的时间戳不该把任务
+/// 永久冻在 pending —— 那用户既看不到错误，也没法让它动。
+fn parse_iso_epoch(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (date, rest) = text.split_once('T')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if !siphon_core::civil::is_valid_ymd(year, month, day) {
+        return None;
+    }
+
+    let (clock, offset) = split_offset(rest);
+    let mut time = clock.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.split('.').next()?.parse().ok()?;
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = siphon_core::civil::days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset)
+}
+
+/// 拆出「时间部分」与「时区偏移秒数」。
+fn split_offset(rest: &str) -> (&str, i64) {
+    if let Some(stripped) = rest.strip_suffix('Z') {
+        return (stripped, 0);
+    }
+    // 负偏移要跳过日期部分的分隔符，只在时间之后找符号。
+    for (index, ch) in rest.char_indices() {
+        if (ch == '+' || ch == '-') && index > 0 {
+            let (clock, zone) = rest.split_at(index);
+            let sign = if ch == '+' { 1 } else { -1 };
+            let mut z = zone[1..].split(':');
+            let hours: i64 = z.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let minutes: i64 = z.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            return (clock, sign * (hours * 3_600 + minutes * 60));
+        }
+    }
+    (rest, 0)
+}
+
+/// 当前时间的 ISO 8601（秒级，UTC）—— 与 Swift 写入 `tasks.json` 的形态一致。
+fn iso_now() -> String {
+    format_iso(now_epoch())
+}
+
+fn format_iso(epoch: i64) -> String {
+    let days = epoch.div_euclid(86_400);
+    let secs = epoch.rem_euclid(86_400);
+    let (year, month, day) = siphon_core::civil::civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        secs / 3_600,
+        (secs % 3_600) / 60,
+        secs % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_iso_with_z() {
+        // 用「解析 → 格式化」互逆来自证，不写死时间戳（手算易错）。
+        let epoch = parse_iso_epoch("2026-12-10T09:00:00Z").expect("应能解析");
+        assert_eq!(format_iso(epoch), "2026-12-10T09:00:00Z");
+        assert_eq!(
+            parse_iso_epoch("2026-12-10T08:59:59Z"),
+            Some(epoch - 1),
+            "秒级精度：少一秒就该少 1"
+        );
+    }
+
+    #[test]
+    fn parses_iso_with_offset() {
+        // +08:00 表示本地时间比 UTC 早 8 小时 → 换算成 UTC 要减 28800。
+        let utc = parse_iso_epoch("2026-12-10T09:00:00Z").unwrap();
+        let local = parse_iso_epoch("2026-12-10T17:00:00+08:00").unwrap();
+        assert_eq!(local, utc);
+    }
+
+    #[test]
+    fn parses_millis() {
+        assert_eq!(
+            parse_iso_epoch("2026-12-10T09:00:00.123Z"),
+            parse_iso_epoch("2026-12-10T09:00:00Z")
+        );
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(parse_iso_epoch("not a date").is_none());
+        assert!(parse_iso_epoch("2026-13-01T00:00:00Z").is_none());
+        assert!(parse_iso_epoch("2026-12-10T25:00:00Z").is_none());
+    }
+
+    #[test]
+    fn round_trip_format() {
+        let epoch = parse_iso_epoch("2026-12-10T09:00:00Z").unwrap();
+        assert_eq!(format_iso(epoch), "2026-12-10T09:00:00Z");
+        assert_eq!(parse_iso_epoch(&format_iso(epoch)), Some(epoch));
+    }
+
+    #[test]
+    fn start_gate() {
+        let mut record = TaskRecord {
+            id: "t".into(),
+            name: "t".into(),
+            source: "https://e/f".into(),
+            destination: "/tmp/f".into(),
+            proto: "https".into(),
+            state: "pending".into(),
+            queue_name: "main".into(),
+            downloaded: 0,
+            total: 0,
+            error: None,
+            last_attempt_at: None,
+            completed_at: None,
+            uploaded: None,
+            origin: None,
+            options: None,
+            checksum: None,
+            mirrors: None,
+            piece_hashes: None,
+            piece_length: None,
+            speed_limit: None,
+            priority: None,
+            boost: None,
+            connections: None,
+            ytdlp: None,
+            ytdlp_format: None,
+            gallerydl: None,
+            hls_bandwidth: None,
+            category: None,
+            note: None,
+            start_at: None,
+            was_active: None,
+            extra: Default::default(),
+        };
+        assert!(start_reached(&record, 100));
+        let target = parse_iso_epoch("2026-12-10T09:00:00Z").unwrap();
+        record.start_at = Some("2026-12-10T09:00:00Z".into());
+        assert!(!start_reached(&record, target - 1));
+        assert!(start_reached(&record, target));
+        // 坏时间戳按「到点」处理，避免任务被永久冻住。
+        record.start_at = Some("garbage".into());
+        assert!(start_reached(&record, 0));
+    }
+}

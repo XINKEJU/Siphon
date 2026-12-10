@@ -7,10 +7,10 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::thread;
 
-use siphon_engine_http::{DownloadEngine, DownloadRequest, EngineError};
+use siphon_engine_http::{DownloadEngine, DownloadRequest, EngineError, ProgressFn};
 
 // ---------------------------------------------------------------- 测试服务器
 
@@ -27,6 +27,9 @@ struct Behaviour {
     corrupt_first_range: bool,
     /// 第一个 Range 响应故意翻转第一个字节（用于坏分片定向修复测试）。
     corrupt_first_range_head: bool,
+    /// Range 响应按 32 KiB 分块慢发，每块之间睡这么多毫秒。
+    /// 只为一个用途：给「下载中途取消」的测试留出真实的操作窗口。
+    slow_range_ms: Option<u64>,
 }
 
 struct Server {
@@ -143,6 +146,17 @@ fn handle(
             body.len()
         );
         stream.write_all(head.as_bytes())?;
+        if let Some(ms) = b.slow_range_ms {
+            // 先发八分之一再长睡：内核发送缓冲会把整份 body 一次吞下，
+            // 逐块 sleep 根本限不住客户端的接收速率（实测 0.04 s 就收完 2 MiB）。
+            // 必须让「剩余数据还没来」这个窗口真实存在，取消才发生在数据未齐时。
+            let split = (body.len() / 8).max(1);
+            stream.write_all(&body[..split])?;
+            stream.flush()?;
+            thread::sleep(std::time::Duration::from_millis(ms));
+            stream.write_all(&body[split..])?;
+            return stream.flush();
+        }
         stream.write_all(&body)?;
         return stream.flush();
     }
@@ -933,4 +947,77 @@ fn distributes_segments_to_probed_mirror() {
         mirror.range_hits.load(Ordering::SeqCst) > 0,
         "镜像应至少承接一个分段（证明分段级分配生效）"
     );
+}
+
+// ---------------------------------------------------------------- 取消与续传
+
+/// 取消不是失败：必须映射为 `Cancelled`、不得改名成完成品、已落盘的分段与
+/// sidecar 必须保留 —— 否则「暂停再继续」等于从头重下。
+#[test]
+fn cancel_mid_transfer_keeps_partial_for_resume() {
+    // 2 MiB：服务器先发 256 KiB，然后睡 400 ms 再发余下。
+    // 取消必然发生在「数据未齐」的窗口内。
+    let data = pattern(2 << 20);
+    let server = spawn_server(
+        data.clone(),
+        Behaviour {
+            slow_range_ms: Some(400),
+            ..Behaviour::default()
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let out = dest(&dir, "cancel.bin");
+
+    let engine = DownloadEngine::new();
+    let mut req = DownloadRequest::new(format!("{}/f.bin", server.base), &out);
+    req.max_connections = 1;
+
+    let flag = Arc::new(AtomicBool::new(false));
+    req.cancel = Some(Arc::clone(&flag));
+
+    // 收到第一个非零进度就按下取消（只触发一次）。
+    let tripped = Arc::new(AtomicBool::new(false));
+    let last_done = Arc::new(AtomicI64::new(0));
+    let (t, f, d) = (
+        Arc::clone(&tripped),
+        Arc::clone(&flag),
+        Arc::clone(&last_done),
+    );
+    let progress: ProgressFn = Arc::new(move |done, _| {
+        d.store(done, Ordering::SeqCst);
+        if done > 0 && !t.swap(true, Ordering::SeqCst) {
+            f.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let err = engine
+        .download(&req, Some(progress))
+        .expect_err("取消后必须返回错误");
+    assert!(
+        matches!(err, EngineError::Cancelled),
+        "取消必须映射为 Cancelled，实际 {err:?}"
+    );
+    assert!(!out.exists(), "取消不得把半成品改名成完成品");
+
+    let part = DownloadEngine::writing_path(&out);
+    assert!(part.exists(), "取消后 .part 必须留在原地供续传");
+    // `.part` 在开工时就预分配到总量，所以不能用文件大小判断进度；
+    // 真实进展看进度回调（或 sidecar 的 cursor）。
+    let done = last_done.load(Ordering::SeqCst);
+    assert!(
+        done > 0 && done < data.len() as i64,
+        "取消时应停在中间状态，实际已下 {done} / {}",
+        data.len()
+    );
+    assert!(
+        !siphon_engine_http::engine::is_complete(&out),
+        "取消后不得判定为已完成"
+    );
+
+    // 不取消再下一次：必须续传而不是从头重下，且逐字节正确。
+    let mut again = DownloadRequest::new(format!("{}/f.bin", server.base), &out);
+    again.max_connections = 1;
+    let outcome = engine.download(&again, None).expect("取消后应能续传完成");
+    assert!(outcome.resumed, "第二次必须走续传");
+    assert_eq!(std::fs::read(&out).unwrap(), data, "续传结果必须与源一致");
 }

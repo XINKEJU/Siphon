@@ -1,0 +1,21 @@
+[package]
+name = "siphon-runtime"
+description = "组合根：把五个下载引擎接入 siphon-core 的统一抽象层"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+siphon-protocols = { path = "../siphon-protocols" }
+siphon-engine-http = { path = "../siphon-engine-http" }
+siphon-engine-stream = { path = "../siphon-engine-stream" }
+siphon-engine-ed2k = { path = "../siphon-engine-ed2k" }
+siphon-engine-external = { path = "../siphon-engine-external" }
+siphon-engine-bt = { path = "../siphon-engine-bt" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

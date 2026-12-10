@@ -10,6 +10,7 @@ members = [
     "crates/siphon-protocols",
     "crates/siphon-api",
     "crates/siphon-nm",
+    "crates/siphon-runtime",
 ]
 
 [workspace.package]

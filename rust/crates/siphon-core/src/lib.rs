@@ -16,19 +16,28 @@
 pub mod checksum_policy;
 pub mod civil;
 pub mod command_registry;
+pub mod engine;
 pub mod local_auth;
 pub mod mdm_contract;
 pub mod model;
 pub mod preference_keys;
 pub mod product;
+pub mod scheduler;
 pub mod speed_limit_recent;
 pub mod state;
+pub mod store;
 pub mod task_policy;
 pub mod trackers;
 pub mod transfer_stats;
 
+pub use engine::{
+    Capabilities, Capability, DownloadEngine, EngineError, EngineHandle, EngineOutcome,
+    EngineProgress, EngineRegistry, EngineSink, EngineTask, SegmentView,
+};
 pub use model::{DownloadProgress, DownloadProtocol, TaskRecord, TransportKind};
+pub use scheduler::{QueueSpec, QueueTable, Scheduler};
 pub use state::{DownloadState, MdmStatus, StateError, Transition};
+pub use store::{LoadReport, SaveReport, StoreError, TaskStore};
 
 /// 契约版本。读取到不匹配的版本时必须拒绝，而不是猜测。
 pub const TASK_RECORD_CONTRACT: &str = "task-record.v1";

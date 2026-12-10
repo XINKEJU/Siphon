@@ -2744,6 +2744,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -2822,6 +2823,21 @@ dependencies = [
  "serde_json",
  "sha2",
  "siphon-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "siphon-runtime"
+version = "0.1.0"
+dependencies = [
+ "siphon-core",
+ "siphon-engine-bt",
+ "siphon-engine-ed2k",
+ "siphon-engine-external",
+ "siphon-engine-http",
+ "siphon-engine-stream",
+ "siphon-protocols",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

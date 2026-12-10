@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地 aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 614 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 686 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -187,14 +187,15 @@ egui 是**即时模式**，没有「列宽持久化」「行拖拽重排」这�
 rust/
   Cargo.toml                 workspace 根
   crates/
-    siphon-core/             任务模型、五态状态机、队列、限速、持久化、调度
+    siphon-core/             任务模型、五态状态机、引擎抽象层、任务存储、调度与限速合并
     siphon-protocols/        URINormalizer、专用链、播放列表、Metalink、S3、NetRC、凭据作用域
     siphon-engine-http/      原生分段 HTTP：SegmentCoordinator、sidecar、镜像、健康度
     siphon-engine-stream/    HLS / DASH 解析 + SegmentAssembler（共用）
     siphon-engine-ed2k/      MD4、eD2K 哈希、TCP 客户端
     siphon-engine-bt/        librqbit 封装（BT / Magnet）
     siphon-engine-ssh/       russh 封装（SFTP / SCP）
-    siphon-engine-external/  外部进程：curl / yt-dlp / gallery-dl / rsync
+    siphon-engine-external/  外部进程：curl（yt-dlp / gallery-dl / rsync 尚未接入）
+    siphon-runtime/          组合根：五个引擎的 trait 适配 + DownloadManager
     siphon-api/              回环 REST + MCP + aria2 兼容 JSON-RPC + OpenAPI
     siphon-nm/               Native Messaging 网关 + 宿主清单安装器（两个独立二进制）
     siphon-cli/              命令行（独立二进制）
@@ -231,13 +232,13 @@ rust/
 - 校验和 + 完成尺寸策略（**零字节或截断不算成功**）✅
 - 原子改名 `.part → final` ✅
 
-### 阶段 2：流媒体与 P2P —— 部分完成（3/5）
+### 阶段 2：流媒体与 P2P —— 部分完成（4/5）
 
 `siphon-engine-stream`（HLS/DASH）+ `siphon-engine-ed2k` + `siphon-engine-bt` + `siphon-engine-ssh`。
 
-> 实际进度：`siphon-engine-stream` / `siphon-engine-ed2k` / `siphon-engine-external`
-> 已完成并纳入 workspace；`siphon-engine-bt` 正在开发（尚未加入 workspace）；
-> `siphon-engine-ssh` 未开始。下文仍保留原验收标准。
+> 实际进度：`siphon-engine-stream` / `siphon-engine-ed2k` / `siphon-engine-external` /
+> `siphon-engine-bt` 已完成并纳入 workspace，且已通过 `siphon-runtime` 接进统一抽象层；
+> 只剩 `siphon-engine-ssh`（SFTP/SCP/rsync）未开始。下文仍保留原验收标准。
 
 HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` 拒绝、无 `EXT-X-ENDLIST` 判定为直播并轮询。
 
@@ -496,6 +497,20 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ## 实施记录
 
+### 2026-12-11：引擎抽象层与任务存储（此前最关键的欠账）
+
+- **问题**：五个引擎各用自有请求/进度类型，互不相通；`TaskStore` 只是 trait，唯一实现是进程内 `InMemoryStore`；`site_adapters` / `playlist` / `metalink` / `pac` 在 `siphon-protocols` 之外**零调用者**。三者合起来意味着「按 URL 选引擎、统一暂停、统一限速、重启恢复」全都做不到。
+- `siphon-core/src/engine.rs`（新增）：`EngineTask`（运行时视图，从 `TaskRecord` 构造）、`EngineProgress` / `EngineOutcome` / `SegmentView`、`EngineSink`（progress / finished / failed / stopped）、`EngineHandle`、`Capability` 位集（9 项对齐 Swift `EngineCapability`）、`DownloadEngine` trait、`EngineRegistry`（**注册顺序即路由优先级**）。形态选 `submit → 句柄 → 回调` 而非阻塞函数，因为 BT 是会话式、其余是一次性。
+- `siphon-core/src/store.rs`（新增）：`tasks.json` + 三代备份（`.bak` / `.bak2` / `.bak3`）+ 写入闸门（读不出就归档为 `.unreadable-<秒>`，归档失败则整场封笔不予写入）+ 原子写（tmp + rename）+ 合并写入（由 tick 统一触发）。新增 `tasks.json.count` 记录上次成功保存条数，用来区分「主文件被异常写空」与「用户自己删空」——这是 Swift 版靠 UserDefaults 基线解决的问题。
+- 恢复语义照搬契约：`restored_state()` 把非终态降为 `paused`，唯一例外是未到点的定时任务保持 `pending`。**`error` 不是终态**（契约 §1.2 只认 completed/removed），因此也降为 paused，错误文案留在行里。
+- `siphon-core/src/scheduler.rs`（新增）：全局/队列槽位、任务与队列双优先级排序（稳定排序保创建顺序）、`sequential` 队列、队列缺失回退默认队列、boost 单任务独占、`startAt` 由调用方谓词过滤；`effective_global_limit`（手动 ∩ 乌龟，含「只在用电脑时」）与 `effective_task_cap`（队列份额均分，至少 1 字节/秒）逐条对齐 Swift `SpeedPolicy`。
+- **给 HTTP 引擎补取消**：`DownloadRequest.cancel` 是**字段**而非参数，所以既有调用点与测试零改动；worker 取活前与读循环各检查一次，取消时 `return Err(Cancelled)` 而**不是 break**（break 会把半截分段 `complete_part` 标记完成，续传就会跳过缺失尾部）。取消不记源健康度、不触发换源、不参与完成判定。
+- `siphon-runtime`（新增 crate）：`BlockingDriver`（HTTP / HLS-DASH / eD2K / curl 共用，pause = 置标志并 **join 线程**后才返回）+ `BtDriver`（会话式，250 ms 轮询快照）+ `DownloadManager`（任务表 + 调度 + 引擎粘合）。
+- **管理器三段式锁**：锁内决策 → 锁外 `submit`（回调可自由进来）→ 锁内按 id 回写且**只在该任务仍为 pending 时写**。少了第三段的检查，用户在这几微秒里暂停/删除的任务会被改回 active。
+- 能力边界诚实化：`default_registry` 不注册 SFTP/SCP/rsync/SMB/NFS/AFP、不注册本地文件与播放列表引擎，因此 `can_accept` 对这些协议返回 `false`（浏览器接管前能拿到诚实的「不接受」）。eD2K 不声明 `PerTaskLimit`（限速仍空实现）；任何引擎都不声明 `GlobalLimit`（全局限速靠上层把 `min(全局, 单任务)` 折叠进任务）。
+- 测试：core 由 72 增至 123（引擎层 11、存储 16、调度 24）；runtime 20（6 单测 + 14 端到端：提交/完成/失败/并发上限/暂停恢复/移除/区分取消与错误/完成不覆盖错误/重启降级/写入合并/限速折叠/定时）。合计 614 → **686**。
+- 未做：全局限速仍是「上层折叠」而非引擎级令牌桶；**运行中热改单任务限速不支持**（HTTP 令牌桶在开跑时建好，`set_task_speed_limit` 返回 `NotSupported`）；BT 无热限速；`site_adapters` / `playlist` / `metalink` 仍未接到 `EngineTask` 的预解析阶段（抽象层已留出位置，下一步接入）。
+
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 
 - 新增 `siphon-nm` crate 与 `siphon-nm` 独立二进制，加入 workspace。浏览器扩展的首选通道因此可以零改动复用：4 字节小端帧在 `framing.rs` 一处定义，入站 4 MiB / 出站 1 MiB，半帧与 EOF 分开处理。
@@ -550,7 +565,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13），当前累计 614（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，当前累计 686（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。

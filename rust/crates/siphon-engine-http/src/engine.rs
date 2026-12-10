@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -65,6 +65,13 @@ pub enum EngineError {
     Sidecar(#[from] crate::sidecar::SidecarError),
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// 调用方通过 [`DownloadRequest::cancel`] 主动中止。
+    ///
+    /// 与失败严格区分：取消不是错误，不能触发换源重试，也不能计入主机健康度
+    /// （否则一次用户暂停会把该源的 EWMA 与失败次数带偏）。已落盘的分段与
+    /// sidecar 保留，下次按下继续即可续传。
+    #[error("cancelled")]
+    Cancelled,
     /// 所有候选源（官方源 + 镜像）都失败了。`attempts` 是 `(url, 错误描述)`。
     #[error("all {} source(s) failed", attempts.len())]
     AllSourcesFailed { attempts: Vec<(String, String)> },
@@ -82,6 +89,7 @@ impl EngineError {
             | Self::ChecksumMismatch
             | Self::Sidecar(_)
             | Self::Unsupported(_)
+            | Self::Cancelled
             | Self::AllSourcesFailed { .. } => false,
         }
     }
@@ -98,6 +106,7 @@ impl EngineError {
             Self::Incomplete(_) => NetFailure::IncompleteBody,
             Self::Sidecar(_) => NetFailure::Unknown(self.to_string()),
             Self::Unsupported(what) => NetFailure::UnsupportedChecksum(what.clone()),
+            Self::Cancelled => NetFailure::Unknown("已取消".to_owned()),
             Self::AllSourcesFailed { .. } => NetFailure::ConnectFailed,
         }
     }
@@ -140,6 +149,12 @@ pub struct DownloadRequest {
     /// worker 会按观测速度分散到各源（aria2 混合多源 / Swift `task.mirrors`）。
     /// 凭据头按各镜像 origin 自动重定界。
     pub mirrors: Vec<String>,
+    /// 取消标志。`Some` 且被置为 `true` 时 worker 迅速收手并返回
+    /// [`EngineError::Cancelled`]；已落盘分段与 sidecar 保留，供续传使用。
+    ///
+    /// 做成字段而不是参数，是为了不改动 [`DownloadEngine::download`] 的签名 ——
+    /// 现有调用点（含集成测试）无需改动即可继续忽略取消。
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl DownloadRequest {
@@ -159,6 +174,7 @@ impl DownloadRequest {
             piece_hashes: Vec::new(),
             piece_length: 0,
             mirrors: Vec::new(),
+            cancel: None,
         }
     }
 }
@@ -412,6 +428,14 @@ impl DownloadEngine {
         let mut checksum_retries = req.max_checksum_retries;
 
         'sources: for url in std::iter::once(&req.url).chain(candidates.iter()) {
+            // 取消后不再换源：用户按的是「停」，不是「换个源再试」。
+            if req
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
+            {
+                return Err(EngineError::Cancelled);
+            }
             if tried.contains(&url.as_str()) {
                 continue;
             }
@@ -588,6 +612,7 @@ impl DownloadEngine {
             downloaded: Arc::clone(&downloaded),
             progress: progress.clone(),
             unknown_size,
+            cancel: req.cancel.clone(),
         };
 
         let worker_count = advice.connections.max(1);
@@ -599,6 +624,12 @@ impl DownloadEngine {
         for h in handles {
             // worker 内部已把错误写进 coordinator；这里只等线程收尾。
             let _ = h.join();
+        }
+
+        // 取消优先于一切：用户要的是「停」，不能把暂停报成网络错误，
+        // 也不能继续往下做校验与改名（那会把半成品当成完成品）。
+        if shared.is_cancelled() {
+            return Err(EngineError::Cancelled);
         }
 
         if let Some(f) = coordinator.fatal() {
@@ -860,6 +891,17 @@ struct Shared {
     downloaded: Arc<AtomicI64>,
     progress: Option<ProgressFn>,
     unknown_size: bool,
+    /// 调用方给的取消标志；`None` 表示不可取消（旧调用点与测试）。
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Shared {
+    /// 取消标志被置位。每个读循环、每个 worker 取活前都要看它。
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+    }
 }
 
 impl Clone for Shared {
@@ -878,6 +920,7 @@ impl Clone for Shared {
             downloaded: Arc::clone(&self.downloaded),
             progress: self.progress.clone(),
             unknown_size: self.unknown_size,
+            cancel: self.cancel.clone(),
         }
     }
 }
@@ -887,6 +930,10 @@ impl Clone for Shared {
 fn worker_loop(s: &Shared) {
     loop {
         if s.coordinator.is_stopped() {
+            return;
+        }
+        // 取消优先于取活：置位后本轮不再 claim，其余 worker 在各自下一轮退出。
+        if s.is_cancelled() {
             return;
         }
         let Some(part) = s.coordinator.claim(Instant::now()) else {
@@ -933,6 +980,9 @@ fn worker_loop(s: &Shared) {
                     health.record(endpoint.host(), *bytes, elapsed, now);
                 }
             }
+            // 取消不算失败：不记源的健康度，也不要求把分段退回队列
+            // （取消后整个任务不会再调度这一轮）。分部保留在 sidecar 里。
+            Err(EngineError::Cancelled) => {}
             Err(_) => {
                 let now = unix_now();
                 {
@@ -1028,6 +1078,11 @@ fn stream_part(
     let mut written_bytes: i64 = 0;
 
     loop {
+        // 取消：**直接返回而不是 break** —— break 会落到下面的
+        // `complete_part`，把半截分段标记为已完成，下次续传就会跳过缺失的尾部。
+        if s.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;

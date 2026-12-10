@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1、2 已完成，阶段 3 进行中**（aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器已落地；REST / MCP / CLI / UI 未开始；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1、2 已完成，阶段 3 进行中**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器已落地；REST / MCP / CLI / UI 未开始；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -33,6 +33,7 @@ rust/
     siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
     siphon-engine-external/ 外部 curl：FTPS/SMB 等系统协议、续传、限速
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
+    siphon-runtime/      组合根：五个引擎接入统一抽象层 + DownloadManager
     siphon-api/          回环 JSON-RPC：aria2 兼容 24 方法、Bearer 鉴权
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
@@ -86,7 +87,7 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成 | 72 |
+| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并**） | 123 |
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配） | 179 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
@@ -95,11 +96,13 @@ rust/
 | `siphon-protocols` | 完成 | 233 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| **合计** | | **614** |
+| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager；6 单测 + 14 端到端） | 20 |
+| **合计** | | **686** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
 **尚未实现**（阶段 2–5）：`siphon-engine-ssh`、`siphon-cli`、`siphon-ui`；
-REST / MCP 服务、站点适配器、WebDAV / FTP 目录展开。
+REST / MCP 控制面、yt-dlp / gallery-dl 外部引擎、本地文件与播放列表引擎、
+WebDAV / FTP 目录展开、运行中热改单任务限速。
