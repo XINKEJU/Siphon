@@ -8,6 +8,8 @@ members = [
     "crates/siphon-engine-external",
     "crates/siphon-engine-bt",
     "crates/siphon-protocols",
+    "crates/siphon-api",
+    "crates/siphon-nm",
 ]
 
 [workspace.package]

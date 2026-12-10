@@ -1,0 +1,27 @@
+[package]
+name = "siphon-nm"
+description = "Siphon Native Messaging 网关：4 字节小端帧桥接浏览器扩展与回环控制面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "siphon_nm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "siphon-nm"
+path = "src/main.rs"
+
+[[bin]]
+name = "siphon-nm-install"
+path = "src/bin/siphon-nm-install.rs"
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

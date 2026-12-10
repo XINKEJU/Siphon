@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1 已完成，阶段 2 进行中**（HLS/DASH、eD2K、外部 curl、BT 已落地；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1、2 已完成，阶段 3 进行中**（aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器已落地；REST / MCP / CLI / UI 未开始；SFTP 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -33,7 +33,31 @@ rust/
     siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
     siphon-engine-external/ 外部 curl：FTPS/SMB 等系统协议、续传、限速
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
+    siphon-api/          回环 JSON-RPC：aria2 兼容 24 方法、Bearer 鉴权
+    siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
+                          另附 siphon-nm-install 写浏览器宿主清单
 ```
+
+## 宿主清单安装器
+
+浏览器只把扩展的 `connectNative("com.xinkeju.siphon")` 路由到清单声明的可执行文件。
+`cargo build -p siphon-nm` 之后，用同目录的 `siphon-nm-install` 写清单：
+
+```sh
+# 默认只写检测到已安装的浏览器；--all 连未安装的一起写，装完浏览器即生效
+./target/debug/siphon-nm-install install --all --gateway "$PWD/target/debug/siphon-nm"
+./target/debug/siphon-nm-install status      # 每份清单当前指向哪个网关
+./target/debug/siphon-nm-install uninstall
+```
+
+覆盖 12 个浏览器 × 三平台：macOS 写
+`~/Library/Application Support/<厂商>/NativeMessagingHosts/`；Linux 走 XDG 配置根
+（Gecko 系落在 `~/.mozilla/native-messaging-hosts`）；Windows 把清单写进支持目录并注册
+`HKCU\Software\<厂商>\NativeMessagingHosts\com.xinkeju.siphon`。幂等：`path` 与允许列表
+一致时不重写（浏览器会缓存清单，改写会让连接闪断）。
+
+宿主名沿用 `com.xinkeju.siphon`，与 Swift / C# 版是**替代关系**——同机都装时后注册者
+覆盖 `path`，`status` 会显示清单当前指向哪个网关。
 
 ## 边界规则
 
@@ -41,13 +65,17 @@ rust/
 2. **共享资源只从 `../shared/` 读取，不复制**：
    - `../shared/specs/` —— 平台中立的规则测试用例（如限速最近值）。
    - `../shared/i18n/keys.txt` —— 两端共用的文案键集（501 键）。
-   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`。
+   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`。
    Rust 实现必须与 macOS / Windows 实现跑同一份用例，保证三端行为一致。
    前 3 份契约已由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定：
    契约字段集/枚举/投影一改，测试即失败，不再依赖人工逐字段比对。`TaskRecord`
    还用 `#[serde(flatten)]` 保存未知字段，满足契约的 forward-compat 要求（读盘→写回
-   不丢新版本字段）。`aria2-rpc.v1.md` 在阶段 3 实现 `siphon-api` 时补绑定。
-3. **命名隔离**：crate 名用 `siphon-*` 前缀，二进制名用 `siphon-rust`；不得与 `Siphon`（Swift）或 `Siphon.Core`（C#）同名。**已定取值**（详见 DEVELOPMENT.md §4.4）：Bundle ID `com.xinkeju.siphon.rust`、偏好域 `com.xinkeju.siphon.rust`、支持目录 `~/Library/Application Support/SiphonRust`、REST `127.0.0.1:18801`、MCP `127.0.0.1:18802` —— 全部与现有 Swift 版错位，可同机共存。Native Messaging 主机名**沿用** `com.xinkeju.siphon`（扩展首选通道，零改动复用的前提），因此两者是**替代关系**，同时安装时浏览器只会连到后注册者。
+   不丢新版本字段）。第 4 份 `aria2-rpc.v1.md` 由 `siphon-api/tests/contracts.rs`
+   绑定：24 方法名、版本号、gid 示例、状态映射漂移即失败。第 5 份
+   `native-messaging.v1.md` 由 `siphon-nm/tests/contracts.rs` 绑定：帧上限、控制面
+   路径、应答形状、失败文案与视频超时漂移即失败；该契约 §6 还冻结了宿主名、两个扩展
+   ID、12 个浏览器与清单落盘位置，安装器实现与契约不一致同样会失败。
+3. **命名隔离**：crate 名用 `siphon-*` 前缀，二进制名用 `siphon-rust` / `siphon-nm` / `siphon-cli`；不得与 `Siphon`（Swift）或 `Siphon.Core`（C#）同名。**已定取值**（详见 DEVELOPMENT.md §4.4）：Bundle ID `com.xinkeju.siphon.rust`、偏好域 `com.xinkeju.siphon.rust`、支持目录 `~/Library/Application Support/SiphonRust`、REST `127.0.0.1:18801`、MCP `127.0.0.1:18802` —— 全部与现有 Swift 版错位，可同机共存。Native Messaging 主机名**沿用** `com.xinkeju.siphon`（扩展首选通道，零改动复用的前提），因此两者是**替代关系**，同时安装时浏览器只会连到后注册者。
 4. **构建隔离**：Rust 的构建产物放进 `rust/target/`，不写入 `build/` 或 `.build/`；根级 `scripts/build-app.sh`、`scripts/verify.sh` 不会扫描 `rust/`，因此本目录不影响任何现有验证。
 5. **借鉴必须登记**：参考了第三方项目的新代码，先在 `../third_party/upstreams.toml` 增加条目（`id` / `remote` / `license` / `references` / `integrated_into`），并保留来源与许可证说明，再写实现。
    **注意**：该文件登记的是「借鉴的算法」而非 Cargo 依赖（schema 原文：*records ideas and algorithms, not vendored source*），因此**不向其添加 librqbit / russh / russh-sftp** —— 三者是直接链接的依赖，由 `Cargo.toml` + `Cargo.lock` 记录。`aria2` 条目**对 Rust 版不适用**（不带 aria2c），但条目本身保留（Swift 版仍依赖，且登记了 `AdaptiveURISelector` / `MirrorSelector` 的算法借鉴）。
@@ -65,12 +93,13 @@ rust/
 | `siphon-engine-external` | 完成（含 5 个端到端） | 7 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
 | `siphon-protocols` | 完成 | 233 |
-| **合计** | | **555** |
+| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
+| `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
+| **合计** | | **614** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-engine-ssh`、`siphon-api`、`siphon-nm`、
-`siphon-cli`、`siphon-ui`；
-站点适配器；WebDAV / FTP 目录展开。
+**尚未实现**（阶段 2–5）：`siphon-engine-ssh`、`siphon-cli`、`siphon-ui`；
+REST / MCP 服务、站点适配器、WebDAV / FTP 目录展开。

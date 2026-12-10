@@ -2726,6 +2726,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "siphon-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "siphon-core",
+ "siphon-protocols",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "siphon-core"
 version = "0.1.0"
 dependencies = [
@@ -2790,6 +2803,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "siphon-nm"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "siphon-core",
+ "tempfile",
 ]
 
 [[package]]
