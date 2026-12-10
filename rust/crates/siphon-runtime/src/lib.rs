@@ -65,6 +65,7 @@ pub mod bt;
 pub mod fetch;
 pub mod manager;
 pub mod naming;
+pub mod probe;
 
 pub use adapters::{curl_driver, default_registry, ed2k_driver, http_driver, stream_driver};
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
@@ -72,6 +73,7 @@ pub use bt::BtDriver;
 pub use fetch::HttpFetcher;
 pub use manager::{DownloadManager, ManagerConfig, ManagerError};
 pub use naming::{sanitize_file_name, unique_destination};
+pub use probe::HttpProbe;
 // 预解析入口的再导出：调用方（CLI / REST / UI）不必直接依赖 siphon-protocols。
 pub use siphon_protocols::{
     FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, normalize,

@@ -343,3 +343,96 @@ fn http_fetcher_is_usable_as_the_injected_backend() {
         DownloadManager::open_with(ManagerConfig::new(store.path()), registry, fetcher).unwrap();
     assert_eq!(manager.len(), 0);
 }
+
+// ---------------------------------------------------------------- 文件名探测
+
+/// 记下探测调用、按预置答复的假探测器。
+struct FakeProbe {
+    answer: Option<&'static str>,
+    calls: Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl FakeProbe {
+    fn new(answer: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> Vec<(String, Option<String>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl siphon_protocols::remote_filename::RangeProbe for FakeProbe {
+    fn probe(
+        &self,
+        _url: &str,
+        method: &str,
+        range: Option<&str>,
+        _headers: &[(String, String)],
+    ) -> Option<siphon_protocols::remote_filename::ProbeResponse> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), range.map(str::to_string)));
+        self.answer
+            .map(|cd| siphon_protocols::remote_filename::ProbeResponse {
+                status: 200,
+                content_disposition: Some(format!("attachment; filename=\"{cd}\"")),
+            })
+    }
+}
+
+fn setup_with_prober(prober: Arc<FakeProbe>) -> (Arc<DownloadManager>, TempDir, TempDir) {
+    let store = TempDir::new().unwrap();
+    let downloads = TempDir::new().unwrap();
+    let mut config = ManagerConfig::new(store.path());
+    config.download_dir = downloads.path().to_path_buf();
+    config.prober =
+        Some(prober as Arc<dyn siphon_protocols::remote_filename::RangeProbe + Send + Sync>);
+    let registry = EngineRegistry::new(vec![Arc::new(Instant { name: "instant" }) as Arc<_>]);
+    let (manager, _report) =
+        DownloadManager::open_with(config, registry, MapFetcher::new(&[])).unwrap();
+    (manager, store, downloads)
+}
+
+#[test]
+fn endpoint_url_takes_the_server_given_name() {
+    let probe = FakeProbe::new(Some("real-name.zip"));
+    let (manager, _store, downloads) = setup_with_prober(Arc::clone(&probe));
+    let ids = manager
+        .add_url("https://example.com/download?id=9", &opts())
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    assert_eq!(record.name, "real-name.zip");
+    assert_eq!(
+        record.destination,
+        downloads.path().join("real-name.zip").to_string_lossy()
+    );
+    // 先 HEAD，失败才 GET + Range（这里是 HEAD 就给了答案）。
+    assert_eq!(probe.calls(), vec![("HEAD".to_string(), None)]);
+}
+
+#[test]
+fn normal_urls_do_not_pay_for_a_probe() {
+    let probe = FakeProbe::new(Some("ignored.zip"));
+    let (manager, _store, _downloads) = setup_with_prober(Arc::clone(&probe));
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+    assert_eq!(manager.get(&ids[0]).unwrap().name, "a.zip");
+    assert!(probe.calls().is_empty());
+}
+
+#[test]
+fn a_failed_probe_leaves_a_downloadable_fallback_name() {
+    let probe = FakeProbe::new(None);
+    let (manager, _store, _downloads) = setup_with_prober(probe);
+    let ids = manager
+        .add_url("https://example.com/download?id=9", &opts())
+        .unwrap();
+    // 探测不到不影响建任务：退化成路径末段。
+    assert_eq!(manager.get(&ids[0]).unwrap().name, "download");
+}

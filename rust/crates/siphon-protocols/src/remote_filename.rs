@@ -56,6 +56,53 @@ pub trait RangeProbe {
 /// 探测计划：先 HEAD，再 GET + `Range: bytes=0-0`。
 pub const PROBE_PLAN: [(&str, Option<&str>); 2] = [("HEAD", None), ("GET", Some("bytes=0-0"))];
 
+/// 路径里点名不出来的时候才值得探测的末段（小写比较）。
+///
+/// 这些名字看着像文件名（有扩展名或干脆没有点），但实际上是端点而非资源名：
+/// `/download.php`、`/get`、`/stream` 之类。移植自 Swift 版
+/// `DownloadStore+Destination.swift::needsServerFilename` 的同一张表。
+const GENERIC_SEGMENTS: [&str; 15] = [
+    "download",
+    "downloads",
+    "file",
+    "files",
+    "get",
+    "index",
+    "redirect",
+    "attachment",
+    "data",
+    "binary",
+    "stream",
+    "file.php",
+    "download.php",
+    "downloadfile",
+    "getfile",
+];
+
+/// 该 URL 是否**值得**为文件名发一次探测请求。
+///
+/// 只在两种情况下返回 `true`：路径末段为空（`/`、`/file/`），或末段没有点、
+/// 或末段就是 [`GENERIC_SEGMENTS`] 里的端点名。正常链接 `…/report.pdf` 返回
+/// `false` —— 每加一个任务都多一次往返是不能接受的。
+pub fn needs_probe(url: &str) -> bool {
+    let Some(parsed) = Uri::parse_opt(url) else {
+        return false;
+    };
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    let last = parsed.last_path_component();
+    if last.is_empty() || last == "/" {
+        return true;
+    }
+    let lower = last.to_ascii_lowercase();
+    if !lower.contains('.') {
+        return true;
+    }
+    GENERIC_SEGMENTS.contains(&lower.as_str())
+}
+
 /// 建议的文件名；拿不到返回 `None`。
 pub fn suggested_name(
     probe: &dyn RangeProbe,
@@ -185,5 +232,22 @@ mod tests {
         assert_eq!(forwarded.len(), 2);
         assert!(forwarded.iter().any(|(k, _)| k == "User-Agent"));
         assert!(forwarded.iter().any(|(k, _)| k == "COOKIE"));
+    }
+
+    #[test]
+    fn probes_only_when_the_path_cannot_name_the_file() {
+        // 端点形态：值得问一次 Content-Disposition。
+        assert!(needs_probe("https://x/download?id=123"));
+        assert!(needs_probe("https://x/file/"));
+        assert!(needs_probe("https://x"));
+        assert!(needs_probe("https://x/download.php?id=7"));
+        assert!(needs_probe("https://x/DOWNLOAD"));
+        // 正常链接：不再多发一次往返。
+        assert!(!needs_probe("https://x/report.pdf"));
+        assert!(!needs_probe("https://x/a/b/archive.tar.gz"));
+        // 非 HTTP 一律不探测（探也没用，探测器只支持 HTTP）。
+        assert!(!needs_probe("ftp://x/download"));
+        assert!(!needs_probe("magnet:?xt=urn:btih:abc"));
+        assert!(!needs_probe("not a url"));
     }
 }

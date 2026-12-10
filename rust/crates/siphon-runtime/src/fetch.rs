@@ -23,7 +23,7 @@ use siphon_protocols::{FetchError, Fetcher, Uri};
 pub const MAX_BODY: u64 = 16 * 1024 * 1024;
 
 /// 桌面浏览器 UA。站点适配器面对的是**网页**，默认 UA 被反爬挡掉的概率很高。
-const DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
                           AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 /// 基于 `ureq` 的 [`Fetcher`] 实现。

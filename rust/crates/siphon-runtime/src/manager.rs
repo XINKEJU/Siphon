@@ -50,8 +50,13 @@ pub enum ManagerError {
     Normalize(#[from] siphon_protocols::NormalizeError),
 }
 
+/// 探测 `Content-Disposition` 的后端（`&dyn` 塞进 `Arc` 后要能跨线程）。
+pub type Prober = Arc<dyn siphon_protocols::remote_filename::RangeProbe + Send + Sync>;
+
 /// 管理器配置。默认值对齐 Swift 版观感：4 并发、单队列。
-#[derive(Debug, Clone)]
+///
+/// 手写 `Debug`：`prober` 是 trait object，实现里打不出内容，只标记有没有。
+#[derive(Clone)]
 pub struct ManagerConfig {
     /// 任务库目录（`tasks.json` 及其备份）。
     pub directory: PathBuf,
@@ -67,6 +72,24 @@ pub struct ManagerConfig {
     pub only_when_active: bool,
     /// 预解析配置（IPFS 网关 / S3 签名）。
     pub normalize_settings: siphon_protocols::Settings,
+    /// 文件名探测器（`Content-Disposition`）。`None` 表示不发探测请求。
+    pub prober: Option<Prober>,
+}
+
+impl std::fmt::Debug for ManagerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagerConfig")
+            .field("directory", &self.directory)
+            .field("download_dir", &self.download_dir)
+            .field("global_concurrent", &self.global_concurrent)
+            .field("queues", &self.queues)
+            .field("global_limit", &self.global_limit)
+            .field("turtle_limit", &self.turtle_limit)
+            .field("only_when_active", &self.only_when_active)
+            .field("normalize_settings", &self.normalize_settings)
+            .field("prober", &self.prober.is_some())
+            .finish()
+    }
 }
 
 impl ManagerConfig {
@@ -84,7 +107,16 @@ impl ManagerConfig {
             turtle_limit: None,
             only_when_active: false,
             normalize_settings: siphon_protocols::Settings::default(),
+            // 默认不探测：测试与嵌入式用法不该因为加一个任务就去碰网络。
+            // `DownloadManager::open` 会装上真实的 `HttpProbe`。
+            prober: None,
         }
+    }
+
+    /// 装上文件名探测器。
+    pub fn with_prober(mut self, prober: Option<Prober>) -> Self {
+        self.prober = prober;
+        self
     }
 }
 
@@ -114,6 +146,8 @@ struct Inner {
     /// 预解析（站点适配器 / 播放列表 / Metalink）的抓取后端。
     fetcher: Arc<dyn siphon_protocols::Fetcher + Send + Sync>,
     normalize_settings: siphon_protocols::Settings,
+    /// 文件名探测器。`None` 时不发探测请求（离线测试）。
+    prober: Option<Prober>,
 }
 
 /// 下载管理器。所有公开方法都可从任意线程调用。
@@ -129,9 +163,14 @@ impl DownloadManager {
     /// 返回的第二个值是加载报告 —— 里面的 `notices` 应当展示给用户
     /// （「从二代备份恢复」「现场已归档」这类），不要静默吞掉。
     pub fn open(
-        config: ManagerConfig,
+        mut config: ManagerConfig,
         registry: EngineRegistry,
     ) -> Result<(Arc<Self>, siphon_core::store::LoadReport), ManagerError> {
+        // 生产路径：真的去问 `Content-Disposition`。`open_with` 不动这一项，
+        // 因此测试注入 `None` 就完全不碰网络。
+        if config.prober.is_none() {
+            config.prober = Some(Arc::new(crate::probe::HttpProbe::new()));
+        }
         Self::open_with(config, registry, Arc::new(crate::fetch::HttpFetcher::new()))
     }
 
@@ -167,6 +206,7 @@ impl DownloadManager {
             download_dir: config.download_dir,
             fetcher,
             normalize_settings: config.normalize_settings,
+            prober: config.prober,
         };
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
@@ -260,15 +300,22 @@ impl DownloadManager {
         input: &str,
         options: &BTreeMap<String, String>,
     ) -> Result<Vec<TaskId>, ManagerError> {
-        let (settings, fetcher, download_dir) = {
+        let (settings, fetcher, download_dir, prober) = {
             let inner = self.lock();
             (
                 inner.normalize_settings.clone(),
                 Arc::clone(&inner.fetcher),
                 inner.download_dir.clone(),
+                inner.prober.clone(),
             )
         };
-        let requests = siphon_protocols::normalize(input, options, &settings, fetcher.as_ref())?;
+        let mut requests =
+            siphon_protocols::normalize(input, options, &settings, fetcher.as_ref())?;
+        // 锁外：为「路径点不出文件名」的链接补一次 `Content-Disposition`。
+        // 这是网络请求，绝不能持锁（与 normalize 同理）。
+        if let Some(prober) = prober {
+            fill_server_names(&mut requests, prober.as_ref(), options);
+        }
 
         let mut created = Vec::with_capacity(requests.len());
         {
@@ -665,6 +712,42 @@ impl Inner {
 /// 任务名：适配器给的名字优先，其次 URL 末段，最后退回 id。
 ///
 /// 三个来源都不可信（远端页面可任意构造），一律过 [`crate::naming::sanitize_file_name`]。
+/// 给「路径里没有可用文件名」的请求补上服务端给的名字。
+///
+/// 只在 [`siphon_protocols::remote_filename::needs_probe`] 为真时发请求 ——
+/// 正常链接（`…/report.pdf`）不该因为加任务而多一次往返。探测不到就当没有，
+/// 名字退化成 `download-<id>`，不阻塞任务、不报错：文件名拿不到不影响下载。
+fn fill_server_names(
+    requests: &mut [siphon_protocols::NormalizedRequest],
+    prober: &dyn siphon_protocols::remote_filename::RangeProbe,
+    options: &BTreeMap<String, String>,
+) {
+    for req in requests.iter_mut() {
+        if req.suggested_name.is_some() {
+            continue;
+        }
+        let url = req.url.to_string();
+        if !siphon_protocols::remote_filename::needs_probe(&url) {
+            continue;
+        }
+        // 用户 option 打底、适配器给的头覆盖：`referer` 决定站点是否吐真名，
+        // 而 `cookie` 只有用户能给，适配器不产出。
+        let mut headers: Vec<(String, String)> = options
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (k, v) in &req.options {
+            headers.retain(|(hold, _)| !hold.eq_ignore_ascii_case(k));
+            headers.push((k.clone(), v.clone()));
+        }
+        if let Some(name) =
+            siphon_protocols::remote_filename::suggested_name(prober, &url, &headers)
+        {
+            req.suggested_name = Some(name);
+        }
+    }
+}
+
 fn task_name(req: &siphon_protocols::NormalizedRequest, id: &TaskId) -> String {
     req.suggested_name
         .as_deref()

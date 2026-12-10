@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析与「按 URL 加任务」（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 720 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 727 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -531,6 +531,15 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **已知大小**先写进 `total`（排队时就能显示总量），引擎实测后会覆盖；`origin` 保留用户原文，`options` 保留适配器头。
 - 测试 699 → **720**：core 123 → 124（`TaskRecord::new` 产出能过读盘校验的 pending 行）；runtime 24 → 44（naming 8 单测：净化/截断/保留名/大小写不敏感/点文件/已存在文件；`add_url` 12 项：直链建任务并调度、百分号解码、适配器名/Referer/origin、M3U 展开两条、磁盘同名不覆盖、两次调用不撞、`..%2F` 不越出下载目录、认领失败不留半条、无引擎整批拒绝、option 落表、默认 HttpFetcher 路径）。
 
+### 2026-12-11：文件名探测（RangeProbe）与 `add_url` 收尾
+
+- 上一轮留下的洞：URL 没有可用文件名时（`/download?id=123`）只能退化成路径末段。现在接上 `remote_filename::suggested_name` 了。
+- `siphon-protocols/src/remote_filename.rs` 新增 `needs_probe(url)`：末段为空、末段无点、或末段是端点名（`download`/`get`/`stream`/`download.php` 等 15 项，表与 Swift `needsServerFilename` 一致）才值得探测。正常链接 `…/report.pdf` 不探测——每加一个任务多一次往返不可接受。
+- `siphon-runtime/src/probe.rs` 新增 `HttpProbe`（ureq）：按协议层的 `PROBE_PLAN` 先 HEAD，被拒或无头再 `GET` + `Range: bytes=0-0`。**不读正文**（要的是响应头）；超时 10 秒短于抓取器的 20 秒（探测在「加任务」的同步路径上，拿不到名字也该让任务能下）；传输层失败返回 `None`，404/405 这类状态码照实返回，让上层继续下一招。
+- `DownloadManager`：`ManagerConfig.prober`（`Option<Arc<dyn RangeProbe + Send + Sync>>`，手写 `Debug` 只标有没有），`open` 默认装 `HttpProbe`，`open_with` 不动它，因此测试注入 `None` 完全不碰网络。探测在**锁外**跑（与 `normalize` 同理），用户 option 打底、适配器头覆盖（`referer` 决定站点给不给真名）。
+- 探测失败不影响建任务：名字退化成路径末段或 `download-<id>`，不报错。
+- 测试 720 → **727**：protocols 242 → 243（`needs_probe` 形状表），runtime 44 → 50（probe 3 单测：HEAD 够用、HEAD 被拒走 Range GET、连接失败不当状态码；`add_url` 3 项：端点链接取服务端名、正常链接零探测、探测失败仍可下）。
+
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 
 - 新增 `siphon-nm` crate 与 `siphon-nm` 独立二进制，加入 workspace。浏览器扩展的首选通道因此可以零改动复用：4 字节小端帧在 `framing.rs` 一处定义，入站 4 MiB / 出站 1 MiB，半帧与 EOF 分开处理。
@@ -585,7 +594,7 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ### 2026-12-10：收尾（契约回归测试 + clippy/fmt 清零）
 
-- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 720（见文首状态）。
+- `cargo test --workspace` 当时实测 572 项通过（core 72 / engine-http 179 / stream 25 / ed2k 36 / external 7 / bt 3 / protocols 233 / api 17）；此后新增 `nm` 42 项（网关 29 + 宿主清单安装器 13）与 core/runtime 的引擎抽象层 72 项，又经站点适配器接入与 add_url（protocols 242、runtime 44、core 124），当前累计 727（见文首状态）。
 - 清掉 5 条 clippy 警告：3 处 `manual_ignore_case_cmp` 改用 `eq_ignore_ascii_case`，2 处 `needless_range_loop` 改为直接迭代切片/键；`cargo fmt --all` 统一 10 个文件格式。三项检查均干净。
 - 新增 `siphon-engine-http/tests/contracts.rs`（6 测试）：用 `include_str!` 绑定 `task-record.v1.json` / `sidecar.v1.json` / `state-machine.v1.md`，覆盖字段集、必填字段、`state` 枚举、六态→五态投影、sidecar 未知字段拒绝与短行丢弃。契约漂移现在会让测试失败。
 - 删除 `rust/tests/testthat/` 空目录与无效的 `rust/tests/` 根测试目录：workspace 是虚拟清单，根级 `tests/` 不会被 `cargo test --workspace` 编译，跨 crate 集成测试一律放 crate 级 `tests/`。
