@@ -874,6 +874,7 @@ fn probe_mirrors_keeps_only_identical_files() {
         Some("\"v1\""),
         1024,
         &[],
+        None,
     );
     assert_eq!(endpoints.len(), 1, "只有同文件的镜像应通过探测");
     assert_eq!(endpoints[0].url, same_url);
@@ -898,6 +899,7 @@ fn probe_mirrors_strips_cross_origin_credentials() {
         Some("\"v1\""),
         1024,
         &headers,
+        None,
     );
     assert_eq!(endpoints.len(), 1);
     let h = &endpoints[0].headers;

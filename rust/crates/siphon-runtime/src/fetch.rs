@@ -12,9 +12,11 @@
 //! 2. **不跟随无限重定向**：ureq 默认最多 5 跳，超过即错误。
 
 use std::io::Read;
-use std::time::Duration;
+use std::sync::Arc;
 
 use siphon_protocols::{FetchError, Fetcher, Uri};
+
+use crate::proxy::{ProxyRouter, SharedProxy};
 
 /// 单个页面/文档的读取上限（16 MiB）。
 ///
@@ -27,9 +29,12 @@ pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_1
                           AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 /// 基于 `ureq` 的 [`Fetcher`] 实现。
+///
+/// 代理由 [`crate::ProxyRouter`] 按 URL 决定（回环与 `NO_PROXY` 直连），
+/// 因此同一个抓取器可以同时服务「走公司代理的远端页面」与「本机测试服务器」。
 #[derive(Clone)]
 pub struct HttpFetcher {
-    agent: ureq::Agent,
+    proxy: SharedProxy,
 }
 
 impl Default for HttpFetcher {
@@ -39,17 +44,19 @@ impl Default for HttpFetcher {
 }
 
 impl HttpFetcher {
+    /// 直连（不读任何代理配置）。
     pub fn new() -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(20))
-            .timeout_write(Duration::from_secs(20))
-            .build();
-        Self { agent }
+        Self::with_proxy(Arc::new(ProxyRouter::disabled()))
+    }
+
+    /// 用给定代理路由器。`HttpFetcher::new()` 等价于传 `ProxyRouter::disabled()`。
+    pub fn with_proxy(proxy: SharedProxy) -> Self {
+        Self { proxy }
     }
 
     fn get(&self, url: &Uri, headers: &[(String, String)]) -> Result<Vec<u8>, FetchError> {
-        let mut req = self.agent.get(&url.to_string());
+        let agent = self.proxy.agent_for(&url.to_string());
+        let mut req = agent.get(&url.to_string());
         let mut has_ua = false;
         for (k, v) in headers {
             if k.eq_ignore_ascii_case("user-agent") {
@@ -185,5 +192,63 @@ mod tests {
             .fetch_text(&uri(&format!("{addr}/nope")), &[])
             .unwrap_err();
         assert_eq!(err, FetchError::Status(404));
+    }
+
+    /// 起一个「假代理」：收到的是**绝对 URL** 的请求行，应答固定正文。
+    ///
+    /// 用它就能在不解析任何真实主机名的前提下证明「流量确实走了代理」——
+    /// 目标主机 `proxied.invalid` 是故意不可解析的。
+    fn serve_proxy(body: &'static str) -> (u16, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let mut stream = stream;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = tx.send(line.trim_end().to_string());
+        });
+        (port, rx)
+    }
+
+    fn router_with_proxy(port: u16) -> SharedProxy {
+        Arc::new(ProxyRouter::new(
+            siphon_protocols::ProxySettings::with_manual(siphon_protocols::ManualProxy::new(
+                siphon_protocols::ProxyKind::Http,
+                "127.0.0.1",
+                port,
+            )),
+        ))
+    }
+
+    #[test]
+    fn fetch_goes_through_the_configured_proxy() {
+        let (port, seen) = serve_proxy("<html>via proxy</html>");
+        let fetcher = HttpFetcher::with_proxy(router_with_proxy(port));
+        // `proxied.invalid` 不存在也不该被解析：走代理时 URL 原样交给代理。
+        let body = fetcher
+            .fetch_text(&uri("http://proxied.invalid/page"), &[])
+            .unwrap();
+        assert_eq!(body, "<html>via proxy</html>");
+        let line = seen.recv().unwrap();
+        assert_eq!(line, "GET http://proxied.invalid/page HTTP/1.1", "{line}");
+    }
+
+    #[test]
+    fn loopback_bypasses_the_proxy() {
+        // 代理端口填一个**没人监听**的地址：一旦走了代理就必然失败。
+        let (addr, _seen) = serve_once("200 OK", "direct");
+        let fetcher = HttpFetcher::with_proxy(router_with_proxy(9));
+        let body = fetcher
+            .fetch_text(&uri(&format!("{addr}/local")), &[])
+            .unwrap();
+        assert_eq!(body, "direct");
     }
 }

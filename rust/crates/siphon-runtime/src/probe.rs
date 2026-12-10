@@ -14,20 +14,30 @@
 //! 3. **状态码也是答复**。404 不是「网络不可用」，上层要能区分并在两种探测
 //!    之间继续；只有传输层错误才返回 `None`。
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use siphon_protocols::remote_filename::{ProbeResponse, RangeProbe};
 
 use crate::fetch::DESKTOP_UA;
+use crate::proxy::{ProxyRouter, SharedProxy, build_agent_with};
 
 /// 探测连接/读取超时。
 const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 基于 `ureq` 的探测后端。
+///
+/// 与 [`crate::HttpFetcher`] 共用 [`ProxyRouter`]：探测与抓取必须走同一条网络
+/// 路径，否则「能抓页面但探测拿到 403」会被误判成站点不给文件名。
+///
+/// Agent 自己缓存（键是代理串）：探测要 10 秒超时，与抓取器的 20 秒不同，
+/// 不能直接借 [`ProxyRouter::agent_for`]。
 #[derive(Clone)]
 pub struct HttpProbe {
-    agent: ureq::Agent,
+    proxy: SharedProxy,
+    agents: Arc<Mutex<HashMap<String, ureq::Agent>>>,
 }
 
 impl Default for HttpProbe {
@@ -37,14 +47,36 @@ impl Default for HttpProbe {
 }
 
 impl HttpProbe {
+    /// 直连。
     pub fn new() -> Self {
+        Self::with_proxy(Arc::new(ProxyRouter::disabled()))
+    }
+
+    pub fn with_proxy(proxy: SharedProxy) -> Self {
         Self {
-            agent: ureq::AgentBuilder::new()
-                .timeout_connect(PROBE_CONNECT_TIMEOUT)
-                .timeout_read(PROBE_READ_TIMEOUT)
-                .timeout_write(PROBE_READ_TIMEOUT)
-                .build(),
+            proxy,
+            agents: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn agent(&self, url: &str) -> ureq::Agent {
+        let proxy = self.proxy.proxy_url_for(url);
+        let key = proxy.clone().unwrap_or_default();
+        if let Ok(cache) = self.agents.lock()
+            && let Some(agent) = cache.get(&key)
+        {
+            return agent.clone();
+        }
+        let agent = build_agent_with(
+            proxy.as_deref(),
+            PROBE_CONNECT_TIMEOUT,
+            PROBE_READ_TIMEOUT,
+            PROBE_READ_TIMEOUT,
+        );
+        if let Ok(mut cache) = self.agents.lock() {
+            cache.insert(key, agent.clone());
+        }
+        agent
     }
 
     fn call(
@@ -54,10 +86,11 @@ impl HttpProbe {
         range: Option<&str>,
         headers: &[(String, String)],
     ) -> Option<ProbeResponse> {
+        let agent = self.agent(url);
         let mut req = if method.eq_ignore_ascii_case("HEAD") {
-            self.agent.head(url)
+            agent.head(url)
         } else {
-            self.agent.get(url)
+            agent.get(url)
         };
         if let Some(range) = range {
             req = req.set("Range", range);

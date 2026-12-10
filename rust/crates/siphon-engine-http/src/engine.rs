@@ -30,7 +30,7 @@
 //!   线程模型足够，且省掉 async 运行时的体积。
 
 use crate::piece_repair::MAX_REPAIR_ROUNDS;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -155,6 +155,11 @@ pub struct DownloadRequest {
     /// 做成字段而不是参数，是为了不改动 [`DownloadEngine::download`] 的签名 ——
     /// 现有调用点（含集成测试）无需改动即可继续忽略取消。
     pub cancel: Option<Arc<AtomicBool>>,
+    /// 本请求的代理串（`scheme://[user:pass@]host:port`）；`None` = 直连。
+    ///
+    /// 由上层按 URL 解析后填入（回环与 `NO_PROXY` 直连）：引擎不读系统设置，
+    /// 只按这个字段选连接池。
+    pub proxy: Option<String>,
 }
 
 impl DownloadRequest {
@@ -175,7 +180,14 @@ impl DownloadRequest {
             piece_length: 0,
             mirrors: Vec::new(),
             cancel: None,
+            proxy: None,
         }
+    }
+
+    /// 设置代理（链式，便于调用点一行写完）。
+    pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
+        self.proxy = proxy;
+        self
     }
 }
 
@@ -206,9 +218,49 @@ pub struct ProbeInfo {
 /// 进度回调：`(已落盘字节, 总量)`。
 pub type ProgressFn = Arc<dyn Fn(i64, i64) + Send + Sync>;
 
+/// 连接/读超时。分段下载比页面抓取更需要耐心（一个分段可能长时间才有数据）。
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 建一个 Agent；代理串无效时退回直连（配置校验已在上层做过）。
+fn build_agent(proxy: Option<&str>) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(READ_TIMEOUT);
+    if let Some(text) = proxy.filter(|t| !t.trim().is_empty())
+        && let Ok(parsed) = ureq::Proxy::new(text)
+    {
+        builder = builder.proxy(parsed);
+    }
+    builder.build()
+}
+
+/// 从共享缓存里取（或建）Agent。
+///
+/// 独立函数而不是方法：镜像探测要在**线程闭包**里取 Agent，那里拿不到 `&self`，
+/// 但可以持有 `Arc` 缓存。
+fn cached_agent(
+    cache: &Arc<Mutex<HashMap<String, ureq::Agent>>>,
+    proxy: Option<&str>,
+) -> ureq::Agent {
+    let key = proxy.unwrap_or("").to_string();
+    if let Ok(map) = cache.lock()
+        && let Some(agent) = map.get(&key)
+    {
+        return agent.clone();
+    }
+    let agent = build_agent(proxy);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, agent.clone());
+    }
+    agent
+}
+
 /// 引擎入口。
 pub struct DownloadEngine {
-    agent: ureq::Agent,
+    /// 代理串（`""` = 直连）→ Agent。代理由上层按任务解析后放在
+    /// [`DownloadRequest::proxy`] 上，引擎只负责「同代理复用同一个连接池」。
+    agents: Arc<Mutex<HashMap<String, ureq::Agent>>>,
     /// 跨任务存活的分段速度知识（Swift `MirrorSelector.shared`）。
     /// 每个端点 URL 的分段吞吐 EWMA 与失败次数；会话内复用，不跨进程。
     mirror: Arc<Mutex<crate::mirror::MirrorSelector>>,
@@ -224,15 +276,16 @@ impl Default for DownloadEngine {
 
 impl DownloadEngine {
     pub fn new() -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(20))
-            .timeout_read(std::time::Duration::from_secs(60))
-            .build();
         Self {
-            agent,
+            agents: Arc::new(Mutex::new(HashMap::new())),
             mirror: Arc::new(Mutex::new(crate::mirror::MirrorSelector::new())),
             health: Arc::new(Mutex::new(crate::host_health::HostHealthStore::new())),
         }
+    }
+
+    /// 按代理串取 Agent（含连接池）。`None` / 空串 = 直连。
+    pub fn agent_for(&self, proxy: Option<&str>) -> ureq::Agent {
+        cached_agent(&self.agents, proxy)
     }
 
     /// 供上层/测试注入会话级速度知识（例如从持久化偏好恢复的镜像先验）。
@@ -256,10 +309,16 @@ impl DownloadEngine {
     ///
     /// 纯连接错误（代理没开、DNS 失败、连接被拒）立即抛出 —— 再试必然还是失败，
     /// 只会让任务永远卡在 active 0 B。拿到过 HTTP 响应才继续宽容。
-    pub fn probe(&self, url: &str, headers: &[(String, String)]) -> Result<ProbeInfo, EngineError> {
+    pub fn probe(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        proxy: Option<&str>,
+    ) -> Result<ProbeInfo, EngineError> {
         let mut result = ProbeInfo::default();
+        let agent = self.agent_for(proxy);
 
-        let mut head = self.agent.head(url);
+        let mut head = agent.head(url);
         for (k, v) in headers.iter().filter(|(k, _)| !is_internal_option(k)) {
             head = head.set(k, v);
         }
@@ -292,7 +351,7 @@ impl DownloadEngine {
         }
 
         // GET + Range 兜底：有些服务器 HEAD 不给 Content-Length。
-        let mut get = self.agent.get(url).set("Range", "bytes=0-0");
+        let mut get = agent.get(url).set("Range", "bytes=0-0");
         for (k, v) in headers.iter().filter(|(k, _)| !is_internal_option(k)) {
             get = get.set(k, v);
         }
@@ -340,6 +399,7 @@ impl DownloadEngine {
         primary_etag: Option<&str>,
         total: i64,
         base_headers: &[(String, String)],
+        proxy: Option<&str>,
     ) -> Vec<crate::mirror::MirrorEndpoint> {
         if mirrors.is_empty() {
             return Vec::new();
@@ -347,7 +407,7 @@ impl DownloadEngine {
         let primary_owned = primary.to_string();
         let etag_owned = primary_etag.map(str::to_string);
         let headers_owned = base_headers.to_vec();
-        let agent = self.agent.clone();
+        let agent = self.agent_for(proxy);
 
         // 并发 HEAD：一端点一线程，结果按输入索引回填以保持顺序。
         let handles: Vec<_> = mirrors
@@ -508,7 +568,7 @@ impl DownloadEngine {
             });
         }
 
-        let info = self.probe(&req.url, &req.headers)?;
+        let info = self.probe(&req.url, &req.headers, req.proxy.as_deref())?;
         let writing = Self::writing_path(out);
 
         // 分段级镜像分配：primary 恒为 endpoints[0]；只有主源支持 Range 且文件
@@ -525,6 +585,7 @@ impl DownloadEngine {
                 info.etag.as_deref(),
                 info.total,
                 &req.headers,
+                req.proxy.as_deref(),
             ));
         }
         let endpoints = Arc::new(endpoints);
@@ -599,7 +660,7 @@ impl DownloadEngine {
         };
 
         let shared = Shared {
-            agent: self.agent.clone(),
+            agent: self.agent_for(req.proxy.as_deref()),
             endpoints,
             usage: Arc::new(Mutex::new(BTreeMap::new())),
             mirror: Arc::clone(&self.mirror),
@@ -751,7 +812,7 @@ impl DownloadEngine {
         range: crate::piece_repair::ByteRange,
         writing: &Path,
     ) -> Result<(), EngineError> {
-        let mut request = self.agent.get(&req.url);
+        let mut request = self.agent_for(req.proxy.as_deref()).get(&req.url);
         for (k, v) in req.headers.iter().filter(|(k, _)| !is_internal_option(k)) {
             request = request.set(k, v);
         }

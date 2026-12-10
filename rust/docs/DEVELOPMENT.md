@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），MCP / CLI / UI 未开始。当前 822 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、**代理运行时（手动 / 系统静态）**，MCP / CLI / UI 未开始。当前 857 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -76,7 +76,7 @@
 | `NSLock` / `DispatchQueue` | 36 / 24 | `parking_lot` / `std::sync` | |
 | `CryptoKit` / `CommonCrypto` | 23 / 4 | `ring` 或 `sha2`/`md-5`/`crc32fast` | |
 | `NWListener` / `NWConnection` | 13 | `tokio::net` 或 `std::net` | 回环 HTTP 服务（REST/MCP/预览） |
-| `Process()` | 12 | `std::process::Command` | 外部工具（curl/yt-dlp/gallery-dl/scp/rsync） |
+| `Process()` | 12 | `std::process::Command` | 外部工具（curl/yt-dlp/gallery-dl/scp/rsync），含系统代理发现（`scutil` / `reg`） |
 | `JavaScriptCore` | 7 | `boa_engine` 或 `rquickjs` | PAC `FindProxyForURL`、插件宿主 |
 | `SQLite` | 1 | `rusqlite`（bundled） | 派生索引，JSON 仍权威 |
 
@@ -176,6 +176,22 @@ egui 是**即时模式**，没有「列宽持久化」「行拖拽重排」这�
 2. **UI 明示 + 降级提示（必做兜底）**——当检测到 live peer 长期为个位数且 dead 占比过高时，在任务详情提示「该 swarm 可能要求协议加密，当前 BT 引擎不支持，速度可能受限」。避免用户面对「0 速度」而无解释。
 
 **不做的事**：不提供「用户自行安装 aria2c」的选项 —— 那会把体积问题转嫁为用户体验问题，且违背「不带 aria2」的决策。
+
+#### 1.5.5 代理与 DNS：哪些实现、哪些如实不实现
+
+五项能力位（`ManualProxy` / `PacProxy` / `CustomDns` / `Doh` / `Dot`）在 Swift 版里由系统网络栈（`URLSession` + `CFNetworkCopySystemProxySettings`）一并承担。Rust 版没有那条栈，逐项结论：
+
+| 能力位 | 状态 | 说明 |
+|---|---|---|
+| `ManualProxy` | **已实现** | HTTP / SOCKS5 手动代理 + 系统静态代理（`scutil --proxy` / 注册表 / 环境变量）。http / stream / curl / yt-dlp / gallery-dl 五个引擎声明该位 |
+| `PacProxy` | **未实现** | 只做指令解析；求值要 JS 引擎（`boa_engine` ≈ 1.5 MB + C 依赖 / `rquickjs`）。系统只给 PAC 时退化为直连，并经 `/rules` 的 `proxy.pacUnevaluated` 如实上报 |
+| `CustomDns` | **未实现** | 需要自建 DNS 客户端与解析器（`hickory-dns` 会拖进约 1 MB 与异步栈）。当前一律用系统解析器 |
+| `Doh` | **未实现** | DoH 本身只是「把 DNS 报文塞进 HTTPS」（RFC 8484），技术上可复用现有 HTTP 栈；但要做就得先有 DNS 报文编解码（同 `CustomDns`） | 
+| `Dot` | **未实现** | 853 端口的裸 TLS 连接，现有 `ureq` 无法承载（它只做 HTTP 语义），需要另开 TLS 通道 |
+
+**原则与其它能力位一致**：没有实现就不声明。`/rules` 报给浏览器扩展的能力位因此是诚实的——扩展不该因为「Rust 版理论上支持代理」就改变行为。
+
+**不做 PAC 求值的理由**：一个 PAC 脚本可以调用任意 JS（`dnsDomainIs` / `isInNet` / `shExpMatch` / 甚至 `Date`）。只实现「常见辅助函数子集」等于做一个半吊子 JS 解释器，边界条件必然与浏览器不一致 —— 那比明确「不支持」更糟。这与「体积优先」的取舍方向一致。
 
 ---
 
@@ -591,6 +607,24 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - AFP 明确报错（现代 macOS 已移除 `mount_afp`），不假装能转。
 - 路由：`default_registry` 把 `system` 插在 `curl` 之前 —— curl 也认 `scp://` / `sftp://`，但它是子进程实现、没有进度回调、取消只能杀进程。协议按 `engine.available()` **动态决定**：没装 `sftp` 就 `can_accept(Sftp) == false`，不静默落到 curl 去猜。
 - 测试 797 → **822**：external 34 → 47（`system_transfer` 6 单测 + 6 真子进程：真 sftp 读批处理、`-b` 内容正确、scp 退出码 0 无文件报错、非零退出带 stderr、取消返回 cancelled、NFS 挂载→拷贝→卸载），runtime 67 → 79（`system_transfer` 8 端到端：scp 落盘、零退出无文件为 error、失败带 stderr、sftp 走批处理且临时文件被清、缺 sftp 时协议不可接、NFS 挂载拷贝卸载、挂载点为空也要卸载，`default_registry` 里 `curl` 排在协议路由末位）。
+
+### 2026-12-11：代理运行时（手动 / 系统静态 / 子进程环境）
+
+- **拆成三层**，与 Swift 版揉在一个 `ProxyRouter` 类里的做法不同：
+  - `siphon-protocols/src/proxy.rs` —— **纯决策**：`ManualProxy`、`ProxySettings::route`、`is_loopback`、`bypassed`、`process_environment`。零 I/O，13 项单测。
+  - `siphon-runtime/src/system_proxy.rs` —— **读系统设置**：环境变量 → macOS `scutil --proxy` → Windows 注册表。解析函数吃固定文本，因此可在任何平台上测。
+  - `siphon-runtime/src/proxy.rs` —— **`ProxyRouter`**：持配置（`RwLock`，可热改）、按代理串缓存 `ureq::Agent`、给子进程环境。
+- **不用 `CFNetworkCopySystemProxySettings`**：那要拖进 `core-foundation`。`scutil --proxy` 是同一个系统配置的文本出口，解析二十行且可离线测。
+- **决策顺序**：回环 → `NO_PROXY` → 手动 → 系统静态 → 直连。回环判定与 Swift `isLoopback` 对齐（`localhost` / `127.0.0.1` / `::1` / `.local`），额外认整个 `127.0.0.0/8`；`NO_PROXY` 支持 `*` / `host` / `.domain` / `host:port` 四种形状（与 curl 一致，裸 IPv6 不会被当成「带端口」拆坏）。
+- **代理按任务解析**：管理器在 `start_pending` 把 `proxy_url_for(record.source)` 写进 `EngineTask.proxy`（**按直链算，不按用户粘的页面**）。理由：同一批任务可能落在不同主机上，把决策放在任务上比让每个引擎各自去问配置更省事，也让「回环直连」自动成立。
+- **各引擎怎么用**：
+  - http / stream：`DownloadRequest.proxy` / `StreamRequest.proxy` → 引擎内按代理串缓存 Agent（连接池复用）；
+  - curl / yt-dlp / gallery-dl：**环境变量**（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` + 小写形式 + `NO_PROXY`）。走环境而不是 `--proxy` 参数，是因为 yt-dlp 会起 ffmpeg，环境变量能一并覆盖子进程；
+  - **SSH 族 / NFS 刻意不设**：`scp` / `rsync` / `sftp` 是 SSH 连接，HTTP 代理对它们没有意义（要跳板得用 `-o ProxyCommand`）。静默塞进去只会让人以为 SSH 也走了代理。
+- **直连也要写环境**：`proxy = None` 时把三个变量置**空串**并写 `NO_PROXY=*`。否则父进程环境里的代理会被子进程继承——「关掉代理」在环境变量层面只有这一种可靠表达。
+- **PAC 的诚实边界**：`pac.rs` 只有指令解析（`"PROXY h:p; DIRECT"` → `[Directive]`），求值要 JS 引擎（`boa_engine` / `rquickjs` 属 C 级依赖，与体积优先冲突）。因此系统里配了 PAC 而没有静态代理时**只能直连**，同时 `ProxySettings::pac_unevaluated()` 为真，经 `/rules` 的 `proxy.pacUnevaluated` 如实报给前端。一旦有上层实现 `PacEvaluator`，接到同一处即可，其余部分不用改。
+- **能力位**：http / stream / curl / yt-dlp / gallery-dl 现在**声明** `ManualProxy`（它们真的会走代理）；`PacProxy` / `CustomDns` / `Doh` / `Dot` 仍然谁都没声明——没有实现就不许诺。
+- 测试 822 → **857**：protocols 243 → 256（13 项：代理串编码/解析、回环、`NO_PROXY` 四种形状、手动优先于系统、直连时环境变量被压掉、PAC 缺口如实上报、默认端口）；runtime 79 → 102（lib 20 → 39：`system_proxy` 10 项（环境变量 / `scutil` / 注册表文本）、`ProxyRouter` 6 项（Agent 缓存、热改、畸形串退回直连）、fetch 2 项（**真代理服务器**：目标主机故意不可解析，证明流量确实走了代理；回环不代理）；端到端 4 项：远端任务带上代理串、回环任务不带、凭据进 URL、`NO_PROXY` 命中与关闭代理）。
 
 ### 2026-12-10：阶段 3 第二块（Native Messaging 网关）完成
 

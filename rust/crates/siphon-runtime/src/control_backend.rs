@@ -200,6 +200,7 @@ impl ControlBackend for ControlFace {
             "galleryIntent": registry.by_name("gallery-dl").is_some(),
             "engines": engines,
             "downloadDirectory": self.0.download_dir().to_string_lossy(),
+            "proxy": self.0.proxy_summary(),
         })
     }
 }

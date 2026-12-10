@@ -30,9 +30,10 @@
 //! `SAMPLE-AES` / `SAMPLE-AES-CTR` 与非 `identity` 的 `KEYFORMAT`（FairPlay、
 //! Widevine）在解析阶段直接拒绝，绝不把密文当成品落盘。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use siphon_protocols::aes;
@@ -80,6 +81,8 @@ pub struct StreamRequest {
     pub mux: MuxMode,
     /// 是否启用分片级续传（直播始终不启用）。
     pub resume: bool,
+    /// 代理串（`scheme://[user:pass@]host:port`）；`None` = 直连。
+    pub proxy: Option<String>,
 }
 
 impl StreamRequest {
@@ -95,6 +98,7 @@ impl StreamRequest {
             max_live_polls: None,
             mux: MuxMode::Auto,
             resume: true,
+            proxy: None,
         }
     }
 
@@ -115,7 +119,9 @@ impl StreamRequest {
 
 /// HLS / DASH 下载器。
 pub struct StreamEngine {
-    agent: ureq::Agent,
+    /// 代理串（`""` = 直连）→ Agent。代理由上层按 URL 解析后放在
+    /// [`StreamRequest::proxy`] 上；分片与播放列表都走同一个连接池。
+    agents: Arc<Mutex<HashMap<String, ureq::Agent>>>,
 }
 
 impl Default for StreamEngine {
@@ -126,11 +132,32 @@ impl Default for StreamEngine {
 
 impl StreamEngine {
     pub fn new() -> Self {
-        let agent = ureq::AgentBuilder::new()
+        Self {
+            agents: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// 按代理串取 Agent（含连接池）。`None` / 空串 = 直连。
+    pub fn agent_for(&self, proxy: Option<&str>) -> ureq::Agent {
+        let key = proxy.unwrap_or("").to_string();
+        if let Ok(map) = self.agents.lock()
+            && let Some(agent) = map.get(&key)
+        {
+            return agent.clone();
+        }
+        let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(20))
-            .timeout_read(Duration::from_secs(60))
-            .build();
-        Self { agent }
+            .timeout_read(Duration::from_secs(60));
+        if let Some(text) = proxy.filter(|t| !t.trim().is_empty())
+            && let Ok(parsed) = ureq::Proxy::new(text)
+        {
+            builder = builder.proxy(parsed);
+        }
+        let agent = builder.build();
+        if let Ok(mut map) = self.agents.lock() {
+            map.insert(key, agent.clone());
+        }
+        agent
     }
 
     /// 按类型下载。
@@ -206,7 +233,7 @@ impl StreamEngine {
         let mut outcome = assemble(
             &requests,
             &cfg,
-            &self.agent,
+            &self.agent_for(req.proxy.as_deref()),
             transform.as_ref(),
             cancel,
             progress,
@@ -293,7 +320,7 @@ impl StreamEngine {
                 append_segments(
                     &new_requests,
                     &cfg,
-                    &self.agent,
+                    &self.agent_for(req.proxy.as_deref()),
                     transform,
                     cancel,
                     already,
@@ -403,7 +430,14 @@ impl StreamEngine {
 
         let dest = with_default_extension(&req.dest, "mp4");
         let cfg = req.assembly(dest.clone(), "dash", req.resume);
-        let mut outcome = assemble(&requests, &cfg, &self.agent, None, cancel, progress)?;
+        let mut outcome = assemble(
+            &requests,
+            &cfg,
+            &self.agent_for(req.proxy.as_deref()),
+            None,
+            cancel,
+            progress,
+        )?;
         if outcome.cancelled {
             return Ok(outcome);
         }
@@ -426,7 +460,7 @@ impl StreamEngine {
             let audio_outcome = assemble(
                 &audio_requests,
                 &audio_cfg,
-                &self.agent,
+                &self.agent_for(req.proxy.as_deref()),
                 None,
                 cancel,
                 progress,
@@ -504,7 +538,7 @@ impl StreamEngine {
         let outcome = assemble(
             &requests,
             &cfg,
-            &self.agent,
+            &self.agent_for(req.proxy.as_deref()),
             transform.as_ref(),
             cancel,
             progress,
@@ -525,7 +559,8 @@ impl StreamEngine {
 
     fn fetch_bytes(&self, uri: &Uri, req: &StreamRequest) -> Result<Vec<u8>, StreamError> {
         let scoped = credential_scope::headers(&req.headers, &req.source, uri);
-        let mut request = self.agent.get(&uri.to_string());
+        let agent = self.agent_for(req.proxy.as_deref());
+        let mut request = agent.get(&uri.to_string());
         for (k, v) in &scoped {
             if !matches!(k.to_ascii_lowercase().as_str(), "dir" | "out") {
                 request = request.set(k, v);

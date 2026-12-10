@@ -49,6 +49,7 @@ pub mod pac;
 pub mod per_host;
 pub mod percent;
 pub mod playlist;
+pub mod proxy;
 pub mod remote_filename;
 pub mod remote_zip;
 pub mod s3;
@@ -65,6 +66,10 @@ pub use normalizer::{
     normalize,
 };
 pub use playlist::Entry;
+pub use proxy::{
+    ManualProxy, ProxyKind, ProxyRoute, ProxySettings, bypassed, is_loopback,
+    process_environment as proxy_environment,
+};
 pub use special_links::SpecialLinkError;
 pub use uri::{Uri, UriError};
 

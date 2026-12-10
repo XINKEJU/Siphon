@@ -35,6 +35,8 @@ use siphon_core::scheduler::{QueueSpec, QueueTable, Scheduler};
 use siphon_core::state::DownloadState;
 use siphon_core::store::{StoreError, TaskStore};
 
+use crate::proxy::{ProxyRouter, SharedProxy};
+
 #[derive(Debug, thiserror::Error)]
 pub enum ManagerError {
     #[error("{0}")]
@@ -77,6 +79,10 @@ pub struct ManagerConfig {
     pub normalize_settings: siphon_protocols::Settings,
     /// 文件名探测器（`Content-Disposition`）。`None` 表示不发探测请求。
     pub prober: Option<Prober>,
+    /// 代理路由器。`None` 表示**直连**（离线测试用）。
+    ///
+    /// 与 `prober` 同一个理由：默认值不该让测试去碰系统代理设置。
+    pub proxy: Option<SharedProxy>,
 }
 
 impl std::fmt::Debug for ManagerConfig {
@@ -91,6 +97,7 @@ impl std::fmt::Debug for ManagerConfig {
             .field("only_when_active", &self.only_when_active)
             .field("normalize_settings", &self.normalize_settings)
             .field("prober", &self.prober.is_some())
+            .field("proxy", &self.proxy.is_some())
             .finish()
     }
 }
@@ -113,6 +120,8 @@ impl ManagerConfig {
             // 默认不探测：测试与嵌入式用法不该因为加一个任务就去碰网络。
             // `DownloadManager::open` 会装上真实的 `HttpProbe`。
             prober: None,
+            // 同上：默认直连，`open` 才读环境变量（并可选读系统设置）。
+            proxy: None,
         }
     }
 
@@ -120,6 +129,18 @@ impl ManagerConfig {
     pub fn with_prober(mut self, prober: Option<Prober>) -> Self {
         self.prober = prober;
         self
+    }
+
+    /// 装上代理路由器。
+    pub fn with_proxy(mut self, proxy: Option<SharedProxy>) -> Self {
+        self.proxy = proxy;
+        self
+    }
+}
+
+impl Default for ManagerConfig {
+    fn default() -> Self {
+        Self::new(default_download_dir(std::path::Path::new(".")))
     }
 }
 
@@ -130,6 +151,16 @@ fn default_download_dir(fallback: &std::path::Path) -> PathBuf {
         .map(PathBuf::from)
         .map(|home| home.join("Downloads"))
         .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+/// 把「这个任务该走哪个代理」写进引擎视图。
+///
+/// 决策按任务的 **`source`**（直链）算，不是 `origin`（用户粘的页面）：
+/// 真正连出去的是直链。代理配置为 `None` 时保持直连，不写字段。
+fn apply_proxy(task: &mut EngineTask, record: &TaskRecord, proxy: Option<&SharedProxy>) {
+    if let Some(proxy) = proxy {
+        task.proxy = proxy.proxy_url_for(&record.source);
+    }
 }
 
 struct Inner {
@@ -151,6 +182,8 @@ struct Inner {
     normalize_settings: siphon_protocols::Settings,
     /// 文件名探测器。`None` 时不发探测请求（离线测试）。
     prober: Option<Prober>,
+    /// 代理路由器。`None` 时所有任务直连。
+    proxy: Option<SharedProxy>,
 }
 
 /// 下载管理器。所有公开方法都可从任意线程调用。
@@ -174,10 +207,25 @@ impl DownloadManager {
     ) -> Result<(Arc<Self>, siphon_core::store::LoadReport), ManagerError> {
         // 生产路径：真的去问 `Content-Disposition`。`open_with` 不动这一项，
         // 因此测试注入 `None` 就完全不碰网络。
+        //
+        // 代理也在这里装：默认只读环境变量（`HTTPS_PROXY` 之类），读系统设置
+        // （`scutil --proxy` / 注册表）由设置页开关通过 `set_settings` 打开 ——
+        // 那是可能起子进程的读操作，不该在启动路径上做。
+        let proxy = config
+            .proxy
+            .clone()
+            .unwrap_or_else(|| Arc::new(ProxyRouter::discover(false)));
         if config.prober.is_none() {
-            config.prober = Some(Arc::new(crate::probe::HttpProbe::new()));
+            config.prober = Some(Arc::new(crate::probe::HttpProbe::with_proxy(Arc::clone(
+                &proxy,
+            ))));
         }
-        Self::open_with(config, registry, Arc::new(crate::fetch::HttpFetcher::new()))
+        config.proxy = Some(Arc::clone(&proxy));
+        Self::open_with(
+            config,
+            registry,
+            Arc::new(crate::fetch::HttpFetcher::with_proxy(proxy)),
+        )
     }
 
     /// 同 [`Self::open`]，但由调用方决定预解析的抓取后端。
@@ -213,6 +261,7 @@ impl DownloadManager {
             fetcher,
             normalize_settings: config.normalize_settings,
             prober: config.prober,
+            proxy: config.proxy,
         };
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
@@ -269,6 +318,31 @@ impl DownloadManager {
     /// 下载文件落点（`add_url` 用的目录）。
     pub fn download_dir(&self) -> PathBuf {
         self.lock().download_dir.clone()
+    }
+
+    /// 代理路由器（`None` = 全部直连）。
+    pub fn proxy(&self) -> Option<SharedProxy> {
+        self.lock().proxy.clone()
+    }
+
+    /// 给 `/rules` 用的代理摘要：**只报事实，不报承诺**。
+    ///
+    /// `pacUnevaluated` 为真意味着「系统配了 PAC 脚本，但本实现不求值 JS」——
+    /// 这条必须能被前端看到，否则用户会以为自己在走 PAC 代理。
+    pub fn proxy_summary(&self) -> serde_json::Value {
+        let Some(proxy) = self.proxy() else {
+            return serde_json::json!({
+                "manual": false,
+                "system": false,
+                "pacUnevaluated": false,
+            });
+        };
+        let settings = proxy.settings();
+        serde_json::json!({
+            "manual": settings.manual.as_ref().is_some_and(|p| p.is_valid()),
+            "system": settings.use_system,
+            "pacUnevaluated": settings.pac_unevaluated(),
+        })
     }
 
     // ------------------------------------------------------------ 增删改
@@ -473,6 +547,7 @@ impl DownloadManager {
                     // 任务 → 引擎：显式标记（yt-dlp / gallery-dl）优先于协议路由。
                     let engine = inner.registry.engine_for_task(&task)?;
                     task.speed_limit = inner.cap_for(record);
+                    apply_proxy(&mut task, record, inner.proxy.as_ref());
                     Some((id, task, engine))
                 })
                 .collect()

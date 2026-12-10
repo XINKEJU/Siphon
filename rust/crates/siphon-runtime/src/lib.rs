@@ -67,6 +67,8 @@ pub mod fetch;
 pub mod manager;
 pub mod naming;
 pub mod probe;
+pub mod proxy;
+pub mod system_proxy;
 
 pub use adapters::{
     curl_driver, default_registry, ed2k_driver, gallerydl_driver, gallerydl_driver_with,
@@ -80,6 +82,8 @@ pub use fetch::HttpFetcher;
 pub use manager::{DownloadManager, ManagerConfig, ManagerError};
 pub use naming::{sanitize_file_name, unique_destination};
 pub use probe::HttpProbe;
+pub use proxy::{ProxyRouter, SharedProxy};
+pub use system_proxy::Discovered;
 // 预解析入口的再导出：调用方（CLI / REST / UI）不必直接依赖 siphon-protocols。
 pub use siphon_protocols::{
     FetchError, Fetcher, NoFetcher, NormalizeError, NormalizedRequest, Settings, normalize,

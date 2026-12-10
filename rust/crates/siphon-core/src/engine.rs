@@ -163,6 +163,12 @@ pub struct EngineTask {
     pub ytdlp: bool,
     pub ytdlp_format: Option<String>,
     pub gallerydl: bool,
+    /// 本任务的代理串（`host:port` 带 scheme，含凭据）；`None` = 直连。
+    ///
+    /// 由管理器按**该任务的 URL** 解析后填入（`ProxySettings::proxy_url_for`）：
+    /// 代理决策是「按主机」的（回环与 `NO_PROXY` 直连），放在任务上比让每个
+    /// 引擎自己去问一遍代理配置更省事，也让「同一批任务走不同代理」成立。
+    pub proxy: Option<String>,
 }
 
 /// `options` 里这些键是「请求头」而不是工具参数。
@@ -218,6 +224,8 @@ impl EngineTask {
             ytdlp: record.ytdlp.unwrap_or(false),
             ytdlp_format: record.ytdlp_format.clone(),
             gallerydl: record.gallerydl.unwrap_or(false),
+            // 代理是运行时决策，不落盘（与 Swift 版一致：每次开始重新算）。
+            proxy: None,
         }
     }
 

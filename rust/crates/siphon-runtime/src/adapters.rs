@@ -20,9 +20,11 @@ use crate::blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 /// HTTP 引擎：原生分段 + sidecar 续传 + 镜像分配 + 坏分片定向修复。
 pub fn http_driver() -> BlockingDriver {
     let engine = Arc::new(siphon_engine_http::DownloadEngine::new());
+    // 手动代理：任务上带 `proxy` 就套到 Agent 上（见 `DownloadRequest::proxy`）。
     let capabilities = Capabilities::none()
         .with(Capability::PerTaskLimit)
-        .with(Capability::LowSpeedCutoff);
+        .with(Capability::LowSpeedCutoff)
+        .with(Capability::ManualProxy);
     BlockingDriver::new(
         "http",
         vec![DownloadProtocol::Http, DownloadProtocol::Https],
@@ -36,6 +38,8 @@ pub fn http_driver() -> BlockingDriver {
             req.piece_hashes = task.piece_hashes.clone();
             req.piece_length = task.piece_length;
             req.mirrors = task.mirrors.clone();
+            // 代理是任务级决策（回环与 `NO_PROXY` 已在上层解析为 `None`）。
+            req.proxy = task.proxy.clone();
             // 取消标志是请求字段（不改 download 签名），这里注入共享标志。
             req.cancel = Some(Arc::clone(cancel));
             let outcome = engine
@@ -56,7 +60,9 @@ pub fn http_driver() -> BlockingDriver {
 /// HLS / DASH 引擎：分片级续传，直播按轮询续录。
 pub fn stream_driver() -> BlockingDriver {
     let engine = Arc::new(siphon_engine_stream::StreamEngine::new());
-    let capabilities = Capabilities::none().with(Capability::PerTaskLimit);
+    let capabilities = Capabilities::none()
+        .with(Capability::PerTaskLimit)
+        .with(Capability::ManualProxy);
     BlockingDriver::new(
         "stream",
         vec![DownloadProtocol::Hls, DownloadProtocol::Dash],
@@ -68,6 +74,7 @@ pub fn stream_driver() -> BlockingDriver {
             req.headers = task.headers.clone();
             req.bandwidth = task.hls_bandwidth;
             req.speed_limit = task.speed_limit;
+            req.proxy = task.proxy.clone();
             let kind = match task.protocol {
                 DownloadProtocol::Hls => siphon_engine_stream::StreamKind::Hls,
                 DownloadProtocol::Dash => siphon_engine_stream::StreamKind::Dash,
@@ -125,7 +132,10 @@ pub fn ed2k_driver(config: siphon_engine_ed2k::ClientConfig) -> BlockingDriver {
 /// 外部 curl：FTP / FTPS / WebDAV / S3 / libcurl 其余 scheme 的兜底通道。
 pub fn curl_driver() -> BlockingDriver {
     let engine = Arc::new(siphon_engine_external::CurlEngine::new());
-    let capabilities = Capabilities::none().with(Capability::PerTaskLimit);
+    // curl 认 `HTTP_PROXY` / `ALL_PROXY`：代理按任务注进子进程环境。
+    let capabilities = Capabilities::none()
+        .with(Capability::PerTaskLimit)
+        .with(Capability::ManualProxy);
     BlockingDriver::new(
         "curl",
         vec![
@@ -145,6 +155,7 @@ pub fn curl_driver() -> BlockingDriver {
             req.speed_limit = task.speed_limit;
             // 目标已存在就接着下（与 Swift 版一致）。
             req.resume = task.destination.exists();
+            req.env = siphon_protocols::proxy_environment(task.proxy.as_deref(), "");
             let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
             let mut callback = |p: siphon_engine_external::Progress| {
                 progress(p.downloaded, p.total.unwrap_or(0));
@@ -262,6 +273,9 @@ pub fn system_driver_with_tools(
             );
             req.speed_limit = task.speed_limit;
             req.cancel = Some(Arc::clone(cancel));
+            // **不设代理环境变量**：`scp` / `rsync` / `sftp` 走 SSH 连接，HTTP
+            // 代理对它们没有意义（要跳板得用 `-o ProxyCommand`，那是另一件事）。
+            // 静默塞 `HTTP_PROXY` 只会让用户以为 SSH 也走了代理。
             let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
             let mut callback = |p: siphon_engine_external::Progress| {
                 progress(p.downloaded, p.total.unwrap_or(0));
@@ -307,7 +321,8 @@ pub fn ytdlp_driver_with(binary: Option<String>, impersonate: Option<String>) ->
     BlockingDriver::new(
         "yt-dlp",
         Vec::new(),
-        Capabilities::none(),
+        // 代理按任务注进子进程环境（`HTTP_PROXY` 等），yt-dlp 与它起的 ffmpeg 都认。
+        Capabilities::none().with(Capability::ManualProxy),
         move |task: &EngineTask, cancel, progress: &ProgressFn| {
             let mut req =
                 siphon_engine_external::YtDlpRequest::new(&task.source, &task.destination);
@@ -316,6 +331,8 @@ pub fn ytdlp_driver_with(binary: Option<String>, impersonate: Option<String>) ->
             req.format = task.ytdlp_format.clone();
             // 续传：目标已存在时自动加 `--continue`（与 Swift 版一致）。
             req.resume = true;
+            // 代理走环境变量：yt-dlp 自己起 ffmpeg，环境变量能一并覆盖到它。
+            req.env = siphon_protocols::proxy_environment(task.proxy.as_deref(), "");
             let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
             let mut callback = |p: siphon_engine_external::Progress| {
                 progress(p.downloaded, p.total.unwrap_or(0));
@@ -352,7 +369,7 @@ pub fn gallerydl_driver_with(binary: Option<String>) -> BlockingDriver {
     BlockingDriver::new(
         "gallery-dl",
         Vec::new(),
-        Capabilities::none(),
+        Capabilities::none().with(Capability::ManualProxy),
         move |task: &EngineTask, cancel, progress: &ProgressFn| {
             let mut req =
                 siphon_engine_external::GalleryDlRequest::new(&task.source, &task.destination);
@@ -362,6 +379,7 @@ pub fn gallerydl_driver_with(binary: Option<String>) -> BlockingDriver {
                 .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
                 .map(|(_, value)| value.clone());
             req.speed_limit = task.speed_limit;
+            req.env = siphon_protocols::proxy_environment(task.proxy.as_deref(), "");
             let token = siphon_engine_external::Cancel::from_flag(Arc::clone(cancel));
             let mut callback = |p: siphon_engine_external::Progress| {
                 progress(p.downloaded, p.total.unwrap_or(0));

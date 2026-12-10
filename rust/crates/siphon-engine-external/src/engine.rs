@@ -49,6 +49,8 @@ pub struct CurlRequest {
     pub resume: bool,
     /// 轮询进度的间隔。
     pub poll_interval: Duration,
+    /// 额外的进程环境（代理等）。
+    pub env: Vec<(String, String)>,
 }
 
 impl CurlRequest {
@@ -60,6 +62,7 @@ impl CurlRequest {
             speed_limit: None,
             resume: false,
             poll_interval: Duration::from_millis(250),
+            env: Vec::new(),
         }
     }
 }
@@ -127,8 +130,12 @@ impl CurlEngine {
         };
 
         let args = self.arguments(req, will_resume);
-        let mut child = Command::new(&self.curl_path)
-            .args(&args)
+        let mut command = Command::new(&self.curl_path);
+        command.args(&args);
+        for (key, value) in &req.env {
+            command.env(key, value);
+        }
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -314,6 +321,7 @@ mod tests {
             speed_limit: Some(1024),
             resume: true,
             poll_interval: Duration::from_millis(10),
+            env: Vec::new(),
         };
         let args = CurlEngine::new().arguments(&req, true);
         assert!(args.contains(&"--continue-at".to_string()));
