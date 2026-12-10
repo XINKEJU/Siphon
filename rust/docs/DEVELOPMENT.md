@@ -490,6 +490,16 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 
 ## 实施记录
 
+### 2026-12-10：阶段 2 第三块（外部 curl）完成
+
+新增 `siphon-engine-external`（7 测试：2 单元 + 5 端到端，Unix）。
+
+- 以子进程方式调用系统 `curl`，承接 FTPS / SMB / SMBS / TFTP / Gopher / RTSP 等系统协议；不打包 libcurl，继承系统信任库与凭据。
+- 续传（`--continue-at -`，目标已存在时自动续传）、`--limit-rate` 限速、`~/.netrc`（URL 无凭据且文件存在时）、自定义请求头（过滤内部 `dir` / `out`）。
+- 进度来自定时轮询目标文件大小；完成判定复用 `siphon-engine-http::completion`，要求「续传前大小 + 本次上报字节数」与磁盘一致。
+- 取消直接 kill 子进程，不等待管道读取线程（避免孙进程拖住取消）。
+- 未移植：DNSConfig（Rust 尚无 DNS 覆盖层）、`SystemTransferEngine`（URLSession 为 Apple 专属）。
+
 ### 2026-12-10：阶段 2 第二块（eD2K）完成
 
 新增 `siphon-engine-ed2k`（36 测试：30 单元 + 6 端到端）。

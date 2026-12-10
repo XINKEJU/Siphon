@@ -530,6 +530,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "siphon-engine-external"
+version = "0.1.0"
+dependencies = [
+ "siphon-engine-http",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "siphon-engine-http"
 version = "0.1.0"
 dependencies = [
