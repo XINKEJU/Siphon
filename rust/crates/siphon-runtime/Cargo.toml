@@ -15,6 +15,7 @@ siphon-engine-stream = { path = "../siphon-engine-stream" }
 siphon-engine-ed2k = { path = "../siphon-engine-ed2k" }
 siphon-engine-external = { path = "../siphon-engine-external" }
 siphon-engine-bt = { path = "../siphon-engine-bt" }
+siphon-engine-local = { path = "../siphon-engine-local" }
 # 预解析阶段要抓页面（站点适配器 / 播放列表 / Metalink）。与 siphon-engine-http
 # 用同一个 ureq 版本，不额外引入 TLS 栈或第二份 HTTP 客户端。
 ureq.workspace = true

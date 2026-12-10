@@ -27,6 +27,7 @@ pub mod speed_limit_recent;
 pub mod state;
 pub mod store;
 pub mod task_policy;
+pub mod throttle;
 pub mod trackers;
 pub mod transfer_stats;
 

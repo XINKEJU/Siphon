@@ -4,7 +4,8 @@
 //! 本 crate 分两层：
 //!
 //! - **纯算法层**（与平台无关、可离线测试）：
-//!   [`segment`] 动态分段 + work-stealing、[`throttle`] 令牌桶限速、
+//!   [`segment`] 动态分段 + work-stealing、[`throttle`] 令牌桶限速（已下沉到
+//!   `siphon-core`，本地导入引擎也要用）、
 //!   [`advisor`] 连接数建议、[`size_plan`] 原地扩容、[`sidecar`] 续传状态。
 //! - **传输层**（见 [`engine`]）：Range 探测、多 worker 并发、pwrite 落盘、
 //!   校验和、原子改名。
@@ -25,7 +26,9 @@ pub mod piece_repair;
 pub mod segment;
 pub mod sidecar;
 pub mod size_plan;
-pub mod throttle;
+
+// 令牌桶是跨引擎的通用原语，实现放在 `siphon-core`，这里只做路径再导出。
+pub use siphon_core::throttle;
 
 pub use advisor::{Advice, SegmentAdvisor};
 pub use checksum::{Algorithm, ChecksumError, ChecksumSpec};

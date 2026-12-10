@@ -749,6 +749,12 @@ fn fill_server_names(
 }
 
 fn task_name(req: &siphon_protocols::NormalizedRequest, id: &TaskId) -> String {
+    // `data:` URI 的「路径末段」是媒体类型与载荷（`text/plain;base64,AAAA`），
+    // 拿来当文件名既难看又可能超长。与 Swift 版一致，固定叫 `data.bin`；
+    // 同一目录里第二条会由 `unique_destination` 变成 `data (1).bin`。
+    if req.proto == DownloadProtocol::Data {
+        return "data.bin".to_string();
+    }
     req.suggested_name
         .as_deref()
         .and_then(crate::naming::sanitize_file_name)

@@ -1,0 +1,15 @@
+[package]
+name = "siphon-engine-local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+siphon-protocols = { path = "../siphon-protocols" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -67,7 +67,9 @@ pub mod manager;
 pub mod naming;
 pub mod probe;
 
-pub use adapters::{curl_driver, default_registry, ed2k_driver, http_driver, stream_driver};
+pub use adapters::{
+    curl_driver, default_registry, ed2k_driver, http_driver, local_driver, stream_driver,
+};
 pub use blocking::{BlockingDriver, ProgressFn, remove_sidecars};
 pub use bt::BtDriver;
 pub use fetch::HttpFetcher;

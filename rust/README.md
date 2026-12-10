@@ -33,7 +33,8 @@ rust/
     siphon-engine-ed2k/  eD2K：MD4、分块哈希、链接解析、peer TCP 传输
     siphon-engine-external/ 外部 curl：FTPS/SMB 等系统协议、续传、限速
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照与文件选择
-    siphon-runtime/      组合根：五个引擎接入统一抽象层 + DownloadManager
+    siphon-engine-local/  本地导入：file:// 拷贝、data: URI、base64、限速
+    siphon-runtime/      组合根：六个引擎接入统一抽象层 + DownloadManager
     siphon-api/          回环 JSON-RPC：aria2 兼容 24 方法、Bearer 鉴权
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
@@ -87,17 +88,18 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并**） | 124 |
-| `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配） | 179 |
+| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶**） | 134 |
+| `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端） | 36 |
 | `siphon-engine-external` | 完成（含 5 个端到端） | 7 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装，3 单元测试） | 3 |
+| `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
 | `siphon-protocols` | 完成（含 **站点适配器接入归一化**、**文件名探测判定**） | 243 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC，12 单测 + 5 契约回归） | 17 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（五个引擎的 trait 适配 + DownloadManager（含 **add_url** / **Content-Disposition 探测**）+ HttpFetcher + HttpProbe + 命名净化；20 单测 + 29 端到端 + 1 doctest） | 50 |
-| **合计** | | **727** |
+| `siphon-runtime` | 完成（六个引擎的 trait 适配 + DownloadManager（含 **add_url** / **Content-Disposition 探测**）+ HttpFetcher + HttpProbe + 命名净化；20 单测 + 33 端到端 + 1 doctest） | 54 |
+| **合计** | | **747** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。

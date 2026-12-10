@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 727 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）（siphon-runtime）、aria2 兼容 JSON-RPC（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm），REST / MCP / CLI / UI 未开始；SFTP 未开始。当前 747 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -530,6 +530,19 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 - **配置**：`ManagerConfig` 新增 `download_dir`（默认 `<HOME>/Downloads`，取不到 `HOME` 用 `USERPROFILE`，再退回任务库目录）与 `normalize_settings`。`open_with(config, registry, fetcher)` 允许注入抓取后端，`open` 用 `HttpFetcher`。`ManagerError` 新增 `Normalize(#[from] NormalizeError)`。
 - **已知大小**先写进 `total`（排队时就能显示总量），引擎实测后会覆盖；`origin` 保留用户原文，`options` 保留适配器头。
 - 测试 699 → **720**：core 123 → 124（`TaskRecord::new` 产出能过读盘校验的 pending 行）；runtime 24 → 44（naming 8 单测：净化/截断/保留名/大小写不敏感/点文件/已存在文件；`add_url` 12 项：直链建任务并调度、百分号解码、适配器名/Referer/origin、M3U 展开两条、磁盘同名不覆盖、两次调用不撞、`..%2F` 不越出下载目录、认领失败不留半条、无引擎整批拒绝、option 落表、默认 HttpFetcher 路径）。
+
+### 2026-12-11：本地导入引擎（`siphon-engine-local`）
+
+- 新 crate `siphon-engine-local`，对应 Swift `Engines/Local/LocalEngine.swift`：`file://` 流式拷贝 + `data:` URI 落盘。aria2 的 `addUri` 不接受本地文件，`data:` 也没有网络栈，所以这两类必须自己实现。
+- **不续传**（与 Swift 一致，先删目标再从头拷）：本地拷贝的「续传」没有收益，判断「已拷前缀是否与源一致」要真读一遍源，不快也不安全。
+- **不信任目标长度**：完成判定用本次实际写入字节数与源大小对账，避免「上次残留的同名文件」被当成已完成证据；拷贝期间源被追加/截断 → `SourceChanged`。
+- **取消是错误不是完成**：返回 `LocalError::Cancelled`，上层据此标 `Paused`（返回 `Ok` 会被当成下完了）。
+- 手写 base64（`data_uri.rs`，RFC 4648 向量 + 往返）：只用到标准字母表，引 crate 不划算。宽容空白与缺填充，但**字母表外字符直接报错**、`len % 4 == 1` 也报错 —— 静默丢字符会让文件内容悄悄出错。百分号解码复用 `siphon-protocols::percent`。
+- `file_path_from_url` 处理 `file:///abs`、`file://localhost/abs`、`file:/abs` 与 Windows `file:///C:/x`（去掉盘符前斜杠）。
+- **令牌桶下沉**：`throttle.rs` 从 `siphon-engine-http` 移到 `siphon-core`（`pub use siphon_core::throttle;` 保持旧路径可用），本地拷贝因此能共享同一份限速实现，不产生 engine→engine 依赖。
+- 路由：`local_driver` 排在 `curl` 之前（curl 也认 `file://`，但它是子进程实现，没有进度回调、只能杀进程取消）。`default_registry` 现为六件套。
+- `data:` 任务的命名固定 `data.bin`（载荷不是文件名；同目录第二条自动变 `data (1).bin`）。
+- 测试 727 → **747**：core 124 → 134（令牌桶 10 项迁入）、engine-http 179 → 170（迁出）、`siphon-engine-local` 16（10 单测 + 6 集成：拷贝与进度、缺源、目录源、取消、覆盖旧目标、空文件、data URI、百分号路径、URL 变体、非本地源）、runtime 50 → 54（file:// 端到端落盘、data: 端到端、缺文件报错、local 抢在 curl 之前）。
 
 ### 2026-12-11：文件名探测（RangeProbe）与 `add_url` 收尾
 

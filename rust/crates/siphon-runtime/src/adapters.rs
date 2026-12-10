@@ -163,6 +163,37 @@ pub fn curl_driver() -> BlockingDriver {
     .with_cleanup(|task| remove_sidecars(&task.destination))
 }
 
+/// 本地导入引擎：`file://` 拷贝与 `data:` URI 落盘。
+///
+/// 必须排在 `curl` 之前：curl 也认 `file://`，但它是「起个子进程」的实现，
+/// 既没有进度回调也没法中途取消（只能杀进程），本地拷贝用原生实现更好。
+pub fn local_driver() -> BlockingDriver {
+    let capabilities = Capabilities::none().with(Capability::PerTaskLimit);
+    BlockingDriver::new(
+        "local",
+        vec![DownloadProtocol::File, DownloadProtocol::Data],
+        capabilities,
+        move |task: &EngineTask, cancel, progress: &ProgressFn| {
+            let mut req = siphon_engine_local::LocalRequest::new(&task.source, &task.destination);
+            req.speed_limit = task.speed_limit;
+            req.cancel = Some(Arc::clone(cancel));
+            req.progress = Some(Arc::clone(progress));
+            let outcome = siphon_engine_local::run(&req).map_err(|error| match error {
+                siphon_engine_local::LocalError::Cancelled => EngineError::Cancelled,
+                other => EngineError::Failed(other.to_string()),
+            })?;
+            Ok(EngineOutcome {
+                total: outcome.total,
+                downloaded: outcome.downloaded,
+                resumed: false,
+                peak_connections: 1,
+            })
+        },
+    )
+    // 删除任务时把落点删掉：本地导入的「半成品」是完整的旧文件，留着无意义。
+    .with_cleanup(|task| remove_sidecars(&task.destination))
+}
+
 // ---------------------------------------------------------------- 错误映射
 //
 // 只保留一条信息：取消要能被上层识别（否则暂停会被记成失败）。
@@ -190,15 +221,19 @@ fn map_curl_error(error: siphon_engine_external::CurlError) -> EngineError {
     EngineError::Failed(error.to_string())
 }
 
-/// 五件套按**路由优先级**注册：先注册者胜出。
+/// 六件套按**路由优先级**注册：先注册者胜出。
 ///
-/// 顺序是有意的：`http` 最具体，`curl` 兜底放最后 —— 否则 curl 会抢走
-/// 本该由原生分段引擎处理的 HTTP 任务（curl 没有分段、没有镜像分配）。
+/// 顺序是有意的：`http` 最具体，`local` 在 `curl` 之前（curl 也认 `file://`，
+/// 但它是子进程实现，没有进度回调、只能靠杀进程取消），`curl` 兜底放最后
+/// —— 否则 curl 会抢走本该由原生分段引擎处理的 HTTP 任务（没有分段、没有镜像分配）。
 pub fn default_registry(
     bt: Option<Arc<dyn siphon_core::engine::DownloadEngine>>,
 ) -> siphon_core::engine::EngineRegistry {
-    let mut engines: Vec<Arc<dyn siphon_core::engine::DownloadEngine>> =
-        vec![Arc::new(http_driver()), Arc::new(stream_driver())];
+    let mut engines: Vec<Arc<dyn siphon_core::engine::DownloadEngine>> = vec![
+        Arc::new(http_driver()),
+        Arc::new(stream_driver()),
+        Arc::new(local_driver()),
+    ];
     if let Some(bt) = bt {
         engines.push(bt);
     }

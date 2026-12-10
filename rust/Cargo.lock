@@ -2793,6 +2793,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "siphon-engine-local"
+version = "0.1.0"
+dependencies = [
+ "siphon-core",
+ "siphon-protocols",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "siphon-engine-stream"
 version = "0.1.0"
 dependencies = [
@@ -2835,6 +2845,7 @@ dependencies = [
  "siphon-engine-ed2k",
  "siphon-engine-external",
  "siphon-engine-http",
+ "siphon-engine-local",
  "siphon-engine-stream",
  "siphon-protocols",
  "tempfile",
