@@ -134,7 +134,31 @@ SIPHON_TOKEN=<日志里的 TOKEN> cargo run -p siphon-cli -- status
 两者共用参数（`--data-dir` / `--download-dir` / `--port` / `--mcp-port` / `--no-bt`），
 可在同一数据目录交替启动；GUI 进程内 REST/MCP 与浏览器桥同样可用。
 
-**尚未实现**（阶段 4–5）：远程控制（HTTPS 配对）、打包与自更新、扩展生态；
+## 打包与安装（macOS）
+
+```sh
+cd rust
+./scripts/package-macos.sh            # 产出 dist/Siphon Rust.app
+./scripts/package-macos.sh --install  # 装到 /Applications（旧版先移走，失败可回滚）
+./scripts/package-macos.sh --dmg      # 另出 dist/Siphon Rust-<版本>.dmg
+```
+
+- **产物**：`Siphon Rust.app`（约 11 MB），内含 `Siphon`（GUI）、`siphon-cli`、`siphon-nm`；
+  不捆绑 aria2c / 第三方 dylib——Rust 版自带全部引擎，`otool -L` 只链系统框架。
+- **签名**：默认 adhoc（`-`），本机可直接运行。分发需 Developer ID + 公证：
+  `SIPHON_SIGN_IDENTITY="Developer ID Application: …" ./scripts/package-macos.sh --dmg`
+  后再走 `scripts/notarize.sh`。
+- **与 Swift 版共存**：Bundle ID `com.xinkeju.siphon.rust`、数据目录
+  `~/Library/Application Support/SiphonRust`、回环端口 **18801/18802**（Swift 版是
+  17801）全部错位，可同机并存、互不读写。唯一交集是浏览器桥主机名沿用
+  `com.xinkeju.siphon`——两版同时安装时扩展只会连到后注册者（替代关系）。
+- **图标**：复用 `macos/Resources/AppIcon.icns`，避免维护第二套。URL scheme 默认不注册
+  （避免与 Swift 版争抢 `siphon://`）；需要时设 `SIPHON_RUST_SCHEMES=1`。
+- **首次启动自检**（实测）：`open "/Applications/Siphon Rust.app"` 后 <1 s 内
+  `GET http://127.0.0.1:18801/ping` 返回 `{"app":"Siphon","ok":true}`；
+  `/tasks` 无鉴权 401、带令牌 `{"ok":true,"tasks":[]}`；`siphon-cli status` 能自动读 0600 令牌。
+
+**尚未实现**（阶段 4–5）：远程控制（HTTPS 配对）、自更新、扩展生态；
 子进程引擎（curl / yt-dlp / gallery-dl / SSH 族）的
 运行中限速热改（限速是启动参数，scp 又不支持续传，不能靠重启代替）；
 DNS 侧四项能力位（`PacProxy` / `CustomDns` / `Doh` / `Dot`）仍**没有实现者**

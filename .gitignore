@@ -33,6 +33,8 @@ macos/Tests/fixtures-http/big.bin
 macos/Tests/fixtures-ed2k/fixture.bin
 # Rust port build output (reserved; no sources yet)
 rust/target/
+# Rust 版打包产物：.app / .dmg 是二进制分发物，不入库
+rust/dist/
 dist/*.zip
 dist/chrome/
 dist/firefox/

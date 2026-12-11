@@ -285,6 +285,10 @@ HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` �
 
 三平台安装包、签名、自更新。macOS 侧可复用现有 `scripts/make-dmg.sh` 的思路。
 
+**进度**：macOS 打包已完成（`rust/scripts/package-macos.sh`，2026-12-11）——
+.app bundle + adhoc 签名 + dmg + 可回滚的 `/Applications` 安装，实测已装并可运行。
+Windows / Linux 安装包与自更新仍未开始。
+
 ---
 
 ## 4. 最小体积方案
@@ -517,6 +521,18 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：阶段 5 起步——macOS 打包与安装
+
+- **目标**：用户「打包安装」。产出一个能装、能从 Finder 启动、与已装 Swift 版互不干扰的 Rust 版 app。
+- **脚本**：`rust/scripts/package-macos.sh`，四个动作可组合：默认产出 `dist/Siphon Rust.app`；`--dmg` 出 `Siphon Rust-<版本>.dmg`；`--install` 装到 `/Applications`（旧版先 `mv` 到临时目录，复制失败则回滚）。
+- **与 Swift 版脚本的本质差异**：Swift 版 `scripts/build-app.sh` 要捆绑 aria2c、relink Homebrew dylib、带 SwiftBridge、重新打包 CRX；Rust 版**全都不需要**——二进制自带全部引擎，`otool -L` 只链系统框架，所以没有 Frameworks 目录，脚本不到 170 行。
+- **命名隔离**（照 §4.4 已定取值）：`Siphon Rust.app` + `com.xinkeju.siphon.rust` + `SiphonRust` 数据目录 + 回环 18801/18802（Swift 版 17801），**可同机共存**。URL scheme 默认不注册（避免两版争抢 `siphon://`），`SIPHON_RUST_SCHEMES=1` 才注册 `siphonrust://`。
+- **踩到的坑**：
+  1. bash 3.2 把 `$VERSION）` 里的全角括号吃进变量名 → `VERSION�: unbound variable`。修法：中文紧邻处一律 `${VAR}`。
+  2. 首次自检误判「app 没起来」：查了 17801（实际 18801），且 `lsof -p PID -iTCP` 多条件默认是 **OR** 不是 AND（该加 `-a`），一度以为进程无监听。实际 `open` 后 <1 s 就绑好 18801/18802。
+- **实测**：app 约 11 MB，dmg 7.4 MB；dmg 挂载后 `codesign --verify --deep --strict` 通过、`Applications` 软链存在；`/ping` → `{"app":"Siphon","ok":true}`，`/tasks` 无鉴权 401 / 带令牌空列表，`siphon-cli status` 自动读 0600 令牌成功；`--no-bt` 与默认 BT 两种启动路径均 0 秒就绪。
+- **未做**：Developer ID 正式签名与公证（脚本已留环境变量）、自更新、Windows/Linux 安装包。
 
 ### 2026-12-11：阶段 4 补齐——设置窗口 + 进度详情窗口
 
