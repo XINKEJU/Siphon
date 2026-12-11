@@ -85,7 +85,7 @@
 | G05 | DONE | 新增 `QueueTree`；`SiphonConfig.QueueParents`；`SetQueueParent` / `GetQueueTree`；主界面导航缩进；`/queues` 返回 depth/parent | 父队列即使无任务也显示；环与自指在 Load 时清洗 |
 | G06 | DONE | `QueuePolicy.HourlyQuota`；`_queueQuotaUsed/_queueQuotaPaused/_queueQuotaExhausted`；`QueueSubtreeUsed` / `QueueQuotaBlocked`；`AutomationStatus.QueueQuotas` | 实测：父队列 BT 配额 1M，子队列 BT/电影 下了 1.5 MB 后父队列 `used=1572864 exhausted=true`；同刻新任务在 BT → `queued` 不动，在「其他」队列 → 正常完成 |
 | G07 | DONE | 新增 `DnsRouting`；`OutboundBinding.Configure` 常驻 ConnectCallback（连接时动态读配置）；`SetDns` + 设置页卡片 | 实测：dnsMode=doh 时下载走 ConnectCallback，日志「自定义 DNS 解析 localhost 失败，回退系统解析」后下载成功；解析限时 4s + 60s 负缓存，避免 DoH 挂起拖死连接 |
-| G08 | DONE | 新增 Options「远程控制」页；`RemoteControlServer.Devices/RevokeDevices`、`PairedDeviceInfo` | 开关启停、配对码重发、设备吊销、浏览器打开 |
+| G08 | DONE | 新增 Options「远程控制」页；`RemoteControlServer.Devices/RevokeDevices`、`PairedDeviceInfo` | 实测：`feature remote-start` 起服务 → OpenSSL 客户端 TLSv1.3 握手 + HTTP 200 拿到控制台首页 → `POST /api/pair` 返回 token → 带 token 调 `/api/tasks` 返回 200。过程中修掉证书 ephemeral key 导致握手 EOF 的缺陷 |
 | G09 | DONE | 新增 `SiteLinkResolver`；`DownloadManager.ResolveSiteLinkAsync` 在 `_router.Resolve` 之前执行；`ResolveSiteLinks` 开关 | 只对五个具体站点生效；失败保留原地址；首个链接为主、其余进 Mirrors |
 | G10 | DONE | 文件菜单「打开远程 ZIP…」对话框（列出条目 → 选一个解出） | 走 `RemoteZipReader` 的 Range 读取与 zip-slip 防护 |
 | G11 | DONE | 网络页「端口映射」卡片：协议/内网/外网 + 列表 + 删除 | 无网关时显示 `PortMapper.LastError`，不伪造成功 |
@@ -101,7 +101,10 @@
 - `/config` 原来只返回 13 个字段，代理/绑定/DNS/镜像设置全部不可见 → 现在补齐 `proxyMode/proxyUrl/proxyBypass/outboundInterface/dnsMode/dnsEndpoint/dnsFallbackToSystem/dnsStatus/resolveSiteLinks/mirrorFailover*`；
 - `NativeHttpEngine.CreateClient` 与 `SegmentHttpEngine.CreateClient` 原来不挂 ConnectCallback，导致自定义 DNS 与出站绑定对「无代理」这条主路径完全无效（实测 DNS 一通不上）；
 - 队列配额原来只按队列自身累计，把任务挂到子队列即可绕过父队列配额 → 改为按子树累计与拦截；
-- 设置页「代理与 DNS」原先没有真正生效的 DNS 配置（只有查询按钮）→ 现在有独立「下载使用的 DNS」卡片。
+- 设置页「代理与 DNS」原先没有真正生效的 DNS 配置（只有查询按钮）→ 现在有独立「下载使用的 DNS」卡片；
+- 远程控制的 TLS 服务能监听但**握手直接 EOF**：新建证书直接用 `RSA.Create()` 的私钥是 ephemeral 的，
+  Windows SslStream 拒绝（日志「the platform does not support ephemeral keys」）→ 创建后立刻导出 PFX
+  并用 `UserKeySet | PersistKeySet | Exportable` 重新加载，加载路径同样带 flags。
 
 ## 8. 实测记录（2026-12-11）
 
@@ -110,5 +113,6 @@
 | 队列层级 | config 设 `{BT/电影: BT, BT/音乐: BT}` | `/queues` 返回 `BT depth=0`、`BT/电影 depth=1 parent=BT`，父队列无任务也出现 |
 | 子树配额 | BT 配额 1M，子队列任务下 1.5 MB | BT `used=1572864 exhausted=true`；新任务在 BT 停住，在「其他」队列正常完成 |
 | 自定义 DNS | dnsMode=doh + cloudflare 端点 | 命中 ConnectCallback；4s 超时后「回退系统解析」，下载仍成功；关闭回退时会直接报错 |
+| 远程控制 | feature remote-start + OpenSSL 客户端 | TLSv1.3 握手成功、首页 200；配对返回 token；带 token 访问 /api/tasks 200 |
 | 启动 | 部署后启动 | 进程存活，日志无异常 |
 

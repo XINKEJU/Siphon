@@ -197,6 +197,17 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
     // MARK: - certificate
 
+    /// <summary>
+    /// 证书加载用的存储标志。
+    ///
+    /// 实测坑：新建的证书直接用 <c>RSA.Create()</c> 的私钥是「ephemeral key」，
+    /// Windows SslStream 会拒绝（日志「Authentication failed because the platform
+    /// does not support ephemeral keys」），表现是 HTTPS 端口能监听但握手直接 EOF。
+    /// 所以一律带 UserKeySet + PersistKeySet 重新加载（PFX 仍在本地文件，不依赖存储信任）。
+    /// </summary>
+    private const X509KeyStorageFlags CertificateKeyFlags =
+        X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable;
+
     /// <summary>加载或创建自签证书；任何 PFX 损坏都明确报错，不静默重建覆盖。</summary>
     public static X509Certificate2 LoadOrCreateCertificate()
     {
@@ -206,7 +217,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         {
             try
             {
-                return new X509Certificate2(path, (string?)null);
+                return new X509Certificate2(path, (string?)null, CertificateKeyFlags);
             }
             catch (Exception ex)
             {
@@ -231,10 +242,14 @@ public sealed class RemoteControlServer : IAsyncDisposable
         san.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(san.Build());
 
-        var certificate = request.CreateSelfSigned(
+        using var generated = request.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(2));
-        File.WriteAllBytes(path, certificate.Export(X509ContentType.Pfx));
+        var bytes = generated.Export(X509ContentType.Pfx);
+        File.WriteAllBytes(path, bytes);
         LocalAuthToken.RestrictToCurrentUser(path);
+
+        // 关键：不要返回 generated —— 它的私钥是 ephemeral 的，SslStream 用不了。
+        var certificate = new X509Certificate2(bytes, (string?)null, CertificateKeyFlags);
         SiphonLog.Info($"[remote] 已创建自签证书，指纹 {Fingerprint(certificate)}");
         return certificate;
     }
