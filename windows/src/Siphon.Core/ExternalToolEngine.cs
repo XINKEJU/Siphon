@@ -247,9 +247,15 @@ public sealed class ExternalToolEngine : IDownloadEngine
         }
 
         var candidates = new[] { name + ".exe", name, name + ".cmd", name + ".bat" };
+
+        // macOS 用户用 brew 把 yt-dlp 装进全局 PATH；Windows 没有等价的默认途径，
+        // 所以优先查应用自身目录——随安装包附带的 yt-dlp.exe 放在这里即可开箱即用，
+        // 不必让用户手动配置路径。先于 PATH，避免系统里别的同名版本被误用。
+        var searchDirs = new List<string> { AppContext.BaseDirectory };
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var directory in path.Split(Path.PathSeparator,
-                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        searchDirs.AddRange(path.Split(Path.PathSeparator,
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        foreach (var directory in searchDirs)
         {
             foreach (var candidate in candidates)
             {

@@ -23,6 +23,14 @@ internal static class Program
         Timeout = TimeSpan.FromSeconds(8)
     };
 
+    // 视频移交会触发 yt-dlp 解析站点，远比普通下载移交慢。扩展侧对视频给了
+    // 45 秒，这里也必须有对应的耐心，否则解析稍慢就被 AuthedAsync 当成 status 0
+    // （连接失败）→ why=not-running，浮钮错报「Siphon 未响应」。
+    private static readonly HttpClient VideoHttp = new()
+    {
+        Timeout = TimeSpan.FromSeconds(60)
+    };
+
     private static string? _cachedToken;
 
     private static async Task<int> Main()
@@ -130,7 +138,7 @@ internal static class Program
                 // 整个消息原样投递（多余字段应用端会忽略），并允许唤醒应用。
                 var payload = (JsonObject)message.DeepClone();
                 payload.Remove("type");
-                var result = await HandoffCallAsync("/browser/video", payload).ConfigureAwait(false);
+                var result = await HandoffCallAsync("/browser/video", payload, VideoHttp).ConfigureAwait(false);
                 return result.Ok
                     ? result.Node ?? new JsonObject { ["ok"] = true }
                     : Failure(result.Why, result.Error);
@@ -208,28 +216,31 @@ internal static class Program
         };
     }
 
-    private static async Task<ApiResult> HandoffCallAsync(string path, JsonNode body)
+    private static async Task<ApiResult> HandoffCallAsync(string path, JsonNode body, HttpClient? client = null)
     {
-        var result = await AuthedAsync(HttpMethod.Post, path, body).ConfigureAwait(false);
+        client ??= Http;
+        var result = await AuthedAsync(HttpMethod.Post, path, body, client).ConfigureAwait(false);
         if (!result.Ok && result.Status == 0)
         {
             StartAppIfNeeded();
             _cachedToken = null;
-            result = await AuthedAsync(HttpMethod.Post, path, body).ConfigureAwait(false);
+            result = await AuthedAsync(HttpMethod.Post, path, body, client).ConfigureAwait(false);
         }
 
         return result;
     }
 
-    private static async Task<ApiResult> AuthedAsync(HttpMethod method, string path, JsonNode? body)
+    private static async Task<ApiResult> AuthedAsync(HttpMethod method, string path, JsonNode? body,
+        HttpClient? client = null)
     {
+        client ??= Http;
         var token = CurrentToken();
-        var response = await RequestAsync(method, path, body, token).ConfigureAwait(false);
+        var response = await RequestAsync(method, path, body, token, client).ConfigureAwait(false);
         if (response.Status == 401)
         {
             _cachedToken = null;
             token = CurrentToken();
-            response = await RequestAsync(method, path, body, token).ConfigureAwait(false);
+            response = await RequestAsync(method, path, body, token, client).ConfigureAwait(false);
         }
 
         if (response.Status == 0)
@@ -237,14 +248,20 @@ internal static class Program
             return new ApiResult(0, false, "not-running", "Siphon 未运行或本地控制接口未开启", null);
         }
 
-        if (response.Status is 401 or 403)
+        // 应用会为非 2xx 附带细分 why（no-ytdlp / drm / unresolved / site_excluded），
+        // 视频浮钮靠它把「未安装 yt-dlp」「版权保护」等分别显示出来。401 仍统一为令牌
+        // 问题；其余状态码一律优先保留应用自己的 why，绝不覆盖成 refused，否则扩展
+        // 只能显示笼统的「发送失败」，用户看不出真正原因。
+        var appWhy = response.Node?["why"]?.ToString() ?? "";
+        if (response.Status is 401 or 403 && string.IsNullOrEmpty(appWhy))
         {
             return new ApiResult(response.Status, false, "not-running", "本地令牌无效，请在 Siphon 中确认本地控制接口已开启",
                 null);
         }
 
         var ok = response.Status is >= 200 and < 300;
-        var why = ok ? "" : response.Status >= 500 ? "not-running" : "refused";
+        var why = ok ? "" : !string.IsNullOrEmpty(appWhy) ? appWhy
+            : response.Status >= 500 ? "not-running" : "refused";
         var error = response.Node?["error"]?.ToString()
                     ?? (ok ? "" : $"Siphon 返回 HTTP {response.Status}");
         return new ApiResult(response.Status, ok, why, error, response.Node);
@@ -269,8 +286,9 @@ internal static class Program
     }
 
     private static async Task<Response> RequestAsync(HttpMethod method, string path, JsonNode? body,
-        string? token = null)
+        string? token = null, HttpClient? client = null)
     {
+        client ??= Http;
         using var request = new HttpRequestMessage(method, Endpoint + path);
         if (!string.IsNullOrEmpty(token))
         {
@@ -284,7 +302,7 @@ internal static class Program
 
         try
         {
-            using var response = await Http.SendAsync(request).ConfigureAwait(false);
+            using var response = await client.SendAsync(request).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             JsonNode? node = null;
             try
