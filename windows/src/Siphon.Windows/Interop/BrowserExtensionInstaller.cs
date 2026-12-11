@@ -242,11 +242,40 @@ internal static class BrowserExtensionInstaller
             node["host_permissions"] = hosts;
         }
 
+        var granted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var h in hosts)
+        {
+            var value = h?.ToString();
+            if (!string.IsNullOrEmpty(value))
+            {
+                granted.Add(value);
+            }
+        }
+
         foreach (var origin in new[] { "http://*/*", "https://*/*" })
         {
-            if (!hosts.Any(h => string.Equals(h?.ToString(), origin, StringComparison.Ordinal)))
+            if (granted.Add(origin))
             {
                 hosts.Add(origin);
+            }
+        }
+
+        // 同一个 origin 既是强制权限又是可选权限时，Chrome 会在扩展页报
+        // "Optional permission '...' is redundant with the required permissions" 警告。
+        // http/https 已在安装期强制授予，从可选列表里剔除，避免这条报警。
+        if (node["optional_host_permissions"] is JsonArray optional)
+        {
+            for (var i = optional.Count - 1; i >= 0; i--)
+            {
+                var value = optional[i]?.ToString();
+                if (!string.IsNullOrEmpty(value) && granted.Contains(value))
+                {
+                    optional.RemoveAt(i);
+                }
+            }
+            if (optional.Count == 0)
+            {
+                node.Remove("optional_host_permissions");
             }
         }
     }
