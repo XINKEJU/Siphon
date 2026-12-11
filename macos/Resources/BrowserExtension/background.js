@@ -20,6 +20,13 @@ const PING = "http://127.0.0.1:17801/ping";
 const NATIVE_HOST = "com.xinkeju.siphon";
 const APP_VERSION = chrome.runtime.getManifest().version;
 
+// Declared up front: the top-level refreshRules() wake handshake runs before
+// the functions below are defined. Function declarations hoist, but `let` does
+// not — touching these during evaluation would hit the temporal dead zone and
+// abort the whole service worker with "Cannot access ... before initialization".
+let rules = null;
+let rulesHandshake = null;
+
 const t = (key, fallback) => (chrome.i18n && chrome.i18n.getMessage(key)) || fallback;
 
 // Fill `{name}` tokens in a translated string after chrome.i18n lookup.
@@ -339,11 +346,11 @@ function sendNative(payload, timeoutMs = 4000) {
 // MDM's extension announces itself with `hello` at install and at every browser
 // start; the app answers the same capture rules it would for `rules`, and notes
 // the browser + extension version so its Settings can show what really connects.
-let rules = null;
+// `rules` / `rulesHandshake` are declared at the top of this file so the
+// top-level refreshRules() call can safely touch them before this point.
 
 // One in-flight handshake per service-worker wake. `onCreated` must be able to
 // wait for it instead of seeing `rules === null` and letting the download pass.
-let rulesHandshake = null;
 function refreshRules() {
   if (!rulesHandshake) {
     rulesHandshake = fetchRules().finally(() => { rulesHandshake = null; });
