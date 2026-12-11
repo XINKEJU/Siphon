@@ -225,6 +225,21 @@ public sealed class SiphonConfig
     /// <summary>右侧任务详情检查器是否展开；折叠后只保留 44px 竖条。</summary>
     public bool DetailPaneOpen { get; set; } = true;
 
+    /// <summary>
+    /// 主窗口上次的位置与尺寸（物理像素）；宽高 &lt;= 0 表示还没有保存过，
+    /// 启动时用默认尺寸并居中。最大化时保存的是还原后的普通窗口矩形。
+    /// </summary>
+    public int MainWindowX { get; set; }
+
+    public int MainWindowY { get; set; }
+
+    public int MainWindowWidth { get; set; }
+
+    public int MainWindowHeight { get; set; }
+
+    /// <summary>主窗口上次是否处于最大化状态。</summary>
+    public bool MainWindowMaximized { get; set; }
+
     /// <summary>A11 下载小窗：新任务出现时自动弹出（默认开，对齐 macOS popupOnDownload）。</summary>
     public bool MiniWindowOnDownload { get; set; } = true;
 

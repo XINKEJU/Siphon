@@ -785,7 +785,7 @@
 
                         <ScrollViewer Grid.Row="1" Padding="16,0,16,16" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="DetailPanel" Spacing="14">
-                                <StackPanel x:Name="DetailEmpty" Spacing="10" Padding="0,44,0,0" HorizontalAlignment="Center">
+                                <StackPanel x:Name="DetailEmpty" Spacing="10" Padding="0,24,0,0" HorizontalAlignment="Center">
                                     <FontIcon Glyph="&#xE7C3;" FontSize="34"
                                               Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
                                     <TextBlock Text="未选择任务" FontSize="13" FontWeight="SemiBold"

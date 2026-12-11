@@ -147,6 +147,8 @@ public sealed partial class MainWindow : Window
         TaskList.ItemsSource = _visibleTasks;
 
         RootLayout.Loaded += RootLayout_Loaded;
+        // 窗口拉宽/收窄时重新评估详情栏：够宽且选中任务才展开，否则收成竖条把列宽让给表格。
+        RootLayout.SizeChanged += (_, _) => ApplyDetailPaneAuto();
         Closed += MainWindow_Closed;
         NetworkChange.NetworkAvailabilityChanged += NetworkChange_NetworkAvailabilityChanged;
         _networkOffline = !NetworkInterface.GetIsNetworkAvailable();
@@ -178,13 +180,95 @@ public sealed partial class MainWindow : Window
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
 
-        // MoveAndResize 使用物理像素：按工作区的比例取尺寸，避免把 DIP 当成像素。
-        var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-        var width = (int)(display.WorkArea.Width * 0.92);
-        var height = (int)(display.WorkArea.Height * 0.90);
-        var x = display.WorkArea.X + (display.WorkArea.Width - width) / 2;
-        var y = display.WorkArea.Y + (display.WorkArea.Height - height) / 2;
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        // 默认尺寸按 DIP 给（WindowSizing 会换算物理像素并夹进工作区）；
+        // 有上次保存的矩形时优先恢复，详见 ApplyWindowPlacement。
+        ApplyWindowPlacement();
+    }
+
+    /// <summary>
+    /// 恢复上次退出时的窗口位置/尺寸/最大化状态；没有记录或记录已失效
+    /// （外接屏拔掉、分辨率改小）时退回默认尺寸并居中。
+    /// </summary>
+    private void ApplyWindowPlacement()
+    {
+        WindowSizing.SetMinimumSize(this, MinWindowWidthDips, MinWindowHeightDips);
+
+        SiphonConfig saved;
+        try
+        {
+            saved = SiphonConfig.Load();
+        }
+        catch
+        {
+            saved = new SiphonConfig();
+        }
+
+        if (saved.MainWindowWidth > 0 && saved.MainWindowHeight > 0)
+        {
+            // 存的是物理像素；换显示器后 DPI 可能不同，所以用当前缩放的八成作为下限。
+            var scale = WindowSizing.ScaleOf(this);
+            var minWidth = (int)Math.Round(MinWindowWidthDips * scale * 0.8);
+            var minHeight = (int)Math.Round(MinWindowHeightDips * scale * 0.8);
+
+            if (WindowSizing.RestoreBounds(this, saved.MainWindowX, saved.MainWindowY,
+                    saved.MainWindowWidth, saved.MainWindowHeight, minWidth, minHeight))
+            {
+                if (saved.MainWindowMaximized && AppWindow.Presenter is OverlappedPresenter presenter)
+                {
+                    presenter.Maximize();
+                }
+
+                return;
+            }
+        }
+
+        WindowSizing.Apply(this, DefaultWindowWidthDips, DefaultWindowHeightDips);
+    }
+
+    /// <summary>把当前窗口矩形写进 config.json；收起到托盘与真正退出时各存一次。</summary>
+    private void SaveWindowPlacement()
+    {
+        if (_manager is null || _closed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+            {
+                return;
+            }
+
+            var maximized = AppWindow.Presenter is OverlappedPresenter
+            {
+                State: OverlappedPresenterState.Maximized
+            };
+
+            var position = AppWindow.Position;
+            var size = AppWindow.Size;
+            if (size.Width <= 0 || size.Height <= 0)
+            {
+                return;
+            }
+
+            // 最大化时 AppWindow 报的是整屏矩形；写进去会把「还原后」的尺寸冲掉，
+            // 所以只记最大化状态，保留上一次的普通窗口矩形。
+            if (!maximized)
+            {
+                _manager.Config.MainWindowX = position.X;
+                _manager.Config.MainWindowY = position.Y;
+                _manager.Config.MainWindowWidth = size.Width;
+                _manager.Config.MainWindowHeight = size.Height;
+            }
+
+            _manager.Config.MainWindowMaximized = maximized;
+            _manager.Config.Save();
+        }
+        catch
+        {
+            // 记录窗口位置失败不应影响收起或退出。
+        }
     }
 
     private void RootLayout_Loaded(object sender, RoutedEventArgs e)
@@ -195,6 +279,9 @@ public sealed partial class MainWindow : Window
         }
 
         _initialized = true;
+
+        // 构造期句柄还没关联显示器，DPI 可能是 96；内容上屏后按真实缩放再校正一次最小尺寸。
+        WindowSizing.SetMinimumSize(this, MinWindowWidthDips, MinWindowHeightDips);
 
         // 窗口已经上屏，可以把缩略图工具栏按钮挂到任务栏按钮上。
         _thumbBar?.EnsureButtons();
@@ -1441,8 +1528,30 @@ public sealed partial class MainWindow : Window
     /// <summary>详情检查器是否展开；折叠后列宽收到 44 DIP 竖条。</summary>
     private bool _detailPaneOpen = true;
 
+    /// <summary>用户期望的详情栏开合（写进 config）；自适应只在这个基础上临时收放。</summary>
+    private bool _detailUserOpen = true;
+
+    /// <summary>用户手动切换过详情栏后，本次会话不再自动干预。</summary>
+    private bool _detailAuto = true;
+
     private const double DetailPaneExpandedWidth = 300;
     private const double DetailPaneRailWidth = 44;
+
+    /// <summary>窗口至少这么宽（DIP）才在选中任务时自动展开详情栏。</summary>
+    private const double DetailAutoOpenWidth = 1440;
+
+    /// <summary>
+    /// 主窗口默认尺寸（DIP）。原来是工作区的 92%×90%，在 2560×1600 这类屏幕上
+    /// 接近满屏，任务只有几行时下半屏全是空白。1280×800 够放 14 列表格，也不会撑满。
+    /// </summary>
+    private const int DefaultWindowWidthDips = 1280;
+
+    private const int DefaultWindowHeightDips = 800;
+
+    /// <summary>窗口最小尺寸（DIP）：再窄导航与详情栏就会把表格挤到没法用。</summary>
+    private const int MinWindowWidthDips = 980;
+
+    private const int MinWindowHeightDips = 620;
 
     private void ToggleNavPane_Click(object sender, RoutedEventArgs e)
         => NavView.IsPaneOpen = !NavView.IsPaneOpen;
@@ -1462,23 +1571,54 @@ public sealed partial class MainWindow : Window
     }
 
     private void ToggleDetailPane_Click(object sender, RoutedEventArgs e)
-        => SetDetailPaneOpen(!_detailPaneOpen);
+        => ToggleDetailPane();
 
     private void ToggleDetailPaneAccelerator_Invoked(KeyboardAccelerator sender,
         KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        SetDetailPaneOpen(!_detailPaneOpen);
+        ToggleDetailPane();
     }
 
-    private void SetDetailPaneOpen(bool open)
+    /// <summary>用户手动切换详情栏：之后不再自适应，按用户的选择固定。</summary>
+    private void ToggleDetailPane()
+    {
+        _detailAuto = false;
+        _detailUserOpen = !_detailPaneOpen;
+        SetDetailPaneOpen(_detailUserOpen);
+    }
+
+    private void SetDetailPaneOpen(bool open, bool persist = true)
     {
         _detailPaneOpen = open;
         DetailColumn.Width = new GridLength(open ? DetailPaneExpandedWidth : DetailPaneRailWidth);
         DetailFull.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         DetailRail.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
         ToggleDetailPaneItem.IsChecked = open;
-        SavePaneState();
+        if (persist)
+        {
+            SavePaneState();
+        }
+    }
+
+    /// <summary>
+    /// 自适应：没有选中任务时详情栏只显示「未选择任务」占位，右侧一整列 300 DIP 都是空的；
+    /// 窗口不够宽时展开详情还会把 14 列表格挤到只剩一半列宽。
+    /// 所以只有「选中了任务 + 窗口够宽」才展开，其余情况收成竖条；用户手动切换过则不干预。
+    /// </summary>
+    private void ApplyDetailPaneAuto(bool force = false)
+    {
+        if (!_detailAuto || _manager is null)
+        {
+            return;
+        }
+
+        var wideEnough = RootLayout.ActualWidth <= 0 || RootLayout.ActualWidth >= DetailAutoOpenWidth;
+        var desired = _detailUserOpen && _selected is not null && wideEnough;
+        if (force || desired != _detailPaneOpen)
+        {
+            SetDetailPaneOpen(desired, persist: false);
+        }
     }
 
     /// <summary>两个面板的开合状态都存进 config.json，重启后保持。</summary>
@@ -1490,7 +1630,8 @@ public sealed partial class MainWindow : Window
         }
 
         _manager.Config.NavPaneOpen = NavView.IsPaneOpen;
-        _manager.Config.DetailPaneOpen = _detailPaneOpen;
+        // 存用户期望值而不是自适应后的临时状态，否则「未选中时自动收起」会被记成用户偏好。
+        _manager.Config.DetailPaneOpen = _detailUserOpen;
         _manager.Config.Save();
     }
 
@@ -1503,11 +1644,15 @@ public sealed partial class MainWindow : Window
 
         NavView.IsPaneOpen = _manager.Config.NavPaneOpen;
         ToggleNavPaneItem.IsChecked = NavView.IsPaneOpen;
-        SetDetailPaneOpen(_manager.Config.DetailPaneOpen);
+        _detailUserOpen = _manager.Config.DetailPaneOpen;
+        _detailAuto = true;
+        ApplyDetailPaneAuto(force: true);
     }
 
     private void UpdateDetail()
     {
+        ApplyDetailPaneAuto();
+
         if (_selected is null)
         {
             DetailEmpty.Visibility = Visibility.Visible;
@@ -4098,6 +4243,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 收起前记一次窗口矩形：之后可能直接退出进程，不再有别的时机可存。
+        SaveWindowPlacement();
+
         _hiddenToTray = true;
         AppWindow.Hide();
     }
@@ -4140,6 +4288,7 @@ public sealed partial class MainWindow : Window
     {
         if (_exiting)
         {
+            SaveWindowPlacement();
             return;
         }
 
