@@ -26,6 +26,12 @@ public sealed class DownloadTask
     /// <summary>原始 URL / magnet / torrent 文件路径。</summary>
     public string Source { get; set; } = "";
 
+    /// <summary>
+    /// B14：同一文件的备用镜像（多 CDN）。故障转移时按主机健康度排序后逐个尝试；
+    /// 为空表示只有主地址，行为与旧版本一致。
+    /// </summary>
+    public List<string> Mirrors { get; set; } = new();
+
     /// <summary>最终落盘完整路径。</summary>
     public string Destination { get; set; } = "";
 
@@ -132,7 +138,8 @@ public sealed class DownloadTask
         PreferredEngine = PreferredEngine,
         EngineGid = EngineGid,
         RetryCount = RetryCount,
-        Proxy = Proxy
+        Proxy = Proxy,
+        Mirrors = new List<string>(Mirrors)
     };
 }
 
@@ -151,6 +158,9 @@ public sealed class AddOptions
 
     /// <summary>按任务代理；为空表示继承全局代理。</summary>
     public string? Proxy { get; set; }
+
+    /// <summary>B14：同一文件的备用镜像（多 CDN）；为空表示只有主地址。</summary>
+    public List<string>? Mirrors { get; set; }
 
     /// <summary>强制指定引擎（native / aria2）；为空时按协议自动选择。</summary>
     public string? Engine { get; set; }
@@ -324,6 +334,18 @@ public sealed class SiphonConfig
     /// <summary>B13：代理绕过列表（分号分隔，支持 &lt;local&gt; 与通配符）。</summary>
     public string ProxyBypass { get; set; } = "";
 
+    /// <summary>
+    /// B13：出站绑定地址（本机 IP，或网卡名/接口 ID；空表示按系统默认路由）。
+    /// 只影响新建连接的源地址，回环与内网访问同样遵守。
+    /// </summary>
+    public string OutboundInterface { get; set; } = "";
+
+    /// <summary>B14：是否对带镜像的任务启用故障转移（失败/超时自动换下一个镜像）。</summary>
+    public bool MirrorFailoverEnabled { get; set; } = true;
+
+    /// <summary>B14：单镜像尝试超时（秒），超时即换下一个镜像。</summary>
+    public int MirrorAttemptTimeoutSeconds { get; set; } = 30;
+
     /// <summary>C3：每个队列的并发上限与调度模式；键为队列名，"sequential" 表示顺序模式。</summary>
     public Dictionary<string, QueuePolicy> QueuePolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -429,6 +451,10 @@ public sealed class SiphonConfig
                     loaded.ProxyMode = ProxyModeExtensions.Parse(loaded.ProxyMode).ToId();
                     loaded.ProxyUrl = (loaded.ProxyUrl ?? "").Trim();
                     loaded.ProxyBypass = (loaded.ProxyBypass ?? "").Trim();
+                    // B13：出站绑定只接受本机真实地址；网卡名在这里解析成地址，非法值清空。
+                    loaded.OutboundInterface = OutboundBinding.Normalize(loaded.OutboundInterface);
+                    // B14：镜像故障转移的单镜像超时；开关保持布尔值本身即可。
+                    loaded.MirrorAttemptTimeoutSeconds = Math.Clamp(loaded.MirrorAttemptTimeoutSeconds, 5, 600);
                     return loaded;
                 }
             }

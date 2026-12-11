@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Siphon.Core;
@@ -2291,7 +2292,89 @@ public sealed partial class OptionsWindow : Window
             dnsResult,
             InfoLine("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。查询只用于诊断与连通性验证，不改变系统 DNS。")));
 
-        // ---------------- 网卡 ----------------
+        // ---------------- 出站网卡绑定（B13） ----------------
+        var bindBox = new ComboBox { Width = 420 };
+        bindBox.Items.Add(new ComboBoxItem
+        {
+            Content = "系统默认路由（由操作系统选网卡）",
+            Tag = ""
+        });
+
+        var interfaces = OutboundBinding.ListInterfaces();
+        foreach (var nic in interfaces)
+        {
+            bindBox.Items.Add(new ComboBoxItem
+            {
+                Content = $"{nic.Name} · {nic.Address}（{nic.Family}{(nic.IsUp ? "" : "，未连接")}）",
+                Tag = nic.Address
+            });
+        }
+
+        var currentBind = OutboundBinding.Configured;
+        bindBox.SelectedIndex = 0;
+        if (currentBind.Length > 0)
+        {
+            for (var i = 1; i < bindBox.Items.Count; i++)
+            {
+                if (bindBox.Items[i] is ComboBoxItem { Tag: string tag } &&
+                    string.Equals(tag, currentBind, StringComparison.OrdinalIgnoreCase))
+                {
+                    bindBox.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+
+        var bindStatus = InfoLine(OutboundBinding.Describe());
+        var probeTarget = new TextBox { Width = 190, Text = "www.microsoft.com:443" };
+        var bindApply = new Button { Content = "应用绑定" };
+        var bindProbe = new Button { Content = "自检" };
+
+        bindApply.Click += (_, _) =>
+        {
+            var value = bindBox.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "";
+            var error = _manager.SetOutboundInterface(value);
+            bindStatus.Text = error ?? OutboundBinding.Describe();
+            StatusText.Text = error is null
+                ? (value.Length == 0 ? "已恢复系统默认路由" : $"已绑定出站地址 {OutboundBinding.Address}")
+                : error;
+        };
+
+        bindProbe.Click += async (_, _) =>
+        {
+            var raw = probeTarget.Text.Trim();
+            var host = raw;
+            var port = 443;
+            var separator = raw.LastIndexOf(':');
+            if (separator > 0 &&
+                int.TryParse(raw[(separator + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedPort))
+            {
+                host = raw[..separator];
+                port = parsedPort;
+            }
+
+            if (host.Length == 0 || port is <= 0 or > 65535)
+            {
+                bindStatus.Text = "目标格式应为 host:port，例如 www.microsoft.com:443";
+                return;
+            }
+
+            bindProbe.IsEnabled = false;
+            bindStatus.Text = "自检中…";
+            try
+            {
+                var probe = await OutboundBinding.ProbeAsync(host, port, CancellationToken.None);
+                bindStatus.Text = probe.Success
+                    ? $"自检成功：{probe.Target} 使用本地端点 {probe.LocalEndPoint}（{probe.ElapsedMs:0} ms）"
+                    : $"自检失败：{probe.Error}";
+                bindStatus.Text += "\n" + OutboundBinding.Describe();
+            }
+            finally
+            {
+                bindProbe.IsEnabled = true;
+            }
+        };
+
         var nicPanel = new StackPanel { Spacing = 3 };
         try
         {
@@ -2307,13 +2390,115 @@ public sealed partial class OptionsWindow : Window
             nicPanel.Children.Add(InfoLine("枚举网卡失败：" + ex.Message));
         }
 
+        var bindRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        bindRow.Children.Add(bindBox);
+        bindRow.Children.Add(bindApply);
+        bindRow.Children.Add(probeTarget);
+        bindRow.Children.Add(bindProbe);
+
         PagePanel.Children.Add(Card(
-            InfoLine("本机网卡（只读；出站地址绑定尚未实现，下载始终使用系统默认路由）："),
+            bindRow,
+            bindStatus,
+            InfoLine("绑定的是一次连接的源地址：多段/单流/流式引擎、aria2（--interface）、curl（--interface）、"
+                     + "yt-dlp（--source-address）都会带上它；回环与内网同样遵守。"
+                     + "未绑定时完全走系统默认路由，行为与旧版本一致。"),
             nicPanel));
 
-        AddNotImplemented(
-            "多网卡绑定与出站地址选择（B13）",
-            "多 CDN 故障转移与主机健康度评分（B14）");
+        // ---------------- 主机健康度与镜像故障转移（B14） ----------------
+        var mirrorToggle = new ToggleSwitch
+        {
+            Header = "多镜像故障转移",
+            IsOn = _manager.Config.MirrorFailoverEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var mirrorTimeout = new TextBox
+        {
+            Width = 90,
+            Text = _manager.Config.MirrorAttemptTimeoutSeconds.ToString(CultureInfo.InvariantCulture)
+        };
+        var mirrorApply = new Button { Content = "保存镜像策略" };
+        var mirrorStatus = InfoLine("");
+        var healthPanel = new StackPanel { Spacing = 2 };
+        var healthSummary = InfoLine("");
+        var healthRefresh = new Button { Content = "刷新健康度" };
+        var healthReset = new Button { Content = "重置全部" };
+
+        void RefreshHealth()
+        {
+            healthPanel.Children.Clear();
+            IReadOnlyList<HostHealthSnapshot> hosts;
+            try
+            {
+                hosts = HostHealthStore.Shared.List();
+            }
+            catch (Exception ex)
+            {
+                healthPanel.Children.Add(InfoLine("读取健康度失败：" + ex.Message));
+                healthSummary.Text = "";
+                return;
+            }
+
+            if (hosts.Count == 0)
+            {
+                healthPanel.Children.Add(InfoLine("还没有真实传输记录。任务下载成功或失败后，这里会出现按主机聚合的速度与错误率。"));
+                healthSummary.Text = "0 个主机";
+                return;
+            }
+
+            foreach (var host in hosts
+                         .OrderByDescending(h => h.Successes + h.Failures)
+                         .Take(12))
+            {
+                var flag = host.InCooldown ? "· 冷却中" : "";
+                healthPanel.Children.Add(InfoLine(
+                    $"• {host.Host} — 成功 {host.Successes} / 失败 {host.Failures}"
+                    + $"，错误率 {host.ErrorRate * 100:0.0}%"
+                    + $"，平均 {TaskNaming.FormatBytes((long)host.EwmaBytesPerSecond)}/s {flag}"
+                    + (string.IsNullOrWhiteSpace(host.LastError) ? "" : $"\n  最近错误：{host.LastError}")));
+            }
+
+            healthSummary.Text = $"{hosts.Count} 个主机"
+                                 + (hosts.Any(h => h.InCooldown) ? "，部分处于冷却" : "");
+        }
+
+        healthRefresh.Click += (_, _) => RefreshHealth();
+        healthReset.Click += (_, _) =>
+        {
+            HostHealthStore.Shared.Reset(null);
+            RefreshHealth();
+            StatusText.Text = "已重置主机健康度与冷却状态";
+        };
+        mirrorApply.Click += (_, _) =>
+        {
+            var seconds = int.TryParse(mirrorTimeout.Text.Trim(), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var parsed) ? parsed : 30;
+            _manager.SetMirrorFailover(mirrorToggle.IsOn, seconds);
+            mirrorTimeout.Text = _manager.Config.MirrorAttemptTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+            mirrorStatus.Text = _manager.Config.MirrorFailoverEnabled
+                ? $"已保存：故障转移开启，单镜像超时 {_manager.Config.MirrorAttemptTimeoutSeconds}s"
+                : "已保存：故障转移关闭（有镜像的任务也会直接用主地址）";
+        };
+
+        RefreshHealth();
+
+        var mirrorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        mirrorRow.Children.Add(Field("单镜像超时（秒）", mirrorTimeout));
+        mirrorRow.Children.Add(mirrorApply);
+
+        var healthRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        healthRow.Children.Add(healthRefresh);
+        healthRow.Children.Add(healthReset);
+
+        PagePanel.Children.Add(Card(
+            mirrorToggle,
+            mirrorRow,
+            mirrorStatus,
+            InfoLine("有镜像的任务（本地接口 /add 的 mirrors 或 CLI --mirror）会按主机健康度排序后逐个尝试，"
+                     + "单个镜像超时或报错就换下一个；全部失败才把最后一次的真实错误交给调度器。"),
+            healthRow,
+            healthSummary,
+            healthPanel));
     }
 
     // ------------------------------------------------------------------
@@ -2463,8 +2648,8 @@ public sealed partial class OptionsWindow : Window
             InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。")));
 
         AddNotImplemented(
-            "自动更新 feed + SHA-256 + 签名校验（C16/F9）",
-            "Authenticode 代码签名与 MSI/MSIX 安装包（F6/F7）");
+            "Authenticode 代码签名（脚本已支持 -SignThumbprint / -SignPfxPath，缺的是你自己的代码签名证书）",
+            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）");
     }
 
     private static string DescribeTool(string name, string configured)
@@ -2679,6 +2864,76 @@ public sealed partial class OptionsWindow : Window
                 Opacity = 0.6,
                 TextWrapping = TextWrapping.Wrap
             }));
+
+        // 更新历史与回滚（后端自带 .bak 备份与等待退出的回滚脚本）。
+        var historyPanel = new StackPanel { Spacing = 2 };
+        var historyStatus = InfoLine("");
+        var historyRefresh = new Button { Content = "刷新历史" };
+        var rollbackButton = new Button { Content = "回滚到上一版" };
+
+        void RefreshHistory()
+        {
+            historyPanel.Children.Clear();
+            IReadOnlyList<UpdateRecord> records;
+            try
+            {
+                records = checker.ListHistory();
+            }
+            catch (Exception ex)
+            {
+                historyPanel.Children.Add(InfoLine("读取更新历史失败：" + ex.Message));
+                return;
+            }
+
+            if (records.Count == 0)
+            {
+                historyPanel.Children.Add(InfoLine(
+                    "还没有自动更新记录。手动覆盖安装不会写入这里；只有通过「下载并安装」完成的自更新会留下备份与可回滚记录。"));
+                return;
+            }
+
+            foreach (var record in records.OrderByDescending(r => r.InstalledAt).Take(6))
+            {
+                var backupState = File.Exists(record.Backup) ? "备份可用" : "备份缺失";
+                historyPanel.Children.Add(InfoLine(
+                    $"• {record.Version} — {record.Status}，{record.InstalledAt}，{backupState}"
+                    + (string.IsNullOrWhiteSpace(record.Asset) ? "" : $"，{record.Asset}")));
+            }
+        }
+
+        historyRefresh.Click += (_, _) => RefreshHistory();
+        rollbackButton.Click += (_, _) =>
+        {
+            rollbackButton.IsEnabled = false;
+            try
+            {
+                var record = checker.Rollback();
+                historyStatus.Text = record.Status.StartsWith("rollback-scheduled", StringComparison.Ordinal)
+                    ? $"已生成回滚脚本，Siphon 退出后替换为 {record.Version}（{record.Status}）"
+                    : $"已回滚到 {record.Version}；重启 Siphon 后生效";
+                RefreshHistory();
+            }
+            catch (Exception ex)
+            {
+                historyStatus.Text = "回滚失败：" + ex.Message;
+            }
+            finally
+            {
+                rollbackButton.IsEnabled = true;
+            }
+        };
+
+        RefreshHistory();
+
+        var historyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        historyRow.Children.Add(historyRefresh);
+        historyRow.Children.Add(rollbackButton);
+
+        PagePanel.Children.Add(Card(
+            historyRow,
+            historyStatus,
+            historyPanel,
+            InfoLine("自更新在替换前会把当前可执行文件备份为 .bak；回滚优先直接覆盖，正在运行时改为等待本进程退出的回滚脚本。")));
 
         var version = UpdateChecker.CurrentVersion;
         PagePanel.Children.Add(Card(

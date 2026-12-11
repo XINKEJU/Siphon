@@ -302,6 +302,12 @@ public sealed class Aria2Engine : IDownloadEngine
             options["https-proxy"] = proxy;
         }
 
+        // B13：aria2 的 --interface 同时支持网卡名与地址，这里统一传地址。
+        if (OutboundBinding.Aria2Interface is { } boundInterface)
+        {
+            options["interface"] = boundInterface;
+        }
+
         JsonNode? result;
         if (!string.IsNullOrWhiteSpace(task.TorrentFile) && File.Exists(task.TorrentFile))
         {

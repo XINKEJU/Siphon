@@ -338,7 +338,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
         if (raw is "direct")
         {
-            return Client;
+            return OutboundBinding.CreateClient() ?? Client;
         }
 
         ProxyDecision decision;
@@ -358,28 +358,21 @@ public sealed class NativeHttpEngine : IDownloadEngine
         var proxy = decision.ProxyUrl;
         if (string.IsNullOrWhiteSpace(proxy))
         {
-            return Client;
+            return OutboundBinding.CreateClient() ?? Client;
         }
 
         if (!Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri) ||
             proxyUri.Scheme is not ("http" or "https" or "socks" or "socks4" or "socks5"))
         {
             SiphonLog.Warn($"任务 {task.Name} 的代理值无法识别：{proxy}，按直连处理");
-            return Client;
+            return OutboundBinding.CreateClient() ?? Client;
         }
 
-        var handler = new SocketsHttpHandler
+        // B13：出站绑定与代理同时生效（ConnectCallback 对代理连接同样适用）。
+        return new HttpClient(OutboundBinding.CreateHandler(new WebProxy(proxyUri)))
         {
-            Proxy = new WebProxy(proxyUri),
-            UseProxy = true,
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 10,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(30),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            Timeout = Timeout.InfiniteTimeSpan
         };
-
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static long ResolveTotal(HttpResponseMessage response, long existing)

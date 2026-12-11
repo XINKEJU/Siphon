@@ -33,10 +33,18 @@ public sealed class EngineRouter
     private readonly SystemCurlEngine _curl = new();
     private readonly Func<bool> _segmentEnabled;
 
+    // B14：HTTP 引擎统一套一层健康度记录；有镜像时再套故障转移。
+    private readonly IDownloadEngine _nativeWithHealth;
+    private readonly IDownloadEngine _segmentWithHealth;
+    private readonly IDownloadEngine _nativeFailover;
+    private readonly IDownloadEngine _segmentFailover;
+
     public EngineRouter(NativeHttpEngine native, Aria2Engine aria2, StreamingEngine streaming,
         ExternalToolEngine external, Ed2kEngine? ed2k = null, LocalFileEngine? local = null,
         ScpRsyncEngine? system = null, SegmentHttpEngine? segment = null,
-        Func<bool>? segmentEnabled = null)
+        Func<bool>? segmentEnabled = null,
+        Func<bool>? mirrorFailoverEnabled = null,
+        Func<int>? mirrorTimeoutSeconds = null)
     {
         _native = native;
         _segment = segment ?? new SegmentHttpEngine();
@@ -47,6 +55,11 @@ public sealed class EngineRouter
         _ed2k = ed2k ?? new Ed2kEngine();
         _local = local ?? new LocalFileEngine();
         _system = system ?? new ScpRsyncEngine();
+
+        _nativeWithHealth = new MirrorHttpEngine(_native);
+        _segmentWithHealth = new MirrorHttpEngine(_segment);
+        _nativeFailover = new MirrorFailoverEngine(_nativeWithHealth, mirrorFailoverEnabled, mirrorTimeoutSeconds);
+        _segmentFailover = new MirrorFailoverEngine(_segmentWithHealth, mirrorFailoverEnabled, mirrorTimeoutSeconds);
     }
 
     public IDownloadEngine Resolve(DownloadTask task, string? forcedEngine = null)
@@ -94,13 +107,13 @@ public sealed class EngineRouter
 
         if (string.Equals(forcedEngine, "native", StringComparison.OrdinalIgnoreCase))
         {
-            return _native;
+            return PickHttp(_nativeWithHealth, _nativeFailover, task);
         }
 
         if (string.Equals(forcedEngine, "segment", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(forcedEngine, "segment-http", StringComparison.OrdinalIgnoreCase))
         {
-            return _segment;
+            return PickHttp(_segmentWithHealth, _segmentFailover, task);
         }
 
         if (string.Equals(forcedEngine, "curl", StringComparison.OrdinalIgnoreCase))
@@ -117,9 +130,20 @@ public sealed class EngineRouter
         // 显式 native / segment 已在上文处理。已开始的任务（有 EngineGid 或已下载过）保持 native。
         if (_segmentEnabled() && _segment.CanHandle(task))
         {
-            return _segment;
+            return PickHttp(_segmentWithHealth, _segmentFailover, task);
         }
 
-        return _native.CanHandle(task) ? _native : _aria2;
+        return _native.CanHandle(task)
+            ? PickHttp(_nativeWithHealth, _nativeFailover, task)
+            : _aria2;
     }
+
+    /// <summary>
+    /// B14：有镜像的任务走故障转移装饰器，其余走「只记录健康度」的装饰器。
+    /// 两者都保持内层引擎名不变，界面显示的引擎仍是 segment / native。
+    /// </summary>
+    private static IDownloadEngine PickHttp(IDownloadEngine withHealth, IDownloadEngine failover, DownloadTask task)
+        => task.Mirrors is { Count: > 0 } mirrors && mirrors.Any(m => !string.IsNullOrWhiteSpace(m))
+            ? failover
+            : withHealth;
 }

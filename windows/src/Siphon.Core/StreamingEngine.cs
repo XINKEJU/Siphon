@@ -1006,13 +1006,12 @@ public sealed class StreamingEngine : IDownloadEngine
 
     private static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 10,
-            ConnectTimeout = TimeSpan.FromSeconds(30),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        };
+        // B13：绑定源地址；未配置时 CreateHandler 就是普通 handler。
+        var handler = OutboundBinding.CreateHandler();
+        handler.AllowAutoRedirect = true;
+        handler.MaxAutomaticRedirections = 10;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(30);
+        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
 
         return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }

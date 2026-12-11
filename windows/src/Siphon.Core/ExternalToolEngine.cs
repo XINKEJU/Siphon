@@ -80,6 +80,13 @@ public sealed class ExternalToolEngine : IDownloadEngine
             arguments.Add(proxy);
         }
 
+        // B13：出站绑定走 yt-dlp 的 --source-address（只接受 IP）。
+        if (OutboundBinding.SourceAddress is { } sourceAddress)
+        {
+            arguments.Add("--source-address");
+            arguments.Add(sourceAddress);
+        }
+
         var (exitCode, error) = await RunProcessAsync(exe, arguments, directory, line =>
         {
             if (!TryParseYtDlpProgress(line, out var downloaded, out var total))

@@ -32,7 +32,18 @@ param(
 
     [string]$Version = '0.6.2',
 
-    [switch]$SkipPublish
+    [switch]$SkipPublish,
+
+    # F6：Authenticode 代码签名。二选一：
+    #   -SignPfxPath  C:\path\codesign.pfx -SignPfxPassword '...'
+    #   -SignThumbprint <证书指纹>（证书需在 CurrentUser\My）
+    [string]$SignPfxPath = '',
+
+    [string]$SignPfxPassword = '',
+
+    [string]$SignThumbprint = '',
+
+    [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +68,84 @@ function Invoke-DotNet {
     & dotnet @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet 执行失败，退出码 $LASTEXITCODE"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# F6：Authenticode 签名
+# ---------------------------------------------------------------------------
+function Get-SignTool {
+    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    if (-not (Test-Path $kitsRoot)) {
+        return $null
+    }
+
+    $archDir = switch ($Arch) {
+        'x86' { 'x86' }
+        'arm64' { 'arm64' }
+        default { 'x64' }
+    }
+
+    # 取版本号最大的 SDK 目录，避免硬编码 10.0.xxxxx。
+    $candidate = Get-ChildItem $kitsRoot -Directory |
+        Sort-Object { [version]($_.Name) } -Descending |
+        ForEach-Object { Join-Path $_.FullName "$archDir\signtool.exe" } |
+        Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+
+    return $candidate
+}
+
+$script:signEnabled = ($SignPfxPath -ne '') -or ($SignThumbprint -ne '')
+$script:signTool = $null
+
+if ($script:signEnabled) {
+    if ($SignPfxPath -ne '' -and -not (Test-Path $SignPfxPath)) {
+        throw "找不到代码签名证书：$SignPfxPath"
+    }
+
+    $script:signTool = Get-SignTool
+    if (-not $script:signTool) {
+        throw '找不到 signtool.exe。请安装 Windows SDK（Windows Kits\10\bin）。'
+    }
+
+    Write-Host "代码签名：启用（$($script:signTool)）"
+} else {
+    Write-Host '代码签名：未启用（未提供 -SignPfxPath / -SignThumbprint）。产出的 exe 与 MSI 不带签名。'
+}
+
+function Invoke-SignFile {
+    param([string]$Path)
+
+    if (-not $script:signEnabled) {
+        return
+    }
+
+    if (-not (Test-Path $Path)) {
+        throw "待签名文件不存在：$Path"
+    }
+
+    $arguments = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/tr', $TimestampUrl)
+    if ($SignPfxPath -ne '') {
+        $arguments += @('/f', $SignPfxPath)
+        if ($SignPfxPassword -ne '') {
+            $arguments += @('/p', $SignPfxPassword)
+        }
+    } else {
+        $arguments += @('/sha1', $SignThumbprint, '/s', 'My')
+    }
+
+    $arguments += $Path
+    Write-Host "> signtool $($arguments -join ' ')"
+    & $script:signTool @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "签名失败（$Path），退出码 $LASTEXITCODE"
+    }
+
+    # 签名后必须 verify，避免把「签了但无效」的产物发出去。
+    & $script:signTool verify /pa /q $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "签名校验失败（$Path）。若使用自签名证书，请先把根证书导入「受信任的根证书颁发机构」。"
     }
 }
 
@@ -229,6 +318,23 @@ function New-HarvestedWxs {
     Write-Host "已生成文件清单：$OutFile（$($componentRefs.Count) 个文件）"
 }
 
+# F6：MSI 打包前先对可执行文件签名，确保安装后落盘的二进制带签名。
+if ($script:signEnabled) {
+    $signTargets = @()
+    $signTargets += Get-ChildItem $stageDir -Filter '*.exe' -File | ForEach-Object { $_.FullName }
+    foreach ($name in @('Siphon.dll', 'Siphon.Core.dll')) {
+        $path = Join-Path $stageDir $name
+        if (Test-Path $path) {
+            $signTargets += $path
+        }
+    }
+
+    Write-Host "待签名文件：$($signTargets.Count) 个"
+    foreach ($target in $signTargets) {
+        Invoke-SignFile -Path $target
+    }
+}
+
 New-HarvestedWxs -Root $stageDir -OutFile $harvestedWxs
 
 # 调用 WiX。
@@ -259,6 +365,9 @@ Write-Host "> wix $($wixArgs -join ' ')"
 if ($LASTEXITCODE -ne 0) {
     throw "wix build 失败，退出码 $LASTEXITCODE"
 }
+
+# F6：MSI 本身也要签名，否则用户双击时仍会看到未知发布者。
+Invoke-SignFile -Path $msiPath
 
 $hash = (Get-FileHash $msiPath -Algorithm SHA256).Hash
 $sizeMb = (Get-Item $msiPath).Length / 1MB

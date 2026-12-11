@@ -221,6 +221,13 @@ public sealed class SystemCurlEngine : IDownloadEngine
             "--output", destination,
             "--connect-timeout", "30"
         };
+
+        // B13：curl 的 --interface 接受本地地址/网卡名。
+        if (OutboundBinding.CurlInterface is { } boundInterface)
+        {
+            arguments.Add("--interface");
+            arguments.Add(boundInterface);
+        }
         if (timeoutSeconds > 0)
         {
             arguments.Add("--max-time");
@@ -332,6 +339,11 @@ public sealed class SystemCurlEngine : IDownloadEngine
         try
         {
             var arguments = new List<string> { "--head", "--silent", "--show-error", "--location" };
+            if (OutboundBinding.CurlInterface is { } boundInterface)
+            {
+                arguments.Add("--interface");
+                arguments.Add(boundInterface);
+            }
             if (headers is not null)
             {
                 foreach (var pair in headers)

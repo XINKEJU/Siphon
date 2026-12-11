@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -83,7 +83,7 @@ public sealed class HostHealthStore
         {
             var entry = GetOrCreate(host);
             entry.Successes++;
-            if (bytes > 0 && durationSeconds > 0.05)
+            if (bytes > 0 && durationSeconds > 0.005)
             {
                 var speed = bytes / durationSeconds;
                 entry.Ewma = entry.Successes == 1 ? speed : entry.Ewma * 0.7 + speed * 0.3;
@@ -394,21 +394,25 @@ public sealed class MirrorSelector
 
     public void RecordSuccess(string url, long bytes, double durationSeconds)
     {
-        if (bytes <= 0 || durationSeconds <= 0.05)
-        {
-            return;
-        }
+        // 成功次数必须无条件记账：早期版本在 bytes/耗时不足时整体 return，
+        // 导致小文件或极快传输永远进不了健康度表（CDN 排序因此拿不到正向样本）。
+        // 速度只在样本足够时才更新。
+        var measurable = bytes > 0 && durationSeconds > 0.005;
+        var speed = measurable ? bytes / durationSeconds : 0d;
 
-        var speed = bytes / durationSeconds;
         lock (_gate)
         {
             var stat = GetOrCreate(url);
-            stat.Ewma = stat.UpdatedAt == DateTimeOffset.MinValue ? speed : stat.Ewma * 0.7 + speed * 0.3;
+            if (measurable)
+            {
+                stat.Ewma = stat.UpdatedAt == DateTimeOffset.MinValue ? speed : stat.Ewma * 0.7 + speed * 0.3;
+            }
+
             stat.Failures = 0;
             stat.UpdatedAt = DateTimeOffset.UtcNow;
         }
 
-        _health.RecordSuccess(HostFrom(url), bytes, durationSeconds);
+        _health.RecordSuccess(HostFrom(url), measurable ? bytes : 0, measurable ? durationSeconds : 0);
     }
 
     public void RecordFailure(string url, string? error = null)
@@ -472,6 +476,11 @@ public sealed class MirrorSelector
         if (health is not null)
         {
             score -= health.ErrorRate * 100_000d;
+            // 主机级吞吐必须在这里就参与打分：只放在下面的「URL 级统计」分支里，
+            // 换进程（_stats 为空）后健康度就完全不起作用，新进程永远按输入顺序选第一个。
+            score += Math.Min(health.EwmaBytesPerSecond, 100_000_000d) / 200d;
+            // 已验证可用（有成功样本）的主机应当排在同为未知的候选前面。
+            score += Math.Min(health.Successes, 50) * 100d;
         }
 
         lock (_gate)
@@ -509,7 +518,8 @@ public sealed class MirrorHttpEngine : IDownloadEngine
         _selector = selector ?? new MirrorSelector(_health);
     }
 
-    public string Name => "mirror";
+    // B14：装饰器保持内层名字，界面/API 显示的引擎仍与真实实现一致。
+    public string Name => _inner.Name;
 
     public bool CanHandle(DownloadTask task) => _inner.CanHandle(task);
 

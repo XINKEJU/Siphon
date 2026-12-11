@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
 namespace Siphon.Core;
@@ -65,6 +65,8 @@ public sealed class DownloadManager : IAsyncDisposable
         Config = config ?? SiphonConfig.Load();
         // B13：启动时把配置里的代理模式同步到全局决策中心，引擎按 URL 求值。
         GlobalProxy.Apply(Config);
+        // B13：出站源地址绑定同样在启动时生效，未配置时不改变任何行为。
+        OutboundBinding.Apply(Config);
         _store = store ?? new TaskStore();
         _native = new NativeHttpEngine();
         _streaming = new StreamingEngine();
@@ -76,7 +78,9 @@ public sealed class DownloadManager : IAsyncDisposable
         _aria2Bootstrap.RetryWaitSeconds = Math.Clamp(Config.RetryWaitSeconds, 0, 600);
         _aria2 = new Aria2Engine(_aria2Bootstrap);
         _router = new EngineRouter(_native, _aria2, _streaming, _external,
-            segmentEnabled: () => Config.SegmentDownloadEnabled);
+            segmentEnabled: () => Config.SegmentDownloadEnabled,
+            mirrorFailoverEnabled: () => Config.MirrorFailoverEnabled,
+            mirrorTimeoutSeconds: () => Config.MirrorAttemptTimeoutSeconds);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
         _automationTimer = new Timer(_ => AutomationTick(), null, 1000, 1000);
         _wakeTimer.Elapsed += () =>
@@ -187,7 +191,12 @@ public sealed class DownloadManager : IAsyncDisposable
             ConflictPolicy = policy,
             SpeedLimitBytes = _effectiveLimitBytes,
             Headers = SanitizeHeaders(options.Headers),
-            Proxy = NormalizeProxy(options.Proxy)
+            Proxy = NormalizeProxy(options.Proxy),
+            Mirrors = (options.Mirrors ?? new List<string>())
+                .Where(m => !string.IsNullOrWhiteSpace(m))
+                .Select(m => m.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
         };
 
         AddTaskInternal(task, options.Later);
@@ -836,6 +845,43 @@ public sealed class DownloadManager : IAsyncDisposable
         GlobalProxy.Apply(Config);
         RaiseChanged();
         return parsedMode == ProxyMode.Manual ? normalized : null;
+    }
+
+    /// <summary>
+    /// B13：保存出站绑定地址（本机 IP 或网卡名；空表示系统默认路由）。
+    /// 返回 null 表示已应用，返回字符串表示输入无法解析（原配置保持不变）。
+    /// </summary>
+    public string? SetOutboundInterface(string value)
+    {
+        var raw = (value ?? "").Trim();
+        var normalized = OutboundBinding.Normalize(raw);
+        if (normalized.Length == 0 && raw.Length > 0)
+        {
+            return $"「{raw}」不是本机地址，也不是已存在的网卡名";
+        }
+
+        lock (_gate)
+        {
+            Config.OutboundInterface = normalized;
+            Config.Save();
+        }
+
+        OutboundBinding.Apply(Config);
+        RaiseChanged();
+        return null;
+    }
+
+    /// <summary>B14：保存镜像故障转移开关与单镜像超时（秒）。</summary>
+    public void SetMirrorFailover(bool enabled, int attemptTimeoutSeconds)
+    {
+        lock (_gate)
+        {
+            Config.MirrorFailoverEnabled = enabled;
+            Config.MirrorAttemptTimeoutSeconds = Math.Clamp(attemptTimeoutSeconds, 5, 600);
+            Config.Save();
+        }
+
+        RaiseChanged();
     }
 
     public void SetWebhook(string url, string secret, bool onComplete, bool onError)

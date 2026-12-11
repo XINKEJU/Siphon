@@ -696,27 +696,20 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         catch
         {
             // 代理解析失败不应让下载失败，退化为直连。
-            return _http;
+            return OutboundBinding.CreateClient() ?? _http;
         }
 
         var proxy = decision.ProxyUrl;
         if (string.IsNullOrWhiteSpace(proxy) || !Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri))
         {
-            return _http;
+            return OutboundBinding.CreateClient() ?? _http;
         }
 
-        var handler = new SocketsHttpHandler
+        // B13：出站绑定与代理要同时生效；未绑定时 CreateHandler 就等价于原先的 handler。
+        return new HttpClient(OutboundBinding.CreateHandler(new WebProxy(proxyUri)))
         {
-            Proxy = new WebProxy(proxyUri),
-            UseProxy = true,
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 10,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(30),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            Timeout = Timeout.InfiniteTimeSpan
         };
-
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static HttpClient CreateClient()

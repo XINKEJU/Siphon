@@ -529,7 +529,8 @@ public sealed class LoopbackApiServer : IDisposable
                 Priority = GetInt(json, "priority") ?? 0,
                 Headers = GetHeaders(json),
                 Engine = GetString(json, "engine"),
-                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
+                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy"),
+                Mirrors = ReadMirrors(json)
             };
 
             var created = urls.Select(url => _manager.Add(url, options)).ToList();
@@ -1134,6 +1135,37 @@ public sealed class LoopbackApiServer : IDisposable
         }
 
         return result;
+    }
+
+    /// <summary>B14：请求体里的备用镜像数组；也接受单个字符串。</summary>
+    private static List<string>? ReadMirrors(JsonNode node)
+    {
+        var value = node["mirrors"];
+        if (value is JsonArray array)
+        {
+            var list = new List<string>();
+            foreach (var item in array)
+            {
+                if (item is null)
+                {
+                    continue;
+                }
+
+                var text = item.GetValueKind() == System.Text.Json.JsonValueKind.String
+                    ? item.GetValue<string>()
+                    : item.ToString();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    list.Add(text.Trim());
+                }
+            }
+
+            return list.Count == 0 ? null : list;
+        }
+
+        return GetString(node, "mirrors") is { Length: > 0 } single
+            ? new List<string> { single.Trim() }
+            : null;
     }
 
     private static IReadOnlyList<string> ReadIds(JsonNode node)

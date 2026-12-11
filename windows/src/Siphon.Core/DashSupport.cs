@@ -469,16 +469,11 @@ public static class DashSupportHttpClient
 
     private static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler
+        // B13：分片请求同样遵守出站绑定。
+        return new HttpClient(OutboundBinding.CreateHandler())
         {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 10,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(30),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            Timeout = Timeout.InfiniteTimeSpan
         };
-
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 }
 
