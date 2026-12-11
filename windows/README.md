@@ -859,9 +859,9 @@ HyperDM、AB Download Manager、Motrix、Persepolis。本轮**只搬引擎算法
   可能命中普通 build 的旧资源，导致 **XAML 改了但安装包里仍是旧界面**；现按
   `LastWriteTime` 降序取最新的一份（与 win-x64 publish 产物配套）。
 
-**MSI**：`build/installer/output/Siphon-0.6.2-x64.msi`，75.2 MB，
-SHA256 `377A618EDD9D2CCF228778E012763FA1B5B1079E39CBCDCDE96274DE567F587B`
-（同版本重装实测覆盖 `Siphon.dll` 与 `Siphon.pri`）。
+**MSI**：`build/installer/output/Siphon-0.6.2-x64.msi`，75.0 MB，
+SHA256 `98CA520335F64B22093A9B8E47DF87B947624DBF110F09AA16494B815479CFE3`
+（本轮修复 DNS 负缓存与预览服务未观察异常后重打；同版本重装实测覆盖 `Siphon.dll` 与 `Siphon.pri`）。
 
 ## 尚未实现（后续阶段）
 
@@ -876,3 +876,18 @@ eD2k Kad DHT（需完整 Kademlia 实现，凭哈希寻源目前明确报错）�
 另有若干「代码已就绪、受本机外部条件限制未能端到端实测」的能力：
 eD2K 真实服务器下载、UPnP 真实网关、Debrid 真实账号、OneDrive / Google Drive 真实页面。
 这些在 GAPS.md 中都不是 TODO，缺的是外部条件而不是实现。
+
+## 回归验证
+
+GAPS.md 第 8 节已从「一次性手工记录」固化为可重复执行的两层：
+
+- **`scripts/regression.ps1`** —— 15 个自动用例（R01–R15），直接打本地回环 API，
+  断言 REST 返回值、进程日志与实际网络行为；用例自带环境快照与还原，跑完不留痕迹。
+- **`REGRESSION.md`** —— 跑法、每项断言与依赖、只能人工验的 M01–M07、失败排查，
+  以及第 7 节记录「写脚本时被反证出来的真实缺陷」（DNS 负缓存绕过回退开关、
+  预览服务未观察任务异常、连接池复用让 DNS 断言失效等）。
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Siphon\Siphon.exe"
+powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
+```

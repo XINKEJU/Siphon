@@ -39,7 +39,9 @@ public sealed class StreamingEngine : IDownloadEngine
         CancellationToken cancellationToken)
     {
         // G02：HLS/DASH 的静态辅助方法拿不到 task，用 AsyncLocal 作用域把代理注入进去。
-        using var lease = await ProxyHttpScope.EnterAsync(task.Source, cancellationToken).ConfigureAwait(false);
+        // 解析可以异步，写 AsyncLocal 必须留在本方法上下文里（见 ProxyHttpScope 注释）。
+        var decision = await ProxyHttpScope.ResolveAsync(task.Source, cancellationToken).ConfigureAwait(false);
+        using var lease = ProxyHttpScope.Enter(decision);
 
         if (task.Protocol == "dash")
         {

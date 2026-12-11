@@ -741,6 +741,88 @@ public sealed class LoopbackApiServer : IDisposable
                         : GetBool(json, "webhookOnError"));
             }
 
+            // 回归脚本要能改代理 / 绑定 / DNS / 队列层级与策略——这些值此前只能通过设置页写入，
+            // /config 读得到却写不进去，导致自动化无法覆盖 G01/G05/G06/G07。
+            if (json["proxyMode"] is not null || json["proxyUrl"] is not null || json["proxyBypass"] is not null)
+            {
+                _manager.SetProxy(
+                    GetString(json, "proxyMode") ?? _manager.Config.ProxyMode,
+                    GetString(json, "proxyUrl") ?? _manager.Config.ProxyUrl,
+                    GetString(json, "proxyBypass") ?? _manager.Config.ProxyBypass);
+            }
+
+            if (json["outboundInterface"] is not null &&
+                _manager.SetOutboundInterface(GetString(json, "outboundInterface") ?? "") is { } ifaceError)
+            {
+                return ("400 Bad Request", Error("invalid_outbound_interface", ifaceError));
+            }
+
+            if (json["dnsMode"] is not null || json["dnsEndpoint"] is not null ||
+                json["dnsFallbackToSystem"] is not null)
+            {
+                var fallback = json["dnsFallbackToSystem"] is null
+                    ? _manager.Config.DnsFallbackToSystem
+                    : GetBool(json, "dnsFallbackToSystem");
+                var dnsError = _manager.SetDns(
+                    GetString(json, "dnsMode") ?? _manager.Config.DnsMode,
+                    GetString(json, "dnsEndpoint") ?? _manager.Config.DnsEndpoint,
+                    fallback);
+                if (dnsError is not null)
+                {
+                    return ("400 Bad Request", Error("invalid_dns", dnsError));
+                }
+            }
+
+            if (json["resolveSiteLinks"] is not null)
+            {
+                _manager.SetResolveSiteLinks(GetBool(json, "resolveSiteLinks"));
+            }
+
+            if (json["mirrorFailoverEnabled"] is not null || json["mirrorAttemptTimeoutSeconds"] is not null)
+            {
+                _manager.SetMirrorFailover(
+                    json["mirrorFailoverEnabled"] is null
+                        ? _manager.Config.MirrorFailoverEnabled
+                        : GetBool(json, "mirrorFailoverEnabled"),
+                    GetInt(json, "mirrorAttemptTimeoutSeconds") ?? _manager.Config.MirrorAttemptTimeoutSeconds);
+            }
+
+            // {"BT/电影": "BT"} 设父队列，值传空串表示上提为根。
+            if (json["queueParents"] is JsonObject parents)
+            {
+                foreach (var pair in parents)
+                {
+                    _manager.SetQueueParent(pair.Key, pair.Value?.GetValue<string>() ?? "");
+                }
+            }
+
+            // {"BT": {"hourlyQuota": "1M"}} 覆盖策略；值为 null 表示移除该队列策略。
+            if (json["queuePolicies"] is JsonObject policies)
+            {
+                foreach (var pair in policies)
+                {
+                    if (pair.Value is null)
+                    {
+                        _manager.ClearQueuePolicy(pair.Key);
+                        continue;
+                    }
+
+                    if (pair.Value is not JsonObject node)
+                    {
+                        continue;
+                    }
+
+                    _manager.SetQueuePolicy(pair.Key, new QueuePolicy
+                    {
+                        Mode = GetString(node, "mode") ?? "parallel",
+                        MaxConcurrent = GetInt(node, "maxConcurrent") ?? 0,
+                        WindowStart = GetString(node, "windowStart") ?? "",
+                        WindowStop = GetString(node, "windowStop") ?? "",
+                        HourlyQuota = GetString(node, "hourlyQuota") ?? ""
+                    });
+                }
+            }
+
             return Ok(ConfigPayload());
         }
 
@@ -986,7 +1068,20 @@ public sealed class LoopbackApiServer : IDisposable
         dnsStatus = DnsRouting.Describe(),
         resolveSiteLinks = _manager.Config.ResolveSiteLinks,
         mirrorFailoverEnabled = _manager.Config.MirrorFailoverEnabled,
-        mirrorAttemptTimeoutSeconds = _manager.Config.MirrorAttemptTimeoutSeconds
+        mirrorAttemptTimeoutSeconds = _manager.Config.MirrorAttemptTimeoutSeconds,
+        // 队列层级与策略：回归脚本靠它做「改动前快照 → 结束后精确还原」。
+        // 键名与 POST /config 接受的形状保持一致，快照才能原样写回。
+        queueParents = _manager.Config.QueueParents,
+        queuePolicies = _manager.Config.QueuePolicies.ToDictionary(
+            pair => pair.Key,
+            pair => new
+            {
+                mode = pair.Value.Mode,
+                maxConcurrent = pair.Value.MaxConcurrent,
+                windowStart = pair.Value.WindowStart,
+                windowStop = pair.Value.WindowStop,
+                hourlyQuota = pair.Value.HourlyQuota
+            })
     };
 
     private static object TaskSummary(DownloadTask task) => new
@@ -1020,9 +1115,24 @@ public sealed class LoopbackApiServer : IDisposable
         error = task.Error ?? "",
         engine = task.Engine ?? "",
         gid = task.EngineGid ?? "",
+        proxy = MaskProxy(task.Proxy),
+        mirrors = task.Mirrors.ToArray(),
         createdAt = task.CreatedAt.ToString("O"),
         completedAt = task.CompletedAt?.ToString("O")
     };
+
+    /// <summary>回环 API 只给本机进程看，但口令没有暴露的必要，统一打码。</summary>
+    private static string MaskProxy(string? proxy)
+    {
+        if (string.IsNullOrWhiteSpace(proxy))
+        {
+            return "";
+        }
+
+        return Uri.TryCreate(proxy, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
+            ? proxy.Replace(uri.UserInfo, "***:***", StringComparison.Ordinal)
+            : proxy;
+    }
 
     public static string StateText(DownloadState state) => state switch
     {

@@ -324,7 +324,14 @@ public sealed class Aria2Engine : IDownloadEngine
         {
             // G04：aria2 支持同一任务带多个 URI，由它在内部自行回退（等价于多 CDN 故障转移）。
             // 只传主地址时行为与旧版本一致；镜像按健康度排过序，主地址仍为首选。
-            result = await client.AddUriAsync(MirrorFailoverEngine.RankCandidates(task), options, cancellationToken)
+            var uris = MirrorFailoverEngine.RankCandidates(task);
+            if (uris.Count > 1)
+            {
+                // 回归脚本据此断言「多 URI 真的进了 aria2」，而不仅是候选列表非空。
+                SiphonLog.Info($"[aria2] 单任务提交 {uris.Count} 个 URI（主地址 + {uris.Count - 1} 个镜像）");
+            }
+
+            result = await client.AddUriAsync(uris, options, cancellationToken)
                 .ConfigureAwait(false);
         }
 

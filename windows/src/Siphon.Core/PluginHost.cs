@@ -68,6 +68,27 @@ public sealed class PluginHost
         }
     }
 
+    /// <summary>
+    /// G13：插件是否在注册表里（目录里存在，或状态文件里记过）。
+    /// 启停接口要先问这一句，否则拼错名字也会「成功」写进 plugins-state.json，
+    /// 让调用方以为设置生效了。
+    /// </summary>
+    public bool Knows(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        EnsureLoaded();
+        lock (_gate)
+        {
+            // 只看真实存在的插件目录。状态文件里可能有早已删掉的旧名字，
+            // 拿它当「存在」会让拼错的名字也「设置成功」。
+            return _definitions.ContainsKey(name);
+        }
+    }
+
     /// <summary>扫描目录、校验 manifest/权限；失败项保留在 results 中并带 error。</summary>
     public IReadOnlyList<PluginInfo> Reload()
     {
@@ -953,7 +974,15 @@ public sealed class PluginEnableService : IFeatureService
 
         try
         {
-            new PluginHost().SetEnabled(name, enabled);
+            var host = new PluginHost();
+            if (!host.Knows(name))
+            {
+                return Task.FromResult(FeatureResult.Fail(
+                    $"插件「{name}」不存在（先确认 %LOCALAPPDATA%\\Siphon\\plugins 下有该目录）",
+                    "plugin_not_found"));
+            }
+
+            host.SetEnabled(name, enabled);
             return Task.FromResult(FeatureResult.Ok(node =>
             {
                 node["name"] = name;

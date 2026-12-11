@@ -113,7 +113,19 @@ public static class DnsRouting
             if (Cache.TryGetValue(host, out var entry) && entry.Expires > DateTimeOffset.UtcNow)
             {
                 // 负缓存：刚失败过的域名直接回退，避免并发分段各等一次超时。
-                return entry.Addresses;
+                // 但「关闭回退」时不能吃这个便宜 —— 否则缓存命中会悄悄走系统 DNS。
+                if (entry.Addresses is not null)
+                {
+                    return entry.Addresses;
+                }
+
+                if (!_fallback)
+                {
+                    throw new InvalidOperationException(
+                        $"自定义 DNS 解析 {host} 失败，且已关闭系统 DNS 回退：{host} 刚刚解析失败（负缓存）");
+                }
+
+                return null;
             }
         }
 

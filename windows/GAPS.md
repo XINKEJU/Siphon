@@ -105,8 +105,51 @@
 - 远程控制的 TLS 服务能监听但**握手直接 EOF**：新建证书直接用 `RSA.Create()` 的私钥是 ephemeral 的，
   Windows SslStream 拒绝（日志「the platform does not support ephemeral keys」）→ 创建后立刻导出 PFX
   并用 `UserKeySet | PersistKeySet | Exportable` 重新加载，加载路径同样带 flags。
+- `DnsRouting` 的 60 秒负缓存命中时直接返回「请回退」，**没看 `FallbackToSystem`**：关掉回退后
+  只要 60 秒内失败过一次，后续连接仍会静默走系统 DNS（由回归脚本 R08 反证）→ 负缓存命中且
+  地址为空时，关闭回退就抛与冷路径一致的异常；
+- `PreviewServer` 停止时 `GetContextAsync().WaitAsync(token)` 被取消，底层任务随后以
+  `ObjectDisposedException` 失败且无人观察，finalizer 把它抛成「未观察的任务异常」（日志两条
+  ERROR + 堆栈）→ 取消分支显式 `ObserveQuietly(pending)`。
 
 ## 8. 实测记录（2026-12-11）
+
+第 8 节原来是一张一次性手工表。现在已经固化成可重复执行的脚本：
+**`windows/scripts/regression.ps1`**（15 个自动用例 R01–R15）+ **`windows/REGRESSION.md`**
+（跑法、每项断言、只能人工验的 M01–M07、失败排查）。
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Siphon\Siphon.exe"          # 应用跑起来
+powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
+# 最近一次：PASS 15 / SKIP 0 / FAIL 0（2026-12-11，0.6.2）
+```
+
+当前结果（脚本实际输出，非人工转述）：
+
+| 用例 | 覆盖面 | 结果 |
+|---|---|---|
+| R01 | 设置面 + 死字段 + 16 页导航 | PASS |
+| R02 | 队列层级、父队列无任务可见、防环、上提 | PASS |
+| R03 | 子树累计耗尽、同队列拦截、旁路放行、解除后恢复 | PASS |
+| R04 | HTTP 代理认证（`AUTH_OK` vs 407） | PASS |
+| R05 | HLS/DASH 代理作用域（死代理必失败） | PASS |
+| R06 | curl `--proxy` | PASS |
+| R07 | aria2 单任务多 URI 回退 | PASS |
+| R08 | DoH 回退 / 关回退即失败 / 非法端点 400 | PASS |
+| R09 | 远程控制 TLS + 401/200 + 配对 | PASS |
+| R10 | 站点解析开关（负向） | PASS |
+| R11 | 远程 ZIP Range 列表 + 解压内容一致 | PASS |
+| R12 | 端口映射不伪成功 | PASS |
+| R13 | 预览服务 Range 206 + 停止后不可达 | PASS |
+| R14 | 插件列表 + 不存在的插件被拒 | PASS |
+| R15 | 每任务代理打码且不污染全局 | PASS |
+
+写脚本的过程又反证出三个真实缺陷（不是脚本 bug，已修）：**DNS 负缓存绕过「关闭系统 DNS
+回退」开关**、**预览服务停止时漏观察 `GetContextAsync` 导致「未观察的任务异常」**、以及
+两处测试设计错误（连接池复用让 DNS 断言失效、配额 Tick 与下载竞速）。细节见
+`REGRESSION.md` 第 7 节。
+
+早前的手工实测（保留作为历史基线）：
 
 | 项 | 做法 | 结果 |
 |---|---|---|

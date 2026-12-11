@@ -929,6 +929,23 @@ public sealed class DownloadManager : IAsyncDisposable
         RaiseChanged();
     }
 
+    /// <summary>G09：站点直链解析开关（关闭后分享链接不再尝试换直链）。</summary>
+    public void SetResolveSiteLinks(bool enabled)
+    {
+        if (Config.ResolveSiteLinks == enabled)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            Config.ResolveSiteLinks = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
     public void SetWebhook(string url, string secret, bool onComplete, bool onError)
     {
         lock (_gate)
@@ -1198,6 +1215,30 @@ public sealed class DownloadManager : IAsyncDisposable
             if (resumed > 0)
             {
                 SiphonLog.Info($"队列「{name}」配额已关闭，恢复 {resumed} 个任务");
+            }
+        }
+
+        RaiseChanged();
+        Schedule();
+        return true;
+    }
+
+    /// <summary>
+    /// 移除一个队列的策略（回归脚本 / 设置页「恢复默认」用）。
+    /// 策略消失等同于不限配额，因此顺带恢复此前被队列配额暂停的任务。
+    /// </summary>
+    public bool ClearQueuePolicy(string queue)
+    {
+        var name = QueueTree.Normalize(queue);
+        lock (_gate)
+        {
+            var removed = Config.QueuePolicies.Remove(name);
+            var resumed = ResumeQueueQuotaPaused(name);
+            _queueQuotaExhausted.Remove(name);
+            Config.Save();
+            if (removed || resumed > 0)
+            {
+                SiphonLog.Info($"队列「{name}」策略已清除，恢复 {resumed} 个任务");
             }
         }
 

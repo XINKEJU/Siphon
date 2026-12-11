@@ -48,7 +48,11 @@ public sealed class SystemCurlEngine : IDownloadEngine
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
         CancellationToken cancellationToken)
     {
-        if (!CanHandle(task))
+        // 显式指定 engine=curl 时，http/https 也放行：用户可能就是想用 curl 的
+        // 代理链、--interface 或可复现的命令行来排查问题。旧行为是直接拒绝，
+        // 这让「每任务 engine 覆盖」在 HTTP 上形同虚设。
+        var forcedByTask = string.Equals(task.PreferredEngine, "curl", StringComparison.OrdinalIgnoreCase);
+        if (!CanHandle(task) && !(forcedByTask && IsHttpSource(task.Source)))
         {
             throw new NotSupportedException($"curl 引擎不支持该 URL：{task.Source}");
         }
@@ -206,6 +210,15 @@ public sealed class SystemCurlEngine : IDownloadEngine
         return new CurlDownloadResult(bytes, exitCode, stderr.Trim());
     }
 
+    private static bool IsHttpSource(string source)
+        => source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+           source.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    private static string MaskProxyForLog(string proxy)
+        => Uri.TryCreate(proxy, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
+            ? proxy.Replace(uri.UserInfo, "***:***", StringComparison.Ordinal)
+            : proxy;
+
     private static async Task<(int ExitCode, string StdErr, bool TimedOut, bool JobKilled)> RunCurlOnceAsync(
         string curl, string url, string destination,
         IReadOnlyDictionary<string, string>? headers, IReadOnlyList<string>? extraArgs,
@@ -235,6 +248,8 @@ public sealed class SystemCurlEngine : IDownloadEngine
         {
             arguments.Add("--proxy");
             arguments.Add(curlProxy);
+            // 供回归脚本断言「curl 真的拿到了代理」；口令不入日志。
+            SiphonLog.Info($"[curl] 走代理 {MaskProxyForLog(curlProxy)}");
         }
         if (timeoutSeconds > 0)
         {

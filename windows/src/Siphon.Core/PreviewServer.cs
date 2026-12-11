@@ -200,17 +200,31 @@ public sealed class PreviewServer : IAsyncDisposable
             }
 
             HttpListenerContext context;
+            Task<HttpListenerContext> pending = listener.GetContextAsync();
             try
             {
-                context = await listener.GetContextAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+                context = await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
+                // WaitAsync 取消后，底层 GetContextAsync 仍会因监听器被 Dispose 而抛
+                // ObjectDisposedException。不显式观察这个任务，它就会变成
+                // 「未观察的任务异常」在日志里刷一条 ERROR。
+                ObserveQuietly(pending);
                 return;
             }
 
             _ = Task.Run(() => HandleAsync(context), CancellationToken.None);
         }
+    }
+
+    private static void ObserveQuietly(Task task)
+    {
+        task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task HandleAsync(HttpListenerContext context)
