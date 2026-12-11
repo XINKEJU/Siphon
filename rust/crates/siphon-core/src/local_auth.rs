@@ -12,8 +12,64 @@
 //! 令牌**绝不经回环 socket 传输**：应用把它写进 0600 文件（0700 目录），
 //! Native Messaging 网关从文件读。
 
+use std::io::Write;
+use std::path::Path;
+
 /// 默认的 bootstrap 文件名。
 pub const DEFAULT_FILE_NAME: &str = "local-api-token";
+
+/// 读取 0600 令牌文件。拒绝符号链接、目录、群/其他可读文件与空内容。
+///
+/// 与 Native Messaging 网关的读取规则同源：两处各写一份必然漂移，
+/// 而这条规则一旦放松就是把令牌交给同机其他用户。
+pub fn read_token_file(path: &Path) -> Option<String> {
+    // 必须用 symlink_metadata：metadata 会跟随链接，被 planted symlink 指到
+    // 任意可读文件的风险正是这里要防的。
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if !is_owner_only(meta.mode()) {
+            return None;
+        }
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    normalize_stored(&raw).map(str::to_owned)
+}
+
+/// 以 0600 写入令牌文件。目录权限由调用方保证 0700。
+///
+/// 拒绝覆盖符号链接：否则本地攻击者可以先放一个链接，让应用把令牌写进
+/// 不该写的位置。
+pub fn write_token_file(path: &Path, token: &str) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "令牌文件是符号链接，拒绝覆盖",
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(token.as_bytes())?;
+    file.write_all(b"\n")?;
+    file.sync_all()
+}
 
 /// bootstrap 文件名的合法性检查。
 ///

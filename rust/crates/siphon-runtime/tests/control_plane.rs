@@ -244,6 +244,33 @@ fn rules_reports_video_intent_only_when_yt_dlp_is_registered() {
 }
 
 #[test]
+fn only_announced_extensions_are_recorded_as_seen() {
+    let h = harness(false);
+    // 普通探测带着 UA 也不算「扩展连过」。
+    let (_, _) = call(h.addr, "GET", "/rules", "", Some(TOKEN));
+    let (_, reply) = call(h.addr, "POST", "/extension-seen", "{}", Some(TOKEN));
+    assert!(
+        parse(&reply)["seen"]
+            .as_str()
+            .unwrap()
+            .contains("还没有扩展连接过")
+    );
+
+    // 扩展显式 hello 才落盘，摘要在另一个端点可读。
+    let (_, _) = call(
+        h.addr,
+        "POST",
+        "/rules",
+        r#"{"hello":true,"browser":"Brave","version":"0.5.0"}"#,
+        Some(TOKEN),
+    );
+    let (_, reply) = call(h.addr, "POST", "/extension-seen", "{}", Some(TOKEN));
+    let seen = parse(&reply)["seen"].as_str().unwrap().to_string();
+    assert!(seen.contains("Brave"), "{seen}");
+    assert!(seen.contains("0.5.0"), "{seen}");
+}
+
+#[test]
 fn browser_video_enqueues_a_ytdlp_task() {
     let h = harness(true);
     let (_, reply) = call(
@@ -299,4 +326,218 @@ fn malformed_json_is_ok_false_and_unknown_paths_are_404() {
     let (status, reply) = call(h.addr, "GET", "/wat", "", Some(TOKEN));
     assert!(status.contains("404"), "{status}");
     assert_eq!(parse(&reply)["code"], json!("not_found"));
+}
+
+#[test]
+fn config_reads_back_what_it_wrote() {
+    let h = harness(false);
+    let (_, reply) = call(h.addr, "GET", "/config", "", Some(TOKEN));
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(true));
+    assert_eq!(
+        reply["config"]["downloadDirectory"],
+        json!(h.downloads.path().to_string_lossy())
+    );
+    assert_eq!(reply["config"]["speedLimit"], json!(""));
+    assert_eq!(reply["config"]["conflictPolicy"], json!("rename"));
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/config",
+        r#"{"globalConcurrent":7,"speedLimit":"2048"}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(reply["config"]["globalConcurrent"], json!(7));
+    assert_eq!(reply["config"]["speedLimit"], json!("2048"));
+    // 配置真的进了管理器，不只是回显。
+    assert_eq!(h.manager.global_concurrent(), 7);
+    assert_eq!(h.manager.global_limit(), Some(2048));
+
+    // 「2048」是用户写的数；生效值会被队列份额折小，但 /config 只报手动值。
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/config",
+        r#"{"speedLimit":""}"#,
+        Some(TOKEN),
+    );
+    assert_eq!(parse(&reply)["config"]["speedLimit"], json!(""));
+    assert_eq!(h.manager.global_limit(), None);
+}
+
+#[test]
+fn config_rejects_what_it_cannot_parse_without_dropping_other_keys() {
+    let h = harness(false);
+    let (status, reply) = call(
+        h.addr,
+        "POST",
+        "/config",
+        r#"{"globalConcurrent":0}"#,
+        Some(TOKEN),
+    );
+    assert!(status.contains("200"), "{status}");
+    assert_eq!(parse(&reply)["code"], json!("invalid_params"));
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/config",
+        r#"{"speedLimit":"2M"}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(false));
+    assert!(reply["error"].as_str().unwrap().contains("2M"), "{reply}");
+
+    // 冲突策略还没实现：接受请求，但明说没照做。
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/config",
+        r#"{"conflictPolicy":"skip"}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(true));
+    assert_eq!(reply["config"]["conflictPolicy"], json!("rename"));
+    let notes = reply["notes"].as_array().unwrap();
+    assert!(
+        notes.iter().any(|n| n.as_str().unwrap().contains("skip")),
+        "{reply}"
+    );
+}
+
+#[test]
+fn queues_and_queue_actions_go_through_the_scheduler() {
+    let h = harness(false);
+    let (_, reply) = call(h.addr, "GET", "/queues", "", Some(TOKEN));
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(true));
+    let queues = reply["queues"].as_array().unwrap();
+    assert_eq!(queues[0]["name"], json!("main"));
+    // 时间段调度没实现：哨兵 -1 必须如实出现。
+    assert_eq!(queues[0]["startHour"], json!(-1));
+    assert_eq!(queues[0]["endHour"], json!(-1));
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/queue",
+        r#"{"action":"stop_queue","name":"main"}"#,
+        Some(TOKEN),
+    );
+    assert_eq!(parse(&reply)["ok"], json!(true));
+
+    // 拼错队列名不能静默成功。
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/queue",
+        r#"{"action":"start_queue","name":"mani"}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(false));
+    assert_eq!(reply["code"], json!("conflict"));
+    assert!(reply["error"].as_str().unwrap().contains("mani"), "{reply}");
+}
+
+#[test]
+fn priority_is_written_to_the_record() {
+    let h = harness(false);
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/add",
+        r#"{"url":"https://example.com/files/p.zip","name":"p.zip"}"#,
+        Some(TOKEN),
+    );
+    let id = parse(&reply)["id"].as_str().unwrap().to_string();
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/priority",
+        &format!(r#"{{"id":"{id}","priority":-4}}"#),
+        Some(TOKEN),
+    );
+    assert_eq!(parse(&reply)["ok"], json!(true));
+    assert_eq!(h.manager.get(&id).unwrap().priority, Some(-4));
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/priority",
+        r#"{"id":"missing","priority":1}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(false));
+    assert_eq!(reply["code"], json!("conflict"));
+}
+
+#[test]
+fn torrent_routes_are_honest_without_a_session() {
+    let h = harness(false);
+    let (_, reply) = call(h.addr, "GET", "/torrents", "", Some(TOKEN));
+    assert_eq!(parse(&reply)["ok"], json!(true));
+    assert_eq!(parse(&reply)["torrents"], json!([]));
+
+    // 普通 HTTP 任务不是种子：不能出现在 /torrents/<id> 里。
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/add",
+        r#"{"url":"https://example.com/files/t.zip","name":"t.zip"}"#,
+        Some(TOKEN),
+    );
+    let id = parse(&reply)["id"].as_str().unwrap().to_string();
+    let (status, reply) = call(h.addr, "GET", &format!("/torrents/{id}"), "", Some(TOKEN));
+    assert!(status.contains("404"), "{status}");
+    assert_eq!(parse(&reply)["code"], json!("not_found"));
+
+    // librqbit 没有改名/重校验入口：必须是 unsupported，而不是「ok 了但没做」。
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/torrent/rename",
+        &format!(r#"{{"id":"{id}","index":1,"newPath":"x"}}"#),
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(false));
+    assert_eq!(reply["code"], json!("unsupported"));
+    assert!(
+        reply["error"].as_str().unwrap().contains("librqbit"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn schema_and_video_info_answer_even_without_the_optional_tools() {
+    let h = harness(false);
+    let (_, reply) = call(h.addr, "GET", "/schema", "", Some(TOKEN));
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(true));
+    assert_eq!(reply["version"], json!("1.0.0"));
+    // 契约里的动作表与代码同源。
+    assert_eq!(reply["schema"]["acts"], json!(siphon_api::KNOWN_ACTS));
+
+    let (_, reply) = call(
+        h.addr,
+        "POST",
+        "/video/info",
+        r#"{"url":"https://example.com/watch?v=1"}"#,
+        Some(TOKEN),
+    );
+    let reply = parse(&reply);
+    assert_eq!(reply["ok"], json!(false));
+    assert_eq!(reply["code"], json!("upstream_failure"));
+    assert!(
+        reply["error"].as_str().unwrap().contains("yt-dlp"),
+        "{reply}"
+    );
 }

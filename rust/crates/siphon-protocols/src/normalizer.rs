@@ -528,7 +528,12 @@ fn expand_metalink(
 fn http_headers(options: &BTreeMap<String, String>) -> Vec<(String, String)> {
     options
         .iter()
-        .filter(|(k, _)| !matches!(k.to_ascii_lowercase().as_str(), "dir" | "out"))
+        .filter(|(k, _)| {
+            !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "dir" | "out" | "mirrors" | "checksum"
+            )
+        })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }

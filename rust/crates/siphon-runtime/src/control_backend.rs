@@ -21,12 +21,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use siphon_api::control::{ActOutcome, AddRequest, ControlBackend, TaskView};
+use siphon_api::control::{
+    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, MediaView, QueueView,
+    TaskView, TorrentDetail, TorrentFileView, TorrentView,
+};
+use siphon_core::browser_capture::{CaptureRules, SeenStore, browser_name};
 use siphon_core::mdm_contract::AddAnswer;
 use siphon_core::mdm_contract::DownloadInfo as Info;
 use siphon_core::model::DownloadProtocol;
 use siphon_core::product::CategorySet;
 
+use crate::bt::BtDriver;
 use crate::manager::{DownloadManager, ManagerError};
 
 /// 管理器侧的「创建时间」备忘（见模块文档）。
@@ -72,11 +77,89 @@ fn now_ms() -> i64 {
 /// 不能直接给 `Arc<DownloadManager>` 写 impl —— `Arc` 是外部类型，孤儿规则
 /// 不允许；而 `add_url` / `resume` 需要 `&Arc<Self>`，只实现给
 /// `DownloadManager` 又叫不动它们。这一层是两者之间最小的桥。
-pub struct ControlFace(pub Arc<DownloadManager>);
+///
+/// `bt` 是可选的：BT 的详细快照与文件选择需要活着的 librqbit 会话，而会话
+/// 句柄只有构造引擎的那一层拿得到（[`crate::adapters::default_registry`] 的
+/// 调用方）。没传就如实报「做不到」，而不是回一份没有文件列表的假快照。
+pub struct ControlFace {
+    manager: Arc<DownloadManager>,
+    bt: Option<Arc<BtDriver>>,
+    capture: Mutex<CaptureState>,
+}
+
+/// 浏览器接管状态：规则只在启动时读一次，连接记录每次 hello 落盘。
+struct CaptureState {
+    rules: CaptureRules,
+    seen: SeenStore,
+}
+
+impl CaptureState {
+    fn load(dir: &std::path::Path) -> Self {
+        Self {
+            rules: CaptureRules::load(dir),
+            seen: SeenStore::load(dir),
+        }
+    }
+}
 
 impl ControlFace {
     pub fn new(manager: Arc<DownloadManager>) -> Arc<Self> {
-        Arc::new(Self(manager))
+        let capture = CaptureState::load(&manager.directory());
+        Arc::new(Self {
+            manager,
+            bt: None,
+            capture: Mutex::new(capture),
+        })
+    }
+
+    /// 带上 BT 引擎：`/torrents/<id>` 的文件列表、`/torrent/select` 才真的可用。
+    pub fn with_bt(manager: Arc<DownloadManager>, bt: Arc<BtDriver>) -> Arc<Self> {
+        let capture = CaptureState::load(&manager.directory());
+        Arc::new(Self {
+            manager,
+            bt: Some(bt),
+            capture: Mutex::new(capture),
+        })
+    }
+
+    /// 记一次扩展连接。落盘失败不影响应答（下一次 hello 会再试）。
+    fn note_seen(&self, browser: &str, version: &str, dir: &std::path::Path) {
+        let mut state = self
+            .capture
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.seen.note(browser, version, now_ms());
+        let _ = state.seen.save(dir);
+    }
+
+    /// 从 `hello` 里取浏览器名与版本。
+    fn hello_identity(hello: &Value) -> (String, String) {
+        let brands: Vec<String> = hello
+            .get("brands")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let browser = hello
+            .get("browser")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                browser_name(hello.get("userAgent").and_then(Value::as_str), &brands)
+            });
+        let version = hello
+            .get("version")
+            .or_else(|| hello.get("v"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        (browser, version)
     }
 }
 
@@ -86,11 +169,11 @@ impl ControlBackend for ControlFace {
     }
 
     fn recent(&self, limit: usize) -> Vec<Info> {
-        let created = self.0.creation_times();
+        let created = self.manager.creation_times();
         let categories = CategorySet::with_builtins();
         let now = now_ms();
         let mut rows: Vec<Info> = self
-            .0
+            .manager
             .tasks()
             .iter()
             .filter_map(|record| {
@@ -105,7 +188,7 @@ impl ControlBackend for ControlFace {
     }
 
     fn tasks(&self) -> Vec<TaskView> {
-        self.0
+        self.manager
             .tasks()
             .iter()
             .map(|record| view_of(record, false))
@@ -113,7 +196,7 @@ impl ControlBackend for ControlFace {
     }
 
     fn task(&self, id: &str) -> Option<TaskView> {
-        self.0.get(id).map(|record| view_of(&record, true))
+        self.manager.get(id).map(|record| view_of(&record, true))
     }
 
     fn act(&self, act: &str, ids: &[String]) -> ActOutcome {
@@ -130,16 +213,16 @@ impl ControlBackend for ControlFace {
         let mut failures = Vec::new();
         for id in &targets {
             let result = match act {
-                "pause" => self.0.pause(id),
-                "resume" | "start" => self.0.resume(id),
-                "remove" | "delete" => self.0.remove(id, true),
+                "pause" => self.manager.pause(id),
+                "resume" | "start" => self.manager.resume(id),
+                "remove" | "delete" => self.manager.remove(id, true),
                 // 队列级动作对整队生效（`/act` 不带队列名，与 Swift 一致）。
                 "start_queue" => {
-                    self.0.start_queue(None);
+                    self.manager.start_queue(None);
                     continue;
                 }
                 "stop_queue" => {
-                    self.0.stop_queue(None);
+                    self.manager.stop_queue(None);
                     continue;
                 }
                 _ => return ActOutcome::unsupported(),
@@ -156,7 +239,7 @@ impl ControlBackend for ControlFace {
     }
 
     fn add(&self, request: &AddRequest) -> AddAnswer {
-        let result = self.0.add_url(&request.url, &request.options());
+        let result = self.manager.add_url(&request.url, &request.options());
         match result {
             Ok(ids) => match ids.first() {
                 Some(id) => {
@@ -176,9 +259,15 @@ impl ControlBackend for ControlFace {
     }
 
     fn video(&self, request: &AddRequest) -> AddAnswer {
+        let mut options = request.options();
+        // 浮钮的画质选择要变成 yt-dlp 的 `-f` 表达式，否则「720p」只是个
+        // 没人读的 JSON 字段，实际仍下最佳画质。
+        if let Some(quality) = request.raw.get("quality").and_then(Value::as_str) {
+            options.insert("quality".to_string(), quality.to_string());
+        }
         match self
-            .0
-            .add_video(&request.url, request.name.as_deref(), &request.options())
+            .manager
+            .add_video(&request.url, request.name.as_deref(), &options)
         {
             Ok(id) => AddAnswer::ok(id),
             Err(error) => AddAnswer::failed(message_of(&error)),
@@ -186,7 +275,11 @@ impl ControlBackend for ControlFace {
     }
 
     fn rules(&self) -> Value {
-        let registry = self.0.registry();
+        self.rules_with(&json!({}))
+    }
+
+    fn rules_with(&self, hello: &Value) -> Value {
+        let registry = self.manager.registry();
         let mut engines = Vec::new();
         for engine in registry.all() {
             engines.push(json!({
@@ -194,15 +287,332 @@ impl ControlBackend for ControlFace {
                 "capabilities": engine.capabilities().bits(),
             }));
         }
-        json!({
-            // 扩展发送前要查：没有 yt-dlp 就不该显示浮钮的「下载视频」。
-            "videoIntent": registry.by_name("yt-dlp").is_some(),
-            "galleryIntent": registry.by_name("gallery-dl").is_some(),
-            "engines": engines,
-            "downloadDirectory": self.0.download_dir().to_string_lossy(),
-            "proxy": self.0.proxy_summary(),
+        let (browser, version) = ControlFace::hello_identity(hello);
+        // 与 Swift 一致：只有扩展明确发 `hello:true` / `rules:true` 才算「连接过」。
+        // 普通 GET /rules 也可能带着 UA，但不能把每个脚本探测都记成一次扩展安装。
+        let announced = hello.get("hello").and_then(Value::as_bool).unwrap_or(false)
+            || hello.get("rules").and_then(Value::as_bool).unwrap_or(false);
+        if announced && !browser.is_empty() {
+            self.note_seen(&browser, &version, &self.manager.directory());
+        }
+        let video_intent = registry.by_name("yt-dlp").is_some();
+        let mut answer = {
+            let state = self
+                .capture
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.rules.answer(
+                &browser,
+                siphon_core::product::identity::VERSION,
+                video_intent,
+            )
+        };
+        // 能力位与运行信息不属于接管规则，但老客户端（与 MCP 排错）会读。
+        if let Some(object) = answer.as_object_mut() {
+            object.insert("engines".into(), json!(engines));
+            object.insert(
+                "galleryIntent".into(),
+                json!(registry.by_name("gallery-dl").is_some()),
+            );
+            object.insert(
+                "downloadDirectory".into(),
+                json!(self.manager.download_dir().to_string_lossy()),
+            );
+            object.insert("proxy".into(), json!(self.manager.proxy_summary()));
+        }
+        answer
+    }
+
+    fn extension_seen(&self, body: &Value) -> String {
+        let (browser, version) = ControlFace::hello_identity(body);
+        if !browser.is_empty() {
+            self.note_seen(&browser, &version, &self.manager.directory());
+        }
+        let state = self
+            .capture
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.seen.summary()
+    }
+
+    fn aria2(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let store = crate::task_store::ManagerStore::new(Arc::clone(&self.manager));
+        let reply = siphon_api::aria2::handle_request(body, &store);
+        Some(siphon_api::aria2::encode_response(&reply))
+    }
+
+    // ------------------------------------------------ 配置 / 队列 / 优先级
+
+    fn config(&self) -> ConfigView {
+        let (global, _) = self.manager.queues();
+        ConfigView {
+            download_directory: self.manager.download_dir().to_string_lossy().into_owned(),
+            global_concurrent: global,
+            speed_limit: siphon_core::format_limit_text(self.manager.global_limit()),
+            conflict_policy: RENAME_ONLY.to_string(),
+        }
+    }
+
+    fn set_config(&self, patch: &Value) -> Result<ConfigOutcome, String> {
+        let mut notes = Vec::new();
+        if let Some(raw) = patch
+            .get("downloadDirectory")
+            .and_then(Value::as_str)
+            .filter(|dir| !dir.trim().is_empty())
+        {
+            self.manager
+                .set_download_dir(expand_tilde(raw))
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(value) = patch.get("globalConcurrent") {
+            let Some(n) = value.as_u64() else {
+                return Err(format!("globalConcurrent 必须是正整数：{value}"));
+            };
+            if n == 0 {
+                return Err("globalConcurrent 必须 >= 1".to_string());
+            }
+            let applied = self.manager.set_global_concurrent(n as usize);
+            // 队列自己的上限不会跟着抬（见 `set_global_concurrent`）。用户从
+            // CLI 只看到 `globalConcurrent: 10` 而实际只跑 3 个，会以为是 bug
+            // —— 这里必须说明白。
+            if let Some(capped) = self
+                .manager
+                .queues()
+                .1
+                .into_iter()
+                .find(|spec| spec.limit() < applied)
+            {
+                notes.push(format!(
+                    "队列 {} 自身上限 {}，全局并发 {} 不会让它多跑",
+                    capped.name,
+                    capped.limit(),
+                    applied
+                ));
+            }
+        }
+        if let Some(text) = patch.get("speedLimit").and_then(Value::as_str) {
+            let limit = siphon_core::check_limit_text(text).map_err(|error| error.to_string())?;
+            let change = self.manager.set_global_limit(limit);
+            if !change.deferred.is_empty() {
+                // 子进程引擎的限速是启动参数：这类任务要重启才按新值跑，而
+                // scp 之类重启会从头再来。替用户擅自重启是不可接受的，所以
+                // 只能如实汇报。
+                notes.push(format!(
+                    "{} 个运行中的任务要等下次启动才按新限速跑（子进程引擎的限速是启动参数）",
+                    change.deferred.len()
+                ));
+            }
+        }
+        if let Some(policy) = patch
+            .get("conflictPolicy")
+            .and_then(Value::as_str)
+            .filter(|policy| *policy != RENAME_ONLY)
+        {
+            // Rust 侧落点冲突固定走 `a (1).zip`，没有「跳过/覆盖」分支。
+            // 接受请求但明说没照做，比静默忽略好，比直接 400 也好 ——
+            // 后者会让同一条命令里的 `--dir` 一起失败。
+            notes.push(format!(
+                "conflictPolicy={policy} 未生效：目前固定自动重命名（{RENAME_ONLY}）"
+            ));
+        }
+        Ok(ConfigOutcome {
+            config: self.config(),
+            notes,
         })
     }
+
+    fn queues(&self) -> (usize, Vec<QueueView>) {
+        let (global, specs) = self.manager.queues();
+        (global, specs.iter().map(QueueView::of).collect())
+    }
+
+    fn queue_action(&self, action: &str, name: Option<&str>) -> ActOutcome {
+        // 未知队列名必须报错：静默 no-op 会让 `siphon start-queue typo` 回
+        // 「ok」，用户再等半小时也等不到任何任务开始。
+        if let Some(name) = name {
+            let (_, specs) = self.manager.queues();
+            if !specs.iter().any(|spec| spec.name == name) {
+                return ActOutcome::failed(format!("没有这个队列：{name}"));
+            }
+        }
+        match action {
+            "start_queue" => {
+                self.manager.start_queue(name);
+                ActOutcome::done()
+            }
+            "stop_queue" => {
+                self.manager.stop_queue(name);
+                ActOutcome::done()
+            }
+            _ => ActOutcome::unsupported(),
+        }
+    }
+
+    fn set_priority(&self, id: &str, priority: i32) -> ActOutcome {
+        match self.manager.set_task_priority(id, priority) {
+            Ok(()) => ActOutcome::done(),
+            Err(error) => ActOutcome::failed(error.to_string()),
+        }
+    }
+
+    // ------------------------------------------------------------ 种子
+
+    fn torrents(&self) -> Vec<TorrentView> {
+        self.manager
+            .tasks()
+            .iter()
+            .filter(|record| is_torrent(record))
+            .map(|record| {
+                let live = self.live_snapshot(&record.id);
+                TorrentView {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    state: record.state.clone(),
+                    downloaded: live
+                        .as_ref()
+                        .map(|snap| snap.downloaded as i64)
+                        .unwrap_or(record.downloaded),
+                    total: record.total,
+                    speed: live
+                        .as_ref()
+                        .map(|snap| snap.download_speed as i64)
+                        .unwrap_or(0),
+                    peers: live
+                        .as_ref()
+                        .map(|snap| snap.peers.len() as i64)
+                        .unwrap_or(0),
+                }
+            })
+            .collect()
+    }
+
+    fn torrent(&self, id: &str) -> Option<TorrentDetail> {
+        let record = self.manager.get(id)?;
+        if !is_torrent(&record) {
+            return None;
+        }
+        let Some(snapshot) = self.live_snapshot(id) else {
+            // 会话没了（重启后被恢复成 paused）：只报 `tasks.json` 里的事实，
+            // `live:false` + 空文件列表，让客户端知道「改不了文件选择」的原因。
+            return Some(TorrentDetail {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                total_size: record.total,
+                downloaded: record.downloaded,
+                live: false,
+                ..Default::default()
+            });
+        };
+        Some(TorrentDetail {
+            id: record.id.clone(),
+            name: snapshot.name.clone(),
+            info_hash: snapshot.info_hash.clone(),
+            total_size: snapshot.total_size as i64,
+            downloaded: snapshot.downloaded as i64,
+            uploaded: snapshot.uploaded as i64,
+            download_speed: snapshot.download_speed as i64,
+            upload_speed: snapshot.upload_speed as i64,
+            // librqbit 不报 seeder/leecher 分类数，只有对端列表；这里回 0 而
+            // 不是把 peers.len() 拆成两半（拆出来的是编造的数据）。
+            seeders: 0,
+            leechers: 0,
+            share_ratio: snapshot.share_ratio,
+            // librqbit 没有顺序下载开关。
+            is_sequential: false,
+            files: snapshot
+                .files
+                .iter()
+                .map(|file| TorrentFileView {
+                    index: file.index,
+                    path: file.path.clone(),
+                    length: file.length as i64,
+                    completed: file.completed as i64,
+                    selected: file.selected,
+                    // 单文件优先级在 librqbit 里没有（只有 selected 布尔）。
+                    priority: 0,
+                })
+                .collect(),
+            live: true,
+        })
+    }
+
+    fn torrent_select(&self, id: &str, indexes: &[usize]) -> ActOutcome {
+        let Some(handle) = self.manager.handle(id) else {
+            return ActOutcome::failed(
+                "该种子当前没有活动的会话（重启后需要重新添加才会开始传输）",
+            );
+        };
+        let Some(bt) = self.bt.clone() else {
+            return ActOutcome::never("该服务端没有接入 BT 引擎，无法改文件选择");
+        };
+        match bt.select_files(&handle, indexes) {
+            Ok(()) => ActOutcome::done(),
+            Err(error) => ActOutcome::failed(error.to_string()),
+        }
+    }
+
+    fn torrent_rename(&self, id: &str, index: usize, new_path: &str) -> ActOutcome {
+        let _ = (id, index, new_path);
+        ActOutcome::never("librqbit 没有「改种子内文件路径」的入口，改名做不到")
+    }
+
+    fn torrent_recheck(&self, id: &str) -> ActOutcome {
+        let _ = id;
+        ActOutcome::never("librqbit 没有「强制重校验」的入口，只能删掉重下")
+    }
+
+    fn video_info(&self, url: &str, quality: Option<&str>) -> Result<Vec<MediaView>, String> {
+        // 先看能力位：没注册 yt-dlp 引擎时，机器上就算装了二进制也不能在
+        // 浮钮上假装能解析（引擎表是产品能力的唯一事实源）。
+        if self.manager.registry().by_name("yt-dlp").is_none() {
+            return Err("该服务端没有视频解析能力（需要 yt-dlp）".to_string());
+        }
+        let resolver = siphon_engine_external::YtDlpResolver::available().ok_or_else(|| {
+            "未找到 yt-dlp（brew install yt-dlp 或设置 SIPHON_YTDLP_PATH）".to_string()
+        })?;
+        let selected = siphon_engine_external::VideoQuality::parse(quality);
+        Ok(resolver
+            .resolve_for_download(url, selected)?
+            .into_iter()
+            .map(|media| MediaView {
+                url: media.url,
+                title: media.title,
+                ext: media.ext,
+                page_url: media.page_url,
+                selector: media.selector,
+            })
+            .collect())
+    }
+}
+
+impl ControlFace {
+    /// 活会话的快照；有 `bt` 没句柄、或句柄已失效时 `None`。
+    fn live_snapshot(&self, id: &str) -> Option<siphon_engine_bt::TorrentSnapshot> {
+        let handle = self.manager.handle(id)?;
+        self.bt.as_ref()?.snapshot(&handle)
+    }
+}
+
+/// Rust 侧落点冲突只有一个策略：自动重命名（`a (1).zip`）。
+const RENAME_ONLY: &str = "rename";
+
+fn is_torrent(record: &siphon_core::model::TaskRecord) -> bool {
+    matches!(record.proto.as_str(), "bittorrent" | "magnet")
+}
+
+/// `~/x` 展开成 `$HOME/x`。
+///
+/// 不做 `~user` 展开：那需要查 passwd，而 CLI 传进来的几乎没有这种写法；
+/// 猜错的代价是把文件写到 `./~someone/x`。
+fn expand_tilde(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    if (trimmed == "~" || trimmed.starts_with("~/"))
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        let rest = trimmed.strip_prefix("~/").unwrap_or("");
+        return std::path::PathBuf::from(home).join(rest);
+    }
+    std::path::PathBuf::from(trimmed)
 }
 
 fn message_of(error: &ManagerError) -> String {
@@ -279,9 +689,77 @@ pub(crate) fn video_record(
         DownloadProtocol::Https,
     );
     record.ytdlp = Some(true);
+    // 画质选择变成引擎的 `-f` 表达式（与 Swift 的 `Quality.selector` 同表）。
+    if let Some(quality) = options.get("quality") {
+        record.ytdlp_format = Some(
+            siphon_engine_external::VideoQuality::parse(Some(quality))
+                .selector()
+                .to_string(),
+        );
+    }
     record.origin = Some(url.to_string());
     if !options.is_empty() {
         record.options = Some(options.clone());
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tilde_expands_only_for_the_home_shorthand() {
+        // `~user/...` 不展开：猜错会写到 `./~someone/x`，比不展开更糟。
+        assert_eq!(
+            expand_tilde("~other/x"),
+            std::path::PathBuf::from("~other/x")
+        );
+        assert_eq!(expand_tilde("/abs/x"), std::path::PathBuf::from("/abs/x"));
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        assert_eq!(
+            expand_tilde("~/Downloads"),
+            std::path::PathBuf::from(&home).join("Downloads")
+        );
+        assert_eq!(expand_tilde("~"), std::path::PathBuf::from(&home));
+    }
+
+    #[test]
+    fn video_quality_becomes_the_ytdlp_format_recipe() {
+        let mut taken = std::collections::BTreeSet::new();
+        let options = BTreeMap::from([("quality".to_string(), "720p".to_string())]);
+        let record = video_record(
+            "https://v.example/watch",
+            Some("demo"),
+            &options,
+            "id".to_string(),
+            std::path::Path::new("/tmp"),
+            &mut taken,
+        )
+        .unwrap();
+        assert_eq!(
+            record.ytdlp_format.as_deref(),
+            Some("bv*[height<=720]+ba/b[height<=720]")
+        );
+        assert!(record.ytdlp == Some(true));
+        // 没有扩展名时补 .mkv：yt-dlp 用它决定合并容器。
+        assert_eq!(record.name, "demo.mkv");
+    }
+
+    #[test]
+    fn only_torrent_protocols_count_as_torrents() {
+        let mut record = siphon_core::model::TaskRecord::new(
+            "id",
+            "x",
+            "magnet:?xt=urn:btih:00",
+            "/tmp/x",
+            siphon_core::model::DownloadProtocol::Magnet,
+        );
+        assert!(is_torrent(&record));
+        record.proto = "https".into();
+        assert!(!is_torrent(&record));
+        // metalink 不是种子：它的条目展开成普通任务。
+        record.proto = "metalink".into();
+        assert!(!is_torrent(&record));
+    }
 }

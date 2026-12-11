@@ -45,6 +45,46 @@ pub mod identity {
     /// 历史分片后缀，仍需可读。
     pub const LEGACY_PART_SUFFIX: &str = "part";
 
+    /// 数据目录：`SIPHON_DATA_DIR` 覆盖，否则按平台惯例落到 `SiphonRust`。
+    ///
+    /// 与 Swift 版 `Siphon` 错位，避免同机共存时互相读到令牌与任务文件。
+    pub fn data_dir() -> std::path::PathBuf {
+        if let Some(raw) = std::env::var_os(DATA_DIR_ENV) {
+            return raw.into();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            home_dir()
+                .map(|home| home.join("Library/Application Support").join(DATA_DIR_NAME))
+                .unwrap_or_else(|| std::path::PathBuf::from("/tmp").join(DATA_DIR_NAME))
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var_os("APPDATA")
+                .map(std::path::PathBuf::from)
+                .or_else(|| home_dir().map(|home| home.join("AppData/Roaming")))
+                .map(|dir| dir.join(DATA_DIR_NAME))
+                .unwrap_or_else(|| std::path::PathBuf::from(DATA_DIR_NAME))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| home_dir().map(|home| home.join(".local/share")))
+                .map(|dir| dir.join(DATA_DIR_NAME))
+                .unwrap_or_else(|| std::path::PathBuf::from(DATA_DIR_NAME))
+        }
+    }
+
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    fn home_dir() -> Option<std::path::PathBuf> {
+        #[cfg(windows)]
+        let raw = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+        #[cfg(not(windows))]
+        let raw = std::env::var_os("HOME");
+        raw.map(std::path::PathBuf::from)
+    }
+
     /// 自报 User-Agent。站点拒绝浏览器式请求时使用，**绝不冒充浏览器**。
     pub fn user_agent(version: &str) -> String {
         format!("{NAME}/{version}")

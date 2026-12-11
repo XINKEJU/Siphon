@@ -1,0 +1,25 @@
+[package]
+name = "siphon-app"
+description = "Siphon Rust 版主程序：回环控制面、MCP、浏览器桥与任务调度"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "siphon-rust"
+path = "src/main.rs"
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+siphon-api = { path = "../siphon-api" }
+siphon-runtime = { path = "../siphon-runtime" }
+siphon-engine-bt = { path = "../siphon-engine-bt" }
+siphon-engine-external = { path = "../siphon-engine-external" }
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+siphon-cli = { path = "../siphon-cli" }
+tempfile.workspace = true

@@ -115,6 +115,15 @@ pub fn handle_connection(
             );
         }
     }
+    // aria2 JSON-RPC 与 REST 共用同一个端口：第三方客户端（AriaNg/Motrix）
+    // 只会填一个地址，分成两个监听器会让「REST 能用、RPC 连不上」变成默认状态。
+    let path = request.path.split('?').next().unwrap_or(&request.path);
+    if request.method.eq_ignore_ascii_case("POST")
+        && path == "/jsonrpc"
+        && let Some(body) = backend.aria2(&request.body)
+    {
+        return write_response(&mut stream, 200, "OK", "application/json", &body);
+    }
     let reply: Reply = dispatch(&request.method, &request.path, &request.body, backend);
     let body = reply.encode();
     let (reason, content_type) = match reply.status {

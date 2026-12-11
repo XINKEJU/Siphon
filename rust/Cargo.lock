@@ -2739,6 +2739,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "siphon-app"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "siphon-api",
+ "siphon-cli",
+ "siphon-core",
+ "siphon-engine-bt",
+ "siphon-engine-external",
+ "siphon-runtime",
+ "tempfile",
+]
+
+[[package]]
+name = "siphon-cli"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "siphon-api",
+ "siphon-core",
+ "siphon-protocols",
+ "siphon-runtime",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "siphon-core"
 version = "0.1.0"
 dependencies = [
@@ -2772,6 +2800,7 @@ dependencies = [
 name = "siphon-engine-external"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "siphon-core",
  "siphon-engine-http",
  "siphon-protocols",

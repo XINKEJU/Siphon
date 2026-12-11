@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1、2 已完成，阶段 3 进行中**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、Native Messaging 网关与宿主清单安装器、回环控制面、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）已落地；REST / MCP / CLI / UI 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1、2 已完成，阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主均已落地；egui 桌面 UI 与阶段 4/5 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -42,6 +42,8 @@ rust/
                          + MCP 工具面（7 个工具，独立端口 18802）
     siphon-nm/           Native Messaging 网关：4 字节小端帧 ↔ 回环控制面；
                           另附 siphon-nm-install 写浏览器宿主清单
+    siphon-cli/          命令行客户端：24 个入口、退出码 0/1/2/3/4；令牌来自环境变量或 0600 文件
+    siphon-app/          无界面宿主 siphon-rust：令牌落盘、管理器、REST 18801 + MCP 18802
 ```
 
 ## 宿主清单安装器
@@ -96,20 +98,31 @@ rust/
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端 + **按块令牌桶限速**，7 个端到端） | 37 |
-| `siphon-engine-external` | 完成（curl + yt-dlp + gallery-dl + SSH 族 / NFS 系统工具桥 + **目录列表器**，共用子进程机制与工具定位；34 单测 + 12 真子进程 + 5 集成） | 51 |
+| `siphon-engine-external` | 完成（curl + yt-dlp + gallery-dl + SSH 族 / NFS 系统工具桥 + **目录列表器** + **yt-dlp `-J` 媒体解析**，共用子进程机制与工具定位） | 56 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装 + **单任务下载限速** + **做种目标簿记**；5 单测 + 4 集成） | 9 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
 | `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 265 |
-| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面路由与 socket 层 + **MCP 工具面与独立监听**；36 单测 + 12 端到端，含 5 项契约回归） | 48 |
+| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **MCP 工具面与独立监听**） | 66 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面 + 代理路由（`ProxyRouter` / 系统代理发现）+ HttpFetcher + HttpProbe + 命名净化 + 目录展开编排 + **限速热改** + **aria2 兼容层的真实存储适配（`ManagerStore`）**；38 单测 + 82 端到端 + 1 doctest） | 121 |
-| **合计** | | **927** |
+| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 130 |
+| `siphon-cli` | 完成（24 个入口、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 54 |
+| `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
+| **合计** | | **1032** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
-`cargo fmt --all -- --check` 三项均干净（2026-12-10 实测）。
+`cargo fmt --all -- --check` 三项均干净（2026-12-11 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
-**尚未实现**（阶段 2–5）：`siphon-cli`、`siphon-ui`；
+启动无界面宿主（前端未开工时的后端运行方式）：
+
+```sh
+cargo run -p siphon-app -- --data-dir /tmp/SiphonRust --no-bt
+# 启动日志打印 REST 地址与 TOKEN；CLI 可显式导出或自动读 0600 文件
+SIPHON_TOKEN=<日志里的 TOKEN> cargo run -p siphon-cli -- status
+```
+
+**尚未实现**（阶段 3 剩余 / 阶段 4–5）：`siphon-ui`（egui）、远程控制（HTTPS 配对）、
+打包与自更新、扩展生态；
 子进程引擎（curl / yt-dlp / gallery-dl / SSH 族）的
 运行中限速热改（限速是启动参数，scp 又不支持续传，不能靠重启代替）；
 DNS 侧四项能力位（`PacProxy` / `CustomDns` / `Doh` / `Dot`）仍**没有实现者**

@@ -74,22 +74,15 @@ fn map_error(error: crate::ManagerError) -> StoreError {
 
 /// aria2 的限速值是「字节/秒」的十进制文本，`0` 表示不限。
 ///
-/// 与 `siphon-core` 里 `SpeedPolicy.parseLimitText` 同一个口径：宁可报错也不
-/// 静默当成 0（静默会把「限速 10 MB」变成「不限速」）。
+/// 解析本身交给 [`siphon_core::check_limit_text`]：`/config` 与 aria2
+/// `changeGlobalOption` 必须接受**同一批**输入，各写一份解析器迟早会分叉
+/// （一处认 `0`、另一处认空串）。这里只把错误换成 `StoreError`。
 fn parse_limit(text: &str) -> Result<Option<i64>, StoreError> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let value: i64 = trimmed
-        .parse()
-        .map_err(|_| StoreError(format!("限速值不是整数：{text}")))?;
-    if value < 0 {
-        return Err(StoreError(format!("限速值不能为负：{text}")));
-    }
-    Ok((value > 0).then_some(value))
+    siphon_core::check_limit_text(text).map_err(|error| StoreError(error.to_string()))
 }
 
+/// aria2 的 `getGlobalOption` 期望 `"0"` 而不是空串表示不限速 ——
+/// 与 `/config` 的 `speedLimit`（空串）**不同**，两份格式化都留在各自协议层。
 fn format_limit(limit: Option<i64>) -> String {
     limit.filter(|value| *value > 0).unwrap_or(0).to_string()
 }

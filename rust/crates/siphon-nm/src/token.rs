@@ -6,7 +6,6 @@
 //! 重启浏览器。
 
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -53,23 +52,10 @@ impl TokenSource {
     }
 }
 
-/// 读取 0600 令牌文件。拒绝符号链接、目录、群/其他可读文件与空内容。
+/// 读取 0600 令牌文件。规则统一在 [`local_auth::read_token_file`]：
+/// 拒绝符号链接、目录、群/其他可读文件与空内容。
 pub fn read_bootstrap_file(path: &Path) -> Option<String> {
-    // 必须用 symlink_metadata：metadata 会跟随链接，被 planted symlink 指到
-    // 任意可读文件的风险正是这里要防的。
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if !local_auth::is_owner_only(meta.mode()) {
-            return None;
-        }
-    }
-    let raw = fs::read_to_string(path).ok()?;
-    local_auth::normalize_stored(&raw).map(str::to_owned)
+    local_auth::read_token_file(path)
 }
 
 /// Rust 版支持目录：与 Swift 版 `Siphon` 错位，避免同机共存时互相读到令牌。
@@ -140,6 +126,7 @@ impl TokenCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn rejects_loose_permissions_and_symlinks() {

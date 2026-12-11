@@ -74,6 +74,15 @@ impl AddRequest {
                 }
             }
         }
+        // 浏览器交接的字段是扩展的顶层字段，不是 `headers` 里的头。这里把它们
+        // 折成管理器认识的头名，否则「带登录态/防盗链的下载」会 401/403。
+        copy_header(&mut headers, body, "referrer", "referer");
+        copy_header(&mut headers, body, "userAgent", "user-agent");
+        if !headers.contains_key("cookie")
+            && let Some(cookie) = cookie_header(body)
+        {
+            headers.insert("cookie".to_string(), cookie);
+        }
         let video = body.get("video").and_then(Value::as_bool).unwrap_or(false)
             || body.get("type").and_then(Value::as_str) == Some("video");
         Some(Self {
@@ -87,9 +96,83 @@ impl AddRequest {
     }
 
     /// 转成管理器的 option 表：头键小写（与 `HEADER_OPTIONS` 对齐）。
+    ///
+    /// `out` / `mirrors` / `checksum` 不是 HTTP 头，管理器会把它们当调度选项
+    /// 消费；`normalizer::http_headers` 已经把这三个键排除在请求头之外。
     pub fn options(&self) -> BTreeMap<String, String> {
-        self.headers.clone()
+        let mut options = self.headers.clone();
+        if let Some(name) = &self.name {
+            options.insert("out".to_string(), name.clone());
+        }
+        if let Some(checksum) = &self.checksum {
+            options.insert("checksum".to_string(), checksum.clone());
+        }
+        if let Some(mirrors) = self
+            .raw
+            .get("mirrors")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .filter(|list| !list.is_empty())
+        {
+            options.insert("mirrors".to_string(), mirrors);
+        }
+        options
     }
+}
+
+/// 把扩展顶层字段折成请求头（仅当 `headers` 里没有同名键时）。
+fn copy_header(headers: &mut BTreeMap<String, String>, body: &Value, from: &str, to: &str) {
+    if headers.contains_key(to) {
+        return;
+    }
+    if let Some(text) = body
+        .get(from)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        headers.insert(to.to_string(), text.to_string());
+    }
+}
+
+/// 扩展可能用 `cookies`（字符串或数组）或 `cookieJar`（`[{name,value}]`）交 Cookie。
+fn cookie_header(body: &Value) -> Option<String> {
+    if let Some(raw) = body.get("cookies").and_then(Value::as_str) {
+        let raw = raw.trim();
+        if !raw.is_empty() {
+            return Some(raw.to_string());
+        }
+    }
+    if let Some(rows) = body.get("cookies").and_then(Value::as_array) {
+        let joined = rows
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|row| !row.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ");
+        if !joined.is_empty() {
+            return Some(joined);
+        }
+    }
+    let rows = body.get("cookieJar").and_then(Value::as_array)?;
+    let joined = rows
+        .iter()
+        .filter_map(|row| {
+            let name = row.get("name").and_then(Value::as_str)?;
+            let value = row.get("value").and_then(Value::as_str)?;
+            Some(format!("{name}={value}"))
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!joined.is_empty()).then_some(joined)
 }
 
 /// 任务快照（`/tasks` 与 `/tasks/<id>`）。
@@ -115,11 +198,152 @@ pub struct TaskView {
     pub error: Option<String>,
 }
 
+/// `/queues` 里的一行队列。
+///
+/// `startHour` / `endHour` 用 Swift 同款的 `-1` 哨兵表示「该队列没有时间段
+/// 限制」。Rust 侧目前**没有**时间段调度（[`QueueSpec`] 里就没有这两个字段），
+/// 所以这里永远回 `-1` —— 报 `-1` 是如实的「不限制」，报个编造的 `0`/`24`
+/// 会让客户端以为窗口存在。
+///
+/// `active` 是 Rust 侧多出来的字段：`QueueSpec.active` 是真实状态（停用的队列
+/// 不再启动新任务），Swift 那边停队是临时动作、没有这个开关。多一个字段不会
+/// 让老客户端出错，少一个字段却会让「队列为什么不动」无从判断。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueView {
+    pub name: String,
+    pub max_concurrent: usize,
+    pub sequential: bool,
+    pub priority: i32,
+    pub speed_limit: i64,
+    pub start_hour: i32,
+    pub end_hour: i32,
+    pub active: bool,
+}
+
+impl QueueView {
+    /// 由队列定义直接投影。`-1` 的时间段是「不限制」，见结构体文档。
+    pub fn of(spec: &siphon_core::scheduler::QueueSpec) -> Self {
+        Self {
+            name: spec.name.clone(),
+            max_concurrent: spec.max_concurrent,
+            sequential: spec.sequential,
+            priority: spec.priority,
+            speed_limit: spec.speed_limit,
+            start_hour: -1,
+            end_hour: -1,
+            active: spec.active,
+        }
+    }
+}
+
+/// `/config` 的当前值。
+///
+/// `speedLimit` 是**字符串**而不是数字，与 Swift 的 `speedLimitText` 同形：
+/// 空串表示不限速，其余是字节/秒的十进制文本。客户端按字符串处理就不用猜
+/// 「0 是不是代表不限速」—— 在 aria2 里 `0` 恰好就是「不限速」，而在这里
+/// 空串才是。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigView {
+    pub download_directory: String,
+    pub global_concurrent: usize,
+    pub speed_limit: String,
+    pub conflict_policy: String,
+}
+
+/// `/torrents` 的一行。字段与 Swift `handleAsync` 里的列表项一致。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentView {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    pub downloaded: i64,
+    pub total: i64,
+    pub speed: i64,
+    pub peers: i64,
+}
+
+/// 种子内的一个文件。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileView {
+    pub index: usize,
+    pub path: String,
+    pub length: i64,
+    pub completed: i64,
+    pub selected: bool,
+    pub priority: i32,
+}
+
+/// `/torrents/<id>` 的详细快照。
+///
+/// `live` 是 Rust 侧多出来的字段：BT 会话不过夜，重启后任务只剩 `tasks.json`
+/// 里的那一行，拿不到文件列表与 peer 数。此时 `live:false` + 空的 `files`
+/// 是**如实**的答复；编一份假的文件清单会让「为什么改不了文件选择」无处追。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentDetail {
+    pub id: String,
+    pub name: String,
+    pub info_hash: String,
+    pub total_size: i64,
+    pub downloaded: i64,
+    pub uploaded: i64,
+    pub download_speed: i64,
+    pub upload_speed: i64,
+    pub seeders: i64,
+    pub leechers: i64,
+    pub share_ratio: f64,
+    pub is_sequential: bool,
+    pub files: Vec<TorrentFileView>,
+    pub live: bool,
+}
+
+/// `/video/info` 的一条媒体变体。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaView {
+    pub url: String,
+    pub title: String,
+    pub ext: String,
+    pub page_url: String,
+    pub selector: String,
+}
+
+/// `/config` 一次写入的结果。
+///
+/// `notes` 是「你要求的这一项没照做，原因如下」的通道。比如冲突策略在 Rust
+/// 侧还没实现，用户 `config-set --conflict-policy skip` 时不能悄悄当没发生：
+/// 应答里 `config.conflictPolicy` 会仍是 `rename`（真实现状），`notes` 说明
+/// 为什么。空 `notes` 表示**全部照做**。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfigOutcome {
+    pub config: ConfigView,
+    pub notes: Vec<String>,
+}
+
+impl ConfigOutcome {
+    pub fn only(config: ConfigView) -> Self {
+        Self {
+            config,
+            notes: Vec::new(),
+        }
+    }
+}
+
 /// `/act` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActOutcome {
     pub done: bool,
     pub why: Option<String>,
+    /// 「这个服务端**永远**做不到」—— 与「这次被拒绝」区分开。
+    ///
+    /// 两者在应答里的 `code` 不同（`unsupported` / `conflict`）：前者说明
+    /// 换参数也没用，该换工具；后者说明换个时机或换个值也许能过。混成一个
+    /// 字符串的话，CLI 只能打印 `failed`，用户无从判断。
+    pub never: bool,
 }
 
 impl ActOutcome {
@@ -127,6 +351,7 @@ impl ActOutcome {
         Self {
             done: true,
             why: None,
+            never: false,
         }
     }
 
@@ -134,6 +359,16 @@ impl ActOutcome {
         Self {
             done: false,
             why: Some("unsupported".to_string()),
+            never: true,
+        }
+    }
+
+    /// 永远做不到，但把**为什么**写清楚（`unsupported` 三个字太笼统）。
+    pub fn never(why: impl Into<String>) -> Self {
+        Self {
+            done: false,
+            why: Some(why.into()),
+            never: true,
         }
     }
 
@@ -141,6 +376,7 @@ impl ActOutcome {
         Self {
             done: false,
             why: Some(why.into()),
+            never: false,
         }
     }
 }
@@ -179,6 +415,95 @@ pub trait ControlBackend: Send + Sync {
     /// `/rules` 的应答体（能力位、站点规则、浏览器采集开关）。
     fn rules(&self) -> Value {
         json!({})
+    }
+
+    /// 带 `hello` 体的 `/rules`：实现方据此记录是哪个浏览器、哪个版本连上来。
+    ///
+    /// 默认忽略 `hello`，保持老后端的形状不变。
+    fn rules_with(&self, hello: &Value) -> Value {
+        let _ = hello;
+        self.rules()
+    }
+
+    /// `/extension-seen`：记录一次扩展连接并回可读摘要。
+    fn extension_seen(&self, body: &Value) -> String {
+        let _ = body;
+        "还没有扩展连接过（安装扩展后重新打开浏览器）".to_string()
+    }
+
+    /// 同端口的 aria2 JSON-RPC。`None` 表示该后端不提供兼容层（回 404）。
+    fn aria2(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let _ = body;
+        None
+    }
+
+    /// `/config` 的当前值。
+    fn config(&self) -> ConfigView {
+        ConfigView::default()
+    }
+
+    /// `/config` 的写入：返回**写入后**的完整值与没照做的项。
+    ///
+    /// `Err` 的文案会原样进 `error` 字段：配置项写不进去必须能被看见，
+    /// 静默忽略等于让「我明明设了限速」变成一个查不出的幽灵。
+    fn set_config(&self, patch: &Value) -> Result<ConfigOutcome, String> {
+        let _ = patch;
+        Err("该服务端不支持修改配置".to_string())
+    }
+
+    /// `/queues`：全局并发上限 + 队列表。
+    fn queues(&self) -> (usize, Vec<QueueView>) {
+        (1, Vec::new())
+    }
+
+    /// `/queue`：启动/停止某个队列（`name` 为空时对全部队列生效）。
+    fn queue_action(&self, action: &str, name: Option<&str>) -> ActOutcome {
+        let _ = (action, name);
+        ActOutcome::unsupported()
+    }
+
+    /// `/priority`：改任务调度优先级。
+    fn set_priority(&self, id: &str, priority: i32) -> ActOutcome {
+        let _ = (id, priority);
+        ActOutcome::unsupported()
+    }
+
+    /// BT 任务列表。
+    fn torrents(&self) -> Vec<TorrentView> {
+        Vec::new()
+    }
+
+    /// 单个种子的详细快照；不是 BT 任务或不存在时回 `None`。
+    fn torrent(&self, id: &str) -> Option<TorrentDetail> {
+        let _ = id;
+        None
+    }
+
+    /// 改种子内选中的文件（`indexes` 是从 1 开始的文件序号）。
+    fn torrent_select(&self, id: &str, indexes: &[usize]) -> ActOutcome {
+        let _ = (id, indexes);
+        ActOutcome::unsupported()
+    }
+
+    /// 改名种子内的某个文件。
+    fn torrent_rename(&self, id: &str, index: usize, new_path: &str) -> ActOutcome {
+        let _ = (id, index, new_path);
+        ActOutcome::unsupported()
+    }
+
+    /// 强制重校验。
+    fn torrent_recheck(&self, id: &str) -> ActOutcome {
+        let _ = id;
+        ActOutcome::unsupported()
+    }
+
+    /// `/video/info`：解析页面上的媒体变体。
+    ///
+    /// 默认实现**必须**报错而不是回空列表：空列表会让浮钮显示「没有可下载的
+    /// 视频」，掩盖「这台机器上根本没有 yt-dlp」这一真实原因。
+    fn video_info(&self, url: &str, quality: Option<&str>) -> Result<Vec<MediaView>, String> {
+        let _ = (url, quality);
+        Err("该服务端没有视频解析能力（需要 yt-dlp）".to_string())
     }
 }
 
@@ -221,7 +546,8 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
             Reply::ok(json!({"ok": true, "recent": recent}))
         }
         ("GET", "/rules") | ("POST", "/rules") => {
-            let mut answer = backend.rules();
+            let hello = json_body().unwrap_or_else(|| json!({}));
+            let mut answer = backend.rules_with(&hello);
             if let Some(object) = answer.as_object_mut() {
                 object.insert("ok".into(), json!(true));
                 Reply::ok(answer)
@@ -229,6 +555,11 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
                 Reply::ok(json!({"ok": true}))
             }
         }
+        ("POST", "/extension-seen") => {
+            let body = json_body().unwrap_or_else(|| json!({}));
+            Reply::ok(json!({"ok": true, "seen": backend.extension_seen(&body)}))
+        }
+        ("GET", "/openapi.json") => Reply::ok(crate::openapi::document()),
         ("POST", "/act") => {
             let Some(body) = json_body() else {
                 return Reply::fail(200, "invalid_params", "malformed json");
@@ -353,8 +684,181 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
             backend.act("remove", &ids);
             Reply::ok(json!({"ok": true, "count": ids.len()}))
         }
+        ("GET", "/schema") => Reply::ok(json!({
+            "ok": true,
+            "schema": crate::schema::document(),
+            "version": crate::schema::VERSION,
+        })),
+        ("GET", "/config") => Reply::ok(json!({"ok": true, "config": backend.config()})),
+        ("POST", "/config") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            match backend.set_config(&body) {
+                Ok(outcome) => {
+                    let mut answer = json!({"ok": true, "config": outcome.config});
+                    // 空 notes 不进应答：多一个空数组只会让客户端多一条分支。
+                    if !outcome.notes.is_empty() {
+                        answer["notes"] = json!(outcome.notes);
+                    }
+                    Reply::ok(answer)
+                }
+                Err(why) => Reply::fail(200, "invalid_params", &why),
+            }
+        }
+        ("GET", "/queues") => {
+            let (global, queues) = backend.queues();
+            Reply::ok(json!({
+                "ok": true,
+                "globalConcurrent": global,
+                "queues": queues,
+            }))
+        }
+        ("POST", "/queue") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let action = body
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if action != "start_queue" && action != "stop_queue" {
+                return Reply::fail(200, "invalid_params", "unknown queue action");
+            }
+            let name = body
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty());
+            outcome_reply(backend.queue_action(action, name))
+        }
+        ("POST", "/priority") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let Some(id) = body
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            else {
+                return Reply::fail(200, "invalid_params", "missing id or priority");
+            };
+            let Some(priority) = body.get("priority").and_then(Value::as_i64) else {
+                return Reply::fail(200, "invalid_params", "missing id or priority");
+            };
+            // 优先级是 i32（`TaskRecord.priority`）；越界的值直接拒绝，
+            // 不要静默截断成一个用户没设过的数。
+            let Ok(priority) = i32::try_from(priority) else {
+                return Reply::fail(200, "invalid_params", "priority out of range");
+            };
+            outcome_reply(backend.set_priority(id, priority))
+        }
+        ("GET", "/torrents") => Reply::ok(json!({
+            "ok": true,
+            "torrents": backend.torrents(),
+        })),
+        ("GET", p) if p.starts_with("/torrents/") => {
+            let id = &p["/torrents/".len()..];
+            match backend.torrent(id) {
+                Some(detail) => Reply::ok(json!({"ok": true, "torrent": detail})),
+                None => Reply::fail(404, "not_found", "torrent not found"),
+            }
+        }
+        ("POST", "/torrent/select") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let id = body
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            // 文件序号从 1 开始（librqbit 与 Swift 都这样），0 是无效值。
+            let indexes: Vec<usize> = body
+                .get("indexes")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_u64)
+                        // 文件序号从 1 开始（librqbit 与 Swift 都这样），0 是无效值。
+                        .filter(|n| *n >= 1)
+                        .filter_map(|n| usize::try_from(n).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(id) = id.filter(|_| !indexes.is_empty()) else {
+                return Reply::fail(200, "invalid_params", "missing id or indexes");
+            };
+            outcome_reply(backend.torrent_select(id, &indexes))
+        }
+        ("POST", "/torrent/rename") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let id = body.get("id").and_then(Value::as_str);
+            let index = body.get("index").and_then(Value::as_u64);
+            let new_path = body
+                .get("newPath")
+                .and_then(Value::as_str)
+                .filter(|p| !p.is_empty());
+            let (Some(id), Some(index), Some(new_path)) = (id, index, new_path) else {
+                return Reply::fail(200, "invalid_params", "missing id, index or newPath");
+            };
+            let Ok(index) = usize::try_from(index) else {
+                return Reply::fail(200, "invalid_params", "index out of range");
+            };
+            outcome_reply(backend.torrent_rename(id, index, new_path))
+        }
+        ("POST", "/torrent/recheck") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let Some(id) = body
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            else {
+                return Reply::fail(200, "invalid_params", "missing id");
+            };
+            outcome_reply(backend.torrent_recheck(id))
+        }
+        ("POST", "/video/info") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let Some(url) = body
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| !url.is_empty())
+            else {
+                return Reply::fail(200, "invalid_params", "missing url");
+            };
+            let quality = body.get("quality").and_then(Value::as_str);
+            match backend.video_info(url, quality) {
+                Ok(media) => Reply::ok(json!({"ok": true, "media": media})),
+                Err(why) => Reply::fail(200, "upstream_failure", &why),
+            }
+        }
         _ => Reply::fail(404, "not_found", "not found"),
     }
+}
+
+/// 把 [`ActOutcome`] 变成应答。
+///
+/// 与 `/act` 不同：这些路径是**幂等命令**，「做不到」就是失败，不能回
+/// `ok:true`。`code` 让客户端能区分两种失败 —— `unsupported` 是「这个服务端
+/// 永远做不到」，`conflict` 是「换个参数或换个时机也许能过」。混成一个
+/// 字符串的话，`siphon torrent-rename` 只会说「failed」，用户无从判断该
+/// 换工具还是换参数。
+fn outcome_reply(outcome: ActOutcome) -> Reply {
+    if outcome.done {
+        return Reply::ok(json!({"ok": true}));
+    }
+    let why = outcome.why.unwrap_or_else(|| "failed".into());
+    let code = if outcome.never {
+        "unsupported"
+    } else {
+        "conflict"
+    };
+    Reply::fail(200, code, &why)
 }
 
 #[cfg(test)]
@@ -581,5 +1085,361 @@ mod tests {
         let reply = dispatch("GET", "/nope", b"", &fake);
         assert_eq!(reply.status, 404);
         assert_eq!(reply.body["code"], json!("not_found"));
+    }
+
+    // ------------------------------------------------ 配置 / 队列 / 优先级
+
+    /// 会真的记住配置与队列动作的后端。默认实现只回「不支持」，那是
+    /// 另一个测试（`defaults_are_honest_about_what_they_cannot_do`）的事。
+    struct Configured {
+        config: Mutex<ConfigView>,
+        queue_calls: Mutex<Vec<(String, Option<String>)>>,
+        priorities: Mutex<Vec<(String, i32)>>,
+        torrents: Vec<TorrentView>,
+        selectable: Mutex<Vec<usize>>,
+    }
+
+    impl Configured {
+        fn new() -> Self {
+            Self {
+                config: Mutex::new(ConfigView {
+                    download_directory: "/tmp/dl".into(),
+                    global_concurrent: 3,
+                    speed_limit: String::new(),
+                    conflict_policy: "rename".into(),
+                }),
+                queue_calls: Mutex::new(Vec::new()),
+                priorities: Mutex::new(Vec::new()),
+                torrents: vec![TorrentView {
+                    id: "t1".into(),
+                    name: "ubuntu.iso".into(),
+                    state: "active".into(),
+                    downloaded: 100,
+                    total: 200,
+                    ..Default::default()
+                }],
+                selectable: Mutex::new(vec![1, 2]),
+            }
+        }
+    }
+
+    impl ControlBackend for Configured {
+        fn app_label(&self) -> String {
+            "Siphon".into()
+        }
+
+        fn recent(&self, limit: usize) -> Vec<DownloadInfo> {
+            let _ = limit;
+            Vec::new()
+        }
+
+        fn tasks(&self) -> Vec<TaskView> {
+            Vec::new()
+        }
+
+        fn act(&self, act: &str, ids: &[String]) -> ActOutcome {
+            let _ = (act, ids);
+            ActOutcome::done()
+        }
+
+        fn add(&self, request: &AddRequest) -> AddAnswer {
+            let _ = request;
+            AddAnswer::ok("id")
+        }
+
+        fn config(&self) -> ConfigView {
+            self.config.lock().unwrap().clone()
+        }
+
+        fn set_config(&self, patch: &Value) -> Result<ConfigOutcome, String> {
+            let mut config = self.config.lock().unwrap();
+            if let Some(n) = patch.get("globalConcurrent").and_then(Value::as_u64) {
+                config.global_concurrent = n as usize;
+            }
+            if let Some(limit) = patch.get("speedLimit").and_then(Value::as_str) {
+                config.speed_limit = limit.to_string();
+            }
+            Ok(ConfigOutcome::only(config.clone()))
+        }
+
+        fn queues(&self) -> (usize, Vec<QueueView>) {
+            (
+                3,
+                vec![QueueView {
+                    name: "main".into(),
+                    max_concurrent: 2,
+                    active: true,
+                    ..Default::default()
+                }],
+            )
+        }
+
+        fn queue_action(&self, action: &str, name: Option<&str>) -> ActOutcome {
+            self.queue_calls
+                .lock()
+                .unwrap()
+                .push((action.to_string(), name.map(str::to_string)));
+            ActOutcome::done()
+        }
+
+        fn set_priority(&self, id: &str, priority: i32) -> ActOutcome {
+            self.priorities
+                .lock()
+                .unwrap()
+                .push((id.to_string(), priority));
+            ActOutcome::done()
+        }
+
+        fn torrents(&self) -> Vec<TorrentView> {
+            self.torrents.clone()
+        }
+
+        fn torrent(&self, id: &str) -> Option<TorrentDetail> {
+            self.torrents
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| TorrentDetail {
+                    id: t.id.clone(),
+                    name: t.name.clone(),
+                    total_size: 200,
+                    downloaded: 100,
+                    live: true,
+                    ..Default::default()
+                })
+        }
+
+        fn torrent_select(&self, id: &str, indexes: &[usize]) -> ActOutcome {
+            if id != "t1" {
+                return ActOutcome::failed("torrent not found");
+            }
+            // 记录一下真实收到的序号，验证 0 已被过滤。
+            let mut seen = self.selectable.lock().unwrap();
+            seen.clear();
+            seen.extend_from_slice(indexes);
+            ActOutcome::done()
+        }
+
+        fn video_info(&self, url: &str, quality: Option<&str>) -> Result<Vec<MediaView>, String> {
+            if url.contains("drm") {
+                return Err("drm protected".into());
+            }
+            Ok(vec![MediaView {
+                url: format!("{url}#{quality:?}"),
+                title: "t".into(),
+                ..Default::default()
+            }])
+        }
+    }
+
+    #[test]
+    fn config_returns_what_the_backend_applied() {
+        let fake = Configured::new();
+        let reply = dispatch("GET", "/config", b"", &fake);
+        assert_eq!(reply.body["config"]["globalConcurrent"], json!(3));
+        assert_eq!(reply.body["config"]["downloadDirectory"], json!("/tmp/dl"));
+
+        let reply = dispatch(
+            "POST",
+            "/config",
+            &body(json!({"globalConcurrent": 7, "speedLimit": "1048576"})),
+            &fake,
+        );
+        assert_eq!(reply.body["ok"], json!(true));
+        assert_eq!(reply.body["config"]["globalConcurrent"], json!(7));
+        assert_eq!(reply.body["config"]["speedLimit"], json!("1048576"));
+    }
+
+    #[test]
+    fn config_write_failure_is_reported_not_swallowed() {
+        // 默认实现拒绝写配置：`/config` 是读不了的，必须回 ok:false。
+        let reply = dispatch(
+            "POST",
+            "/config",
+            &body(json!({"globalConcurrent": 1})),
+            &Fake::new(),
+        );
+        assert_eq!(reply.body["ok"], json!(false));
+        assert_eq!(reply.body["code"], json!("invalid_params"));
+    }
+
+    #[test]
+    fn queues_report_the_global_cap_next_to_the_list() {
+        let reply = dispatch("GET", "/queues", b"", &Configured::new());
+        assert_eq!(reply.body["globalConcurrent"], json!(3));
+        assert_eq!(reply.body["queues"][0]["name"], json!("main"));
+    }
+
+    #[test]
+    fn queue_endpoint_refuses_verbs_outside_the_two_it_knows() {
+        let fake = Configured::new();
+        let reply = dispatch(
+            "POST",
+            "/queue",
+            &body(json!({"action": "delete_queue"})),
+            &fake,
+        );
+        assert_eq!(reply.body["code"], json!("invalid_params"));
+        assert!(fake.queue_calls.lock().unwrap().is_empty());
+
+        let reply = dispatch(
+            "POST",
+            "/queue",
+            &body(json!({"action": "stop_queue", "name": "main"})),
+            &fake,
+        );
+        assert_eq!(reply.body["ok"], json!(true));
+        assert_eq!(
+            fake.queue_calls.lock().unwrap()[0],
+            ("stop_queue".to_string(), Some("main".to_string()))
+        );
+    }
+
+    #[test]
+    fn priority_needs_an_in_range_integer() {
+        let fake = Configured::new();
+        let missing = dispatch("POST", "/priority", &body(json!({"id": "a"})), &fake);
+        assert_eq!(missing.body["code"], json!("invalid_params"));
+
+        let huge = dispatch(
+            "POST",
+            "/priority",
+            &body(json!({"id": "a", "priority": 9_999_999_999_i64})),
+            &fake,
+        );
+        assert_eq!(huge.body["code"], json!("invalid_params"));
+        assert!(huge.body["error"].as_str().unwrap().contains("range"));
+        assert!(fake.priorities.lock().unwrap().is_empty());
+
+        let ok = dispatch(
+            "POST",
+            "/priority",
+            &body(json!({"id": "a", "priority": -3})),
+            &fake,
+        );
+        assert_eq!(ok.body["ok"], json!(true));
+        assert_eq!(fake.priorities.lock().unwrap()[0], ("a".to_string(), -3));
+    }
+
+    // ------------------------------------------------------------ 种子
+
+    #[test]
+    fn torrent_routes_project_detail_and_404_the_unknown() {
+        let fake = Configured::new();
+        let list = dispatch("GET", "/torrents", b"", &fake);
+        assert_eq!(list.body["torrents"][0]["name"], json!("ubuntu.iso"));
+
+        let detail = dispatch("GET", "/torrents/t1", b"", &fake);
+        assert_eq!(detail.body["torrent"]["live"], json!(true));
+
+        let missing = dispatch("GET", "/torrents/zzz", b"", &fake);
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body["code"], json!("not_found"));
+    }
+
+    #[test]
+    fn torrent_select_drops_zero_indexes_and_requires_both_fields() {
+        let fake = Configured::new();
+        let reply = dispatch(
+            "POST",
+            "/torrent/select",
+            &body(json!({"id": "t1", "indexes": [0, 2, 3]})),
+            &fake,
+        );
+        assert_eq!(reply.body["ok"], json!(true));
+        // 文件序号从 1 开始：0 必须被挡在路由层。
+        assert_eq!(*fake.selectable.lock().unwrap(), vec![2, 3]);
+
+        let empty = dispatch(
+            "POST",
+            "/torrent/select",
+            &body(json!({"id": "t1", "indexes": []})),
+            &fake,
+        );
+        assert_eq!(empty.body["code"], json!("invalid_params"));
+    }
+
+    #[test]
+    fn torrent_rename_and_recheck_report_unsupported_with_a_code() {
+        // 默认实现什么都没做 → 必须是 `unsupported` 而不是 ok。
+        let fake = Fake::new();
+        let rename = dispatch(
+            "POST",
+            "/torrent/rename",
+            &body(json!({"id": "t1", "index": 1, "newPath": "a/b"})),
+            &fake,
+        );
+        assert_eq!(rename.status, 200);
+        assert_eq!(rename.body["ok"], json!(false));
+        assert_eq!(rename.body["code"], json!("unsupported"));
+
+        let recheck = dispatch(
+            "POST",
+            "/torrent/recheck",
+            &body(json!({"id": "t1"})),
+            &fake,
+        );
+        assert_eq!(recheck.body["code"], json!("unsupported"));
+    }
+
+    #[test]
+    fn zero_outcomes_stay_unsupported_but_other_failures_are_conflicts() {
+        assert_eq!(
+            outcome_reply(ActOutcome::unsupported()).body["code"],
+            json!("unsupported")
+        );
+        let conflict = outcome_reply(ActOutcome::failed("selection rejected"));
+        assert_eq!(conflict.body["code"], json!("conflict"));
+        assert_eq!(conflict.body["error"], json!("selection rejected"));
+    }
+
+    // --------------------------------------------------------- 视频解析
+
+    #[test]
+    fn video_info_failure_is_an_error_not_an_empty_list() {
+        let reply = dispatch(
+            "POST",
+            "/video/info",
+            &body(json!({"url": "https://x/drm", "quality": "720p"})),
+            &Configured::new(),
+        );
+        assert_eq!(reply.body["ok"], json!(false));
+        assert_eq!(reply.body["code"], json!("upstream_failure"));
+
+        let ok = dispatch(
+            "POST",
+            "/video/info",
+            &body(json!({"url": "https://x/v", "quality": "720p"})),
+            &Configured::new(),
+        );
+        assert_eq!(ok.body["ok"], json!(true));
+        assert_eq!(
+            ok.body["media"][0]["url"],
+            json!("https://x/v#Some(\"720p\")")
+        );
+    }
+
+    #[test]
+    fn default_backends_admit_they_cannot_resolve_videos() {
+        // 没有 yt-dlp 的宿主必须说「没有解析能力」，而不是回空列表。
+        let reply = dispatch(
+            "POST",
+            "/video/info",
+            &body(json!({"url": "https://x/v"})),
+            &Fake::new(),
+        );
+        assert_eq!(reply.body["ok"], json!(false));
+        assert!(
+            reply.body["error"].as_str().unwrap().contains("yt-dlp"),
+            "{}",
+            reply.body
+        );
+    }
+
+    #[test]
+    fn schema_is_served_with_its_version() {
+        let reply = dispatch("GET", "/schema", b"", &Fake::new());
+        assert_eq!(reply.body["ok"], json!(true));
+        assert_eq!(reply.body["version"], json!(crate::schema::VERSION));
+        assert!(reply.body["schema"]["definitions"]["add"].is_object());
     }
 }

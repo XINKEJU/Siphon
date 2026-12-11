@@ -13,6 +13,7 @@
 //! 另有 `../../shared/specs/speed_limit_recent_cases.tsv` —— 三端共享的
 //! 「最近自定义限速」规则夹具，由 [`speed_limit_recent`] 的测试逐条跑通。
 
+pub mod browser_capture;
 pub mod checksum_policy;
 pub mod civil;
 pub mod command_registry;
@@ -25,6 +26,7 @@ pub mod product;
 pub mod scheduler;
 pub mod seed;
 pub mod speed_limit_recent;
+pub mod speed_policy;
 pub mod state;
 pub mod store;
 pub mod task_policy;
@@ -39,6 +41,9 @@ pub use engine::{
 pub use model::{DownloadProgress, DownloadProtocol, TaskRecord, TransportKind};
 pub use scheduler::{QueueSpec, QueueTable, Scheduler};
 pub use seed::{SeedGoal, SeedStop};
+pub use speed_policy::{
+    LimitText, LimitTextError, check_limit_text, format_limit_text, parse_limit_text,
+};
 pub use state::{DownloadState, MdmStatus, StateError, Transition};
 pub use store::{LoadReport, SaveReport, StoreError, TaskStore};
 

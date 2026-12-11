@@ -54,6 +54,9 @@ pub enum ManagerError {
     /// 需要的可选工具没装（yt-dlp / gallery-dl）。
     #[error("缺少可选工具：{0}")]
     ToolUnavailable(String),
+    /// 目标不是一个可用目录（`/config` 改落点时的预检）。
+    #[error("不是一个目录：{0}")]
+    NotADirectory(PathBuf),
 }
 
 /// 探测 `Content-Disposition` 的后端（`&dyn` 塞进 `Arc` 后要能跨线程）。
@@ -500,6 +503,15 @@ impl DownloadManager {
         // `mirrors` 选项（逗号分隔）当作额外镜像源。aria2 的 `addUri` 把第一个
         // 之后的 URI 当镜像，控制面与 MCP 用同一个键转达。只对 http(s) 生效：
         // 其余协议的「镜像」没有对应实现（BT 的多个源是 tracker / peer 的事）。
+        // `checksum` 选项来自浏览器交接（服务器 Digest 之外的显式校验和）。
+        // 只在任务自己没有校验和时补上，Metalink 解析出的值优先。
+        if let Some(checksum) = options.get("checksum").filter(|text| !text.is_empty()) {
+            for request in &mut requests {
+                if request.checksum.is_none() {
+                    request.checksum = Some(checksum.clone());
+                }
+            }
+        }
         if let Some(list) = options.get("mirrors") {
             let extra: Vec<siphon_protocols::Uri> = list
                 .split(',')
@@ -973,6 +985,85 @@ impl DownloadManager {
             inner.only_when_active,
             inner.user_active,
         )
+    }
+
+    /// 手动设定的全局限速（**不含**乌龟模式与「只在用电脑时」的折叠）。
+    ///
+    /// `/config` 的 `speedLimit` 要的是用户在输入框里写的那个数，不是此刻
+    /// 实际生效的合成值 —— 混在一起的后果是：开乌龟模式后 `/config` 显示的
+    /// 是乌龟的速率，用户再去改它就会以为自己在改「原来的手动上限」。
+    pub fn global_limit(&self) -> Option<i64> {
+        self.lock().global_limit
+    }
+
+    // -------------------------------------------------- 配置 / 队列 / 优先级
+
+    /// 改全局并发上限（`/config` 的 `globalConcurrent`）。
+    ///
+    /// **只动总闸**：各队列自己的 `maxConcurrent` 不受影响。这与 Swift 的
+    /// `QueueManager.setGlobalConcurrent` 同语义 —— 那边默认队列固定 `3`，
+    /// 把全局抬到 10 也不会让单队列跑超过 3 个。想放宽单队列得改队列定义。
+    ///
+    /// 抬高之后立即补调度：用户改并发上限就是为了「现在就多跑几个」。
+    pub fn set_global_concurrent(self: &Arc<Self>, value: usize) -> usize {
+        let applied = {
+            let mut inner = self.lock();
+            let value = value.max(1);
+            inner.scheduler.set_global_concurrent(value);
+            inner.dirty = true;
+            value
+        };
+        self.start_pending();
+        applied
+    }
+
+    /// 改下载落点目录（只影响**之后**新增的任务；已在跑的任务不会被搬动）。
+    pub fn set_download_dir(&self, dir: PathBuf) -> Result<PathBuf, ManagerError> {
+        {
+            let mut inner = self.lock();
+            if !dir.is_dir() {
+                return Err(ManagerError::NotADirectory(dir));
+            }
+            inner.download_dir = dir.clone();
+            inner.dirty = true;
+        }
+        Ok(dir)
+    }
+
+    /// 全局并发与队列表（`/queues`）。
+    pub fn queues(&self) -> (usize, Vec<QueueSpec>) {
+        let inner = self.lock();
+        let global = inner.scheduler.global_concurrent();
+        let queues = inner.scheduler.queues().iter().cloned().collect();
+        (global, queues)
+    }
+
+    /// 某个任务活着时的引擎句柄。重启后被恢复成 `paused` 的任务没有句柄。
+    pub fn handle(&self, id: &str) -> Option<EngineHandle> {
+        self.lock().handles.get(id).cloned()
+    }
+
+    /// 改任务优先级（`/priority`）。
+    ///
+    /// 优先级只在**出队顺序**里起作用（见 `Scheduler::next_to_start`），所以
+    /// 改完要补一轮调度：把等待中的任务抬到前面，它才真的会先跑。已经在跑的
+    /// 任务不会被抢占 —— 抢占意味着丢掉已有的连接与进度，代价远大于收益。
+    pub fn set_task_priority(
+        self: &Arc<Self>,
+        id: &str,
+        priority: i32,
+    ) -> Result<(), ManagerError> {
+        {
+            let mut inner = self.lock();
+            let record = inner
+                .store
+                .get_mut(id)
+                .ok_or_else(|| ManagerError::UnknownTask(id.to_string()))?;
+            record.priority = Some(priority);
+            inner.dirty = true;
+        }
+        self.start_pending();
+        Ok(())
     }
 
     // ------------------------------------------------------------ 周期

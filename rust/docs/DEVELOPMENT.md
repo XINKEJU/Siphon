@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 已落地引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎（siphon-engine-local）、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、Native Messaging 网关与宿主清单安装器（siphon-nm）、代理运行时（手动 / 系统静态）、**WebDAV / FTP 目录展开**、**eD2K 按块限速**、**BT 做种目标与单任务限速**、**运行中热改单任务限速**、**aria2 兼容层的真实存储适配**、**MCP 工具面**，CLI / UI 未开始。当前 927 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**。**egui UI / 远程控制 / 打包更新 / 扩展生态未开始**。当前 1032 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -517,6 +517,16 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：控制面 / CLI / 浏览器桥收口到 100%（无界面宿主）
+
+- **目标**：前端（egui）先不动，把后端三条线真正能跑起来。此前 `siphon-app` 只有一个 `Cargo.toml`（连 `src/main.rs` 都没有、也没进 workspace），REST / MCP / CLI / NM 各自可测却没有一个进程把它们组合起来，`/video/info` 也只有默认「不支持」实现。
+- `siphon-app`（新 `boot.rs` + `main.rs`，入 workspace）：0700 数据目录 + 0600 令牌（复用 `local_auth` 的读写规则，拒绝 symlink）；`DownloadManager::open` 注入真实 `HttpFetcher`；`default_registry` 带上 `BtDriver`，**BT 初始化失败只降级不阻断启动**；REST 18801 / MCP 18802 共用同一令牌，端口可由参数或环境变量覆盖；1 秒 `tick()` 合并落盘。
+- `siphon-cli`：`HttpTransport::from_env` 在 `SIPHON_TOKEN` 缺省时自动读数据目录的 0600 `local-api-token`（与网关同源），显式空串仍表示「不带令牌」。无 UI 环境下 CLI 开箱即用。
+- `siphon-engine-external/resolver.rs`（新）：对齐 Swift `YtDlpResolver.resolveForDownload`，`yt-dlp -J --no-warnings --playlist-items 1:50`，解析单视频 / 前 50 条播放列表，输出 `pageUrl` + 画质选择器；容器扩展名按 H.264+AAC→mp4、其余→mkv 的规则预估；32 MiB 输出上限。
+- `ControlFace::video_info` 接上解析器，并先查引擎能力位（没注册 yt-dlp 就算机器上有二进制也报「没有解析能力」）；`/browser/video` 的 `quality` 不再被丢弃，映射成 `TaskRecord.ytdlp_format` 的 `-f` 表达式。
+- `/rules` 的「扩展连过」记录收紧为只在 `hello:true` / `rules:true` 时落盘（此前带 UA 的普通探测也会记成一次安装），与 Swift 一致。
+- 回归：新增 `siphon-app/tests/smoke.rs` 真进程端到端（启动宿主 → 探针免鉴权 / 其余 401 → REST 配置真改 → MCP 卡片与鉴权 → CLI 跨进程调用），总测试 927 → **1032**；clippy 0 警告、fmt 干净。
 
 ### 2026-12-11：引擎抽象层与任务存储（此前最关键的欠账）
 

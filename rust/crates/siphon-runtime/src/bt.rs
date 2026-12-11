@@ -334,6 +334,35 @@ impl BtDriver {
         };
         Some(self.engine.seed_goal(torrent_id))
     }
+
+    /// 活句柄对应的完整快照（`/torrents/<id>` 用的就是它）。
+    ///
+    /// 句柄已失效（暂停后再没恢复、或进程重启过）时回 `None`：那种情况下
+    /// librqbit 会话里已经找不到这个种子，编一份「空文件列表」的快照会让
+    /// 客户端以为种子还在跑、只是没有文件。
+    pub fn snapshot(&self, handle: &EngineHandle) -> Option<siphon_engine_bt::TorrentSnapshot> {
+        let torrent = { self.lock().get(&handle.token)?.handle.clone() };
+        Some(self.engine.snapshot(&torrent))
+    }
+
+    /// 改种子内选中的文件（序号从 **1** 开始，与 `TorrentFileView.index` 一致）。
+    pub fn select_files(
+        &self,
+        handle: &EngineHandle,
+        indexes: &[usize],
+    ) -> Result<(), EngineError> {
+        let torrent = {
+            let slots = self.lock();
+            slots
+                .get(&handle.token)
+                .ok_or(EngineError::UnknownHandle(handle.token))?
+                .handle
+                .clone()
+        };
+        self.engine
+            .select_files(&torrent, indexes)
+            .map_err(map_bt_error)
+    }
 }
 
 fn map_bt_error(error: BtError) -> EngineError {

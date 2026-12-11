@@ -23,10 +23,15 @@ pub mod control_server;
 pub mod http_io;
 pub mod mcp;
 pub mod mcp_server;
+pub mod openapi;
+pub mod schema;
 pub mod server;
 pub mod store;
 
-pub use control::{ActOutcome, AddRequest, ControlBackend, KNOWN_ACTS, Reply, TaskView, dispatch};
+pub use control::{
+    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, KNOWN_ACTS, MediaView,
+    QueueView, Reply, TaskView, TorrentDetail, TorrentFileView, TorrentView, dispatch,
+};
 pub use control_server::{ControlConfig, ControlServer};
 pub use mcp::Reply as McpReply;
 pub use mcp::{

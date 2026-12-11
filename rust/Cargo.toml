@@ -12,6 +12,8 @@ members = [
     "crates/siphon-api",
     "crates/siphon-nm",
     "crates/siphon-runtime",
+    "crates/siphon-cli",
+    "crates/siphon-app",
 ]
 
 [workspace.package]

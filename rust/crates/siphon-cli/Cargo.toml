@@ -1,0 +1,23 @@
+[package]
+name = "siphon-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Siphon 命令行客户端：通过回环控制面管理下载"
+
+[[bin]]
+name = "siphon-cli"
+path = "src/main.rs"
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+serde_json = { workspace = true }
+ureq = { workspace = true }
+
+[dev-dependencies]
+siphon-api = { path = "../siphon-api" }
+siphon-protocols = { path = "../siphon-protocols" }
+siphon-runtime = { path = "../siphon-runtime" }
+tempfile = { workspace = true }
