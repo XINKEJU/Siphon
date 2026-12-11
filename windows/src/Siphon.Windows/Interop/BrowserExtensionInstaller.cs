@@ -220,6 +220,10 @@ internal static class BrowserExtensionInstaller
             }
 
             GrantSiteAccess(node);
+            // browser_specific_settings 是 Firefox(Gecko) 专用字段，Chromium 加载时
+            // 会在扩展页报 "Unrecognized manifest key 'browser_specific_settings'"
+            // 警告（用户看到的「插件报警」）。Firefox 清单另行生成，这里只清理 Chromium。
+            node.Remove("browser_specific_settings");
             return Serialize(node);
         }
         catch (Exception ex)
