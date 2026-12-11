@@ -25,7 +25,7 @@
   ],
   "host_permissions": ["http://127.0.0.1/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "sw.js" },
   "action": {
     "default_title": "__MSG_extName__",
     "default_popup": "popup.html"
