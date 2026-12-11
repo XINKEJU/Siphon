@@ -19,6 +19,9 @@
 .PARAMETER SkipPublish
     跳过 dotnet publish，直接复用 build/installer/app 中已就绪的文件。
 
+.PARAMETER NoSlim
+    跳过瘦身步骤，保留 Windows App SDK 自带的全部 AI/ML 与诊断组件（体积约多 50 MB）。
+
 .EXAMPLE
     .\windows\installer\build-installer.ps1
 
@@ -33,6 +36,9 @@ param(
     [string]$Version = '0.6.2',
 
     [switch]$SkipPublish,
+
+    # 瘦身：删除自包含发布里带进来、但 Siphon 完全没用的 Windows App SDK 组件。
+    [switch]$NoSlim,
 
     # F6：Authenticode 代码签名。二选一：
     #   -SignPfxPath  C:\path\codesign.pfx -SignPfxPassword '...'
@@ -149,6 +155,55 @@ function Invoke-SignFile {
     }
 }
 
+# ---------------------------------------------------------------------------
+# 瘦身：删除自包含发布里带进来、但 Siphon 完全没有用到的组件。
+#
+# 只删「确认零引用」的文件，被保留组件静态引用的（WinUIEdit、WebView2、
+# InteractiveExperiences、Widgets）一律不动：
+#   - Microsoft.ui.xaml.dll 静态引用 WinUIEdit.dll（TextBox 底层），删了所有输入框失效；
+#   - Microsoft.WinUI.dll / Siphon.dll 引用 WebView2.Core.Projection 与
+#     InteractiveExperiences.Projection，删了 WinUI 类型解析可能失败。
+#
+# AI/ML 一组（onnxruntime / DirectML / Microsoft.Windows.AI.*）由
+# Microsoft.WindowsAppSDK.AI 与 .ML 两个传递依赖带入，全项目无任何调用点；
+# 诊断一组（createdump / mscordaccore / DiaSymReader / clretwrc）只在崩溃转储
+# 与 ETW 追踪时加载，删掉不影响正常运行。
+# ---------------------------------------------------------------------------
+function Remove-UnusedPayload {
+    param([Parameter(Mandatory)][string]$Root)
+
+    $patterns = @(
+        # AI / ML：Windows App SDK 1.8 的传递依赖，Siphon 无任何调用点。
+        'onnxruntime.dll',
+        'onnxruntime_providers_shared.dll',
+        'DirectML.dll',
+        'Microsoft.ML.OnnxRuntime.dll',
+        'System.Numerics.Tensors.dll',
+        'Microsoft.Windows.AI.*',
+        # 崩溃转储 / 符号读取 / ETW：仅诊断路径加载。
+        'createdump.exe',
+        'mscordaccore.dll',
+        'mscordaccore_amd64_amd64_*.dll',
+        'mscordbi.dll',
+        'Microsoft.DiaSymReader.Native.*.dll',
+        'clretwrc.dll',
+        'dbgshim.dll'
+    )
+
+    $freed = 0L
+    $removed = 0
+    foreach ($pattern in $patterns) {
+        foreach ($file in @(Get-ChildItem -Path $Root -Filter $pattern -File -ErrorAction SilentlyContinue)) {
+            $freed += $file.Length
+            $removed++
+            Remove-Item $file.FullName -Force
+            Write-Host "  删除 $($file.Name)"
+        }
+    }
+
+    Write-Host ('瘦身完成：删除 {0} 个文件，释放 {1:N1} MB' -f $removed, ($freed / 1MB))
+}
+
 if (-not $SkipPublish) {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         throw '找不到 dotnet，请先安装 .NET 8 SDK。'
@@ -216,6 +271,13 @@ if (-not $SkipPublish) {
     Copy-Item (Join-Path $i18nSource '*') $i18nStage -Recurse -Force
     $i18nCount = (Get-ChildItem $i18nStage -File | Measure-Object).Count
     Write-Host "已复制界面文案 $i18nCount 个文件到 $i18nStage"
+}
+
+# 瘦身放在 publish 之后、WXS 清单生成之前：这样被删掉的文件不会进 MSI。
+if (-not $NoSlim) {
+    Remove-UnusedPayload -Root $stageDir
+} else {
+    Write-Host '瘦身：已跳过（-NoSlim）。'
 }
 
 if (-not (Test-Path (Join-Path $stageDir 'Siphon.exe'))) {
