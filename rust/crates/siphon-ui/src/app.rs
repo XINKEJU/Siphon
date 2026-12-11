@@ -46,12 +46,41 @@ enum AddResult {
     Err(String),
 }
 
+/// 发给更新线程的指令。
+enum UpdateCommand {
+    /// 启动检查：尊重自动检查开关与 6 小时间隔。
+    CheckOnLaunch,
+    /// 手动检查：一定访问更新源。
+    Check,
+    /// 用户已确认安装 → 下载、校验、启动替换助手。
+    Install(Box<siphon_update::UpdateInfo>),
+    ApplySource {
+        choice: siphon_update::SourceChoice,
+        repo: Option<String>,
+        feed_url: Option<String>,
+    },
+    SetAutoCheck(bool),
+}
+
+/// 更新线程回传给界面的结果。网络与安装全在后台，主线程只贴状态。
+enum UpdateEvent {
+    Checked(siphon_update::CheckOutcome),
+    Progress(siphon_update::Progress),
+    Installed(siphon_update::InstallOutcome),
+    Failed(String),
+    SourceSaved(Result<(), String>),
+}
+
 pub struct SiphonApp {
     runtime: siphon_app::Runtime,
     state: UiState,
     categories: Vec<CategoryNode>,
     add_tx: mpsc::Sender<AddRequest>,
     add_rx: mpsc::Receiver<AddResult>,
+    update_tx: mpsc::Sender<UpdateCommand>,
+    update_rx: mpsc::Receiver<UpdateEvent>,
+    /// 安装助手已启动：下一帧关闭窗口，让进程退出给它让位。
+    exit_after_install: bool,
     next_refresh: Option<std::time::Instant>,
     /// 上次已应用到 egui 的主题/缩放，避免每帧重设 visuals（egui 会重建样式）。
     applied_theme: Option<(bool, f32)>,
@@ -98,12 +127,84 @@ impl SiphonApp {
         state.dark_mode = saved_preferences.dark_mode;
         state.zoom = saved_preferences.zoom;
 
+        // 更新线程：网络与安装都是阻塞操作，不能放在 UI 帧里做。
+        let data_dir = runtime.options.data_dir.clone();
+        let update_config = siphon_update::Config::detect(data_dir.clone());
+        let update_prefs =
+            siphon_update::Preferences::load(&siphon_update::preferences_path(&data_dir));
+        state.update = crate::model::UpdateUi::from_preferences(
+            &update_prefs,
+            update_config.current_version.clone(),
+        );
+        let (update_tx, command_rx) = mpsc::channel::<UpdateCommand>();
+        let (event_tx, update_rx) = mpsc::channel::<UpdateEvent>();
+        let ctx_for_update = ctx.clone();
+        std::thread::Builder::new()
+            .name("siphon-update".into())
+            .spawn(move || {
+                let mut checker = siphon_update::Checker::new(update_config);
+                while let Ok(command) = command_rx.recv() {
+                    match command {
+                        UpdateCommand::CheckOnLaunch => {
+                            if let Some(outcome) = checker.check_on_launch() {
+                                let _ = event_tx.send(UpdateEvent::Checked(outcome));
+                            }
+                        }
+                        UpdateCommand::Check => {
+                            let outcome = checker.check();
+                            let _ = event_tx.send(UpdateEvent::Checked(outcome));
+                        }
+                        UpdateCommand::Install(info) => {
+                            let mut report = |progress: siphon_update::Progress| {
+                                let _ = event_tx.send(UpdateEvent::Progress(progress));
+                                ctx_for_update.request_repaint();
+                            };
+                            let result = checker.install(&info, &mut report);
+                            let event = match result {
+                                Ok(outcome) => UpdateEvent::Installed(outcome),
+                                Err(error) => UpdateEvent::Failed(error.to_string()),
+                            };
+                            let _ = event_tx.send(event);
+                        }
+                        UpdateCommand::ApplySource {
+                            choice,
+                            repo,
+                            feed_url,
+                        } => {
+                            let result = checker
+                                .set_source(choice, repo, feed_url)
+                                .map_err(|error| format!("保存更新源失败：{error}"));
+                            let _ = event_tx.send(UpdateEvent::SourceSaved(result));
+                        }
+                        UpdateCommand::SetAutoCheck(enabled) => {
+                            let result = checker
+                                .set_auto_check(enabled)
+                                .map_err(|error| format!("保存自动检查设置失败：{error}"));
+                            let _ = event_tx.send(UpdateEvent::SourceSaved(result));
+                        }
+                    }
+                    ctx_for_update.request_repaint();
+                }
+            })
+            .expect("无法启动更新线程");
+        // 启动检查不阻塞：命令进队列，结果稍后作为事件到达。
+        let _ = update_tx.send(UpdateCommand::CheckOnLaunch);
+
+        // 演示 / 界面自动化用：egui 窗口没有菜单栏，设置只能靠点击进入，
+        // 截图与回归脚本需要一个确定入口。只读环境变量，不影响正常启动。
+        if std::env::var_os("SIPHON_UI_OPEN_SETTINGS").is_some() {
+            state.settings.open = true;
+        }
+
         Self {
             runtime,
             state,
             categories,
             add_tx,
             add_rx: result_rx,
+            update_tx,
+            update_rx,
+            exit_after_install: false,
             next_refresh: None,
             applied_theme: None,
             rest,
@@ -155,6 +256,96 @@ impl SiphonApp {
                 self.state.settings.error = error;
                 self.state.notice = "设置保存失败".to_string();
             }
+        }
+    }
+
+    /// 手动检查：立即在后台线程发起，界面先显示「检查中」。
+    fn request_check(&mut self) {
+        self.state.update.checking = true;
+        self.state.update.error.clear();
+        self.state.update.status = "正在检查更新…".to_string();
+        if self.update_tx.send(UpdateCommand::Check).is_err() {
+            self.state.update.checking = false;
+            self.state.update.error = "更新线程已退出".to_string();
+        }
+    }
+
+    /// 更新源即时落盘。空仓库 / 空地址都转成「未配置」，让默认值继续生效。
+    fn apply_update_source(&mut self) {
+        let source = self.state.update.source;
+        let repo = self.state.update.repo.trim();
+        let feed = self.state.update.feed_url.trim();
+        let command = UpdateCommand::ApplySource {
+            choice: source,
+            repo: (!repo.is_empty()).then(|| repo.to_string()),
+            feed_url: (!feed.is_empty()).then(|| feed.to_string()),
+        };
+        self.state.update.error.clear();
+        if self.update_tx.send(command).is_err() {
+            self.state.update.error = "更新线程已退出，设置未保存".to_string();
+        }
+    }
+
+    fn set_auto_check(&mut self, enabled: bool) {
+        if self
+            .update_tx
+            .send(UpdateCommand::SetAutoCheck(enabled))
+            .is_err()
+        {
+            self.state.update.error = "更新线程已退出，设置未保存".to_string();
+        }
+    }
+
+    /// 用户已在确认区按过「安装并重启」：下载与校验交给后台线程。
+    fn start_install(&mut self) {
+        let Some(info) = self.state.update.available.clone() else {
+            return;
+        };
+        self.state.update.confirm = false;
+        self.state.update.installing = true;
+        self.state.update.error.clear();
+        self.state.update.status = "正在准备安装…".to_string();
+        if self
+            .update_tx
+            .send(UpdateCommand::Install(Box::new(info)))
+            .is_err()
+        {
+            self.state.update.installing = false;
+            self.state.update.error = "更新线程已退出，安装未开始".to_string();
+        }
+    }
+
+    /// 消费更新线程的事件。安装成功意味着本进程必须退出，让 helper 换包。
+    fn apply_update_events(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = self.update_rx.try_recv() {
+            match event {
+                UpdateEvent::Checked(outcome) => self.state.update.apply(outcome),
+                UpdateEvent::Progress(progress) => {
+                    self.state.update.progress = Some(progress);
+                }
+                UpdateEvent::Installed(outcome) => {
+                    self.state.update.installing = false;
+                    self.state.update.progress = None;
+                    self.state.update.status =
+                        format!("已启动安装助手（{}），应用将重启完成替换", outcome.version);
+                    self.state.update.install_log = Some(outcome.log.display().to_string());
+                    self.exit_after_install = true;
+                }
+                UpdateEvent::Failed(error) => {
+                    self.state.update.installing = false;
+                    self.state.update.checking = false;
+                    self.state.update.progress = None;
+                    self.state.update.error = error;
+                }
+                UpdateEvent::SourceSaved(Ok(())) => {}
+                UpdateEvent::SourceSaved(Err(error)) => {
+                    self.state.update.error = error;
+                }
+            }
+        }
+        if self.exit_after_install {
+            // 关闭窗口 → run_native 返回 → main 结束 → helper 等到 PID 消失后换包。
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -330,7 +521,11 @@ impl eframe::App for SiphonApp {
                 });
             });
             ui.separator();
-            status_bar::show(ui, &self.state, &self.rest, self.mcp.as_deref());
+            if status_bar::show(ui, &self.state, &self.rest, self.mcp.as_deref())
+                == Some(status_bar::StatusAction::OpenSettings)
+            {
+                self.open_settings();
+            }
         });
 
         if dialogs::show_add(ui, &mut self.state).is_some() {
@@ -347,6 +542,16 @@ impl eframe::App for SiphonApp {
             match action {
                 settings::SettingsAction::Reload => self.reload_settings(),
                 settings::SettingsAction::Save => self.save_settings(),
+                settings::SettingsAction::CheckUpdate => self.request_check(),
+                settings::SettingsAction::ApplyUpdateSource => self.apply_update_source(),
+                settings::SettingsAction::SetAutoCheck(enabled) => self.set_auto_check(enabled),
+                settings::SettingsAction::ConfirmInstall => {
+                    if self.state.update.can_install() {
+                        self.state.update.confirm = true;
+                    }
+                }
+                settings::SettingsAction::InstallUpdate => self.start_install(),
+                settings::SettingsAction::CancelInstall => self.state.update.confirm = false,
             }
         }
 
@@ -374,6 +579,8 @@ impl eframe::App for SiphonApp {
             self.next_refresh = Some(now + Duration::from_millis(500));
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        // 更新事件每帧都查：检查/下载可能随时完成，不该等到下一个 500 ms。
+        self.apply_update_events(ctx);
         while let Ok(result) = self.add_rx.try_recv() {
             match result {
                 AddResult::Ok(id) => {

@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1–3 完成，egui 桌面 UI 已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）均已实现；远程控制 / 打包更新 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.80 MB**（预算 10–17 MB）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1–3 完成，egui 桌面 UI 与 macOS 自更新已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）、macOS 打包与自更新均已实现；远程控制 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.88 MB**（预算 10–17 MB），测试 1156 项全绿。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -46,7 +46,9 @@ rust/
     siphon-app/          无界面宿主 siphon-rust：令牌落盘、管理器、REST 18801 + MCP 18802
     siphon-ui/           跨平台 GUI（二进制 siphon）：eframe 0.38 + glow + 系统 CJK 字体；
                           同进程复用 siphon-app 后端，侧栏/任务表/工具栏/状态栏/添加对话框
-                          + 设置窗口（/config 读写 + 偏好持久化）+ 进度详情窗口（含 BT 文件）
+                          + 设置窗口（/config 读写 + 偏好持久化 + 更新分节）+ 进度详情窗口（含 BT 文件）
+    siphon-update/       自更新：版本比较 / 源策略 / feed 与 GitHub 解析 / SHA-256 /
+                          Ed25519 验签 / .app 身份与代码签名校验 / 外部 helper 换包回滚
 ```
 
 ## 宿主清单安装器
@@ -76,7 +78,7 @@ rust/
 2. **共享资源只从 `../shared/` 读取，不复制**：
    - `../shared/specs/` —— 平台中立的规则测试用例（如限速最近值）。
    - `../shared/i18n/keys.txt` —— 两端共用的文案键集（501 键）。
-   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`、`automation-contract.v1.md`。
+   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`、`automation-contract.v1.md`、`self-update.v1.md`。
    Rust 实现必须与 macOS / Windows 实现跑同一份用例，保证三端行为一致。
    前 3 份契约已由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定：
    契约字段集/枚举/投影一改，测试即失败，不再依赖人工逐字段比对。`TaskRecord`
@@ -100,7 +102,7 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶** / **做种目标规则**） | 143 |
+| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶** / **做种目标规则**） | 156 |
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端 + **按块令牌桶限速**，7 个端到端） | 37 |
@@ -110,11 +112,12 @@ rust/
 | `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 265 |
 | `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **自动化契约：运行时校验器 + `Idempotency-Key` 幂等层** + **MCP 工具面与独立监听**） | 83 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 130 |
-| `siphon-cli` | 完成（24 个入口、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 54 |
+| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 131 |
+| `siphon-cli` | 完成（24 个入口 + `update`、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 59 |
 | `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
-| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、侧栏分类树/任务表/工具栏/状态栏/添加对话框、异步添加通道、亮暗主题与 100–200% 缩放 + 偏好持久化、设置窗口（`/config` 增量写入 + 后端 notes 展示）、进度详情窗口（BT 文件/上传/分享率）；20 项测试 + 真进程 REST 与设置往返验证） | 20 |
-| **合计** | | **1069** |
+| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、侧栏分类树/任务表/工具栏/状态栏/添加对话框、异步添加通道、亮暗主题与 100–200% 缩放 + 偏好持久化、设置窗口（`/config` 增量写入 + 后端 notes + **更新分节**）、进度详情窗口（BT 文件/上传/分享率）；更新线程与启动检查；25 项测试 + 真进程 REST 与设置往返验证） | 25 |
+| `siphon-update` | 完成（GitHub Releases（Atom 优先 / 资产页 / REST 兜底 + 资产标记筛选）与自定义签名源；HTTPS-only、SHA-256、Ed25519、bundle 身份与 `codesign` 校验、helper 换包回滚；CLI `update` 与 GUI 共用） | 77 |
+| **合计** | | **1156** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-11 实测）。
@@ -141,6 +144,7 @@ cd rust
 ./scripts/package-macos.sh            # 产出 dist/Siphon Rust.app
 ./scripts/package-macos.sh --install  # 装到 /Applications（旧版先移走，失败可回滚）
 ./scripts/package-macos.sh --dmg      # 另出 dist/Siphon Rust-<版本>.dmg
+./scripts/package-macos.sh --zip      # 另出 GitHub Release / 自更新用的 zip
 ```
 
 - **产物**：`Siphon Rust.app`（约 11 MB），内含 `Siphon`（GUI）、`siphon-cli`、`siphon-nm`；
@@ -158,7 +162,36 @@ cd rust
   `GET http://127.0.0.1:18801/ping` 返回 `{"app":"Siphon","ok":true}`；
   `/tasks` 无鉴权 401、带令牌 `{"ok":true,"tasks":[]}`；`siphon-cli status` 能自动读 0600 令牌。
 
-**尚未实现**（阶段 4–5）：远程控制（HTTPS 配对）、自更新、扩展生态；
+## 自更新
+
+应用能自己检查并安装新版本，语义固化在
+[`../shared/contracts/self-update.v1.md`](../shared/contracts/self-update.v1.md)：
+
+```sh
+# 一次性：生成发布密钥对（公钥提交进仓库，私钥留在本机 ~/.siphon-update-key）
+./scripts/update-keygen.sh
+
+# 每次发版：先打包出 zip，再（可选）为自定义源签发 feed
+./scripts/package-macos.sh --zip
+./scripts/update-feed.sh --version 0.2.0 \
+    --url https://github.com/XINKEJU/Siphon/releases/download/v0.2.0/Siphon-Rust-0.2.0.zip
+```
+
+- **界面**：设置 → 更新（即时生效，不参与「保存」）：来源（GitHub Releases /
+  自定义 JSON / 关闭）、仓库、自动检查、检查更新、安装并重启（带确认区）。
+  状态栏在有新版本时出现「可更新到 x.y.z」。
+- **CLI**：`siphon-cli update [status|check|install --yes] [--json]`。
+  安装前必须 `--yes`，且应用正在运行（回环 `/ping` 连通）时拒绝。
+- **信任链**：只接受 HTTPS 公网地址；SHA-256 必填并按落盘字节重算；自定义源
+  必须带 Ed25519 签名（公钥烘进二进制）；暂存包必须同 bundle id / 可执行名 /
+  签名身份并通过 `codesign --verify --deep --strict`。
+- **资产筛选**：Rust 版与 Swift 版同仓库发布，只接受资产名含 `rust` 的包
+  （`asset_hint`）。同仓库 `latest` 是 Swift 版时，Rust 版会如实报「已是最新」，
+  不会误报、不会下载错的包。
+- **替换**：全部校验通过后才由外部 helper 在本进程退出后 `ditto` + `mv` 换包，
+  失败回滚；日志在 `<数据目录>/Updates/install.log`。
+
+**尚未实现**（阶段 4–5）：远程控制（HTTPS 配对）、扩展生态；
 子进程引擎（curl / yt-dlp / gallery-dl / SSH 族）的
 运行中限速热改（限速是启动参数，scp 又不支持续传，不能靠重启代替）；
 DNS 侧四项能力位（`PacProxy` / `CustomDns` / `Doh` / `Dot`）仍**没有实现者**

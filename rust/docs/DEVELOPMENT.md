@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端、设置窗口与进度详情窗口；release 二进制 7.80 MB）。**远程控制 / 打包更新 / 扩展生态未开始**。当前 1069 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端、设置窗口与进度详情窗口；release 二进制 7.88 MB）。**自更新（检查 / 校验 / 替换 / 重启）已落地**（`siphon-update`，契约见 `shared/contracts/self-update.v1.md`）。**远程控制 / 扩展生态未开始**。当前 1156 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -285,9 +285,20 @@ HLS/DASH 的边界与 macOS 版保持一致：DRM 明确拒绝、`SAMPLE-AES` �
 
 三平台安装包、签名、自更新。macOS 侧可复用现有 `scripts/make-dmg.sh` 的思路。
 
-**进度**：macOS 打包已完成（`rust/scripts/package-macos.sh`，2026-12-11）——
-.app bundle + adhoc 签名 + dmg + 可回滚的 `/Applications` 安装，实测已装并可运行。
-Windows / Linux 安装包与自更新仍未开始。
+**进度**：macOS 打包与自更新**已完成**（2026-12-11）：
+
+- **打包**（`rust/scripts/package-macos.sh`）：`.app` + adhoc 签名 + `--dmg` + `--zip`
+  + 可回滚的 `/Applications` 安装；Info.plist 写入 `SiphonUpdateRepo` 与
+  `SiphonUpdatePublicKey`，构建时把公钥烘进二进制。
+- **自更新**（`rust/crates/siphon-update`）：GitHub Releases（Atom 优先、资产页
+  无配额、REST 兜底）与自定义 JSON 源；HTTPS-only 地址策略、必填 SHA-256、
+  Ed25519 发布签名、暂存包 bundle 身份与 `codesign` 校验、外部 helper 换包并
+  可回滚；GUI 设置窗口「更新」分节与 CLI `update` 子命令共用同一实现。
+- **发布工具**：`keys/update-public-key.txt`、`scripts/update-keygen.sh`、
+  `scripts/update-feed.sh`、`siphon-update-sign`（`sign` feature，不进正式构建）。
+
+Windows / Linux 安装包仍未开始（`siphon-update` 在这两个平台上只做检查，
+安装返回明确的 "unsupported"，不会假装成功）。
 
 ---
 
@@ -521,6 +532,46 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：自更新（检查 → 校验 → 替换 → 重启）
+
+**为什么值得单独一个 crate**：更新是唯一会**替换可执行文件**的功能，它的信任
+链、失败语义、可测性都不能塞进 UI 或控制面。`siphon-update` 因此按「纯策略 /
+网络 / 文件」分层，每一层都能单独断言：
+
+| 模块 | 可测方式 |
+|---|---|
+| `version` / `source` / `signature` | 纯函数，固定向量（含 RFC 8032 与真实发布签名的 feed） |
+| `digest` / `bundle` | 临时目录 + 真实 `codesign` / `ditto` / `zip` |
+| `install` | 真实 helper 脚本干跑：换包成功、复制失败回滚 |
+| `checker` | 本地构造的应用包走完 `prepare`（除下载外的全部步骤） |
+
+**四条硬性约束**（详见契约 §1）：HTTPS 公网地址；SHA-256 按落盘字节重算；
+自定义源必须 Ed25519 签名（内置公钥）；暂存包必须同 bundle id / 可执行名 /
+签名身份。任何一条不过就停在原地。
+
+**两个只有真跑才会发现的问题**：
+
+1. **同仓库两条产品线**。Rust 版默认读 `XINKEJU/Siphon`，而该仓库的 `latest`
+   是 Swift 版的 `v0.6.4`。没有资产筛选时，0.1.0 会「发现新版本 0.6.4」并下载
+   Swift 版 zip。加 `asset_hint = "rust"`（只接受资产名含 `rust` 的包）后，
+   实测 `siphon-cli update check` 输出「已是最新版本（0.1.0）」—— 不误报，也
+   不会白下载一次注定被 bundle 校验拒绝的包。
+2. **GUI 安装后必须让进程退干净**。helper 靠 `kill -0 <pid>` 判断何时能换包；
+   若 UI 只是隐藏窗口而不退出，helper 会等满 180 秒后放弃。这里的做法是
+   `ViewportCommand::Close` → `run_native` 返回 → `main` 结束，进程退出。
+
+**实测证据**：
+
+- 打包产物：`Siphon Rust-0.1.0.zip` 7.51 MiB，解包后 `codesign --verify --deep
+  --strict` 通过；Info.plist 含 repo 与公钥。
+- 发布闭环：`update-feed.sh` 生成带签名的 `latest.json`，`siphon-update-sign
+  verify` 回读判定「签名有效」。
+- GUI 启动检查：把 `lastCheckEpoch` 改到 8 小时前再启动，5 秒后落盘时间戳
+  变为当前（证明「检查 → 网络 → 落盘」整条链路真的执行了，且限速生效）。
+- CLI 保护：无 `--yes` 退出 3；应用在跑时拒绝安装并说明原因（退出 3）。
+- 体积：主二进制 7.88 MiB（+0.08 MiB，含 ed25519 验签与更新逻辑）。
+
 
 ### 2026-12-11：阶段 5 起步——macOS 打包与安装
 

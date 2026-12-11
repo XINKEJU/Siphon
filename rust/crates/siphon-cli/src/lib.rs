@@ -22,6 +22,7 @@ pub mod args;
 pub mod client;
 pub mod commands;
 pub mod format;
+pub mod update;
 
 use std::io::Write;
 

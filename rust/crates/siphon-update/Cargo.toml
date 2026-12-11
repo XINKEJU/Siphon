@@ -1,0 +1,32 @@
+[package]
+name = "siphon-update"
+description = "Siphon 自更新：检查、校验、替换应用包并重启"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# 发布签名工具。**不进入正式构建**：它需要额外拉入随机数与签名实现，
+# 而应用本身只要验签。
+sign = ["dep:rand_core", "ed25519-dalek/rand_core"]
+
+[dependencies]
+siphon-core = { path = "../siphon-core" }
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+# 只做「验签」，不生成密钥：关掉默认 feature，避免把签名/随机数/大预计算表
+# 拉进二进制。Swift 版用 CryptoKit.Curve25519，这里用同一套 Ed25519。
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
+
+[[bin]]
+name = "siphon-update-sign"
+path = "src/bin/siphon-update-sign.rs"
+required-features = ["sign"]
+
+[dev-dependencies]
+tempfile.workspace = true

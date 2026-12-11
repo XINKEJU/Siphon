@@ -31,14 +31,14 @@ pub struct Output {
 }
 
 impl Output {
-    fn text(text: impl Into<String>) -> Self {
+    pub(crate) fn text(text: impl Into<String>) -> Self {
         Self {
             body: Body::Text(text.into()),
             notes: Vec::new(),
         }
     }
 
-    fn json(value: Value) -> Self {
+    pub(crate) fn json(value: Value) -> Self {
         Self {
             body: Body::Json(value),
             notes: Vec::new(),
@@ -164,6 +164,10 @@ pub fn execute(command: &Command, transport: &dyn Transport) -> Result<Output, C
                 transport.post("/video/info", &Value::Object(payload))?,
             ))
         }
+        Command::Update { action, json, yes } => {
+            // 应用在跑就不允许替换 bundle：`/ping` 能连通即视为在跑。
+            crate::update::run(*action, *json, *yes, || transport.get("/ping").is_ok())
+        }
         Command::Schema => {
             // 应答是 `{"ok":true,"schema":…,"version":…}`；只打印 schema 本体，
             // 否则管道的另一端得先 `.schema` 才能读。
@@ -175,6 +179,15 @@ pub fn execute(command: &Command, transport: &dyn Transport) -> Result<Output, C
 }
 
 impl Output {
+    /// 供测试断言文本型输出。
+    #[cfg(test)]
+    pub(crate) fn body_text(&self) -> Option<String> {
+        match &self.body {
+            Body::Text(text) => Some(text.clone()),
+            Body::Json(_) => None,
+        }
+    }
+
     /// 供 `ConfigSet` 读取刚拿到的应答。
     fn body_json(&self) -> Value {
         match &self.body {

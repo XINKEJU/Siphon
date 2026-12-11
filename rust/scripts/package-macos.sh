@@ -12,10 +12,15 @@
 # 用法：
 #   ./scripts/package-macos.sh              # 产出 rust/dist/Siphon Rust.app
 #   ./scripts/package-macos.sh --dmg        # 另出 dmg
+#   ./scripts/package-macos.sh --zip        # 另出 GitHub Release 用的 zip
 #   ./scripts/package-macos.sh --install    # 装到 /Applications
 #   ./scripts/package-macos.sh --dmg --install
 #
 # 默认 adhoc 签名：本机可运行；分发需 Developer ID + notarize（见 scripts/notarize.sh）。
+#
+# 自更新相关：打包时把 keys/update-public-key.txt 烘进二进制（build.rs 读取），
+# 同时写进 Info.plist 供外部工具检查。--zip 产出的包可直接作为 GitHub Release
+# 资产，自更新按资产摘要校验。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # rust/
@@ -32,11 +37,22 @@ APP="$DIST/$APP_NAME.app"
 CONTENTS="$APP/Contents"
 ICON="$REPO/macos/Resources/AppIcon.icns"
 
+# 更新源：仓库可在打包时覆盖（fork 后不必改代码）。
+UPDATE_REPO="${SIPHON_UPDATE_REPO:-XINKEJU/Siphon}"
+UPDATE_FEED="${SIPHON_UPDATE_FEED:-}"
+KEYS_FILE="$ROOT/keys/update-public-key.txt"
+PUBKEY=""
+if [[ -f "$KEYS_FILE" ]]; then
+    PUBKEY="$(tr -d '\n' < "$KEYS_FILE" | xargs)"
+fi
+
 WANT_DMG=0
+WANT_ZIP=0
 WANT_INSTALL=0
 for arg in "$@"; do
     case "$arg" in
         --dmg) WANT_DMG=1 ;;
+        --zip) WANT_ZIP=1 ;;
         --install) WANT_INSTALL=1 ;;
         -h|--help) sed -n '1,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "未知参数：$arg" >&2; exit 2 ;;
@@ -44,6 +60,14 @@ for arg in "$@"; do
 done
 
 echo "==> 构建 release（siphon / siphon-cli / siphon-nm）"
+if [[ -n "$PUBKEY" ]]; then
+    # 环境变量优先于 keys 文件：让「这次构建用哪把公钥」可在命令行显式指定。
+    export SIPHON_UPDATE_PUBLIC_KEY="$PUBKEY"
+    echo "    内置更新公钥：${PUBKEY:0:8}…"
+else
+    echo "!! 警告：缺少 keys/update-public-key.txt，自定义更新源只能检查、不能自动安装"
+    echo "         运行 scripts/update-keygen.sh 生成一对发布密钥"
+fi
 cargo build --release -p siphon-ui -p siphon-cli -p siphon-nm --bins \
     --manifest-path "$ROOT/Cargo.toml"
 BIN_DIR="$ROOT/target/release"
@@ -78,6 +102,25 @@ if [[ "${SIPHON_RUST_SCHEMES:-0}" == "1" ]]; then
     </array>
 "
     echo "==> 已注册 siphonrust:// 控制链接（不占用 Swift 版的 siphon://）"
+fi
+
+# 自更新相关键：仓库名给「检查更新」用；公钥让外部工具能核对构建身份；
+# 默认 feed 是可选的自定义源（留空则用 GitHub Releases）。
+UPDATE_PLIST_BLOCK=""
+if [[ -n "$UPDATE_REPO" ]]; then
+    UPDATE_PLIST_BLOCK="    <key>SiphonUpdateRepo</key>
+    <string>${UPDATE_REPO}</string>
+"
+fi
+if [[ -n "$PUBKEY" ]]; then
+    UPDATE_PLIST_BLOCK="${UPDATE_PLIST_BLOCK}    <key>SiphonUpdatePublicKey</key>
+    <string>${PUBKEY}</string>
+"
+fi
+if [[ -n "$UPDATE_FEED" ]]; then
+    UPDATE_PLIST_BLOCK="${UPDATE_PLIST_BLOCK}    <key>SiphonDefaultUpdateFeed</key>
+    <string>${UPDATE_FEED}</string>
+"
 fi
 
 cat > "$CONTENTS/Info.plist" <<PLIST
@@ -117,7 +160,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <false/>
     <key>LSUIElement</key>
     <false/>
-${SCHEMES_BLOCK}    <key>NSHumanReadableCopyright</key>
+${SCHEMES_BLOCK}${UPDATE_PLIST_BLOCK}    <key>NSHumanReadableCopyright</key>
     <string>© 2026 XINKEJU · MIT License · Rust 版（与 Swift 版并存）</string>
 </dict>
 </plist>
@@ -150,6 +193,16 @@ if [[ "$WANT_DMG" == "1" ]]; then
     hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" \
         -ov -format UDZO -o "$DMG" >/dev/null
     echo "==> 完成：${DMG}（$(du -h "$DMG" | awk '{print $1}')）"
+fi
+
+if [[ "$WANT_ZIP" == "1" ]]; then
+    ZIP="$DIST/$APP_NAME-$VERSION.zip"
+    echo "==> 生成 ${ZIP}（GitHub Release 资产 / 自更新包）"
+    rm -f "$ZIP"
+    # --keepParent：zip 内保留 `Siphon Rust.app` 目录本身，解包后才找得到 .app。
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    echo "==> 完成：${ZIP}（$(du -h "$ZIP" | awk '{print $1}')）"
+    echo "    发布后可用 scripts/update-feed.sh 生成带签名的 latest.json"
 fi
 
 if [[ "$WANT_INSTALL" == "1" ]]; then

@@ -61,12 +61,37 @@ pub enum Command {
         url: String,
         quality: Option<String>,
     },
+    /// `update [status|check|install [--yes]] [--json]`
+    Update {
+        action: UpdateAction,
+        json: bool,
+        yes: bool,
+    },
     /// `schema`
     Schema,
     /// `--version` / `-v`
     Version,
     /// 无参数：打印用法，退出 1（与 Swift 一致）。
     Usage,
+}
+
+/// `update` 子命令的动作。省略子命令时是 `status`（只看状态，不联网）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateAction {
+    Status,
+    Check,
+    Install,
+}
+
+impl UpdateAction {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "status" => Some(Self::Status),
+            "check" => Some(Self::Check),
+            "install" => Some(Self::Install),
+            _ => None,
+        }
+    }
 }
 
 /// `list` 的过滤条件。
@@ -140,6 +165,7 @@ Commands:
   torrent-rename <id> <index> <new-path>
   torrent-recheck <id>
   video-info <url> [--quality auto|1080p|720p|480p|audio]
+  update [status|check|install [--yes]] [--json]
   api-status
   schema
   --version
@@ -262,6 +288,7 @@ pub fn parse(args: &[String]) -> Result<Command, ParseError> {
         "api-status" => Ok(Command::PrintJson {
             path: "/ping".to_string(),
         }),
+        "update" => parse_update(&mut cursor),
         "schema" => Ok(Command::Schema),
         "--version" | "-v" => Ok(Command::Version),
         other => {
@@ -394,6 +421,32 @@ fn parse_video_info(cursor: &mut Cursor<'_>) -> Result<Command, ParseError> {
         }
     }
     Ok(Command::VideoInfo { url, quality })
+}
+
+fn parse_update(cursor: &mut Cursor<'_>) -> Result<Command, ParseError> {
+    let action = match cursor.positional() {
+        None => UpdateAction::Status,
+        Some(raw) => UpdateAction::parse(&raw).ok_or_else(|| {
+            ParseError(format!(
+                "update 不认识子命令 {raw}（可用：status / check / install）"
+            ))
+        })?,
+    };
+    let mut json = false;
+    let mut yes = false;
+    while let Some(flag) = cursor.take() {
+        match flag {
+            "--json" => json = true,
+            "--yes" | "-y" => yes = true,
+            other => return Err(ParseError(format!("update 不认识选项 {other}"))),
+        }
+    }
+    // `--yes` 只对 install 有意义：给别的子命令带上它，说明用户以为会发生
+    // 安装。明确拒绝比静默忽略更安全。
+    if yes && action != UpdateAction::Install {
+        return Err(ParseError("--yes 只用于 `update install`".to_string()));
+    }
+    Ok(Command::Update { action, json, yes })
 }
 
 fn optional_name(cursor: &mut Cursor<'_>) -> Result<Option<String>, ParseError> {
@@ -570,6 +623,50 @@ mod tests {
         // 让人以为启动了队列，实际是启动了一个不存在的名字。
         let error = parse(&args("start-queue --name")).unwrap_err();
         assert!(error.0.contains('-'), "{error}");
+    }
+
+    #[test]
+    fn update_subcommands_and_flags() {
+        assert_eq!(
+            parse(&args("update")).unwrap(),
+            Command::Update {
+                action: UpdateAction::Status,
+                json: false,
+                yes: false
+            }
+        );
+        assert_eq!(
+            parse(&args("update check --json")).unwrap(),
+            Command::Update {
+                action: UpdateAction::Check,
+                json: true,
+                yes: false
+            }
+        );
+        assert_eq!(
+            parse(&args("update install --yes")).unwrap(),
+            Command::Update {
+                action: UpdateAction::Install,
+                json: false,
+                yes: true
+            }
+        );
+        assert_eq!(
+            parse(&args("update install -y")).unwrap(),
+            Command::Update {
+                action: UpdateAction::Install,
+                json: false,
+                yes: true
+            }
+        );
+        // 拼错的子命令必须报错：否则脚本会以为「check 成功」。
+        let error = parse(&args("update chek")).unwrap_err();
+        assert!(error.0.contains("不认识子命令"), "{error}");
+        // --yes 只对 install 有意义，别让人以为「检查」会装东西。
+        let error = parse(&args("update check --yes")).unwrap_err();
+        assert!(error.0.contains("--yes"), "{error}");
+        let error = parse(&args("update --wat")).unwrap_err();
+        assert!(error.0.contains("--wat"), "{error}");
     }
 
     #[test]

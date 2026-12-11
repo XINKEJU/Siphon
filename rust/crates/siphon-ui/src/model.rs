@@ -213,6 +213,115 @@ pub fn build_config_patch(
 /// 进度详情窗口当前展示的任务 id；`None` 表示没打开。
 pub type DetailTarget = Option<String>;
 
+/// 设置窗口「更新」分节的界面状态。
+///
+/// 更新源与自动检查**不属于后端 config**：它们直接落在数据目录的
+/// `update-preferences.json` 里，由界面/CLI/无界面宿主共用。因此这里的草稿
+/// 与后端的四项设置分开保存，也不参与「保存」按钮的提交。
+#[derive(Debug, Clone, Default)]
+pub struct UpdateUi {
+    pub current_version: String,
+    /// 最近一次检查/安装的一行结论。
+    pub status: String,
+    /// 发现的新版本；`None` 表示已是最新或尚未检查。
+    pub available: Option<siphon_update::UpdateInfo>,
+    pub checking: bool,
+    pub installing: bool,
+    /// 下载/校验进度。
+    pub progress: Option<siphon_update::Progress>,
+    pub source: siphon_update::SourceChoice,
+    /// GitHub 仓库草稿（`owner/repo`）。
+    pub repo: String,
+    /// 自定义 feed 草稿。
+    pub feed_url: String,
+    pub auto_check: bool,
+    /// 安装前的确认状态：为真时展开确认区，不直接下载。
+    pub confirm: bool,
+    /// 安装失败的原因。成功时进程会退出，用不到这个字段。
+    pub error: String,
+    /// 安装日志路径（helper 启动后给出）。
+    pub install_log: Option<String>,
+}
+
+impl UpdateUi {
+    /// 从落盘偏好与当前版本恢复。
+    pub fn from_preferences(prefs: &siphon_update::Preferences, current_version: String) -> Self {
+        let repo = prefs.repo.clone().unwrap_or_default();
+        Self {
+            current_version,
+            source: prefs.source,
+            auto_check: prefs.auto_check,
+            repo: if repo.is_empty() {
+                siphon_update::config::DEFAULT_REPO.to_string()
+            } else {
+                repo
+            },
+            feed_url: prefs.feed_url.clone().unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
+    /// 把一次检查结果落到界面上。失败与「已是最新」必须显示成不同的话。
+    pub fn apply(&mut self, outcome: siphon_update::CheckOutcome) {
+        self.checking = false;
+        self.installing = false;
+        self.progress = None;
+        self.error.clear();
+        self.confirm = false;
+        self.status = outcome.message();
+        self.available = match outcome {
+            siphon_update::CheckOutcome::Available(info) => Some(*info),
+            _ => None,
+        };
+    }
+
+    /// 安装按钮是否可用：有可安装的新版本，且没有正在进行的操作。
+    pub fn can_install(&self) -> bool {
+        self.available
+            .as_ref()
+            .is_some_and(siphon_update::UpdateInfo::installable)
+            && !self.checking
+            && !self.installing
+    }
+
+    /// 打开发布页的地址（无法自动安装时用）。
+    pub fn release_page(&self) -> Option<&str> {
+        let info = self.available.as_ref()?;
+        if info.installable() {
+            return None;
+        }
+        info.page_url.as_deref().or(Some(info.url.as_str()))
+    }
+
+    /// 下载进度百分比；总长未知时返回 `None`。
+    pub fn percent(&self) -> Option<f32> {
+        let progress = self.progress?;
+        let total = progress.total.filter(|total| *total > 0)?;
+        Some((progress.done as f32 / total as f32 * 100.0).clamp(0.0, 100.0))
+    }
+
+    /// 安装确认区要展示的事实 —— 让用户在按下"安装"前看到从哪来、装什么。
+    pub fn confirm_summary(&self) -> Option<String> {
+        let info = self.available.as_ref()?;
+        let host = siphon_update::trusted_url(&info.url)
+            .map(|url| url.host)
+            .unwrap_or_else(|| "未知来源".to_string());
+        let digest = info
+            .sha256
+            .as_deref()
+            .map(|sha| format!("{}…", &sha[..sha.len().min(16)]))
+            .unwrap_or_else(|| "无".to_string());
+        let trust = match info.origin {
+            siphon_update::Origin::Github => "GitHub 资产摘要 + 代码签名校验",
+            siphon_update::Origin::Feed => "发布签名（内置公钥）+ 代码签名校验",
+        };
+        Some(format!(
+            "版本 {} · 来源 {} · SHA-256 {} · {}",
+            info.version, host, digest, trust
+        ))
+    }
+}
+
 /// 整个窗口的 UI 状态。后端句柄不在这里——它在 `SiphonApp` 中，避免状态被
 /// 误当成可克隆的数据。
 #[derive(Debug, Default)]
@@ -225,6 +334,8 @@ pub struct UiState {
     pub sort_dir: SortDir,
     pub add: AddDialog,
     pub settings: SettingsDialog,
+    /// 更新分节的状态（设置窗口内）。
+    pub update: UpdateUi,
     /// 进度详情窗口的目标任务 id（按 id 查，刷新后仍能跟上同一任务）。
     pub detail: DetailTarget,
     /// 最近一次操作的结果提示（成功或失败都显示，避免静默失败）。
@@ -418,5 +529,110 @@ mod tests {
         assert!(draft.notes.is_empty());
         assert!(draft.error.is_empty());
         assert_eq!(draft.speed_limit, "2048");
+    }
+
+    fn update_info(version: &str, sha: Option<String>) -> siphon_update::UpdateInfo {
+        siphon_update::UpdateInfo {
+            version: version.to_string(),
+            url: "https://github.com/XINKEJU/Siphon/releases/download/v1/a.zip".to_string(),
+            sha256: sha,
+            notes: None,
+            signature: None,
+            page_url: Some("https://github.com/XINKEJU/Siphon/releases/tag/v1".to_string()),
+            tag: Some("v1".to_string()),
+            origin: siphon_update::Origin::Github,
+        }
+    }
+
+    #[test]
+    fn update_ui_distinguishes_failure_from_up_to_date() {
+        let mut ui = UpdateUi {
+            checking: true,
+            ..UpdateUi::default()
+        };
+        ui.apply(siphon_update::CheckOutcome::Failed("断网".into()));
+        assert!(!ui.checking);
+        assert!(ui.status.contains("失败"));
+        assert!(!ui.status.contains("已是最新"));
+        assert!(ui.available.is_none());
+
+        ui.apply(siphon_update::CheckOutcome::UpToDate {
+            current: "0.1.0".into(),
+        });
+        assert!(ui.status.contains("已是最新"));
+    }
+
+    #[test]
+    fn install_is_only_offered_with_a_verified_digest() {
+        let mut ui = UpdateUi::default();
+        ui.apply(siphon_update::CheckOutcome::Available(Box::new(
+            update_info("0.2.0", Some("a".repeat(64))),
+        )));
+        assert!(ui.can_install());
+        assert!(ui.release_page().is_none());
+
+        // 只有发布页、没有校验值的版本：不能自动装，但能打开页面。
+        ui.apply(siphon_update::CheckOutcome::Available(Box::new(
+            update_info("0.3.0", None),
+        )));
+        assert!(!ui.can_install());
+        assert_eq!(
+            ui.release_page(),
+            Some("https://github.com/XINKEJU/Siphon/releases/tag/v1")
+        );
+    }
+
+    #[test]
+    fn progress_percent_handles_unknown_total() {
+        let mut ui = UpdateUi::default();
+        assert_eq!(ui.percent(), None);
+        ui.progress = Some(siphon_update::Progress {
+            stage: siphon_update::Stage::Downloading,
+            done: 50,
+            total: None,
+        });
+        assert_eq!(ui.percent(), None);
+        ui.progress = Some(siphon_update::Progress {
+            stage: siphon_update::Stage::Downloading,
+            done: 50,
+            total: Some(200),
+        });
+        assert_eq!(ui.percent(), Some(25.0));
+        // 服务端给了错误的总长也不能画出 >100% 的进度。
+        ui.progress = Some(siphon_update::Progress {
+            stage: siphon_update::Stage::Downloading,
+            done: 400,
+            total: Some(200),
+        });
+        assert_eq!(ui.percent(), Some(100.0));
+    }
+
+    #[test]
+    fn confirm_summary_names_host_and_trust_anchor() {
+        let mut ui = UpdateUi::default();
+        assert!(ui.confirm_summary().is_none());
+        ui.available = Some(update_info("0.2.0", Some("abcdef0123456789".repeat(4))));
+        let summary = ui.confirm_summary().unwrap();
+        assert!(summary.contains("0.2.0"));
+        assert!(summary.contains("github.com"));
+        assert!(summary.contains("abcdef0123456789…"));
+        assert!(summary.contains("GitHub 资产摘要"));
+    }
+
+    #[test]
+    fn preferences_seed_the_update_draft() {
+        let prefs = siphon_update::Preferences {
+            source: siphon_update::SourceChoice::Feed,
+            repo: None,
+            feed_url: Some("https://e.com/u.json".into()),
+            auto_check: false,
+            ..siphon_update::Preferences::default()
+        };
+        let ui = UpdateUi::from_preferences(&prefs, "0.1.0".into());
+        assert_eq!(ui.source, siphon_update::SourceChoice::Feed);
+        assert_eq!(ui.feed_url, "https://e.com/u.json");
+        assert!(!ui.auto_check);
+        // 仓库留空时填默认值，输入框不能是空白。
+        assert_eq!(ui.repo, siphon_update::config::DEFAULT_REPO);
     }
 }
