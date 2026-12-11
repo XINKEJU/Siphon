@@ -30,7 +30,11 @@ internal static class NativeMessagingRegistrar
     /// <summary>Firefox 系用的附加组件 ID（<c>browser_specific_settings.gecko.id</c>）。</summary>
     public const string FirefoxExtensionId = "siphon-connector@inkeju.com";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()
+    };
 
     /// <summary>一个 Siphon 可以接管的浏览器。</summary>
     /// <param name="Id">稳定标识，仅用于日志与界面。</param>

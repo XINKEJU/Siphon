@@ -87,11 +87,28 @@ internal static class Program
     {
         var type = message["type"]?.ToString() ?? "";
 
+        // 扩展的视频浮钮按 MDM 协议发 `{video:true, url, …}`，不带 type。
+        // 旧实现落到下面的「有 url」分支，把视频页按普通下载交给 /browser/add：
+        // 存下来的是 HTML，按钮却收到 ok。先归一化到显式 type 再分发。
+        if (type.Length == 0 && IsTrue(message["video"]))
+        {
+            var videoMessage = (JsonObject)message.DeepClone();
+            videoMessage["type"] = "video";
+            return await HandleAsync(videoMessage).ConfigureAwait(false);
+        }
+
         switch (type)
         {
             case "ping":
             {
                 var ping = await RequestAsync(HttpMethod.Get, "/ping", null).ConfigureAwait(false);
+                if (ping.Status != 200)
+                {
+                    // 浏览器在应用尚未启动时也会探测：这里唤醒应用并重探，
+                    // 否则扩展弹窗一直显示「未连接」，用户以为网关坏了。
+                    StartAppIfNeeded();
+                    ping = await RequestAsync(HttpMethod.Get, "/ping", null).ConfigureAwait(false);
+                }
                 if (ping.Status != 200)
                 {
                     return NotRunning();
@@ -108,12 +125,12 @@ internal static class Program
                 return await RecentAsync().ConfigureAwait(false);
             case "video":
             {
-                var payload = new JsonObject();
-                Copy(message, payload, "url");
-                Copy(message, payload, "pageUrl");
-                Copy(message, payload, "title");
-                Copy(message, payload, "headers");
-                var result = await AuthedAsync(HttpMethod.Post, "/browser/video", payload).ConfigureAwait(false);
+                // 视频浮钮会带上 src / referrer / cookieJar / userAgent 等上下文，
+                // 只挑四个字段转发会让 yt-dlp 解析失败，直链回退也无地址可用。
+                // 整个消息原样投递（多余字段应用端会忽略），并允许唤醒应用。
+                var payload = (JsonObject)message.DeepClone();
+                payload.Remove("type");
+                var result = await HandoffCallAsync("/browser/video", payload).ConfigureAwait(false);
                 return result.Ok
                     ? result.Node ?? new JsonObject { ["ok"] = true }
                     : Failure(result.Why, result.Error);
@@ -135,7 +152,10 @@ internal static class Program
         // MDM 扩展不发送 type，靠键名区分消息类型。
         if (IsTrue(message["hello"]) || IsTrue(message["rules"]))
         {
-            var result = await AuthedAsync(HttpMethod.Post, "/rules", message).ConfigureAwait(false);
+            // 服务Worker 常在系统尚未启动应用时醒来；hello 失败后扩展缓存不到
+            // 规则，shouldIntercept 一律放行，浏览器下载再也不会交给 Siphon。
+            // 与真正的下载移交一样，这里也要能唤醒应用。
+            var result = await HandoffCallAsync("/rules", message).ConfigureAwait(false);
             return result.Ok ? result.Node ?? new JsonObject { ["ok"] = true } : Failure(result.Why, result.Error);
         }
 
@@ -160,9 +180,9 @@ internal static class Program
 
         if (message["action"]?.ToString() == "video")
         {
-            return await HandleAsync(new JsonObject { ["type"] = "video", ["url"] = message["url"]?.DeepClone(),
-                ["pageUrl"] = message["pageUrl"]?.DeepClone(), ["title"] = message["title"]?.DeepClone(),
-                ["headers"] = message["headers"]?.DeepClone() }).ConfigureAwait(false);
+            var videoMessage = (JsonObject)message.DeepClone();
+            videoMessage["type"] = "video";
+            return await HandleAsync(videoMessage).ConfigureAwait(false);
         }
 
         if (message["action"]?.ToString() == "recent")

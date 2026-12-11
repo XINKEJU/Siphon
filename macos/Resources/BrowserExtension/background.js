@@ -212,14 +212,32 @@ async function ensureSiteScripts() {
   } catch (_) {}
   try {
     if (granted && !registered.length) {
-      await chrome.scripting.registerContentScripts([{
+      const script = {
         id: PAGE_SCRIPT_ID,
         matches: SITE_MATCHES,
         js: ["page.js"],
         runAt: "document_start",
         allFrames: true,
         persistAcrossSessions: true,
-      }]);
+      };
+      try {
+        await chrome.scripting.registerContentScripts([script]);
+      } catch (_) {
+        // Firefox 的动态脚本接口不接受 persistAcrossSessions；去掉再试一次。
+        try { await chrome.scripting.registerContentScripts([{ ...script, persistAcrossSessions: false }]); }
+        catch (__) { return; }
+      }
+      // 动态注册只作用于之后的导航。已经打开的页面补注一次，否则用户
+      // 刚授予权限时视频浮钮仍不出现，要手动刷新页面才有效。
+      try {
+        const tabs = await chrome.tabs.query({ url: SITE_MATCHES });
+        for (const tab of tabs) {
+          if (tab.id == null || tab.discarded) continue;
+          try {
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["page.js"] });
+          } catch (__) {}
+        }
+      } catch (__) {}
     } else if (!granted && registered.length) {
       await chrome.scripting.unregisterContentScripts({ ids: [PAGE_SCRIPT_ID] });
     }
@@ -323,7 +341,17 @@ function sendNative(payload, timeoutMs = 4000) {
 // the browser + extension version so its Settings can show what really connects.
 let rules = null;
 
-async function refreshRules() {
+// One in-flight handshake per service-worker wake. `onCreated` must be able to
+// wait for it instead of seeing `rules === null` and letting the download pass.
+let rulesHandshake = null;
+function refreshRules() {
+  if (!rulesHandshake) {
+    rulesHandshake = fetchRules().finally(() => { rulesHandshake = null; });
+  }
+  return rulesHandshake;
+}
+
+async function fetchRules() {
   let reply;
   try {
     // The app may be closed; its gateway launches it and can take a few seconds.
@@ -345,6 +373,14 @@ async function refreshRules() {
 }
 
 async function loadRules() {
+  if (rules) return rules;
+  // The worker re-evaluates on every wake and starts the handshake at load
+  // time; a download arriving in that window must not be decided on a null.
+  if (rulesHandshake) {
+    try {
+      await Promise.race([rulesHandshake, new Promise(resolve => setTimeout(resolve, 9000))]);
+    } catch (_) {}
+  }
   if (rules) return rules;
   try { rules = (await chrome.storage.local.get("rules")).rules || null; } catch (_) {}
   return rules;
@@ -1348,14 +1384,15 @@ chrome.downloads.onCreated.addListener(async item => {
     bumpStat("skipped");
     return;
   }
+  // Hold the browser copy *before* consulting the rules: the app handshake can
+  // take seconds when it has to start Siphon, and pausing afterwards often
+  // arrives too late for a small download to be cancellable.
+  try { await chrome.downloads.pause(item.id); } catch (_) {}
   if (!await shouldIntercept(item, config)) {
     bumpStat("skipped");
+    try { await chrome.downloads.resume(item.id); } catch (_) {}
     return;
   }
-
-  // Hold the browser copy while the app decides. Starting Siphon can take a
-  // few seconds; without this the browser may finish (and cancel then fails).
-  try { await chrome.downloads.pause(item.id); } catch (_) {}
 
   const tracked = getTrackedResponse(item.url) || {};
   const post = trackedPost(item.url) || {};

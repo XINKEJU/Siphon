@@ -113,6 +113,17 @@ internal static class BrowserExtensionInstaller
             {
                 "manifest-firefox.json"
             });
+            // Windows 的扩展是用户「加载已解压的扩展程序」，没有 macOS 那种安装器
+            // 代为申请网站权限。清单里只写 optional_host_permissions 时用户不会
+            // 主动去扩展弹窗里点授权：page.js 不注入（视频浮钮消失）、webRequest
+            // 收不到响应（媒体嗅探失效）。这里生成一份 Windows 专用清单，把
+            // http/https 作为安装期权限直接授予。
+            var chromiumManifest = BuildWindowsManifest(Path.Combine(source, "manifest.json"));
+            if (chromiumManifest is not null &&
+                WriteIfChanged(Path.Combine(ChromiumDirectory, "manifest.json"), chromiumManifest))
+            {
+                chromiumChanged = true;
+            }
             if (chromiumChanged)
             {
                 changed.Add(ChromiumDirectory);
@@ -166,9 +177,74 @@ internal static class BrowserExtensionInstaller
             ? "未找到内置扩展目录，请重新安装 Siphon。"
             : $"扩展版本：{ExtensionVersion()}（内置源 {source}）");
         builder.AppendLine($"Chromium 目录：{ChromiumDirectory}");
+        builder.AppendLine($"网站访问：{(HasSiteAccess(Path.Combine(ChromiumDirectory, "manifest.json")) ? "已随扩展预授权" : "未预授权，请点「重新注册浏览器接管」")}");
         builder.AppendLine($"Firefox 目录：{FirefoxDirectory}");
-        builder.Append($"Firefox 临时载入包：{XpiPath}");
+        builder.AppendLine($"Firefox 临时载入包：{XpiPath}");
+        builder.Append("扩展清单更新后，需要在浏览器扩展页点一次「重新加载」才会生效。");
         return builder.ToString();
+    }
+
+    private static bool HasSiteAccess(string manifestPath)
+    {
+        try
+        {
+            if (!File.Exists(manifestPath))
+            {
+                return false;
+            }
+
+            var node = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject;
+            return node?["host_permissions"] is JsonArray hosts &&
+                   hosts.Any(h => h?.ToString() is "http://*/*" or "https://*/*");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>给 Windows 分发的清单补上网站访问权限（macOS 源清单保持原样）。</summary>
+    private static string? BuildWindowsManifest(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+            if (node is null)
+            {
+                return null;
+            }
+
+            GrantSiteAccess(node);
+            return Serialize(node);
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Exception("浏览器接管：生成 Windows 扩展清单失败", ex);
+            return null;
+        }
+    }
+
+    private static void GrantSiteAccess(JsonObject node)
+    {
+        var hosts = node["host_permissions"] as JsonArray;
+        if (hosts is null)
+        {
+            hosts = new JsonArray();
+            node["host_permissions"] = hosts;
+        }
+
+        foreach (var origin in new[] { "http://*/*", "https://*/*" })
+        {
+            if (!hosts.Any(h => string.Equals(h?.ToString(), origin, StringComparison.Ordinal)))
+            {
+                hosts.Add(origin);
+            }
+        }
     }
 
     private static string? BuildFirefoxManifest(string source)
@@ -192,8 +268,21 @@ internal static class BrowserExtensionInstaller
             background.Remove("type");
         }
 
-        return node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
+        // 同 Chromium：Firefox 也不会替我们点「可选网站权限」，视频浮钮与媒体
+        // 嗅探同样依赖 broad host permission。
+        GrantSiteAccess(node);
+
+        return Serialize(node);
     }
+
+    /// <summary>.NET 10 起 JsonNode.ToJsonString(options) 必须带 TypeInfoResolver，
+    /// 否则运行时抛 InvalidOperationException（清单静默不更新）。</summary>
+    private static string Serialize(JsonObject node)
+        => node.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()
+        }) + Environment.NewLine;
 
     private static bool BuildXpi()
     {

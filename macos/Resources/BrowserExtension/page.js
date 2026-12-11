@@ -9,6 +9,10 @@
 //      follows the video, keeps its own state (sending / sent / failed) and
 //      asks the worker for the tab's sniffed HLS/DASH stream.
 (() => {
+  // Dynamic registration and the one-time injection into already-open tabs
+  // can race on the same frame; duplicate listeners would send twice.
+  if (window.__siphonPageInjected) return;
+  window.__siphonPageInjected = true;
   const api = (typeof browser !== "undefined" && browser.runtime) ? browser : chrome;
   const t = (key, fallback) => {
     try {

@@ -478,7 +478,7 @@ public sealed class LoopbackApiServer : IDisposable
             return Ok(new { ok = true, seedRatio = ratio, seedMinutes = minutes, uploadBytesPerSec = upload });
         }
 
-        if (method == "POST" && path is "/video/info" or "/browser/video")
+        if (method == "POST" && path == "/video/info")
         {
             var json = ParseBody(request.Body);
             var url = GetString(json, "url") ?? GetString(json, "pageUrl") ?? "";
@@ -490,6 +490,77 @@ public sealed class LoopbackApiServer : IDisposable
             }
 
             return Ok(new { ok = true, why = "", video = video.Info });
+        }
+
+        if (method == "POST" && path == "/browser/video")
+        {
+            // 与 macOS 的 mdmBrowserVideoAsync 对齐：解析视频页后必须真正入队，
+            // 只返回 meta 会让浮钮显示「已发送」却没有任何下载任务。
+            var json = ParseBody(request.Body);
+            var url = GetString(json, "url") ?? GetString(json, "pageUrl") ?? "";
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return ("400 Bad Request", BrowserVideoFailure("refused", "missing url"));
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (GetString(json, "cookies") is { Length: > 0 } cookies)
+            {
+                headers["Cookie"] = cookies;
+            }
+            var referrer = GetString(json, "referrer") ?? GetString(json, "pageUrl") ?? "";
+            if (referrer.Length > 0)
+            {
+                headers["Referer"] = referrer;
+            }
+            if (GetString(json, "userAgent") is { Length: > 0 } userAgent)
+            {
+                headers["User-Agent"] = userAgent;
+            }
+            if (GetHeaders(json) is { } explicitHeaders)
+            {
+                foreach (var (key, value) in explicitHeaders)
+                {
+                    headers[key] = value;
+                }
+            }
+
+            var video = await VideoInfo.ResolveAsync(url, _manager.Config.YtDlpPath, cancellationToken)
+                .ConfigureAwait(false);
+            var candidate = FirstPlayableUrl(video.Info);
+            var via = "yt-dlp";
+
+            // yt-dlp 读不了页面时，元素的 src 仍可能是可直接下载的字节地址。
+            if (string.IsNullOrWhiteSpace(candidate) &&
+                IsHttpUrl(GetString(json, "src") ?? ""))
+            {
+                candidate = GetString(json, "src");
+                via = "src";
+            }
+
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                var why = video.Why?.StartsWith("no-ytdlp", StringComparison.OrdinalIgnoreCase) == true
+                    ? "no-ytdlp"
+                    : video.Why is not null && video.Why.Contains("drm", StringComparison.OrdinalIgnoreCase)
+                        ? "drm"
+                        : "unresolved";
+                return ("400 Bad Request", BrowserVideoFailure(why, video.Why ?? "视频页中没有可下载的媒体"));
+            }
+
+            if (IsSiteExcluded(candidate))
+            {
+                return ("403 Forbidden", BrowserVideoFailure("site_excluded", "该站点已被用户规则排除接管"));
+            }
+
+            var task = _manager.Add(candidate, new AddOptions
+            {
+                Headers = headers,
+                Note = "浏览器视频按钮",
+                Priority = 1,
+                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
+            });
+            return Ok(new { ok = true, why = "", via, count = 1, id = task.Id.ToString() });
         }
 
         if (method == "POST" && path == "/add")
@@ -1152,6 +1223,51 @@ public sealed class LoopbackApiServer : IDisposable
 
     private static string Error(string code, string message)
         => Json.ToJson(new { ok = false, code, error = message });
+
+    /// <summary>视频浮钮按 why 区分失败原因，普通 Error 的 code 字段它读不到。</summary>
+    private static string BrowserVideoFailure(string why, string error)
+        => Json.ToJson(new { ok = false, why, error });
+
+    private static bool IsHttpUrl(string? value)
+        => !string.IsNullOrWhiteSpace(value) &&
+           Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+           uri.Scheme is "http" or "https";
+
+    /// <summary>yt-dlp 结果里挑一个可下载直链；优先合并流，其次 mp4，再退第一个。</summary>
+    private static string? FirstPlayableUrl(JsonObject? info)
+    {
+        if (info is null)
+        {
+            return null;
+        }
+
+        if (IsHttpUrl(GetString(info, "directUrl")))
+        {
+            return GetString(info, "directUrl")!.Trim();
+        }
+
+        if (info["formats"] is not JsonArray formats)
+        {
+            return null;
+        }
+
+        string? fallback = null;
+        foreach (var element in formats)
+        {
+            if (element is not JsonObject format || !IsHttpUrl(GetString(format, "url")))
+            {
+                continue;
+            }
+
+            var address = GetString(format, "url")!.Trim();
+            if (string.Equals(GetString(format, "ext"), "mp4", StringComparison.OrdinalIgnoreCase))
+            {
+                return address;
+            }
+            fallback ??= address;
+        }
+        return fallback;
+    }
 
     private static JsonNode ParseBody(byte[] body)
     {
