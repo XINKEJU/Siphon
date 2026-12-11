@@ -8,6 +8,7 @@
 pub mod app;
 pub mod format;
 pub mod model;
+pub mod preferences;
 pub mod views;
 
 pub use app::{SiphonApp, launch};

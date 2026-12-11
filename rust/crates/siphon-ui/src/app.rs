@@ -11,11 +11,11 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use siphon_api::control::{ActOutcome, AddRequest};
+use siphon_api::control::{ActOutcome, AddRequest, ConfigView};
 use siphon_core::mdm_contract::AddAnswer;
 
-use crate::model::{CategoryNode, UiState};
-use crate::views::{dialogs, sidebar, status_bar, task_table, toolbar};
+use crate::model::{CategoryNode, UiState, build_config_patch};
+use crate::views::{detail, dialogs, settings, sidebar, status_bar, task_table, toolbar};
 
 pub const USAGE: &str = "\
 Siphon — 跨平台桌面下载器（egui / glow）
@@ -58,6 +58,10 @@ pub struct SiphonApp {
     /// REST 与 MCP 的展示地址（在 creator 里拿到 runtime 后填）。
     rest: String,
     mcp: Option<String>,
+    /// GUI 私有偏好文件（数据目录下），只存主题/缩放，不进控制面。
+    preferences_path: std::path::PathBuf,
+    /// 上次写盘的偏好，避免每次缩放都落盘。
+    saved_preferences: crate::preferences::Preferences,
 }
 
 impl SiphonApp {
@@ -86,9 +90,17 @@ impl SiphonApp {
         let categories = custom_categories(&runtime);
         let rest = format!("http://{}", runtime.rest_addr);
         let mcp = runtime.mcp_addr.map(|addr| format!("http://{addr}/mcp"));
+
+        // 外观偏好从数据目录恢复；读不到就用默认值，不阻止启动。
+        let preferences_path = runtime.options.data_dir.join("ui-preferences.json");
+        let saved_preferences = crate::preferences::load(&preferences_path);
+        let mut state = UiState::new();
+        state.dark_mode = saved_preferences.dark_mode;
+        state.zoom = saved_preferences.zoom;
+
         Self {
             runtime,
-            state: UiState::new(),
+            state,
             categories,
             add_tx,
             add_rx: result_rx,
@@ -96,7 +108,70 @@ impl SiphonApp {
             applied_theme: None,
             rest,
             mcp,
+            preferences_path,
+            saved_preferences,
         }
+    }
+
+    /// 打开设置窗口：每次都从后端读真值重置草稿，避免显示上一次的残留编辑。
+    fn open_settings(&mut self) {
+        let config = self.runtime.face.config();
+        self.state.settings.reload(&config);
+        self.state.settings.open = true;
+    }
+
+    fn reload_settings(&mut self) {
+        let config = self.runtime.face.config();
+        self.state.settings.reload(&config);
+    }
+
+    /// 保存设置：只下发改动的字段，并把后端如实回执写回窗口。
+    fn save_settings(&mut self) {
+        let current: ConfigView = self.runtime.face.config();
+        let patch = match build_config_patch(&self.state.settings, &current) {
+            Ok(patch) => patch,
+            Err(error) => {
+                self.state.settings.error = error;
+                return;
+            }
+        };
+        let mut raw = json!({});
+        if let Some(dir) = patch.download_directory {
+            raw["downloadDirectory"] = json!(dir);
+        }
+        if let Some(n) = patch.global_concurrent {
+            raw["globalConcurrent"] = json!(n);
+        }
+        if let Some(limit) = patch.speed_limit {
+            raw["speedLimit"] = json!(limit);
+        }
+        match self.runtime.face.set_config(&raw) {
+            Ok(outcome) => {
+                self.state.settings.reload(&outcome.config);
+                self.state.settings.notes = outcome.notes;
+                self.state.notice = "设置已保存（若有黄色说明请留意）".to_string();
+            }
+            Err(error) => {
+                self.state.settings.error = error;
+                self.state.notice = "设置保存失败".to_string();
+            }
+        }
+    }
+
+    /// 外观偏好变化才写盘：与后端 `tick()` 共用同一 500 ms 合并节奏。
+    fn persist_preferences(&mut self) {
+        let wanted = crate::preferences::Preferences {
+            dark_mode: self.state.dark_mode,
+            zoom: self.state.zoom,
+        };
+        if wanted == self.saved_preferences {
+            return;
+        }
+        if let Err(error) = crate::preferences::save(&self.preferences_path, &wanted) {
+            eprintln!("保存界面偏好失败：{error}");
+            return;
+        }
+        self.saved_preferences = wanted;
     }
 
     fn refresh(&mut self) {
@@ -175,6 +250,10 @@ impl SiphonApp {
             toolbar::Action::Resume => self.act("resume"),
             toolbar::Action::Start => self.act("start"),
             toolbar::Action::Remove => self.act("remove"),
+            toolbar::Action::Detail => {
+                self.state.detail = self.state.selected.iter().next().cloned();
+            }
+            toolbar::Action::Settings => self.open_settings(),
             toolbar::Action::ToggleTheme => self.state.dark_mode = !self.state.dark_mode,
             toolbar::Action::ZoomIn => self.state.zoom = (self.state.zoom + 0.1).min(2.0),
             toolbar::Action::ZoomOut => self.state.zoom = (self.state.zoom - 0.1).max(0.5),
@@ -245,7 +324,9 @@ impl eframe::App for SiphonApp {
                 );
                 ui.separator();
                 ui.vertical(|ui| {
-                    task_table::show(ui, &mut self.state);
+                    if let Some(id) = task_table::show(ui, &mut self.state) {
+                        self.state.detail = Some(id);
+                    }
                 });
             });
             ui.separator();
@@ -260,6 +341,28 @@ impl eframe::App for SiphonApp {
         {
             self.act("remove");
         }
+
+        // 设置窗口：动作由绘制层返回，app 层翻译成后端读写。
+        if let Some(action) = settings::show(ui, &mut self.state) {
+            match action {
+                settings::SettingsAction::Reload => self.reload_settings(),
+                settings::SettingsAction::Save => self.save_settings(),
+            }
+        }
+
+        // 详情窗口：按 id 回查当前任务，刷新后仍跟着同一任务；BT 详情按需取。
+        // 先把目标克隆成拥有值，避免持有 state.tasks 的引用跨越 `&mut state`。
+        let target = self.state.detail.clone();
+        let detail = target.as_ref().and_then(|id| {
+            let task = self.state.tasks.iter().find(|task| &task.id == id)?.clone();
+            let torrent = self.runtime.face.torrent(id);
+            Some((task, torrent))
+        });
+        let detail_view = detail.as_ref().map(|(task, torrent)| detail::DetailData {
+            task,
+            torrent: torrent.as_ref(),
+        });
+        detail::show(ui, &mut self.state, detail_view);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -267,6 +370,7 @@ impl eframe::App for SiphonApp {
         if self.next_refresh.is_none_or(|deadline| now >= deadline) {
             self.refresh();
             self.runtime.tick();
+            self.persist_preferences();
             self.next_refresh = Some(now + Duration::from_millis(500));
             ctx.request_repaint_after(Duration::from_millis(500));
         }

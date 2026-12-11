@@ -1,4 +1,4 @@
-//! 顶部工具栏：添加任务、任务动作、队列动作、查询与主题/缩放入口。
+//! 顶部工具栏：添加任务、任务动作、详情/设置、查询与主题/缩放入口。
 
 use egui::Ui;
 
@@ -12,6 +12,8 @@ pub enum Action {
     Resume,
     Start,
     Remove,
+    Detail,
+    Settings,
     ToggleTheme,
     ZoomIn,
     ZoomOut,
@@ -38,6 +40,16 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<Action> {
         }
         if ui.button("移除").clicked() && has_selection {
             state.confirm_remove = true;
+        }
+        // 详情一次只看一个任务；多选时禁用，避免「到底看哪个」的歧义。
+        if ui
+            .add_enabled(state.selected.len() == 1, egui::Button::new("详情"))
+            .clicked()
+        {
+            action = Some(Action::Detail);
+        }
+        if ui.button("设置").clicked() {
+            action = Some(Action::Settings);
         }
         ui.separator();
         ui.label("搜索");

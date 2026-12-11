@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端；release 二进制 7.79 MB）。**远程控制 / 打包更新 / 扩展生态未开始**。当前 1060 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端、设置窗口与进度详情窗口；release 二进制 7.80 MB）。**远程控制 / 打包更新 / 扩展生态未开始**。当前 1069 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -517,6 +517,14 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：阶段 4 补齐——设置窗口 + 进度详情窗口
+
+- **目标**：阶段 4 契约（`§5`：分类树 + 任务表 + 工具栏 + 设置窗口 + 进度窗口 + 主题 + 缩放 + i18n）里，上一轮只做了分类树 / 任务表 / 工具栏 / 主题 / 缩放，缺设置与进度两个窗口。本轮补齐；i18n 因 93 个语言文件的体量单列，仍不做。
+- **设置窗口**：`views/settings.rs` 呈现后端 `ConfigView` 四项（下载目录 / 全局并发 / 限速 / 冲突策略）。冲突策略只读展示——Rust 侧固定 `rename`，做成可编辑等于承诺做不到的功能。`model::build_config_patch` 只下发**用户真改的字段**：目录相同不下发（避免无谓建目录）、并发校验 `>= 1`、限速空串是「显式解除」而非「不改」。`app::save_settings` 调真 `ControlBackend::set_config`，把 `ConfigOutcome.notes`（如「全局并发 7 不会让队列 main 多跑」）原样显示——这正是 notes 通道存在的意义，绝不静默吞掉。
+- **偏好分流**：新增 `preferences.rs`，只存主题/缩放到 `data_dir/ui-preferences.json`，**不进控制面**（REST/MCP/浏览器扩展不该看到客户端外观）。写盘用「临时文件 + rename」原子替换，进程被强杀最多留 `.tmp`；读失败 / JSON 损坏 / 字段缺失都回默认值，外观丢了不阻止启动；`zoom` 非法值 clamp 到 0.5–2.0。与后端 `tick()` 共用 500 ms 合并节奏，值不变不写盘。
+- **进度详情窗口**：`views/detail.rs` 展示 `TaskView` 全字段（状态/分类/下载量/总量/速度/ETA/连接数/优先级/保存位置/id） + 进度条 + 错误；BT 任务按需取 `face.torrent(id)` 展示文件列表 / 上传量 / 分享率 / 做种者。 **`live:false` 如实标注**「BT 会话已重启，文件列表不可用」，不编空清单冒充。工具栏「详情」按钮仅在单选 1 项时可用，任务表双击文件名直接打开。
+- **验证**：UI crate 11 → **20 项测试**（新增偏好读写 4 项、patch 校验 3 项、UTF-8 截断 1 项、真后端设置往返 1 项）。集成测试 `settings_round_trip_reaches_the_real_backend` 第一次跑就抓到「全局并发 7 > 队列上限 4」会返回 notes——证明 notes 通道在真后端确实工作，改测干净路径（并发 3）后通过。全 workspace 测试 / clippy / fmt 干净；体积 7.80 MB（仅 +16 KB，未引入新依赖）。
 
 ### 2026-12-11：egui 桌面 UI（跨平台，体积/性能达标）
 

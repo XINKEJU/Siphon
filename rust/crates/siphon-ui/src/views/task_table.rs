@@ -15,7 +15,9 @@ const COLUMNS: [(&str, SortKey, f32); 6] = [
     ("剩余", SortKey::Added, 80.0),
 ];
 
-pub fn show(ui: &mut Ui, state: &mut UiState) {
+/// 返回本帧双击的任务 id（`Some` 表示应打开详情窗口）。
+pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<String> {
+    let mut opened = None;
     let visible = state.visible();
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -62,6 +64,9 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                                 ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
                             state.toggle_select(&task.id, additive);
                         }
+                        if name.double_clicked() {
+                            opened = Some(task.id.clone());
+                        }
                         ui.label(format::state_label(&task.state));
                         ui.label(format::bytes(task.total));
                         let fraction = format::progress(task.downloaded, task.total);
@@ -91,4 +96,5 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             ui.label("没有匹配的任务");
         });
     }
+    opened
 }
