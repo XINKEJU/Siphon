@@ -341,7 +341,15 @@ public sealed class Aria2RpcClient
 
     public Task<JsonNode?> AddUriAsync(string uri, IReadOnlyDictionary<string, string> options,
         CancellationToken cancellationToken)
-        => CallAsync("aria2.addUri", new object[] { new[] { uri }, options }, cancellationToken);
+        => AddUriAsync(new[] { uri }, options, cancellationToken);
+
+    /// <summary>
+    /// G04：一次提交多个 URI。aria2 会在同一任务内按顺序尝试（主地址失败自动换镜像），
+    /// 这与 native/segment 的 <see cref="MirrorFailoverEngine"/> 语义一致，且不产生额外任务。
+    /// </summary>
+    public Task<JsonNode?> AddUriAsync(IReadOnlyList<string> uris, IReadOnlyDictionary<string, string> options,
+        CancellationToken cancellationToken)
+        => CallAsync("aria2.addUri", new object[] { uris.ToArray(), options }, cancellationToken);
 
     public Task<JsonNode?> AddTorrentAsync(byte[] torrent, IReadOnlyDictionary<string, string> options,
         CancellationToken cancellationToken)

@@ -45,6 +45,9 @@ public static class IdleMonitor
     }
 }
 
+/// <summary>G06：单个队列的配额快照。</summary>
+public sealed record QueueQuotaStatus(string Queue, long LimitBytes, long UsedBytes, bool Exhausted);
+
 /// <summary>C5/C6/C10/C12 的只读运行状态，供 Options 与本地接口展示。</summary>
 public sealed class AutomationStatus
 {
@@ -60,6 +63,9 @@ public sealed class AutomationStatus
     public long QuotaUsedBytes { get; set; }
     public string QuotaHour { get; set; } = "";
     public bool QuotaExhausted { get; set; }
+
+    /// <summary>G06：每个队列自己的每小时配额用量。</summary>
+    public List<QueueQuotaStatus> QueueQuotas { get; set; } = new();
 
     public bool SchedulerEnabled { get; set; }
     public string SchedulerMode { get; set; } = "";

@@ -12,7 +12,7 @@ using Windows.Storage.Pickers;
 namespace Siphon.Windows;
 
 /// <summary>
-/// A9 Options：14 个页面。只放置真实生效的设置；
+/// A9 Options：16 个页面。只放置真实生效的设置；
 /// 尚未实现的能力按页面明确列出，不用假控件冒充。
 /// </summary>
 public sealed partial class OptionsWindow : Window
@@ -94,6 +94,12 @@ public sealed partial class OptionsWindow : Window
                 break;
             case "browser":
                 BuildBrowserPage();
+                break;
+            case "remote":
+                BuildRemotePage();
+                break;
+            case "plugins":
+                BuildPluginsPage();
                 break;
             case "filetypes":
                 BuildFileTypesPage();
@@ -520,10 +526,130 @@ public sealed partial class OptionsWindow : Window
             applyAutomation,
             statusLine));
 
-        AddNotImplemented(
-            "PAC 解析与 FindProxyForURL（B12）",
-            "代理路由、DoH/DoT、自定义 DNS、多网卡绑定（B13）",
-            "多 CDN 故障转移与主机健康度（B14）");
+        // ---------------- G11：端口映射（NAT-PMP / UPnP） ----------------
+        var mapProtocol = new ComboBox { Width = 100 };
+        mapProtocol.Items.Add("TCP");
+        mapProtocol.Items.Add("UDP");
+        mapProtocol.SelectedIndex = 0;
+
+        var mapInternal = new NumberBox
+        {
+            Minimum = 1,
+            Maximum = 65535,
+            Value = 6881,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Width = 120
+        };
+
+        var mapExternal = new NumberBox
+        {
+            Minimum = 1,
+            Maximum = 65535,
+            PlaceholderText = "留空=同内网",
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Width = 130
+        };
+
+        var mapList = new StackPanel { Spacing = 4 };
+        var mapStatus = InfoLine("");
+
+        void RefreshMappings()
+        {
+            mapList.Children.Clear();
+            var mappings = PortMapper.Shared.Mappings;
+            if (mappings.Count == 0)
+            {
+                mapList.Children.Add(InfoLine("当前没有端口映射。"));
+                mapStatus.Text = PortMapper.Shared.LastError ?? "";
+                return;
+            }
+
+            foreach (var mapping in mappings)
+            {
+                var remove = new Button { Content = "删除", FontSize = 11 };
+                var proto = mapping.Protocol;
+                var externalPort = mapping.ExternalPort;
+                remove.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        var ok = await PortMapper.Shared.UnmapAsync(proto, externalPort);
+                        StatusText.Text = ok ? "端口映射已删除" : "网关拒绝删除（映射可能已过期）";
+                    }
+                    catch (Exception ex)
+                    {
+                        StatusText.Text = $"删除失败：{ex.Message}";
+                    }
+
+                    RefreshMappings();
+                };
+
+                mapList.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 10,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = $"{mapping.Protocol.ToUpperInvariant()} {mapping.ExternalPort} → " +
+                                   $"{mapping.InternalPort}（{mapping.Method}" +
+                                   (string.IsNullOrEmpty(mapping.ExternalIp) ? "）" : $" · {mapping.ExternalIp}）"),
+                            FontSize = 12,
+                            VerticalAlignment = VerticalAlignment.Center
+                        },
+                        remove
+                    }
+                });
+            }
+
+            mapStatus.Text = "";
+        }
+
+        var mapAdd = new Button { Content = "添加映射" };
+        mapAdd.Click += async (_, _) =>
+        {
+            if (double.IsNaN(mapInternal.Value) || mapInternal.Value <= 0)
+            {
+                mapStatus.Text = "先填内网端口";
+                return;
+            }
+
+            mapAdd.IsEnabled = false;
+            mapStatus.Text = "正在向网关申请映射…";
+            try
+            {
+                var protocol = mapProtocol.SelectedIndex == 1 ? "udp" : "tcp";
+                var internalPort = (int)mapInternal.Value;
+                int? externalPort = double.IsNaN(mapExternal.Value) || mapExternal.Value <= 0
+                    ? null
+                    : (int)mapExternal.Value;
+                var mapping = await PortMapper.Shared.MapAsync(protocol, internalPort, externalPort);
+                mapStatus.Text = $"已映射：{mapping.Method} · 外网 {mapping.ExternalIp}:{mapping.ExternalPort}";
+                StatusText.Text = "端口映射已添加";
+            }
+            catch (Exception ex)
+            {
+                mapStatus.Text = ex.Message;
+            }
+            finally
+            {
+                mapAdd.IsEnabled = true;
+                RefreshMappings();
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("协议", mapProtocol),
+            Field("内网端口", mapInternal, "BT 做种默认监听 6881。"),
+            Field("外网端口", mapExternal),
+            mapAdd,
+            mapList,
+            mapStatus,
+            InfoLine("先试 NAT-PMP（UDP 5351），再试 UPnP IGD；没有可用网关时明确报错，不会伪造成功。"),
+            InfoLine("映射只对当前路由器有效，租期 2 小时；重启后请重新添加。")));
+
+        RefreshMappings();
     }
 
     private string AutomationSummary()
@@ -544,7 +670,7 @@ public sealed partial class OptionsWindow : Window
 
     private void BuildQueuePage()
     {
-        AddHeader("队列", "队列开关立即启停全部排队任务；每个队列可单独设置并发模式、上限与时段窗口（C3，写入 config.json）。");
+        AddHeader("队列", "队列开关立即启停全部排队任务；每个队列可设父队列（层级）、并发模式、上限、时段窗口与独立每小时配额（C3/G05/G06）。");
 
         var toggle = new ToggleSwitch
         {
@@ -584,6 +710,9 @@ public sealed partial class OptionsWindow : Window
             {
                 _manager.Config.QueuePolicies.TryGetValue(queue, out var existing);
 
+                var depth = QueueTree.DepthOf(_manager.Config, queue);
+                var parent = QueueTree.ParentOf(_manager.Config, queue) ?? "";
+
                 var modeBox = new ComboBox { Width = 120 };
                 modeBox.Items.Add(new ComboBoxItem { Content = "并行", Tag = "parallel" });
                 modeBox.Items.Add(new ComboBoxItem { Content = "顺序", Tag = "sequential" });
@@ -596,20 +725,50 @@ public sealed partial class OptionsWindow : Window
                     Maximum = 32,
                     SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
                     Value = existing?.MaxConcurrent ?? 0,
-                    Width = 140
+                    Width = 110
                 };
                 var startBox = new TextBox
                 {
                     Text = existing?.WindowStart ?? "",
                     PlaceholderText = "HH:mm",
-                    Width = 96
+                    Width = 84
                 };
                 var stopBox = new TextBox
                 {
                     Text = existing?.WindowStop ?? "",
                     PlaceholderText = "HH:mm",
-                    Width = 96
+                    Width = 84
                 };
+
+                // G06：每队列独立的每小时配额，留空表示不限。
+                var quotaBox = new TextBox
+                {
+                    Text = existing?.HourlyQuota ?? "",
+                    PlaceholderText = "留空=不限，如 1G",
+                    Width = 130
+                };
+
+                // G05：父队列下拉；「（顶层）」表示上提为根队列。
+                var parentBox = new ComboBox { Width = 130 };
+                parentBox.Items.Add(new ComboBoxItem { Content = "（顶层）", Tag = "" });
+                foreach (var candidate in queues.Where(q =>
+                             !string.Equals(q, queue, StringComparison.OrdinalIgnoreCase) &&
+                             // 不能选自己的后代会成环（QueueTree.Normalize 会拒，但这里先不给选项）。
+                             !IsDescendant(queue, q)))
+                {
+                    parentBox.Items.Add(new ComboBoxItem { Content = candidate, Tag = candidate });
+                }
+
+                parentBox.SelectedIndex = 0;
+                for (var index = 1; index < parentBox.Items.Count; index++)
+                {
+                    if (parentBox.Items[index] is ComboBoxItem { Tag: string tag } &&
+                        string.Equals(tag, parent, StringComparison.OrdinalIgnoreCase))
+                    {
+                        parentBox.SelectedIndex = index;
+                        break;
+                    }
+                }
 
                 var save = new Button
                 {
@@ -620,17 +779,30 @@ public sealed partial class OptionsWindow : Window
                 var queueName = queue;
                 save.Click += (_, _) =>
                 {
-                    _manager.Config.QueuePolicies[queueName] = new QueuePolicy
+                    var quotaText = quotaBox.Text.Trim();
+                    if (quotaText.Length > 0 && SiphonConfig.ParseSpeedLimit(quotaText) <= 0)
+                    {
+                        StatusText.Text = $"队列「{queueName}」配额「{quotaText}」无法识别，示例：1G / 500M / 0";
+                        return;
+                    }
+
+                    var policy = new QueuePolicy
                     {
                         Mode = modeBox.SelectedItem is ComboBoxItem { Tag: string picked } ? picked : "parallel",
                         MaxConcurrent = double.IsNaN(maxBox.Value) ? 0 : (int)maxBox.Value,
                         WindowStart = startBox.Text.Trim(),
                         WindowStop = stopBox.Text.Trim(),
+                        HourlyQuota = quotaText,
                         WindowActive = existing?.WindowActive ?? true
                     };
+
+                    var selectedParent = parentBox.SelectedItem is ComboBoxItem { Tag: string parentTag } ? parentTag : "";
+                    _manager.SetQueuePolicy(queueName, policy, selectedParent);
                     SaveConfig();
                     var modeLabel = modeBox.SelectedItem is ComboBoxItem { Content: string text } ? text : "并行";
-                    StatusText.Text = $"队列「{queueName}」策略已保存：{modeLabel}";
+                    var quotaLabel = quotaText.Length > 0 ? $"，配额 {quotaText}/小时" : "";
+                    StatusText.Text = $"队列「{queueName}」策略已保存：{modeLabel}{quotaLabel}";
+                    RebuildPolicies();
                 };
 
                 policyList.Children.Add(new StackPanel
@@ -640,7 +812,9 @@ public sealed partial class OptionsWindow : Window
                     {
                         new TextBlock
                         {
-                            Text = queue,
+                            Text = depth > 0
+                                ? $"{new string('·', depth * 2)} {queue}（{QueueTree.DisplayPath(_manager.Config, queue)}）"
+                                : queue,
                             FontSize = 13,
                             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                         },
@@ -650,10 +824,12 @@ public sealed partial class OptionsWindow : Window
                             Spacing = 10,
                             Children =
                             {
+                                Field("父队列", parentBox),
                                 Field("模式", modeBox),
                                 Field("最大并发（0=跟随全局）", maxBox),
                                 Field("时段开始", startBox),
                                 Field("时段结束", stopBox),
+                                Field("每小时配额", quotaBox),
                                 save
                             }
                         }
@@ -679,9 +855,56 @@ public sealed partial class OptionsWindow : Window
             policyList,
             InfoLine("顺序模式一次只放行一个任务；最大并发为 0 时跟随全局单任务数。时段留空表示不限制，支持跨午夜（如 22:00–06:00）。")));
 
-        AddNotImplemented(
-            "队列子节点（A4 导航树）",
-            "每队列独立每小时配额（C6，当前按全局配额）");
+        // G06：队列配额用量（只列配置了配额的队列）。
+        var quotas = _manager.GetAutomationStatus().QueueQuotas;
+        if (quotas.Count > 0)
+        {
+            var lines = new StackPanel { Spacing = 4 };
+            foreach (var quota in quotas)
+            {
+                lines.Children.Add(new TextBlock
+                {
+                    Text = $"{quota.Queue}：{TaskNaming.FormatBytes(quota.UsedBytes)} / " +
+                           $"{TaskNaming.FormatBytes(quota.LimitBytes)}" +
+                           (quota.Exhausted ? "（已用尽，本队列已暂停）" : ""),
+                    FontSize = 12,
+                    Opacity = 0.85
+                });
+            }
+
+            PagePanel.Children.Add(Card(
+                new TextBlock
+                {
+                    Text = "队列配额用量（本小时）",
+                    FontSize = 13,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                },
+                lines,
+                InfoLine("超限后只暂停该队列的任务，其他队列照常下载；整点自动恢复。")));
+        }
+    }
+
+    /// <summary>G05：candidate 是否是 ancestor 的后代；父队列下拉用它排除会成环的选项。</summary>
+    private bool IsDescendant(string ancestor, string candidate)
+    {
+        var cursor = candidate;
+        for (var guard = 0; guard < 64; guard++)
+        {
+            var parent = QueueTree.ParentOf(_manager.Config, cursor);
+            if (parent is null)
+            {
+                return false;
+            }
+
+            if (string.Equals(parent, ancestor, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            cursor = parent;
+        }
+
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -1773,10 +1996,309 @@ public sealed partial class OptionsWindow : Window
             cnlStatus,
             InfoLine("扩展侧：与 macOS 共用 macos/Resources/BrowserExtension（Manifest V3，含 downloads 接管、Native Messaging、媒体嗅探）。"),
             InfoLine("未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。")));
-
-        AddNotImplemented(
-            "远程 HTTPS 控制与配对（D11）");
     }
+
+    // ------------------------------------------------------------------
+    // 8b. 远程控制（G08）
+    // ------------------------------------------------------------------
+
+    private void BuildRemotePage()
+    {
+        AddHeader("远程控制",
+            "在 LAN 内用浏览器控制 Siphon（D11）。自签证书 + 8 位配对码；配对成功后签发 Bearer 令牌。");
+
+        var server = RemoteControlServer.Shared;
+        var status = server.Status;
+
+        var portBox = new NumberBox
+        {
+            Minimum = 1024,
+            Maximum = 65535,
+            Value = 17802,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Width = 140
+        };
+
+        var stateText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        var urlText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, IsTextSelectionEnabled = true };
+        var pairText = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13,
+            IsTextSelectionEnabled = true,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        };
+        var fingerText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 11, IsTextSelectionEnabled = true };
+
+        var deviceList = new StackPanel { Spacing = 6 };
+
+        void Refresh()
+        {
+            var current = server.Status;
+            stateText.Text = current.Running
+                ? $"运行中：{current.Url}"
+                : "未启动。开启后仅监听局域网，配对码 5 分钟内有效。";
+            urlText.Text = current.Running ? current.Url : "";
+            var devices = server.Devices;
+            deviceList.Children.Clear();
+            if (devices.Count == 0)
+            {
+                deviceList.Children.Add(InfoLine("还没有已配对设备。"));
+            }
+            else
+            {
+                foreach (var device in devices)
+                {
+                    var remove = new Button { Content = "吊销", FontSize = 11 };
+                    var id = device.Id;
+                    remove.Click += (_, _) =>
+                    {
+                        var removed = server.RevokeDevices(id);
+                        StatusText.Text = removed > 0 ? "已吊销该设备" : "设备已不在列表中";
+                        Refresh();
+                    };
+
+                    deviceList.Children.Add(new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 10,
+                        Children =
+                        {
+                            new TextBlock
+                            {
+                                Text = $"{device.Name}（{device.PairedAt}）",
+                                FontSize = 12,
+                                VerticalAlignment = VerticalAlignment.Center
+                            },
+                            remove
+                        }
+                    });
+                }
+            }
+
+            pairText.Text = current.Running && !string.IsNullOrEmpty(current.PairCode)
+                ? $"配对码（5 分钟内有效）：{current.PairCode}"
+                : current.Running
+                    ? "配对码已过期，点「重新生成配对码」。"
+                    : "";
+            fingerText.Text = current.Fingerprint.Length > 0 ? $"证书指纹：{current.Fingerprint}" : "";
+        }
+
+        var toggle = new ToggleSwitch { Header = "启用远程控制", IsOn = status.Running };
+        toggle.Toggled += async (_, _) =>
+        {
+            try
+            {
+                if (toggle.IsOn)
+                {
+                    server.RegisterManager(_manager);
+                    var value = double.IsNaN(portBox.Value) ? 17802 : (int)portBox.Value;
+                    var started = await server.StartAsync(value);
+                    StatusText.Text = $"远程控制已启动：{started.Url}";
+                }
+                else
+                {
+                    await server.StopAsync();
+                    StatusText.Text = "远程控制已停止";
+                }
+            }
+            catch (Exception ex)
+            {
+                toggle.IsOn = server.Status.Running;
+                StatusText.Text = $"远程控制失败：{ex.Message}";
+            }
+
+            Refresh();
+        };
+
+        var regenerate = new Button { Content = "重新生成配对码" };
+        regenerate.Click += (_, _) =>
+        {
+            if (!server.Status.Running)
+            {
+                StatusText.Text = "先启用远程控制";
+                return;
+            }
+
+            var code = server.BeginPairing();
+            StatusText.Text = $"新配对码：{code}（5 分钟有效）";
+            Refresh();
+        };
+
+        var openInBrowser = new Button { Content = "在浏览器打开" };
+        openInBrowser.Click += (_, _) =>
+        {
+            var url = server.Status.Url;
+            if (string.IsNullOrEmpty(url))
+            {
+                StatusText.Text = "先启用远程控制";
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"打开失败：{ex.Message}";
+            }
+        };
+
+        var revokeAll = new Button { Content = "吊销全部设备" };
+        revokeAll.Click += (_, _) =>
+        {
+            var removed = server.RevokeDevices();
+            StatusText.Text = removed > 0 ? $"已吊销 {removed} 台设备" : "没有可吊销的设备";
+            Refresh();
+        };
+
+        PagePanel.Children.Add(Card(
+            toggle,
+            Field("端口", portBox),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { regenerate, openInBrowser, revokeAll }
+            },
+            stateText,
+            urlText,
+            pairText,
+            fingerText));
+
+        PagePanel.Children.Add(Card(
+            new TextBlock { Text = "已配对设备", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            deviceList,
+            InfoLine("令牌保存在 paired.json（仅当前用户可读）；吊销后该设备的请求立即 401。")));
+
+        PagePanel.Children.Add(Card(
+            InfoLine("自签证书首次访问时浏览器会警告「不安全」，这是预期的：接受后即受指纹保护。"),
+            InfoLine("远程控制台与本地 REST 共用同一套任务操作，不额外开放端口。"),
+            InfoLine("也可以用 CLI 启动：siphon feature remote-start --port 17802")));
+
+        Refresh();
+    }
+
+    // ------------------------------------------------------------------
+    // 8c. 插件（G13）
+    // ------------------------------------------------------------------
+
+    private void BuildPluginsPage()
+    {
+        AddHeader("插件",
+            "Node.js 子进程插件（D13）。插件放在 plugins 目录，清单声明权限；调用走 stdio JSON-RPC。");
+
+        var host = new PluginHost(_manager);
+        var list = new StackPanel { Spacing = 10 };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+
+        void Refresh()
+        {
+            list.Children.Clear();
+            IReadOnlyList<PluginInfo> plugins;
+            try
+            {
+                plugins = host.Reload();
+            }
+            catch (Exception ex)
+            {
+                list.Children.Add(InfoLine($"读取插件失败：{ex.Message}"));
+                return;
+            }
+
+            if (plugins.Count == 0)
+            {
+                list.Children.Add(InfoLine("plugins 目录里还没有插件。"));
+                return;
+            }
+
+            foreach (var plugin in plugins)
+            {
+                var enable = new ToggleSwitch { IsOn = plugin.Enabled, OnContent = "启用", OffContent = "禁用" };
+                var name = plugin.Name;
+                enable.Toggled += (_, _) =>
+                {
+                    try
+                    {
+                        host.SetEnabled(name, enable.IsOn);
+                        StatusText.Text = $"插件「{name}」已{(enable.IsOn ? "启用" : "禁用")}";
+                    }
+                    catch (Exception ex)
+                    {
+                        StatusText.Text = $"切换失败：{ex.Message}";
+                    }
+                };
+
+                list.Children.Add(new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = $"{plugin.Name} {plugin.Version}",
+                            FontSize = 13,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        },
+                        new TextBlock
+                        {
+                            Text = $"入口 {plugin.Entry} · 权限 {plugin.Permissions}",
+                            FontSize = 11,
+                            Opacity = 0.7
+                        },
+                        plugin.Error.Length > 0
+                            ? new TextBlock
+                            {
+                                Text = $"错误：{plugin.Error}",
+                                FontSize = 11,
+                                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SiphonErrorBrush"],
+                                TextWrapping = TextWrapping.Wrap
+                            }
+                            : new TextBlock { Text = "", FontSize = 1 },
+                        enable
+                    }
+                });
+            }
+        }
+
+        var reload = new Button { Content = "重新加载插件" };
+        reload.Click += (_, _) =>
+        {
+            Refresh();
+            StatusText.Text = $"已重新加载 {host.List().Count} 个插件";
+        };
+
+        var openFolder = new Button { Content = "打开插件目录" };
+        openFolder.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(host.PluginsDirectory);
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{host.PluginsDirectory}\""));
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"打开失败：{ex.Message}";
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { reload, openFolder }
+            },
+            list,
+            status,
+            InfoLine($"插件目录：{host.PluginsDirectory}"),
+            InfoLine("权限白名单：log / config.get / tasks.list / http.get；未知权限在加载时直接拒绝。"),
+            InfoLine("需要 Node.js：找不到 node 时加载会报错而不是静默跳过。")));
+
+        Refresh();
+    }
+
 
     // ------------------------------------------------------------------
     // 9. 本地接口
@@ -1856,7 +2378,12 @@ public sealed partial class OptionsWindow : Window
             InfoLine("siphon schema"),
             InfoLine("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败")));
 
-        AddNotImplemented("torrents / video-info 等 6 个子命令对应的服务端路由（D10）");
+        PagePanel.Children.Add(Card(
+            InfoLine("siphon torrents / torrent-info / torrent-select / torrent-rename / torrent-recheck / torrent-seed"),
+            InfoLine("siphon video-info <url>（yt-dlp -J 解析标题、时长、可选格式）"),
+            InfoLine("siphon feature <能力名> · siphon features list（网络绑定、代理、远程控制、端口映射、插件、DNS、镜像健康度等）"),
+            InfoLine("siphon config / config-set speedLimit 1M · siphon schema · siphon theme-import <theme.json>"),
+            InfoLine("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败")));
     }
 
     private static string? FindCli()
@@ -2018,8 +2545,9 @@ public sealed partial class OptionsWindow : Window
             apply,
             applyStatus,
             InfoLine("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。"),
-            InfoLine("SOCKS5 对 HTTP(S) 下载（多段 / 单流引擎）与 yt-dlp / gallery-dl 生效；aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，" +
-                     "在 SOCKS5 模式下会明确报错而不是悄悄直连。HLS / DASH 与 curl 协议族暂未接入代理。")));
+            InfoLine("SOCKS5 对 HTTP(S) 下载（多段 / 单流 / HLS / DASH 引擎）、curl 与 yt-dlp / gallery-dl 全部生效；" +
+                     "aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，在 SOCKS5 模式下会明确报错而不是悄悄直连。"),
+            InfoLine("代理认证（用户名/口令）会以 Proxy-Authorization 发送；HTTP 与 SOCKS5 都支持。")));
 
         // ---------------- 系统代理探测 ----------------
         var detectStatus = InfoLine("");
@@ -2214,6 +2742,71 @@ public sealed partial class OptionsWindow : Window
             addRule,
             ruleStatus));
 
+        // ---------------- 下载解析用的 DNS（G07） ----------------
+        var routingMode = new ComboBox { Width = 170 };
+        routingMode.Items.Add(new ComboBoxItem { Content = "系统 DNS", Tag = "system" });
+        routingMode.Items.Add(new ComboBoxItem { Content = "DoH（HTTPS）", Tag = "doh" });
+        routingMode.Items.Add(new ComboBoxItem { Content = "DoT（853）", Tag = "dot" });
+        routingMode.SelectedIndex = _manager.Config.DnsMode switch
+        {
+            "doh" => 1,
+            "dot" => 2,
+            _ => 0
+        };
+
+        var routingEndpoint = new TextBox
+        {
+            Width = 300,
+            Text = _manager.Config.DnsEndpoint,
+            PlaceholderText = _manager.Config.DnsMode == "dot"
+                ? DnsResolver.DefaultDotEndpoint
+                : DnsResolver.DefaultDohEndpoint
+        };
+
+        var routingFallback = new ToggleSwitch
+        {
+            IsOn = _manager.Config.DnsFallbackToSystem,
+            OnContent = "失败回退系统 DNS",
+            OffContent = "失败直接报错"
+        };
+
+        var routingStatus = InfoLine(DnsRouting.Describe());
+
+        routingMode.SelectionChanged += (_, _) =>
+        {
+            routingEndpoint.PlaceholderText = routingMode.SelectedIndex == 2
+                ? DnsResolver.DefaultDotEndpoint
+                : DnsResolver.DefaultDohEndpoint;
+        };
+
+        var applyRouting = new Button
+        {
+            Content = "保存并应用",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        applyRouting.Click += (_, _) =>
+        {
+            var mode = routingMode.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "system";
+            var error = _manager.SetDns(mode, routingEndpoint.Text, routingFallback.IsOn);
+            if (error is not null)
+            {
+                routingStatus.Text = error;
+                return;
+            }
+
+            routingStatus.Text = DnsRouting.Describe();
+            StatusText.Text = "DNS 设置已应用：新建立的连接会按它解析";
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("下载使用的 DNS", routingMode,
+                "非「系统 DNS」时，下载引擎在建立 TCP 前先按 DoH/DoT 解析 A/AAAA，再连 IP。"),
+            Field("Endpoint", routingEndpoint, "DoH 填 https:// 地址；DoT 填 host 或 host:853；留空用默认端点。"),
+            routingFallback,
+            applyRouting,
+            routingStatus,
+            InfoLine("解析结果缓存 5 分钟；回退开启时，自定义 DNS 解析失败会自动改用系统解析，不会让下载直接失败。")));
+
         // ---------------- DNS 查询（DoH / DoT） ----------------
         var dnsName = new TextBox { Width = 220, PlaceholderText = "example.com" };
         var dnsType = new ComboBox { Width = 110 };
@@ -2290,7 +2883,7 @@ public sealed partial class OptionsWindow : Window
             },
             dnsQuery,
             dnsResult,
-            InfoLine("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。查询只用于诊断与连通性验证，不改变系统 DNS。")));
+            InfoLine("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。这条只用于诊断与连通性验证，上面那张卡才是真正生效的解析设置。")));
 
         // ---------------- 出站网卡绑定（B13） ----------------
         var bindBox = new ComboBox { Width = 420 };
@@ -2621,6 +3214,16 @@ public sealed partial class OptionsWindow : Window
             OnContent = "开启",
             OffContent = "关闭"
         };
+
+        // G09：站点分享页 → 直链解析的总开关。
+        var siteResolve = new ToggleSwitch
+        {
+            Header = "站点分享页自动解析直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）",
+            IsOn = _manager.Config.ResolveSiteLinks,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+
         var applyIntegrity = new Button
         {
             Content = "应用完整性设置",
@@ -2634,6 +3237,7 @@ public sealed partial class OptionsWindow : Window
             _manager.Config.SizeMismatchPolicy =
                 sizePolicy.SelectedItem is ComboBoxItem { Tag: string policy } ? policy : "warn";
             _manager.Config.SidecarMetadataEnabled = sidecar.IsOn;
+            _manager.Config.ResolveSiteLinks = siteResolve.IsOn;
             SaveConfig();
             StatusText.Text = "完整性设置已保存";
         };
@@ -2644,12 +3248,14 @@ public sealed partial class OptionsWindow : Window
             Field("尺寸不符策略", sizePolicy,
                 "实际字节数与服务器声明不符时的行为（B15）。"),
             sidecar,
+            siteResolve,
             applyIntegrity,
-            InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。")));
+            InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。"),
+            InfoLine("站点解析只对上面五个站点生效，失败会保留原地址继续下载，普通直链完全不受影响。")));
 
         AddNotImplemented(
-            "Authenticode 代码签名（脚本已支持 -SignThumbprint / -SignPfxPath，缺的是你自己的代码签名证书）",
-            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）");
+            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）",
+            "MSI 在本机的安装 / 升级 / 卸载回归（安装包已产出并校验元数据）");
     }
 
     private static string DescribeTool(string name, string configured)
@@ -2948,6 +3554,7 @@ public sealed partial class OptionsWindow : Window
         AddNotImplemented(
             "DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）",
             "Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）",
+            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）",
             "MSI 在本机的安装 / 升级 / 卸载回归（安装包已产出并校验元数据）");
     }
 }

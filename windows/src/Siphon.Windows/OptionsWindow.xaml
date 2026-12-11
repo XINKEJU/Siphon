@@ -20,7 +20,7 @@
 
             <StackPanel Spacing="2">
                 <TextBlock Text="Siphon 设置" Style="{StaticResource SiphonTitleTextStyle}" />
-                <TextBlock Text="14 个页面 · 只展示真实生效的设置；未实现的页面会明确列出"
+                <TextBlock Text="16 个页面 · 只展示真实生效的设置；未实现的页面会明确列出"
                            Style="{StaticResource SiphonCaptionTextStyle}" />
             </StackPanel>
 
@@ -61,6 +61,9 @@
                 <NavigationViewItem Content="浏览器扩展" Tag="browser">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE774;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="远程控制" Tag="remote">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8AF;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="文件类型" Tag="filetypes">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -75,6 +78,9 @@
                 </NavigationViewItem>
                 <NavigationViewItem Content="高级" Tag="advanced">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7EF;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="插件" Tag="plugins">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="关于" Tag="about">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE946;" /></NavigationViewItem.Icon>

@@ -264,6 +264,36 @@ public static class SystemProxy
     }
 
     /// <summary>
+    /// G01：把代理 URL 变成带认证的 <see cref="WebProxy"/>。
+    ///
+    /// <c>new WebProxy(uri)</c> 不会从 userinfo 提取凭据，而 SocketsHttpHandler 在
+    /// <c>Credentials</c> 为 null 时根本不发 <c>Proxy-Authorization</c> —— 设置里填的
+    /// 用户名/口令对 .NET 引擎（HTTP 与 SOCKS5 都一样）等于没填，只会拿到 407。
+    /// 这里显式剥离 userinfo，把凭据放进 Credentials。
+    /// </summary>
+    public static WebProxy? CreateWebProxy(string? proxyUrl)
+    {
+        var normalized = NormalizeProxyUrl(proxyUrl);
+        if (normalized is null || !Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var proxy = new WebProxy(new UriBuilder(uri) { UserName = "", Password = "" }.Uri);
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            var split = uri.UserInfo.IndexOf(':');
+            var user = split < 0 ? uri.UserInfo : uri.UserInfo[..split];
+            var password = split < 0 ? "" : uri.UserInfo[(split + 1)..];
+            proxy.Credentials = new NetworkCredential(
+                Uri.UnescapeDataString(user),
+                Uri.UnescapeDataString(password));
+        }
+
+        return proxy;
+    }
+
+    /// <summary>
     /// 是否命中绕过列表。规则与 Windows ProxyOverride 一致：
     /// <c>&lt;local&gt;</c>（无点号主机）、<c>*</c>、通配符、纯主机名（含子域）。
     /// </summary>

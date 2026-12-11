@@ -228,6 +228,14 @@ public sealed class SystemCurlEngine : IDownloadEngine
             arguments.Add("--interface");
             arguments.Add(boundInterface);
         }
+
+        // G03：curl 原生支持 http/https/socks4/socks5 代理。这里用同步解析（不做 PAC），
+        // 因为子进程参数必须在启动前定好；PAC 求值结果在添加任务时已缓存到全局快照。
+        if (SystemProxy.NormalizeProxyUrl(GlobalProxy.ResolveStatic(url).ProxyUrl) is { } curlProxy)
+        {
+            arguments.Add("--proxy");
+            arguments.Add(curlProxy);
+        }
         if (timeoutSeconds > 0)
         {
             arguments.Add("--max-time");
@@ -343,6 +351,12 @@ public sealed class SystemCurlEngine : IDownloadEngine
             {
                 arguments.Add("--interface");
                 arguments.Add(boundInterface);
+            }
+            // G03：探测也要走同一个代理，否则取到的是代理环境下的长度差异。
+            if (SystemProxy.NormalizeProxyUrl(GlobalProxy.ResolveStatic(url).ProxyUrl) is { } probeProxy)
+            {
+                arguments.Add("--proxy");
+                arguments.Add(probeProxy);
             }
             if (headers is not null)
             {

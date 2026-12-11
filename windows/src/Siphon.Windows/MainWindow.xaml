@@ -97,6 +97,10 @@
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="打开远程 ZIP…" Click="RemoteZip_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="最近任务…" Click="Recent_Click" />
                     <MenuFlyoutItem Text="设置…" Click="OptionsButton_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
@@ -216,6 +220,9 @@
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="打开文件" Click="OpenFile_Click" />
                     <MenuFlyoutItem Text="打开所在文件夹" Click="OpenFolder_Click" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="边下边看（浏览器播放）" Click="StreamPreview_Click" />
+                    <MenuFlyoutItem Text="停止所有预览服务" Click="StopPreviews_Click" />
                 </MenuBarItem>
 
                 <MenuBarItem Title="帮助">

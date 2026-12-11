@@ -11,6 +11,9 @@ namespace Siphon.Core;
 
 public sealed record RemoteStatus(bool Running, string Url, bool Paired, string Fingerprint, string PairCode);
 
+/// <summary>G08：已配对设备的公开信息（不含令牌）。</summary>
+public sealed record PairedDeviceInfo(string Id, string Name, string PairedAt);
+
 /// <summary>
 /// D11：可选 LAN HTTPS 控制台。
 ///
@@ -603,6 +606,41 @@ public sealed class RemoteControlServer : IAsyncDisposable
     // MARK: - persistence
 
     private sealed record PairedDevice(string Id, string Name, string Token, string PairedAt);
+
+    /// <summary>G08：已配对设备的公开视图（不含 token，避免把凭据泄露到界面/日志）。</summary>
+    public IReadOnlyList<PairedDeviceInfo> Devices
+    {
+        get
+        {
+            lock (_gate)
+            {
+                LoadDevices();
+                return _devices
+                    .Select(d => new PairedDeviceInfo(d.Id, d.Name, d.PairedAt))
+                    .OrderByDescending(d => d.PairedAt, StringComparer.Ordinal)
+                    .ToArray();
+            }
+        }
+    }
+
+    /// <summary>G08：吊销一台设备（或全部，id 为空）。返回移除数量。</summary>
+    public int RevokeDevices(string? id = null)
+    {
+        lock (_gate)
+        {
+            LoadDevices();
+            var removed = string.IsNullOrWhiteSpace(id)
+                ? _devices.Count
+                : _devices.RemoveAll(d => string.Equals(d.Id, id.Trim(), StringComparison.Ordinal));
+            if (removed > 0)
+            {
+                PersistDevices();
+                SiphonLog.Info($"[remote] 已吊销 {removed} 台配对设备");
+            }
+
+            return removed;
+        }
+    }
 
     private void LoadDevices()
     {

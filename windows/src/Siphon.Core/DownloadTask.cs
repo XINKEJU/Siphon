@@ -184,6 +184,12 @@ public sealed class QueuePolicy
 
     /// <summary>是否处于窗口内（由调度器按本地时间计算并覆写）。</summary>
     public bool WindowActive { get; set; } = true;
+
+    /// <summary>
+    /// G06：该队列每小时新增字节上限，写法同全局配额（<c>1G</c> / <c>500M</c>）；空表示不限。
+    /// 超限后只暂停本队列的活动任务，其他队列继续跑。
+    /// </summary>
+    public string HourlyQuota { get; set; } = "";
 }
 
 public sealed class SiphonConfig
@@ -349,11 +355,16 @@ public sealed class SiphonConfig
     /// <summary>C3：每个队列的并发上限与调度模式；键为队列名，"sequential" 表示顺序模式。</summary>
     public Dictionary<string, QueuePolicy> QueuePolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// G05：队列父子关系（子队列名 → 父队列名）。
+    ///
+    /// 队列名本身仍存在 <see cref="DownloadTask.Queue"/> 里，这里只补层级，所以老配置、
+    /// REST 的 <c>queue</c> 字段与 CLI 参数都不用迁移。由 <see cref="QueueTree"/> 负责防环清洗。
+    /// </summary>
+    public Dictionary<string, string> QueueParents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>A4：自定义分类（名称 → 扩展名列表，如 "设计" → [".psd", ".ai"]）。</summary>
     public Dictionary<string, List<string>> CustomCategories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>C8：完成后动作扩展 none / openFile / openFolder / sleep / shutdown / exit。</summary>
-    public string CompletionAction2 { get; set; } = "";
 
     /// <summary>C9：四类事件音效文件路径；空用系统默认提示音。事件 = complete / error / queueDone / appStart。</summary>
     public Dictionary<string, string> EventSounds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -384,6 +395,26 @@ public sealed class SiphonConfig
 
     /// <summary>B15：完成尺寸策略：ignore / warn / fail（实际尺寸与预期不符时的行为）。</summary>
     public string SizeMismatchPolicy { get; set; } = "warn";
+
+    /// <summary>
+    /// G07：DNS 解析模式：<c>system</c>（默认，走系统解析器）/ <c>doh</c> / <c>dot</c>。
+    /// 非 system 时下载客户端的 <c>ConnectCallback</c> 会先自行解析再连 IP，
+    /// 这样自定义 DNS 才真正参与下载，而不只是设置页里的一个查询按钮。
+    /// </summary>
+    public string DnsMode { get; set; } = "system";
+
+    /// <summary>G07：DoH/DoT 端点（http(s):// 或 dot://）；空表示用 DnsResolver 的默认端点。</summary>
+    public string DnsEndpoint { get; set; } = "";
+
+    /// <summary>G07：自定义解析失败时是否回退系统 DNS（默认开，避免自定义 DNS 挂掉后完全断网）。</summary>
+    public bool DnsFallbackToSystem { get; set; } = true;
+
+    /// <summary>
+    /// G09：http(s) 任务启动前是否用站点适配器把分享页解析成直链
+    /// （Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）。
+    /// 解析失败保留原地址，只有具体站点参与，普通直链完全不受影响。
+    /// </summary>
+    public bool ResolveSiteLinks { get; set; } = true;
 
     /// <summary>
     /// B2：HTTP(S) 是否默认走多段并发引擎（对齐 macOS HTTPDownloadEngine 的
@@ -455,6 +486,16 @@ public sealed class SiphonConfig
                     loaded.OutboundInterface = OutboundBinding.Normalize(loaded.OutboundInterface);
                     // B14：镜像故障转移的单镜像超时；开关保持布尔值本身即可。
                     loaded.MirrorAttemptTimeoutSeconds = Math.Clamp(loaded.MirrorAttemptTimeoutSeconds, 5, 600);
+                    // G07：DNS 模式白名单；端点保留原文（设置页负责校验并提示）。
+                    loaded.DnsMode = (loaded.DnsMode ?? "").Trim().ToLowerInvariant() switch
+                    {
+                        "doh" => "doh",
+                        "dot" => "dot",
+                        _ => "system"
+                    };
+                    loaded.DnsEndpoint = (loaded.DnsEndpoint ?? "").Trim();
+                    // G05：清掉自指与成环的父子关系，避免导航树渲染时死循环。
+                    QueueTree.Normalize(loaded);
                     return loaded;
                 }
             }

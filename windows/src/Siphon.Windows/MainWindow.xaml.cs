@@ -97,6 +97,10 @@ public sealed partial class MainWindow : Window
 
     // C3：队列子节点（macOS 分类树选中 Queues 后展开各命名队列）。
     private readonly Dictionary<string, NavigationViewItem> _queueNavItems = new(StringComparer.Ordinal);
+    // G05：队列层级深度，用于导航缩进与刷新时保留前缀。
+    private readonly Dictionary<string, int> _queueNavDepth = new(StringComparer.Ordinal);
+    // G12：本窗口启动的预览服务，关闭窗口时统一回收。
+    private readonly List<PreviewServer> _previewServers = new();
     private string _queueNavSignature = "\u0000";
 
     // C13：后台剪贴板监听。
@@ -1275,13 +1279,15 @@ public sealed partial class MainWindow : Window
     {
         var expanded = string.Equals(_category, "queues", StringComparison.Ordinal)
                        || _category.StartsWith("queue:", StringComparison.Ordinal);
-        var names = _manager?.GetQueues().Where(n => !string.IsNullOrWhiteSpace(n))
-            .OrderBy(n => n, StringComparer.CurrentCulture).ToList() ?? new List<string>();
-        var signature = (expanded ? "1|" : "0|") + string.Join("\n", names);
+        // G05：按父子关系展平，父在子前；深度决定缩进，父队列即使没有任务也显示。
+        var tree = _manager?.GetQueueTree() ?? Array.Empty<(string Name, int Depth)>();
+        var entries = tree.Where(entry => !string.IsNullOrWhiteSpace(entry.Name)).ToList();
+        var signature = (expanded ? "1|" : "0|") +
+                        string.Join("\n", entries.Select(entry => $"{entry.Depth}|{entry.Name}"));
 
         if (!string.Equals(signature, _queueNavSignature, StringComparison.Ordinal))
         {
-            RebuildQueueNavItems(expanded ? names : new List<string>());
+            RebuildQueueNavItems(expanded ? entries : new List<(string Name, int Depth)>());
             _queueNavSignature = signature;
         }
 
@@ -1289,12 +1295,17 @@ public sealed partial class MainWindow : Window
         {
             var count = _allRows.Count(row => string.Equals(row.Snapshot.Queue, name,
                 StringComparison.OrdinalIgnoreCase));
-            item.Content = name;
+            var depth = _queueNavDepth.TryGetValue(name, out var value) ? value : 0;
+            item.Content = QueueNavLabel(name, depth);
             SetBadge(item, count);
         }
     }
 
-    private void RebuildQueueNavItems(IReadOnlyList<string> names)
+    /// <summary>G05：子队列在导航里缩进显示；父队列加前缀区分分组。</summary>
+    private static string QueueNavLabel(string name, int depth)
+        => depth <= 0 ? name : $"{new string(' ', depth * 2)}{name}";
+
+    private void RebuildQueueNavItems(IReadOnlyList<(string Name, int Depth)> entries)
     {
         foreach (var item in _queueNavItems.Values)
         {
@@ -1309,19 +1320,22 @@ public sealed partial class MainWindow : Window
         var minHeight = ThemeManager.GetMetric(RootLayout, ThemeManager.NavItemHeightKey,
             ThemeManager.NavItemHeightBase);
 
-        foreach (var name in names)
+        foreach (var (name, depth) in entries)
         {
             var nav = new NavigationViewItem
             {
-                Content = name,
+                Content = QueueNavLabel(name, depth),
                 Tag = "queue:" + name,
                 MinHeight = minHeight,
                 Style = (Style)Application.Current.Resources["SiphonNavItemStyle"]
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nav, $"队列 {name}");
-            nav.Icon = new FontIcon { Glyph = GlyphMap.ForCategory("queue") };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                nav, depth > 0 ? $"队列 {name}（第 {depth + 1} 层）" : $"队列 {name}");
+            // G05：子队列用「文件夹」字形，和顶层队列区分开。
+            nav.Icon = new FontIcon { Glyph = depth > 0 ? "\uE8B7" : GlyphMap.ForCategory("queue") };
             NavView.MenuItems.Insert(insertIndex++, nav);
             _queueNavItems[name] = nav;
+            _queueNavDepth[name] = depth;
         }
 
         // 选中的队列子节点已消失时回到「队列」根节点。
@@ -3171,23 +3185,63 @@ public sealed partial class MainWindow : Window
             ("种子文件", task.TorrentFile ?? "—"),
             ("元链接文件", task.MetalinkFile ?? "—"),
             ("附加请求头", task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys)),
+            ("代理", string.IsNullOrWhiteSpace(task.Proxy) ? "跟随全局" : task.Proxy!),
             ("错误", task.Error ?? "—")
         };
+
+        // G14：单任务代理覆盖（原来只能在 CLI --proxy 或 REST /add 里设置）。
+        var proxyBox = new TextBox
+        {
+            Header = "本任务代理（留空 = 跟随全局）",
+            Text = task.Proxy ?? "",
+            PlaceholderText = "http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+            Width = 460
+        };
+        var proxyHint = new TextBlock
+        {
+            Text = "格式：http(s)://host:port 或 socks5://host:port；可带 用户名:口令@。改成直连请填 direct。",
+            FontSize = 11,
+            Opacity = 0.65,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(new ScrollViewer
+        {
+            Content = CreateInfoList(rows),
+            MaxHeight = 420,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        });
+        content.Children.Add(proxyBox);
+        content.Children.Add(proxyHint);
 
         var dialog = new ContentDialog
         {
             Title = "任务属性",
-            Content = new ScrollViewer
-            {
-                Content = CreateInfoList(rows),
-                MaxHeight = 470,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-            },
+            Content = content,
+            PrimaryButtonText = "保存代理",
             CloseButtonText = "关闭",
             XamlRoot = RootLayout.XamlRoot
         };
 
-        await dialog.ShowAsync();
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var error = _manager?.SetTaskProxy(task.Id, proxyBox.Text.Trim());
+        if (error is not null)
+        {
+            CommandHint.Text = error;
+            return;
+        }
+
+        var value = proxyBox.Text.Trim();
+        CommandHint.Text = value.Length == 0
+            ? "已恢复为跟随全局代理"
+            : $"已设置本任务代理：{value}";
+        RefreshFromStore();
     }
 
     private async void Verify_Click(object sender, RoutedEventArgs e)
@@ -3416,6 +3470,229 @@ public sealed partial class MainWindow : Window
 
         var preview = new PreviewWindow(this);
         preview.ShowFor(path);
+    }
+
+    /// <summary>
+    /// G12：边下边看。起一个本地 HTTP 预览服务指向正在写入的 .siphon-part，
+    /// 用浏览器播放（支持 Range，所以播放器可以边下边拖）。
+    /// </summary>
+    private async void StreamPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null)
+        {
+            CommandHint.Text = "请先选择一个任务";
+            return;
+        }
+
+        var task = _selected.Snapshot;
+        var part = task.Destination + NativeHttpEngine.PartSuffix;
+        var path = File.Exists(part) ? part : task.Destination;
+        if (!File.Exists(path))
+        {
+            CommandHint.Text = "还没有可预览的数据（任务未开始，或文件已被移动）";
+            return;
+        }
+
+        try
+        {
+            // 分片文件扩展名不以媒体格式结尾，MIME 要按最终目标名推断，否则浏览器会当二进制下载。
+            var mime = PreviewServer.InferMime(task.Destination);
+            var server = await PreviewServer.StartForFileAsync(path, mime);
+            _previewServers.Add(server);
+            Process.Start(new ProcessStartInfo { FileName = server.BaseUri, UseShellExecute = true });
+            CommandHint.Text = $"预览服务已启动：{server.BaseUri}（完成前播放的是已下载部分）";
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = $"预览失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>G12：停止所有由本窗口启动的预览服务。</summary>
+    private async void StopPreviews_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewServers.Count == 0)
+        {
+            CommandHint.Text = "当前没有运行中的预览服务";
+            return;
+        }
+
+        var count = _previewServers.Count;
+        foreach (var server in _previewServers)
+        {
+            try
+            {
+                await server.DisposeAsync();
+            }
+            catch
+            {
+                // 单个服务停止失败不影响其余。
+            }
+        }
+
+        _previewServers.Clear();
+        CommandHint.Text = $"已停止 {count} 个预览服务";
+    }
+
+    /// <summary>
+    /// G10：远端 ZIP 内单文件。用 HTTP Range 读中央目录，选一个条目只拉它的压缩数据，
+    /// 不下载整个包（100 MB 的包里拿一个 1 MB 的文件就只传 1 MB）。
+    /// </summary>
+    private async void RemoteZip_Click(object sender, RoutedEventArgs e)
+    {
+        var urlBox = new TextBox
+        {
+            Header = "ZIP 地址",
+            PlaceholderText = "https://example.com/archive.zip",
+            Width = 560
+        };
+        var status = new TextBlock { Text = "", FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        var entryList = new ListView { Height = 240, SelectionMode = ListViewSelectionMode.Single };
+        var destBox = new TextBox
+        {
+            Header = "解压到（留空 = 下载目录）",
+            Text = "",
+            PlaceholderText = _manager?.Config.DownloadDirectory ?? "",
+            Width = 470
+        };
+        var browse = new Button { Content = "浏览…", VerticalAlignment = VerticalAlignment.Bottom };
+        browse.Click += async (_, _) =>
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                destBox.Text = folder.Path;
+            }
+        };
+
+        var destRow = new Grid { ColumnSpacing = 8 };
+        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        destRow.Children.Add(destBox);
+        Grid.SetColumn(browse, 1);
+        destRow.Children.Add(browse);
+
+        var list = new Button { Content = "列出条目" };
+        var reader = new RemoteZipReader[1];
+
+        list.Click += async (_, _) =>
+        {
+            var url = urlBox.Text.Trim();
+            if (url.Length == 0)
+            {
+                status.Text = "先填 ZIP 地址";
+                return;
+            }
+
+            list.IsEnabled = false;
+            status.Text = "正在读取中央目录（只取尾部与目录区）…";
+            try
+            {
+                reader[0] = new RemoteZipReader(url);
+                var archive = await reader[0].ReadArchiveAsync(CancellationToken.None);
+                entryList.Items.Clear();
+                foreach (var entry in archive.Entries.Where(en => !en.IsDirectory))
+                {
+                    entryList.Items.Add(new ListViewItem
+                    {
+                        Content = $"{entry.Path}  ·  {TaskNaming.FormatBytes(entry.UncompressedSize)}" +
+                                  (entry.IsSupported ? "" : "（压缩方式不支持）"),
+                        Tag = entry
+                    });
+                }
+
+                status.Text = $"共 {archive.Entries.Count} 个条目 · 归档 {TaskNaming.FormatBytes(archive.Size)}" +
+                               (archive.Etag is null ? "" : $" · ETag {archive.Etag}");
+            }
+            catch (Exception ex)
+            {
+                status.Text = $"读取失败：{ex.Message}";
+            }
+            finally
+            {
+                list.IsEnabled = true;
+            }
+        };
+
+        var extract = new Button
+        {
+            Content = "解出所选条目",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        extract.Click += async (_, _) =>
+        {
+            if (entryList.SelectedItem is not ListViewItem { Tag: RemoteZipEntry entry })
+            {
+                status.Text = "先选一个条目";
+                return;
+            }
+
+            if (reader[0] is null)
+            {
+                status.Text = "先点「列出条目」";
+                return;
+            }
+
+            var destination = destBox.Text.Trim();
+            if (destination.Length == 0)
+            {
+                destination = _manager?.Config.DownloadDirectory ?? Path.GetTempPath();
+            }
+
+            extract.IsEnabled = false;
+            status.Text = $"正在解出 {entry.Path}…";
+            try
+            {
+                var result = await reader[0].ExtractAsync(entry, destination);
+                status.Text = $"已解出：{result.Path}（{TaskNaming.FormatBytes(result.Bytes)}，CRC32 已校验）";
+                CommandHint.Text = $"远端 ZIP 条目已解出：{Path.GetFileName(result.Path)}";
+            }
+            catch (Exception ex)
+            {
+                status.Text = $"解出失败：{ex.Message}";
+            }
+            finally
+            {
+                extract.IsEnabled = true;
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 8, Width = 600 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { list, extract }
+        });
+        panel.Children.Add(entryList);
+        panel.Children.Add(destRow);
+        panel.Children.Add(status);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "只支持方法 0（存储）与 8（Deflate）；需要服务器支持 Range。CPU 与磁盘写入都在后台线程，条目路径做了 zip-slip 校验。",
+            FontSize = 11,
+            Opacity = 0.65,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "打开远程 ZIP",
+            Content = new ScrollViewer
+            {
+                Content = panel,
+                MaxHeight = 560,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
+            CloseButtonText = "关闭",
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        await dialog.ShowAsync();
     }
 
     private void ProgressWindow_Click(object sender, RoutedEventArgs e)

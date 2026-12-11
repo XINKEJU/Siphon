@@ -23,7 +23,10 @@ namespace Siphon.Core;
 /// </summary>
 public sealed class StreamingEngine : IDownloadEngine
 {
-    private static readonly HttpClient Client = CreateClient();
+    private static readonly HttpClient DefaultClient = CreateClient();
+
+    /// <summary>G02：优先使用作用域内解析过代理/绑定的客户端，否则用默认连接池。</summary>
+    private static HttpClient Client => ProxyHttpScope.Active ?? DefaultClient;
 
     /// <summary>直播跟播的播放列表轮询间隔，与 macOS HLSEngine 的 4 秒一致。</summary>
     private static readonly TimeSpan LivePollInterval = TimeSpan.FromSeconds(4);
@@ -35,6 +38,9 @@ public sealed class StreamingEngine : IDownloadEngine
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
         CancellationToken cancellationToken)
     {
+        // G02：HLS/DASH 的静态辅助方法拿不到 task，用 AsyncLocal 作用域把代理注入进去。
+        using var lease = await ProxyHttpScope.EnterAsync(task.Source, cancellationToken).ConfigureAwait(false);
+
         if (task.Protocol == "dash")
         {
             await RunDashAsync(task, progress, cancellationToken).ConfigureAwait(false);

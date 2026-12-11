@@ -38,6 +38,11 @@ public sealed class DownloadManager : IAsyncDisposable
     private string _quotaHour = "";
     private bool _quotaExhausted;
 
+    // G06：每队列独立的每小时配额用量、被队列配额暂停的任务、已耗尽的队列。
+    private readonly Dictionary<string, long> _queueQuotaUsed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<Guid> _queueQuotaPaused = new();
+    private readonly HashSet<string> _queueQuotaExhausted = new(StringComparer.OrdinalIgnoreCase);
+
     // C10：调度器运行状态（分钟级判定，窗口内启停各触发一次）。
     private bool _schedulerWindowActive;
     private bool _schedulerOnceFired;
@@ -67,6 +72,8 @@ public sealed class DownloadManager : IAsyncDisposable
         GlobalProxy.Apply(Config);
         // B13：出站源地址绑定同样在启动时生效，未配置时不改变任何行为。
         OutboundBinding.Apply(Config);
+        // G07：自定义 DNS 快照也要在启动时生效；CLI 进程同样走这里。
+        DnsRouting.Apply(Config);
         _store = store ?? new TaskStore();
         _native = new NativeHttpEngine();
         _streaming = new StreamingEngine();
@@ -871,6 +878,44 @@ public sealed class DownloadManager : IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    /// G07：保存自定义 DNS。mode 为 system / doh / dot；endpoint 为空表示用默认端点。
+    /// 返回 null 表示已应用，返回字符串表示输入不合法（原配置保持不变）。
+    /// </summary>
+    public string? SetDns(string mode, string endpoint, bool fallbackToSystem)
+    {
+        var normalizedMode = (mode ?? "system").Trim().ToLowerInvariant();
+        if (normalizedMode is not ("system" or "doh" or "dot"))
+        {
+            return "DNS 模式只能是 system / doh / dot";
+        }
+
+        var value = (endpoint ?? "").Trim();
+        if (normalizedMode == "doh" && value.Length > 0 &&
+            (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+        {
+            return "DoH 端点必须是 http(s):// 地址";
+        }
+
+        if (normalizedMode == "dot" && value.Contains("://", StringComparison.Ordinal))
+        {
+            return "DoT 端点写成 host 或 host:853，不要带协议前缀";
+        }
+
+        lock (_gate)
+        {
+            Config.DnsMode = normalizedMode;
+            Config.DnsEndpoint = value;
+            Config.DnsFallbackToSystem = fallbackToSystem;
+            Config.Save();
+        }
+
+        DnsRouting.Apply(Config);
+        RaiseChanged();
+        return null;
+    }
+
     /// <summary>B14：保存镜像故障转移开关与单镜像超时（秒）。</summary>
     public void SetMirrorFailover(bool enabled, int attemptTimeoutSeconds)
     {
@@ -1031,6 +1076,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 QuotaUsedBytes = _quotaUsedBytes,
                 QuotaHour = _quotaHour,
                 QuotaExhausted = _quotaExhausted,
+                QueueQuotas = BuildQueueQuotaStatus(),
                 SchedulerEnabled = Config.SchedulerEnabled,
                 SchedulerMode = Config.SchedulerMode,
                 SchedulerState = _schedulerState,
@@ -1047,6 +1093,113 @@ public sealed class DownloadManager : IAsyncDisposable
             };
         }
     }
+
+    /// <summary>G06：每队列配额快照（调用方需已持有 <c>_gate</c>）。</summary>
+    private List<QueueQuotaStatus> BuildQueueQuotaStatus()
+    {
+        var list = new List<QueueQuotaStatus>();
+        foreach (var (queue, policy) in Config.QueuePolicies)
+        {
+            var limit = SiphonConfig.ParseSpeedLimit(policy?.HourlyQuota ?? "");
+            if (limit <= 0)
+            {
+                continue;
+            }
+
+            list.Add(new QueueQuotaStatus(
+                queue,
+                limit,
+                _queueQuotaUsed.TryGetValue(queue, out var used) ? used : 0,
+                _queueQuotaExhausted.Contains(queue)));
+        }
+
+        return list.OrderBy(q => q.Queue, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// G05/G06：保存一个队列的策略（模式、并发、时段、配额）与父队列。
+    /// 传 <paramref name="parent"/> 为 null 表示不动层级；空串表示上提为根队列。
+    /// </summary>
+    public bool SetQueuePolicy(string queue, QueuePolicy policy, string? parent = null)
+    {
+        var name = QueueTree.Normalize(queue);
+        if (policy is null)
+        {
+            throw new ArgumentNullException(nameof(policy));
+        }
+
+        lock (_gate)
+        {
+            Config.QueuePolicies[name] = policy;
+
+            if (parent is not null)
+            {
+                var parentName = parent.Trim();
+                if (parentName.Length == 0 || string.Equals(parentName, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    Config.QueueParents.Remove(name);
+                }
+                else
+                {
+                    Config.QueueParents[name] = parentName;
+                }
+
+                QueueTree.Normalize(Config);
+            }
+
+            // 队列配额被关掉时立刻解除耗尽，避免要等到下一个整点。
+            var limit = SiphonConfig.ParseSpeedLimit(policy.HourlyQuota ?? "");
+            var resumed = 0;
+            if (limit <= 0)
+            {
+                _queueQuotaExhausted.Remove(name);
+                resumed = ResumeQueueQuotaPaused(name);
+            }
+
+            Config.Save();
+
+            if (resumed > 0)
+            {
+                SiphonLog.Info($"队列「{name}」配额已关闭，恢复 {resumed} 个任务");
+            }
+        }
+
+        RaiseChanged();
+        Schedule();
+        return true;
+    }
+
+    /// <summary>G05：只改父子关系（子 → 父）；空父表示上提到根。</summary>
+    public bool SetQueueParent(string queue, string? parent)
+    {
+        var name = QueueTree.Normalize(queue);
+        lock (_gate)
+        {
+            var parentName = (parent ?? "").Trim();
+            if (parentName.Length == 0 || string.Equals(parentName, name, StringComparison.OrdinalIgnoreCase))
+            {
+                Config.QueueParents.Remove(name);
+            }
+            else
+            {
+                Config.QueueParents[name] = parentName;
+            }
+
+            var removed = QueueTree.Normalize(Config);
+            Config.Save();
+            if (removed > 0)
+            {
+                SiphonLog.Warn($"队列层级里有 {removed} 条关系成环或自指，已移除");
+            }
+        }
+
+        RaiseChanged();
+        return true;
+    }
+
+    /// <summary>G05：队列的层级视图（名字 + 深度，父在子前）。</summary>
+    public IReadOnlyList<(string Name, int Depth)> GetQueueTree()
+        => QueueTree.Flatten(GetQueues(), Config);
 
     /// <summary>C7：完成后把文件/目录移动到下载目录下的分类子目录，并更新任务落盘路径。</summary>
     /// <summary>
@@ -1167,7 +1320,8 @@ public sealed class DownloadManager : IAsyncDisposable
     {
         lock (_gate)
         {
-            return _tasks.Values.Select(t => t.Queue).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            // G05：父队列即使没有任务也要出现在列表里，否则导航树会缺一层。
+            return QueueTree.All(_tasks.Values.Select(t => t.Queue), Config);
         }
     }
 
@@ -1233,6 +1387,12 @@ public sealed class DownloadManager : IAsyncDisposable
                 .GroupBy(t => string.IsNullOrWhiteSpace(t.Queue) ? "默认" : t.Queue!))
             {
                 if (!QueueWindowOpen(group.Key))
+                {
+                    continue;
+                }
+
+                // G06：该队列自己的每小时配额用尽时，只跳过这个队列。
+                if (_queueQuotaExhausted.Contains(group.Key))
                 {
                     continue;
                 }
@@ -1332,6 +1492,81 @@ public sealed class DownloadManager : IAsyncDisposable
         return now >= start || now <= stop;
     }
 
+    /// <summary>
+    /// G14：设置单任务代理覆盖。空串或 <c>direct</c> 表示清空（跟随全局）；
+    /// 返回 null 表示已保存，返回字符串表示地址无法识别。
+    ///
+    /// 已经在跑的任务不会被热切换（HttpClient 已建好），新代理从下一次启动/重试开始生效。
+    /// </summary>
+    public string? SetTaskProxy(Guid id, string? proxy)
+    {
+        var raw = (proxy ?? "").Trim();
+        string? normalized = null;
+        if (raw.Length > 0 &&
+            !raw.Equals("direct", StringComparison.OrdinalIgnoreCase) &&
+            !raw.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+            !raw.Equals("system", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = SystemProxy.NormalizeProxyUrl(raw);
+            if (normalized is null)
+            {
+                return "代理地址无法识别（示例：http://127.0.0.1:7890 / socks5://127.0.0.1:1080 / direct）";
+            }
+        }
+
+        lock (_gate)
+        {
+            if (!_tasks.TryGetValue(id, out var task))
+            {
+                return "任务不存在";
+            }
+
+            task.Proxy = normalized;
+            _dirty = true;
+        }
+
+        SaveNow();
+        RaiseChanged();
+        return null;
+    }
+
+    /// <summary>G09：按站点适配器解析直链；结果写回任务，其余候选进 Mirrors。</summary>
+    private async Task ResolveSiteLinkAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        if (task.Protocol is not ("http" or "https") ||
+            !Uri.TryCreate(task.Source, UriKind.Absolute, out var uri) ||
+            !SiteLinkResolver.TryGetSite(uri, out var adapter))
+        {
+            return;
+        }
+
+        var (source, mirrors, resolvedAdapter) = await SiteLinkResolver
+            .ResolveAsync(task.Source, cancellationToken).ConfigureAwait(false);
+
+        if (string.Equals(source, task.Source, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            task.Source = source;
+            foreach (var mirror in mirrors)
+            {
+                if (!task.Mirrors.Contains(mirror, StringComparer.OrdinalIgnoreCase))
+                {
+                    task.Mirrors.Add(mirror);
+                }
+            }
+
+            _dirty = true;
+        }
+
+        var target = Uri.TryCreate(source, UriKind.Absolute, out var resolved) ? resolved.Host : source;
+        SiphonLog.Info($"站点直链已解析（{resolvedAdapter}）：{uri.Host} → {target}" +
+                       (mirrors.Count > 0 ? $"，另有 {mirrors.Count} 个候选" : ""));
+    }
+
     private async Task RunTaskAsync(DownloadTask task)
     {
         CancellationTokenSource? cts;
@@ -1347,6 +1582,13 @@ public sealed class DownloadManager : IAsyncDisposable
 
         try
         {
+            // G09：具体站点（GDrive / Mediafire / Rapidgator / Dropbox / OneDrive）先把页面解析成直链。
+            // 放在 Resolve 之前，这样引擎看到的是真实文件地址；解析失败保留原地址，不阻塞任务。
+            if (Config.ResolveSiteLinks)
+            {
+                await ResolveSiteLinkAsync(task, token).ConfigureAwait(false);
+            }
+
             var engine = _router.Resolve(task, task.PreferredEngine);
             lock (_gate)
             {
@@ -1583,6 +1825,7 @@ public sealed class DownloadManager : IAsyncDisposable
         var hourRolled = false;
         List<CancellationTokenSource> toCancel = new();
         List<Guid> pauseIds = new();
+        var resumedCount = 0;
 
         lock (_gate)
         {
@@ -1591,6 +1834,10 @@ public sealed class DownloadManager : IAsyncDisposable
                 _quotaHour = hourKey;
                 _quotaUsedBytes = 0;
                 _quotaExhausted = false;
+                _queueQuotaUsed.Clear();
+                _queueQuotaExhausted.Clear();
+                // G06：整点连队列配额一起重置，被队列暂停的任务立刻回到排队。
+                resumedCount += ResumeQueueQuotaPaused();
                 hourRolled = true;
                 foreach (var task in _tasks.Values)
                 {
@@ -1608,7 +1855,11 @@ public sealed class DownloadManager : IAsyncDisposable
 
                 if (task.Downloaded > previous)
                 {
-                    _quotaUsedBytes += task.Downloaded - previous;
+                    var delta = task.Downloaded - previous;
+                    _quotaUsedBytes += delta;
+                    // G06：同时按队列累计；队列名归一化，空队列统一记到"默认"。
+                    var queue = QueueTree.Normalize(task.Queue);
+                    _queueQuotaUsed[queue] = (_queueQuotaUsed.TryGetValue(queue, out var used) ? used : 0) + delta;
                 }
 
                 _quotaBytes[task.Id] = task.Downloaded;
@@ -1649,6 +1900,65 @@ public sealed class DownloadManager : IAsyncDisposable
                     changed = true;
                 }
             }
+
+            // G06：每队列独立配额。只暂停该队列的活动任务，其他队列继续。
+            foreach (var (queue, policy) in Config.QueuePolicies)
+            {
+                var queueLimit = SiphonConfig.ParseSpeedLimit(policy?.HourlyQuota ?? "");
+                if (queueLimit <= 0)
+                {
+                    // 队列配额被关掉：解除耗尽标记并立刻恢复此前被它暂停的任务。
+                    if (_queueQuotaExhausted.Remove(queue))
+                    {
+                        resumedCount += ResumeQueueQuotaPaused(queue);
+                        changed = true;
+                    }
+
+                    continue;
+                }
+
+                if (!_queueQuotaUsed.TryGetValue(queue, out var queueUsed))
+                {
+                    continue;
+                }
+
+                if (queueUsed < queueLimit)
+                {
+                    // 配额被调大后用量回落，同样要解除暂停。
+                    if (_queueQuotaExhausted.Remove(queue))
+                    {
+                        resumedCount += ResumeQueueQuotaPaused(queue);
+                        changed = true;
+                    }
+
+                    continue;
+                }
+
+                if (!_queueQuotaExhausted.Add(queue))
+                {
+                    continue;
+                }
+
+                changed = true;
+                SiphonLog.Info($"队列「{queue}」每小时配额已用尽（{TaskNaming.FormatBytes(queueUsed)} / " +
+                               $"{TaskNaming.FormatBytes(queueLimit)}），仅暂停该队列，其他队列继续");
+
+                foreach (var task in _tasks.Values.Where(t =>
+                             t.State == DownloadState.Downloading &&
+                             string.Equals(QueueTree.Normalize(t.Queue), queue, StringComparison.OrdinalIgnoreCase)))
+                {
+                    task.State = DownloadState.Stopped;
+                    task.Speed = 0;
+                    _queueQuotaPaused.Add(task.Id);
+                    pauseIds.Add(task.Id);
+                    if (_running.TryGetValue(task.Id, out var cts))
+                    {
+                        toCancel.Add(cts);
+                    }
+
+                    _dirty = true;
+                }
+            }
         }
 
         foreach (var cts in toCancel)
@@ -1667,6 +1977,12 @@ public sealed class DownloadManager : IAsyncDisposable
         {
             ResumeQuotaPaused();
             changed = true;
+        }
+
+        if (resumedCount > 0)
+        {
+            SiphonLog.Info($"队列配额重置，恢复 {resumedCount} 个此前被队列配额暂停的任务");
+            Schedule();
         }
 
         if (pauseIds.Count > 0 || hourRolled)
@@ -1702,6 +2018,41 @@ public sealed class DownloadManager : IAsyncDisposable
             RaiseChanged();
             Schedule();
         }
+    }
+
+    /// <summary>
+    /// G06：把被「队列配额」暂停的任务放回排队。调用方必须已持有 <c>_gate</c>。
+    /// <paramref name="onlyQueue"/> 为空表示所有队列；返回恢复数量。
+    /// </summary>
+    private int ResumeQueueQuotaPaused(string? onlyQueue = null)
+    {
+        if (_queueQuotaPaused.Count == 0)
+        {
+            return 0;
+        }
+
+        var resumed = 0;
+        foreach (var id in _queueQuotaPaused.ToList())
+        {
+            if (!_tasks.TryGetValue(id, out var task) || task.State != DownloadState.Stopped)
+            {
+                _queueQuotaPaused.Remove(id);
+                continue;
+            }
+
+            if (onlyQueue is not null &&
+                !string.Equals(QueueTree.Normalize(task.Queue), onlyQueue, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            task.State = DownloadState.Queued;
+            _dirty = true;
+            _queueQuotaPaused.Remove(id);
+            resumed++;
+        }
+
+        return resumed;
     }
 
     /// <summary>C10：daily 按时间窗口、once 按一次性时间、startup 在启动后启动队列。</summary>

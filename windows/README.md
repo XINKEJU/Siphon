@@ -171,12 +171,14 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
 - **A8 每任务进度窗口**：概览 / 分段 / 连接三个 tab；数据每 500 ms 从
   `DownloadManager.Find` 读取，分段位图按真实进度点亮，连接页只显示引擎真实上报的
   `Peers`（aria2 connections），不伪造远端地址表。
-- **A9 Options 14 页**：常规、网络与限速、队列、外观、通知、完成动作、调度器、
-  浏览器扩展、文件类型、本地接口、命令行、代理与 DNS、高级、关于。真实生效项：下载目录、并发数、
-  冲突策略、自动归档、限速、空闲限速、每小时配额、队列启停、10 套主题与界面缩放、
-  气泡通知开关、完成动作/提示音、Webhook、Click'n'Load、调度器、外部工具路径、
-  接管文件类型（分组标签网格）、排除站点与最小体积、
+- **A9 Options 16 页**：常规、网络与限速、队列、外观、通知、完成动作、调度器、
+  浏览器扩展、远程控制、文件类型、本地接口、命令行、代理与 DNS、插件、高级、关于。真实生效项：下载目录、并发数、
+  冲突策略、自动归档、限速、空闲限速、每小时配额、队列启停与层级/每队列配额、
+  10 套主题与界面缩放、气泡通知开关、完成动作/提示音、Webhook、Click'n'Load、调度器、外部工具路径、
+  接管文件类型（分组标签网格）、排除站点与最小体积、远程控制（配对码/设备吊销）、
+  下载用 DNS（DoH/DoT）、端口映射、插件启用状态、
   令牌显示与轮换、日志目录、数据目录。未实现项在对应页面逐条列出，不用假控件冒充。
+  剩余差距的完整审计与逐项状态见 [GAPS.md](GAPS.md)。
 - **A10 对话框**：任务属性、文件哈希校验（MD5/SHA-1/SHA-256/SHA-512）、列设置与重置、
   最近任务、快捷键帮助、查找、Link Grabber；工具栏调度器按钮现在直接打开 Options 的调度器页。
 - **A11 下载小窗**（`MiniWindow`，对齐 macOS `DownloadPopupView`）：无边框、置顶、工具窗
@@ -209,8 +211,8 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
   `Siphon.Source` 备用数据流。
 - **C7 自动归档**：开启后完成时按类型移动到下载目录下的
   `Documents / Music / Video / Programs / Compressed / Torrents / General`，并更新任务路径。
-- **C8/C9 完成动作与提示音**：打开文件、打开所在文件夹、完成后退出、系统提示音；
-  睡眠/关机与四套独立音效仍未实现。
+- **C8/C9 完成动作与提示音**：打开文件、打开所在文件夹、完成后退出、睡眠/关机，
+  四套事件音效（complete / error / queueDone / appStart）各自可选文件。
 - **C11 防休眠**：有活动下载时调用 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`，空闲时释放。
 - **C14 网络感知**：`NetworkChange.NetworkAvailabilityChanged` 断网自动暂停正在下载的任务，
   恢复后只继续此前被自动暂停的任务。
@@ -863,15 +865,14 @@ SHA256 `377A618EDD9D2CCF228778E012763FA1B5B1079E39CBCDCDE96274DE567F587B`
 
 ## 尚未实现（后续阶段）
 
-全量对齐后 **96 项中未实现为 0**（已对齐 95 / 部分实现 1）。剩余差距集中在两类：
+**2026-12-11 审计口径更新**：完整清单与逐项状态见 [GAPS.md](GAPS.md)。差异在于判定标准
+从「文件存在／能力已注册」收紧为「有真实消费点 + 有界面入口 + 有可观察效果」，因此 GAPS.md
+在此前 96 项之外又列出了 16 项真实缺口，本轮已全部补齐（G01–G16 均为 DONE）。
 
-- **需要外部真实条件的实测**（代码已就绪，本机环境无法验证）：
-  eD2K 真实服务器下载（B5，本机网络到 4661 端口全部超时，已提供 `ed2k-probe` 诊断）、
-  UPnP 真实网关（B19，本机无网关，已确认会明确失败而非静默成功）、
-  Debrid 真实账号解锁（C20）、OneDrive / Google Drive 真实页面（B21 其余站点）。
-- **平台深水区的部分实现（仅剩 1 项）**：
-  - E9：Liquid Glass 的折射与透镜效果来自 macOS 系统合成器，Windows 无公开等价 API；
-    已提供 glass 材质（亚克力 + 高光叠层）做近似，视觉接近但没有折射。
+剩余只有四类明确不做的项（WONTFIX，理由见 GAPS.md 第 6 节）：
+MSIX 打包（缺证书与应用标识）、DRM 解密（需 CDM）、Liquid Glass 折射（无等价 API）、
+eD2k Kad DHT（需完整 Kademlia 实现，凭哈希寻源目前明确报错）。
 
-  原「部分实现」清单中的 B1/B2/B4/B6/B15/B17/C3/C8/C9/C13/D6/D7/D10/E1/E5/E8/E10/F3/F6/F10 等项
-  已在 2026-12-08 全量对齐中落地，详见 `PORTING-AUDIT.md` 对应行。
+另有若干「代码已就绪、受本机外部条件限制未能端到端实测」的能力：
+eD2K 真实服务器下载、UPnP 真实网关、Debrid 真实账号、OneDrive / Google Drive 真实页面。
+这些在 GAPS.md 中都不是 TODO，缺的是外部条件而不是实现。

@@ -368,8 +368,21 @@ public sealed class NativeHttpEngine : IDownloadEngine
             return OutboundBinding.CreateClient() ?? Client;
         }
 
+        // G01：必须带 Credentials，否则填了用户名/口令也只会拿到 407。
+        var webProxy = SystemProxy.CreateWebProxy(proxy);
+        if (webProxy is null)
+        {
+            SiphonLog.Warn($"任务 {task.Name} 的代理值无法识别：{proxy}，按直连处理");
+            return OutboundBinding.CreateClient() ?? Client;
+        }
+
+        if (!string.IsNullOrEmpty(proxyUri.UserInfo))
+        {
+            SiphonLog.Info($"任务 {task.Name} 通过需要认证的代理 {proxyUri.Scheme}://{proxyUri.Host}:{proxyUri.Port}");
+        }
+
         // B13：出站绑定与代理同时生效（ConnectCallback 对代理连接同样适用）。
-        return new HttpClient(OutboundBinding.CreateHandler(new WebProxy(proxyUri)))
+        return new HttpClient(OutboundBinding.CreateHandler(webProxy))
         {
             Timeout = Timeout.InfiniteTimeSpan
         };

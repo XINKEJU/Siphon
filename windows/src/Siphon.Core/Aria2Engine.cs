@@ -322,7 +322,10 @@ public sealed class Aria2Engine : IDownloadEngine
         }
         else
         {
-            result = await client.AddUriAsync(task.Source, options, cancellationToken).ConfigureAwait(false);
+            // G04：aria2 支持同一任务带多个 URI，由它在内部自行回退（等价于多 CDN 故障转移）。
+            // 只传主地址时行为与旧版本一致；镜像按健康度排过序，主地址仍为首选。
+            result = await client.AddUriAsync(MirrorFailoverEngine.RankCandidates(task), options, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         // addUri / addTorrent 返回单个 GID；addMetalink 返回每个文件一个 GID 的数组。

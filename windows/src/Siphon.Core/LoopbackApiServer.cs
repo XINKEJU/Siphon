@@ -765,15 +765,34 @@ public sealed class LoopbackApiServer : IDisposable
 
         if (method == "GET" && path == "/queues")
         {
-            var queues = _manager.GetQueues().Select(name => new
+            // G05/G06：按层级与真实策略输出，不再回填全局并发、sequential 恒 false 这类假值。
+            var policies = _manager.Config.QueuePolicies;
+            var quotas = _manager.GetAutomationStatus().QueueQuotas;
+            var queues = _manager.GetQueueTree().Select(entry =>
             {
-                name,
-                maxConcurrent = _manager.Config.GlobalConcurrent,
-                sequential = false,
-                priority = 0,
-                speedLimit = "",
-                startHour = -1,
-                endHour = -1
+                policies.TryGetValue(entry.Name, out var policy);
+                var quota = quotas.FirstOrDefault(q =>
+                    string.Equals(q.Queue, entry.Name, StringComparison.OrdinalIgnoreCase));
+                return new
+                {
+                    name = entry.Name,
+                    depth = entry.Depth,
+                    parent = QueueTree.ParentOf(_manager.Config, entry.Name) ?? "",
+                    maxConcurrent = policy is { MaxConcurrent: > 0 }
+                        ? policy.MaxConcurrent
+                        : _manager.Config.GlobalConcurrent,
+                    sequential = string.Equals(policy?.Mode, "sequential", StringComparison.OrdinalIgnoreCase),
+                    priority = 0,
+                    speedLimit = "",
+                    startHour = -1,
+                    endHour = -1,
+                    windowStart = policy?.WindowStart ?? "",
+                    windowStop = policy?.WindowStop ?? "",
+                    hourlyQuota = policy?.HourlyQuota ?? "",
+                    quotaLimitBytes = quota?.LimitBytes ?? 0,
+                    quotaUsedBytes = quota?.UsedBytes ?? 0,
+                    quotaExhausted = quota?.Exhausted ?? false
+                };
             }).ToList();
 
             return Ok(new { ok = true, globalConcurrent = _manager.Config.GlobalConcurrent, queues });

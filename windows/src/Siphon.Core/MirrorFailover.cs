@@ -34,7 +34,7 @@ public sealed class MirrorFailoverEngine : IDownloadEngine
     public bool CanHandle(DownloadTask task) => _inner.CanHandle(task);
 
     /// <summary>主地址 + 镜像，去重后按健康度排序。</summary>
-    public IReadOnlyList<string> Candidates(DownloadTask task)
+    public static IReadOnlyList<string> RankCandidates(DownloadTask task)
     {
         var urls = new List<string> { task.Source };
         foreach (var mirror in task.Mirrors)
@@ -47,6 +47,8 @@ public sealed class MirrorFailoverEngine : IDownloadEngine
 
         return Selector.Ranked(urls.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
     }
+
+    public IReadOnlyList<string> Candidates(DownloadTask task) => RankCandidates(task);
 
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
         CancellationToken cancellationToken)

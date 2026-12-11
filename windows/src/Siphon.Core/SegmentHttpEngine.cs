@@ -700,13 +700,20 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         }
 
         var proxy = decision.ProxyUrl;
-        if (string.IsNullOrWhiteSpace(proxy) || !Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri))
+        if (string.IsNullOrWhiteSpace(proxy))
+        {
+            return OutboundBinding.CreateClient() ?? _http;
+        }
+
+        // G01：带 Credentials 的 WebProxy，否则需要认证的代理只会回 407。
+        var webProxy = SystemProxy.CreateWebProxy(proxy);
+        if (webProxy is null)
         {
             return OutboundBinding.CreateClient() ?? _http;
         }
 
         // B13：出站绑定与代理要同时生效；未绑定时 CreateHandler 就等价于原先的 handler。
-        return new HttpClient(OutboundBinding.CreateHandler(new WebProxy(proxyUri)))
+        return new HttpClient(OutboundBinding.CreateHandler(webProxy))
         {
             Timeout = Timeout.InfiniteTimeSpan
         };

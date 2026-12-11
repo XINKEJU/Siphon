@@ -222,29 +222,56 @@ public static class OutboundBinding
     public static SocketsHttpHandler Configure(SocketsHttpHandler handler)
     {
         var address = Address;
-        if (address is null)
+        var useCustomDns = DnsRouting.IsActive;
+        if (address is null && !useCustomDns)
         {
             return handler;
         }
 
         handler.ConnectCallback = async (context, cancellationToken) =>
         {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
-            {
-                NoDelay = true
-            };
+            var endpoint = context.DnsEndPoint;
 
-            try
+            // G07：启用自定义 DNS 时先按 DoH/DoT 解析，再连 IP；解析结果族与绑定地址不一致
+            // 的候选直接跳过（IPv4 绑定连 IPv6 目标注定失败）。
+            if (useCustomDns)
             {
-                socket.Bind(new IPEndPoint(address, 0));
-                await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
+                var resolved = await DnsRouting.ResolveAsync(endpoint.Host, cancellationToken).ConfigureAwait(false);
+                if (resolved is { Count: > 0 })
+                {
+                    Exception? last = null;
+                    foreach (var candidate in resolved)
+                    {
+                        if (address is not null && candidate.AddressFamily != address.AddressFamily)
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            return await DnsRouting
+                                .ConnectAsync(candidate.ToString(), endpoint.Port, address, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            last = ex;
+                        }
+                    }
+
+                    if (!DnsRouting.FallbackToSystem || last is null)
+                    {
+                        throw last ?? new SocketException((int)SocketError.HostNotFound);
+                    }
+                }
             }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
+
+            return await DnsRouting.ConnectAsync(endpoint.Host, endpoint.Port, address, cancellationToken)
+                .ConfigureAwait(false);
         };
 
         return handler;

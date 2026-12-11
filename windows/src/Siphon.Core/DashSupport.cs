@@ -396,7 +396,10 @@ public static class DashSupport
 /// <summary>DashSupport 公共 API 与服务层共用的 HTTP 客户端与段下载实现。</summary>
 public static class DashSupportHttpClient
 {
-    public static readonly HttpClient Client = CreateClient();
+    private static readonly HttpClient DefaultClient = CreateClient();
+
+    /// <summary>G02：HLS/DASH 下载作用域里解析过代理时用它，否则复用默认连接池。</summary>
+    public static HttpClient Client => ProxyHttpScope.Active ?? DefaultClient;
 
     public static async Task<byte[]> GetRangeAsync(HttpClient http, Uri uri, long offset, long length,
         IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
