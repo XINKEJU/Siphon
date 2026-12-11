@@ -7,9 +7,32 @@
 //! 更新分节是**即时生效**的：更新源与自动检查不属于后端 config，改了就落盘，
 //! 不参与「保存」按钮。界面上明确写出这一点，避免用户以为要再点保存。
 
-use egui::Ui;
+use egui::{RichText, Sense, Stroke, Ui, vec2};
 
 use crate::model::UiState;
+use crate::theme;
+
+/// 分节标题：标题 + 一条通栏细线。设置窗口的分节此前只靠间距，长表单里
+/// 很容易把「常规」的字段和「更新」的开关看成同一组。
+fn section(ui: &mut Ui, title: &str, p: &theme::Palette) {
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new(title)
+            .font(theme::strong())
+            .strong()
+            .color(p.text),
+    );
+    ui.add_space(3.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
+    ui.add_space(8.0);
+}
+
+/// 字段标题：比正文小一号的次要色，避免和输入内容抢注意力。
+fn field_label(ui: &mut Ui, text: &str, p: &theme::Palette) {
+    ui.label(RichText::new(text).font(theme::small()).color(p.muted));
+}
 
 /// 本帧用户点了什么。除 `Reload`/`Save` 外都由 app 层翻译成更新动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,24 +65,41 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<SettingsAction> {
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ui.ctx(), |ui| {
-            ui.label("下载目录");
-            ui.text_edit_singleline(&mut settings.download_directory);
+            ui.set_width(430.0);
+            let p = theme::pal(ui);
+            section(ui, "常规", &p);
 
-            ui.add_space(6.0);
-            ui.label("全局并发（留空表示不修改）");
-            ui.add(egui::TextEdit::singleline(&mut settings.global_concurrent).hint_text("例如 4"));
-
-            ui.add_space(6.0);
-            ui.label("全局限速（字节/秒，留空为不限速）");
+            field_label(ui, "下载目录", &p);
             ui.add(
-                egui::TextEdit::singleline(&mut settings.speed_limit).hint_text("留空 = 不限速"),
+                egui::TextEdit::singleline(&mut settings.download_directory)
+                    .desired_width(f32::INFINITY),
             );
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
+            field_label(ui, "全局并发（留空表示不修改）", &p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.global_concurrent)
+                    .hint_text("例如 4")
+                    .desired_width(f32::INFINITY),
+            );
+
+            ui.add_space(8.0);
+            field_label(ui, "全局限速（字节/秒，留空为不限速）", &p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.speed_limit)
+                    .hint_text("留空 = 不限速")
+                    .desired_width(f32::INFINITY),
+            );
+
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label("文件名冲突");
-                ui.label(&settings.conflict_policy)
-                    .on_hover_text("Rust 版固定为自动重命名，不能改成跳过或覆盖");
+                field_label(ui, "文件名冲突", &p);
+                ui.label(
+                    RichText::new(&settings.conflict_policy)
+                        .font(theme::small())
+                        .color(p.muted),
+                )
+                .on_hover_text("Rust 版固定为自动重命名，不能改成跳过或覆盖");
             });
 
             if !settings.error.is_empty() {
@@ -70,9 +110,18 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<SettingsAction> {
                 ui.colored_label(egui::Color32::from_rgb(200, 140, 40), note);
             }
 
-            ui.add_space(10.0);
+            ui.add_space(14.0);
             ui.horizontal(|ui| {
-                if ui.button("保存").clicked() {
+                let save = ui.add(
+                    egui::Button::new(
+                        RichText::new("保存")
+                            .font(theme::strong())
+                            .color(p.on_accent),
+                    )
+                    .fill(p.accent)
+                    .min_size(vec2(84.0, 28.0)),
+                );
+                if save.clicked() {
                     action = Some(SettingsAction::Save);
                 }
                 if ui.button("重新读取").clicked() {
@@ -83,8 +132,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<SettingsAction> {
                 }
             });
 
-            ui.separator();
-            update_section(ui, update, &mut action);
+            update_section(ui, update, &mut action, &p);
         });
     let _ = response;
     if close_clicked || !window_open {
@@ -101,20 +149,27 @@ fn update_section(
     ui: &mut Ui,
     update: &mut crate::model::UpdateUi,
     action: &mut Option<SettingsAction>,
+    p: &theme::Palette,
 ) {
-    ui.add_space(4.0);
+    section(ui, "更新", p);
     ui.horizontal(|ui| {
-        ui.heading("更新");
-        ui.label(format!("当前版本 {}", update.current_version));
-    });
-    ui.label("更新设置即时生效，不需要点上面的「保存」。")
-        .on_hover_text(
-            "更新源与自动检查存在数据目录的 update-preferences.json，CLI 与无界面宿主共用",
+        field_label(ui, "当前版本", p);
+        ui.label(
+            RichText::new(&update.current_version)
+                .font(theme::number())
+                .color(p.muted),
         );
+    });
+    ui.label(
+        RichText::new("更新设置即时生效，不需要点上面的「保存」。")
+            .font(theme::small())
+            .color(p.faint),
+    )
+    .on_hover_text("更新源与自动检查存在数据目录的 update-preferences.json，CLI 与无界面宿主共用");
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label("更新源");
+        field_label(ui, "更新源", p);
         egui::ComboBox::from_id_salt("siphon-update-source")
             .selected_text(update.source.label())
             .width(200.0)
@@ -139,7 +194,7 @@ fn update_section(
     match update.source {
         siphon_update::SourceChoice::Github => {
             ui.horizontal(|ui| {
-                ui.label("仓库");
+                field_label(ui, "仓库", p);
                 ui.add(
                     egui::TextEdit::singleline(&mut update.repo)
                         .hint_text("owner/repo")

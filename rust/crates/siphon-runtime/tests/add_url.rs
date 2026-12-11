@@ -436,3 +436,21 @@ fn a_failed_probe_leaves_a_downloadable_fallback_name() {
     // 探测不到不影响建任务：退化成路径末段。
     assert_eq!(manager.get(&ids[0]).unwrap().name, "download");
 }
+
+#[test]
+fn category_queue_and_paused_land_in_the_record() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    let mut options = opts();
+    options.insert("category".to_string(), "music".to_string());
+    options.insert("queue".to_string(), "main".to_string());
+    options.insert("paused".to_string(), "1".to_string());
+    let ids = manager
+        .add_url("https://example.com/a.mp3", &options)
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    assert_eq!(record.category.as_deref(), Some("music"));
+    assert_eq!(record.queue_name, "main");
+    // 暂停入库，调度器不该把它拉起来（否则「添加后暂停」只是句空话）。
+    assert_eq!(record.state, "paused");
+    assert_eq!(record.downloaded, 0);
+}

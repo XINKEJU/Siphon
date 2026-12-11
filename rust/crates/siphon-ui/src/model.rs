@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use siphon_api::control::TaskView;
+use siphon_api::control::{QueueView, TaskView};
 
 /// 左侧分类树的一个节点。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,14 +37,22 @@ pub fn builtin_tree() -> Vec<CategoryNode> {
     .collect()
 }
 
-/// 分类节点是否接纳某任务。分类来自任务的 `queue` 字段（后端把类别放这里），
-/// `category` 字段在 `TaskView` 中不存在，故只能按 queue 判定。
+/// 任务的内容分类；老服务端没给 `category` 时退回队列名（同一字段的历史含义）。
+pub fn category_of(task: &TaskView) -> &str {
+    if task.category.is_empty() {
+        &task.queue
+    } else {
+        &task.category
+    }
+}
+
+/// 分类节点是否接纳某任务。
 pub fn category_matches(node: &str, task: &TaskView) -> bool {
     match node {
         "all" => true,
         "unfinished" => !matches!(task.state.as_str(), "completed" | "removed"),
         "finished" => matches!(task.state.as_str(), "completed" | "removed"),
-        other => task.queue == other,
+        other => category_of(task) == other,
     }
 }
 
@@ -67,9 +75,12 @@ pub fn query_matches(query: &str, task: &TaskView) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
     Name,
+    Category,
+    State,
     Size,
     Progress,
     Speed,
+    Eta,
     #[default]
     Added,
 }
@@ -99,6 +110,8 @@ pub fn filter_and_sort(
     result.sort_by(|left, right| {
         let order = match key {
             SortKey::Name => left.name.cmp(&right.name),
+            SortKey::Category => category_of(left).cmp(category_of(right)),
+            SortKey::State => left.state.cmp(&right.state),
             SortKey::Size => left.total.cmp(&right.total),
             SortKey::Progress => {
                 let a = crate::format::progress(left.downloaded, left.total);
@@ -106,6 +119,8 @@ pub fn filter_and_sort(
                 a.total_cmp(&b)
             }
             SortKey::Speed => left.speed.cmp(&right.speed),
+            // 剩余时间按秒数比；算不出来的（速度 0 / 大小未知）排最后。
+            SortKey::Eta => eta_rank(left).cmp(&eta_rank(right)),
             SortKey::Added => left.id.cmp(&right.id),
         };
         if dir == SortDir::Desc {
@@ -115,6 +130,14 @@ pub fn filter_and_sort(
         }
     });
     result
+}
+
+/// 剩余秒数；`i64::MAX` 表示「算不出来」。排序时沉底，而不是混在最快的那批里。
+fn eta_rank(task: &TaskView) -> i64 {
+    if task.speed <= 0 || task.total <= 0 {
+        return i64::MAX;
+    }
+    (task.total - task.downloaded).max(0) / task.speed
 }
 
 /// 正在进行的添加对话框状态。
@@ -212,6 +235,61 @@ pub fn build_config_patch(
 
 /// 进度详情窗口当前展示的任务 id；`None` 表示没打开。
 pub type DetailTarget = Option<String>;
+
+/// 优先级档位。后端是 i32，界面只给三档 —— 让用户输任意整数既没有语义，
+/// 也没法在表格里一眼看出「谁先下」。
+pub const PRIORITY_HIGH: i32 = 10;
+pub const PRIORITY_NORMAL: i32 = 0;
+pub const PRIORITY_LOW: i32 = -10;
+
+/// 优先级 → 中文档位。非三档整数的值（CLI 设置过）按方向就近归类。
+pub fn priority_label(priority: i32) -> &'static str {
+    if priority >= PRIORITY_HIGH {
+        "高"
+    } else if priority <= PRIORITY_LOW {
+        "低"
+    } else {
+        "普通"
+    }
+}
+
+/// 顶部/状态栏用的任务计数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub total: usize,
+    pub active: usize,
+    pub waiting: usize,
+    pub paused: usize,
+    pub done: usize,
+    pub failed: usize,
+}
+
+impl Counts {
+    /// 从任务列表投影。`removed` 不计入任何一栏：它留在库里只为对账，
+    /// 出现在「已完成 3」里会让用户以为有三个文件落盘了。
+    pub fn of(tasks: &[TaskView]) -> Self {
+        let mut counts = Self {
+            total: tasks.len(),
+            ..Self::default()
+        };
+        for task in tasks {
+            match task.state.as_str() {
+                "active" => counts.active += 1,
+                "pending" => counts.waiting += 1,
+                "paused" => counts.paused += 1,
+                "completed" => counts.done += 1,
+                "error" => counts.failed += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    /// 「正在进行」= 下载中 + 等待中。
+    pub fn running(&self) -> usize {
+        self.active + self.waiting
+    }
+}
 
 /// 设置窗口「更新」分节的界面状态。
 ///
@@ -338,8 +416,21 @@ pub struct UiState {
     pub update: UpdateUi,
     /// 进度详情窗口的目标任务 id（按 id 查，刷新后仍能跟上同一任务）。
     pub detail: DetailTarget,
+    /// 详情窗口用的完整体（含落点、错误等列表不返回的字段）。
+    /// 与列表同一节奏刷新：逐帧回查会把速度采样打乱。
+    pub detail_task: Option<TaskView>,
     /// 最近一次操作的结果提示（成功或失败都显示，避免静默失败）。
     pub notice: String,
+    /// 队列快照（`/queues`）；空表示后端没配置队列。
+    pub queues: Vec<QueueView>,
+    /// 全局并发上限，来自 `/queues`。
+    pub global_concurrent: usize,
+    /// 队列窗口是否打开。
+    pub queues_open: bool,
+    /// 连选锚点：上一次单击的行 id。
+    pub anchor: Option<String>,
+    /// 「关于」窗口。
+    pub about_open: bool,
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,
@@ -363,6 +454,38 @@ impl UiState {
             self.sort_key,
             self.sort_dir,
         )
+    }
+
+    /// 单击选行：`additive` = ⌘/Ctrl，`range` = Shift。
+    ///
+    /// Shift 连选必须按**当前可见顺序**取区间，而不是按 id 排序 —— 用户看到
+    /// 的是筛选后的列表，选中范围要跟眼睛一致。
+    pub fn select_row(&mut self, id: &str, additive: bool, range: bool, order: &[String]) {
+        if range
+            && let Some(anchor) = self.anchor.clone()
+            && let Some(from) = order.iter().position(|row| row == &anchor)
+            && let Some(to) = order.iter().position(|row| row == id)
+        {
+            let (low, high) = if from <= to { (from, to) } else { (to, from) };
+            self.selected = order[low..=high].iter().cloned().collect();
+            return;
+        }
+        self.toggle_select(id, additive);
+        self.anchor = Some(id.to_string());
+    }
+
+    /// 任务计数（不受当前分类/搜索影响，状态栏看的是全局）。
+    pub fn counts(&self) -> Counts {
+        Counts::of(&self.tasks)
+    }
+
+    /// 全局下载速度（仅统计正在下载的任务）。
+    pub fn total_speed(&self) -> i64 {
+        self.tasks
+            .iter()
+            .filter(|task| task.state == "active")
+            .map(|task| task.speed)
+            .sum()
     }
 
     /// 切换选中：按住 Ctrl 多选由绘制层处理，这里只负责集合增删。
@@ -391,6 +514,7 @@ mod tests {
             url: format!("https://example.com/{name}"),
             state: state.to_string(),
             queue: queue.to_string(),
+            category: queue.to_string(),
             priority: 0,
             downloaded: 0,
             total,
@@ -453,6 +577,26 @@ mod tests {
     }
 
     #[test]
+    fn sorting_by_new_columns_is_stable_for_unknown_eta() {
+        let mut fast = task("1", "fast", "active", "video", 1000, 100);
+        fast.downloaded = 900;
+        let mut slow = task("2", "slow", "active", "music", 1000, 10);
+        slow.downloaded = 0;
+        // 速度 0 → 剩余时间未知，必须排在所有可知的后面（升序）。
+        let unknown = task("3", "unknown", "paused", "general", 1000, 0);
+        let tasks = vec![slow.clone(), unknown.clone(), fast.clone()];
+        let by_eta = filter_and_sort(&tasks, "all", "", SortKey::Eta, SortDir::Asc);
+        assert_eq!(by_eta[0].id, "1");
+        assert_eq!(by_eta[1].id, "2");
+        assert_eq!(by_eta[2].id, "3");
+        // 分类按 key 排序，与显示名无关，但顺序必须稳定。
+        let by_category = filter_and_sort(&tasks, "all", "", SortKey::Category, SortDir::Asc);
+        assert_eq!(by_category[0].queue, "general");
+        let by_state = filter_and_sort(&tasks, "all", "", SortKey::State, SortDir::Asc);
+        assert_eq!(by_state[0].state, "active");
+    }
+
+    #[test]
     fn selection_toggle_and_ids() {
         let mut state = UiState::new();
         state.toggle_select("a", false);
@@ -462,6 +606,54 @@ mod tests {
         assert_eq!(state.selected_ids(), vec!["b"]);
         state.toggle_select("c", false);
         assert_eq!(state.selected_ids(), vec!["c"]);
+    }
+
+    #[test]
+    fn counts_classify_every_state_once() {
+        let tasks = vec![
+            task("1", "a", "active", "", 10, 1),
+            task("2", "b", "pending", "", 10, 0),
+            task("3", "c", "paused", "", 10, 0),
+            task("4", "d", "completed", "", 10, 0),
+            task("5", "e", "error", "", 10, 0),
+            task("6", "f", "removed", "", 10, 0),
+        ];
+        let counts = Counts::of(&tasks);
+        assert_eq!(counts.total, 6);
+        assert_eq!(counts.active, 1);
+        assert_eq!(counts.waiting, 1);
+        assert_eq!(counts.paused, 1);
+        assert_eq!(counts.done, 1);
+        assert_eq!(counts.failed, 1);
+        // removed 不属于任何一类，加起来允许小于总数 —— 这是刻意的。
+        assert_eq!(counts.running(), 2);
+    }
+
+    #[test]
+    fn shift_click_selects_the_visible_range() {
+        let mut state = UiState::new();
+        let order = vec!["c".to_string(), "a".to_string(), "b".to_string()];
+        state.select_row("c", false, false, &order);
+        // 可见顺序里 a 在 c 之后，b 在 a 之后 → 区间是 c..=b，而不是 id 序。
+        state.select_row("b", false, true, &order);
+        assert_eq!(state.selected_ids(), vec!["a", "b", "c"]);
+        // 反向连选得到同样的集合。
+        state.select_row("c", false, false, &order);
+        state.select_row("b", false, true, &order);
+        assert_eq!(state.selected_ids().len(), 3);
+        // 无锚点时退化成普通单击。
+        let mut fresh = UiState::new();
+        fresh.select_row("a", false, true, &order);
+        assert_eq!(fresh.selected_ids(), vec!["a"]);
+    }
+
+    #[test]
+    fn priority_bands() {
+        assert_eq!(priority_label(0), "普通");
+        assert_eq!(priority_label(10), "高");
+        assert_eq!(priority_label(99), "高");
+        assert_eq!(priority_label(-10), "低");
+        assert_eq!(priority_label(-3), "普通");
     }
 
     #[test]

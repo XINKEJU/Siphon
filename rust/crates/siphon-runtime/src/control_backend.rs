@@ -85,6 +85,55 @@ pub struct ControlFace {
     manager: Arc<DownloadManager>,
     bt: Option<Arc<BtDriver>>,
     capture: Mutex<CaptureState>,
+    /// 速度表：`TaskRecord` 不存速度，只能靠两次快照的进度差算。
+    speeds: SpeedMeter,
+}
+
+/// 按「上次看到的字节数 + 时刻」算瞬时速度。
+///
+/// 每 500 ms 被 GUI 拉一次、也可能被 CLI 连续调用；两次调用间隔过短时差值会
+/// 被放大成一个天文数字，所以低于 50 ms 的采样直接回 0 并且不覆盖基准。
+#[derive(Default)]
+struct SpeedMeter {
+    samples: Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
+}
+
+impl SpeedMeter {
+    fn sample(&self, id: &str, bytes: i64, active: bool) -> i64 {
+        self.sample_at(id, bytes, active, std::time::Instant::now())
+    }
+
+    fn sample_at(&self, id: &str, bytes: i64, active: bool, now: std::time::Instant) -> i64 {
+        let mut samples = self
+            .samples
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let previous = samples.insert(id.to_string(), (bytes, now));
+        if !active {
+            return 0;
+        }
+        let Some((previous_bytes, previous_at)) = previous else {
+            return 0;
+        };
+        let elapsed = now.saturating_duration_since(previous_at).as_secs_f64();
+        if elapsed < 0.05 {
+            return 0;
+        }
+        let delta = bytes - previous_bytes;
+        if delta <= 0 {
+            return 0;
+        }
+        (delta as f64 / elapsed).round() as i64
+    }
+
+    /// 丢掉已经不在列表里的任务，避免长时间运行后表无限增长。
+    fn retain(&self, alive: &std::collections::HashSet<String>) {
+        let mut samples = self
+            .samples
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        samples.retain(|id, _| alive.contains(id));
+    }
 }
 
 /// 浏览器接管状态：规则只在启动时读一次，连接记录每次 hello 落盘。
@@ -109,6 +158,7 @@ impl ControlFace {
             manager,
             bt: None,
             capture: Mutex::new(capture),
+            speeds: SpeedMeter::default(),
         })
     }
 
@@ -119,6 +169,7 @@ impl ControlFace {
             manager,
             bt: Some(bt),
             capture: Mutex::new(capture),
+            speeds: SpeedMeter::default(),
         })
     }
 
@@ -188,15 +239,26 @@ impl ControlBackend for ControlFace {
     }
 
     fn tasks(&self) -> Vec<TaskView> {
-        self.manager
-            .tasks()
+        let records = self.manager.tasks();
+        let alive: std::collections::HashSet<String> =
+            records.iter().map(|record| record.id.clone()).collect();
+        self.speeds.retain(&alive);
+        records
             .iter()
-            .map(|record| view_of(record, false))
+            .map(|record| {
+                let active = record.state == "active";
+                let speed = self.speeds.sample(&record.id, record.downloaded, active);
+                view_of(record, false, speed)
+            })
             .collect()
     }
 
     fn task(&self, id: &str) -> Option<TaskView> {
-        self.manager.get(id).map(|record| view_of(&record, true))
+        self.manager.get(id).map(|record| {
+            let active = record.state == "active";
+            let speed = self.speeds.sample(&record.id, record.downloaded, active);
+            view_of(&record, true, speed)
+        })
     }
 
     fn act(&self, act: &str, ids: &[String]) -> ActOutcome {
@@ -623,19 +685,34 @@ fn message_of(error: &ManagerError) -> String {
     }
 }
 
-fn view_of(record: &siphon_core::model::TaskRecord, with_destination: bool) -> TaskView {
-    let speed = 0; // 速度由上层按两次进度差算，记录里不存。
+fn view_of(
+    record: &siphon_core::model::TaskRecord,
+    with_destination: bool,
+    speed: i64,
+) -> TaskView {
+    // 分类：显式设置优先，否则按文件名扩展名归类（与 `Info::from_record`
+    // 同一条规则）。记录里没有分类不等于「无分类」，界面要的是这个推导值。
+    let category = record
+        .category
+        .clone()
+        .filter(|category| !category.is_empty())
+        .unwrap_or_else(|| {
+            siphon_core::product::Category::categorize(&record.name)
+                .as_str()
+                .to_string()
+        });
     TaskView {
         id: record.id.clone(),
         name: record.name.clone(),
         url: record.source.clone(),
         state: record.state.clone(),
         queue: record.queue_name.clone(),
+        category,
         priority: record.priority.unwrap_or(0),
         downloaded: record.downloaded,
         total: record.total,
         speed,
-        peers: 0,
+        peers: 0, // peer 数只有 BT 快照里才有，见 `torrent()`。
         destination: with_destination.then(|| record.destination.clone()),
         error: record.error.clone(),
     }
@@ -707,6 +784,40 @@ pub(crate) fn video_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speed_meter_uses_the_delta_between_samples() {
+        let meter = SpeedMeter::default();
+        let start = std::time::Instant::now();
+        // 第一次采样只建立基准。
+        assert_eq!(meter.sample_at("a", 1_000, true, start), 0);
+        // 1 秒后多下 2 MB → 2 MB/s。
+        let later = start + std::time::Duration::from_secs(1);
+        assert_eq!(
+            meter.sample_at("a", 1_000 + 2 * 1024 * 1024, true, later),
+            2 * 1024 * 1024
+        );
+        // 非活动任务一律 0，哪怕字节数在变（恢复瞬间的脏数据不该当成速度）。
+        assert_eq!(meter.sample_at("a", 9_000_000, false, later), 0);
+        // 两次调用间隔过短：不把毫秒级抖动放大成天文数字。
+        let burst = later + std::time::Duration::from_millis(5);
+        assert_eq!(meter.sample_at("a", 99_000_000, true, burst), 0);
+        // 进度回退（重试/重校验）不能算出负速度。
+        let back = later + std::time::Duration::from_secs(1);
+        assert_eq!(meter.sample_at("a", 0, true, back), 0);
+    }
+
+    #[test]
+    fn speed_meter_forgets_finished_tasks() {
+        let meter = SpeedMeter::default();
+        let start = std::time::Instant::now();
+        meter.sample_at("a", 1, true, start);
+        meter.sample_at("b", 1, true, start);
+        meter.retain(&std::collections::HashSet::from(["a".to_string()]));
+        let samples = meter.samples.lock().unwrap();
+        assert!(samples.contains_key("a"));
+        assert!(!samples.contains_key("b"));
+    }
 
     #[test]
     fn tilde_expands_only_for_the_home_shorthand() {

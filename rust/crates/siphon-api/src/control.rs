@@ -107,6 +107,28 @@ impl AddRequest {
         if let Some(checksum) = &self.checksum {
             options.insert("checksum".to_string(), checksum.clone());
         }
+        // 界面/CLI 的三个调度选项。此前只有扩展名推导，选了分类也不生效 ——
+        // 「界面上有、后台不读」是最糟的一种缺失。
+        for key in ["category", "queue"] {
+            if let Some(value) = self
+                .raw
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                options.insert(key.to_string(), value.to_string());
+            }
+        }
+        let paused = self
+            .raw
+            .get("paused")
+            .or_else(|| self.raw.get("start_paused"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if paused {
+            options.insert("paused".to_string(), "1".to_string());
+        }
         if let Some(mirrors) = self
             .raw
             .get("mirrors")
@@ -186,7 +208,11 @@ pub struct TaskView {
     pub name: String,
     pub url: String,
     pub state: String,
+    /// 队列名（调度用）。
     pub queue: String,
+    /// 内容分类（`general` / `video` / …）。与 `queue` 是两件事：
+    /// 队列决定「同时下几个」，分类决定「归到哪个目录/哪个侧栏分组」。
+    pub category: String,
     pub priority: i32,
     pub downloaded: i64,
     pub total: i64,
@@ -618,9 +644,18 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
                         "name": task.name,
                         "url": task.url,
                         "state": task.state,
+                        "queue": task.queue,
+                        "category": task.category,
                         "priority": task.priority,
                         "downloaded": task.downloaded,
                         "total": task.total,
+                        // 列表里给出速度与 peer 数：CLI / 扩展只读 /tasks，
+                        // 缺了它们就只能显示「0 B/s」这种假事实。
+                        "speed": task.speed,
+                        "peers": task.peers,
+                        // 列表不返回 destination（本地路径不进列表），但错误
+                        // 必须给：否则「为什么这个任务是红的」无从判断。
+                        "error": task.error,
                     })
                 })
                 .collect();
@@ -1046,6 +1081,34 @@ mod tests {
         let reply = dispatch("POST", "/add", &body(json!({"name": "x"})), &fake);
         assert_eq!(reply.body["code"], json!("invalid_params"));
         assert!(reply.body["error"].as_str().unwrap().contains("url"));
+    }
+
+    #[test]
+    fn add_options_carry_category_queue_and_paused() {
+        let body = json!({
+            "url": "https://x/a.mp3",
+            "category": "music",
+            "queue": "main",
+            "paused": true
+        });
+        let options = AddRequest::parse(&body).unwrap().options();
+        assert_eq!(options.get("category").map(String::as_str), Some("music"));
+        assert_eq!(options.get("queue").map(String::as_str), Some("main"));
+        assert_eq!(options.get("paused").map(String::as_str), Some("1"));
+
+        // 空白分类不写进选项：否则记录里会落一个空串，视图推导被它挡住。
+        let blank = json!({"url": "https://x/a", "category": "   "});
+        let options = AddRequest::parse(&blank).unwrap().options();
+        assert!(!options.contains_key("category"));
+
+        // `start_paused` 是界面旧字段名的兼容别名。
+        let alias = json!({"url": "https://x/a", "start_paused": true});
+        assert!(
+            AddRequest::parse(&alias)
+                .unwrap()
+                .options()
+                .contains_key("paused")
+        );
     }
 
     #[test]

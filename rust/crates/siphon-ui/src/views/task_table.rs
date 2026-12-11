@@ -1,100 +1,676 @@
-//! 任务表：即时模式下自建的「保留状态」表现——列宽、排序与选中存在 `UiState`，
-//! 由 egui 重绘时读取。这是 egui 相对 Swift NSTableView 的主要代价所在。
+//! 任务表：自绘行 + 虚拟化滚动。
+//!
+//! 为什么不用 `egui::Grid`：Grid 每个单元格都是一个独立控件，几千个任务时
+//! 布局与 ID 分配会明显拖慢帧率，而且没法画出「整行悬停 / 整行选中 / 右键
+//! 菜单落在这一行」的效果。这里改成「先用 `show_rows` 只渲染可见区间，再在
+//! 每行的矩形里手绘各列」：行高固定，列位由 [`columns`] 纯函数算出，可以
+//! 脱离窗口单测。
+//!
+//! 交互约定与 macOS 版一致：
+//! - 单击选中，⌘/Ctrl 追加，Shift 按**可见顺序**连选；
+//! - 双击打开详情；
+//! - 右键先选中该行，再弹出任务菜单。
 
-use egui::{Color32, Ui};
+use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::format;
-use crate::model::{SortDir, SortKey, UiState};
+use crate::icons::{self, Icon};
+use siphon_api::control::TaskView;
 
-const COLUMNS: [(&str, SortKey, f32); 6] = [
-    ("文件名", SortKey::Name, 240.0),
-    ("状态", SortKey::Added, 72.0),
-    ("大小", SortKey::Size, 84.0),
-    ("进度", SortKey::Progress, 110.0),
-    ("速度", SortKey::Speed, 90.0),
-    ("剩余", SortKey::Added, 80.0),
+use crate::model::{SortDir, SortKey, UiState};
+use crate::theme;
+use crate::views::elide;
+use crate::views::toolbar::Action;
+
+/// 表格的一次绘制产出。绘制层不直接改后端，只把意图交回 `app`。
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// 双击的任务 id。
+    pub opened: Option<String>,
+    pub actions: Vec<Action>,
+}
+
+/// 列。`Name` 是弹性列，其余固定宽。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Col {
+    Name,
+    Category,
+    State,
+    Size,
+    Progress,
+    Speed,
+    Eta,
+}
+
+impl Col {
+    fn sort_key(self) -> SortKey {
+        match self {
+            Col::Name => SortKey::Name,
+            Col::Category => SortKey::Category,
+            Col::State => SortKey::State,
+            Col::Size => SortKey::Size,
+            Col::Progress => SortKey::Progress,
+            Col::Speed => SortKey::Speed,
+            Col::Eta => SortKey::Eta,
+        }
+    }
+}
+
+/// 一列的落位。`x` 相对表格左边缘。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Column {
+    pub col: Col,
+    pub label: &'static str,
+    pub x: f32,
+    /// 文字列宽（不含列间距）。
+    pub width: f32,
+    pub right: bool,
+}
+
+const GAP: f32 = 16.0;
+const PAD: f32 = 14.0;
+/// 名称列的最小宽度：再窄就只能显示两三个字，不如丢掉末尾几列。
+const NAME_MIN: f32 = 220.0;
+/// 文件名列的左侧留白：色块图标（24）+ 间距（8）。
+const NAME_LEAD: f32 = 32.0;
+
+/// 固定列（从右到左的丢弃顺序）：先丢「剩余」，再丢「分类」，然后「速度」。
+const FIXED: [(Col, &str, f32, bool); 6] = [
+    (Col::Category, "分类", 84.0, false),
+    (Col::State, "状态", 92.0, false),
+    (Col::Size, "大小", 92.0, true),
+    (Col::Progress, "进度", 140.0, false),
+    (Col::Speed, "速度", 100.0, true),
+    (Col::Eta, "剩余", 84.0, true),
 ];
 
-/// 返回本帧双击的任务 id（`Some` 表示应打开详情窗口）。
-pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<String> {
-    let mut opened = None;
-    let visible = state.visible();
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new("tasks-grid")
-                .num_columns(COLUMNS.len())
-                .striped(true)
-                .spacing([8.0, 4.0])
-                .min_col_width(60.0)
-                .show(ui, |ui| {
-                    for (label, key, width) in COLUMNS {
-                        let marker = if state.sort_key == key {
-                            if state.sort_dir == SortDir::Asc {
-                                " ↑"
-                            } else {
-                                " ↓"
-                            }
-                        } else {
-                            ""
-                        };
-                        let header = ui.add(
-                            egui::Button::new(format!("{label}{marker}"))
-                                .frame(false)
-                                .min_size([width, 0.0].into()),
-                        );
-                        if header.clicked() {
-                            state.sort_key = key;
-                            state.sort_dir = if state.sort_dir == SortDir::Desc {
-                                SortDir::Asc
-                            } else {
-                                SortDir::Desc
-                            };
-                        }
-                    }
-                    ui.end_row();
-
-                    for task in &visible {
-                        let selected = state.selected.contains(&task.id);
-                        let name = ui
-                            .selectable_label(selected, &task.name)
-                            .on_hover_text(&task.url);
-                        if name.clicked() {
-                            let additive =
-                                ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
-                            state.toggle_select(&task.id, additive);
-                        }
-                        if name.double_clicked() {
-                            opened = Some(task.id.clone());
-                        }
-                        ui.label(format::state_label(&task.state));
-                        ui.label(format::bytes(task.total));
-                        let fraction = format::progress(task.downloaded, task.total);
-                        ui.add(
-                            egui::ProgressBar::new(fraction)
-                                .show_percentage()
-                                .animate(task.state == "active"),
-                        );
-                        ui.label(format::speed(task.speed));
-                        ui.label(format::eta(task.downloaded, task.total, task.speed));
-                        ui.end_row();
-
-                        if let Some(error) = &task.error {
-                            ui.colored_label(Color32::from_rgb(200, 60, 60), error);
-                            for _ in 1..COLUMNS.len() {
-                                ui.label("");
-                            }
-                            ui.end_row();
-                        }
-                    }
-                });
+/// 按可用宽度排版。窄窗口下按固定顺序丢弃右侧列，而不是把每一列都压扁 ——
+/// 压扁后的「速度」列会显示成 `12…`，比不显示更糟。
+pub fn columns(width: f32) -> Vec<Column> {
+    let mut visible: Vec<(Col, &'static str, f32, bool)> = FIXED.to_vec();
+    let fixed_sum = |cols: &[(Col, &'static str, f32, bool)]| -> f32 {
+        cols.iter().map(|(_, _, w, _)| w + GAP).sum()
+    };
+    let mut name_width = width - PAD * 2.0 - fixed_sum(&visible);
+    while name_width < NAME_MIN && !visible.is_empty() {
+        visible.pop();
+        name_width = width - PAD * 2.0 - fixed_sum(&visible);
+    }
+    let name_width = name_width.max(140.0);
+    let mut out = Vec::with_capacity(visible.len() + 1);
+    out.push(Column {
+        col: Col::Name,
+        label: "文件名",
+        x: PAD,
+        width: name_width,
+        right: false,
+    });
+    let mut x = PAD + name_width + GAP;
+    for (col, label, w, right) in visible {
+        out.push(Column {
+            col,
+            label,
+            x,
+            width: w,
+            right,
         });
+        x += w + GAP;
+    }
+    out
+}
+
+pub fn show(ui: &mut Ui, state: &mut UiState) -> Outcome {
+    let mut outcome = Outcome::default();
+    let p = theme::pal(ui);
+    let width = ui.available_width();
+    let cols = columns(width);
+
+    header(ui, state, &cols, width);
+
+    let visible = state.visible();
+    let order: Vec<String> = visible.iter().map(|task| task.id.clone()).collect();
+    let row_height = theme::ROW_H;
 
     if visible.is_empty() {
-        ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
-            ui.label("没有匹配的任务");
-        });
+        empty_state(ui, state, &mut outcome);
+        return outcome;
     }
-    opened
+
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show_rows(ui, row_height, visible.len(), |ui, range| {
+            for index in range {
+                let task = visible[index].clone();
+                let (rect, mut response) =
+                    ui.allocate_exact_size(vec2(width, row_height), Sense::click());
+                let selected = state.selected.contains(&task.id);
+                if selected {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(4), p.selected);
+                } else if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(4), p.hover);
+                } else if index % 2 == 1 {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(4), p.zebra);
+                }
+                if selected {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(rect.min, vec2(2.5, rect.height())),
+                        CornerRadius::same(1),
+                        p.accent,
+                    );
+                }
+
+                paint_row(ui, rect, &task, &cols, &p);
+                response = response.on_hover_cursor(CursorIcon::PointingHand);
+                if let Some(error) = &task.error {
+                    response = response.on_hover_text(error);
+                }
+
+                if response.clicked() {
+                    let (command, shift) =
+                        ui.input(|input| (input.modifiers.command, input.modifiers.shift));
+                    state.select_row(&task.id, command, shift, &order);
+                }
+                if response.double_clicked() {
+                    outcome.opened = Some(task.id.clone());
+                }
+                if response.secondary_clicked() && !state.selected.contains(&task.id) {
+                    // 右键未选中的行：先把它选上，菜单里的动作才落到「用户以为
+                    // 的那一行」，而不是上一次的选区。
+                    state.selected.clear();
+                    state.selected.insert(task.id.clone());
+                    state.anchor = Some(task.id.clone());
+                }
+                response.context_menu(|ui| {
+                    context_menu(ui, state, &task, &mut outcome);
+                });
+            }
+        });
+    outcome
+}
+
+/// 表头：可点排序，当前排序列显示箭头并高亮。
+fn header(ui: &mut Ui, state: &mut UiState, cols: &[Column], width: f32) {
+    let p = theme::pal(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::HEADER_H), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, p.border),
+    );
+    for column in cols {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + column.x, rect.top()),
+            vec2(column.width, rect.height()),
+        );
+        let response = ui.interact(
+            cell,
+            ui.make_persistent_id(("header", column.label)),
+            Sense::click(),
+        );
+        let active = state.sort_key == column.col.sort_key();
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(cell.shrink2(vec2(0.0, 4.0)), CornerRadius::same(4), p.hover);
+        }
+        let color = if active { p.accent } else { p.muted };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(column.label.to_string(), theme::small(), color);
+        let mut text_x = if column.right {
+            cell.right() - galley.size().x
+        } else if column.col == Col::Name {
+            cell.left() + NAME_LEAD
+        } else {
+            cell.left()
+        };
+        if active {
+            let arrow = match state.sort_dir {
+                SortDir::Asc => "↑",
+                SortDir::Desc => "↓",
+            };
+            let marker = ui
+                .painter()
+                .layout_no_wrap(arrow.to_string(), theme::small(), p.accent);
+            text_x = if column.right {
+                text_x - marker.size().x - 2.0
+            } else {
+                text_x
+            };
+            let marker_x = if column.right {
+                cell.right() - marker.size().x
+            } else {
+                cell.left() + galley.size().x + 2.0
+            };
+            ui.painter().galley(
+                pos2(marker_x, cell.center().y - marker.size().y * 0.5),
+                marker,
+                p.accent,
+            );
+        }
+        ui.painter().galley(
+            pos2(text_x, cell.center().y - galley.size().y * 0.5),
+            galley,
+            color,
+        );
+        if response.clicked() {
+            let key = column.col.sort_key();
+            if state.sort_key == key {
+                state.sort_dir = if state.sort_dir == SortDir::Desc {
+                    SortDir::Asc
+                } else {
+                    SortDir::Desc
+                };
+            } else {
+                state.sort_key = key;
+                // 数字列默认降序（先看最大的），文字列默认升序。
+                state.sort_dir = if column.right {
+                    SortDir::Desc
+                } else {
+                    SortDir::Asc
+                };
+            }
+        }
+    }
+}
+
+/// 画一行。列位来自 `cols`，与表头严格对齐。
+fn paint_row(ui: &mut Ui, rect: Rect, task: &TaskView, cols: &[Column], p: &theme::Palette) {
+    let center = rect.center().y;
+    for column in cols {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + column.x, rect.top()),
+            vec2(column.width, rect.height()),
+        );
+        match column.col {
+            Col::Name => {
+                let torrent = task.url.starts_with("magnet:")
+                    || crate::model::category_of(task) == "torrents";
+                // 图标按内容分类区分，并放在同色淡底方块里：纯线框图标在 14px
+                // 下会糊成一个空心方框，既看不出类型也看不出可点击性。
+                let category = crate::model::category_of(task);
+                let icon = if torrent {
+                    Icon::Magnet
+                } else {
+                    category_icon(category)
+                };
+                let color = if torrent {
+                    p.accent
+                } else {
+                    p.category_color(category)
+                };
+                let chip =
+                    Rect::from_center_size(pos2(cell.left() + 12.0, center), vec2(24.0, 24.0));
+                ui.painter()
+                    .rect_filled(chip, CornerRadius::same(6), theme::tint(color, 26));
+                icon.paint(
+                    ui.painter(),
+                    Rect::from_center_size(chip.center(), vec2(13.0, 13.0)),
+                    color,
+                );
+
+                let priority_chip = if task.priority != 0 { 22.0 } else { 0.0 };
+                let name = elide(
+                    ui,
+                    &task.name,
+                    theme::body(),
+                    column.width - NAME_LEAD - 8.0 - priority_chip,
+                    p.text,
+                );
+                ui.painter().galley(
+                    pos2(cell.left() + NAME_LEAD, center - name.size().y * 0.5),
+                    name,
+                    p.text,
+                );
+                if priority_chip > 0.0 {
+                    let (label, color) = if task.priority > 0 {
+                        ("高", p.accent)
+                    } else {
+                        ("低", p.faint)
+                    };
+                    icons::pill(
+                        ui.painter(),
+                        cell.right() - 26.0,
+                        center,
+                        label,
+                        color,
+                        theme::tint(color, 26),
+                    );
+                }
+            }
+            Col::Category => {
+                let text = elide(
+                    ui,
+                    format::category_label(crate::model::category_of(task)),
+                    theme::small(),
+                    column.width,
+                    p.muted,
+                );
+                ui.painter().galley(
+                    pos2(cell.left(), center - text.size().y * 0.5),
+                    text,
+                    p.muted,
+                );
+            }
+            Col::State => {
+                let color = p.state_color(&task.state);
+                icons::pill(
+                    ui.painter(),
+                    cell.left(),
+                    center,
+                    format::state_label(&task.state),
+                    color,
+                    theme::tint(color, 24),
+                );
+            }
+            Col::Size => {
+                numeric(ui, cell, &format::bytes(task.total), center, p.muted);
+            }
+            Col::Progress => {
+                let fraction = format::progress(task.downloaded, task.total);
+                let filled_color = match task.state.as_str() {
+                    "completed" => p.success,
+                    "error" => p.danger,
+                    "paused" => p.warning,
+                    _ => p.accent,
+                };
+                let bar_width = (column.width - 44.0).max(20.0);
+                let track =
+                    Rect::from_min_size(pos2(cell.left(), center - 3.0), vec2(bar_width, 6.0));
+                ui.painter()
+                    .rect_filled(track, CornerRadius::same(3), p.track);
+                if fraction > 0.0 {
+                    let fill =
+                        Rect::from_min_size(track.min, vec2((bar_width * fraction).max(6.0), 6.0));
+                    ui.painter()
+                        .rect_filled(fill, CornerRadius::same(3), filled_color);
+                }
+                let label = if task.total > 0 {
+                    format!("{:.0}%", fraction * 100.0)
+                } else {
+                    "—".to_string()
+                };
+                let galley = ui.painter().layout_no_wrap(
+                    label,
+                    theme::number(),
+                    if task.state == "active" {
+                        p.text
+                    } else {
+                        p.muted
+                    },
+                );
+                ui.painter().galley(
+                    pos2(
+                        cell.right() - galley.size().x,
+                        center - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    p.text,
+                );
+            }
+            Col::Speed => {
+                // 已完成/已暂停的任务没有「当前速度」，写 `—` 比 `0 B/s`
+                // 更诚实：后者看起来像「正在下但卡住了」。
+                let (text, color) = match task.state.as_str() {
+                    "completed" | "paused" | "removed" => ("—".to_string(), p.faint),
+                    _ if task.speed > 0 => (format::speed(task.speed), p.accent),
+                    _ => (format::speed(task.speed), p.faint),
+                };
+                numeric(ui, cell, &text, center, color);
+            }
+            Col::Eta => {
+                numeric(
+                    ui,
+                    cell,
+                    &format::eta(task.downloaded, task.total, task.speed),
+                    center,
+                    p.muted,
+                );
+            }
+        }
+    }
+}
+
+/// 右对齐的数字单元。等宽字体保证刷新时列不左右抖动。
+/// 内容分类 → 文件类型图标。
+fn category_icon(category: &str) -> Icon {
+    match category {
+        "video" => Icon::Play,
+        "music" => Icon::Music,
+        "documents" => Icon::Doc,
+        "compressed" => Icon::Archive,
+        "programs" | "program" => Icon::Code,
+        _ => Icon::File,
+    }
+}
+
+fn numeric(ui: &mut Ui, cell: Rect, text: &str, center: f32, color: Color32) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), theme::number(), color);
+    ui.painter().galley(
+        pos2(
+            cell.right() - galley.size().x,
+            center - galley.size().y * 0.5,
+        ),
+        galley,
+        color,
+    );
+}
+
+/// 右键菜单。动作作用于「当前选区」，不是只作用于这一行 —— 多选后右键，
+/// 用户期望的是对所选的一批生效。
+fn context_menu(ui: &mut Ui, state: &mut UiState, task: &TaskView, out: &mut Outcome) {
+    let p = theme::pal(ui);
+    let multi = state.selected.len() > 1;
+    let suffix = if multi {
+        format!("（{} 项）", state.selected.len())
+    } else {
+        String::new()
+    };
+    if icons::ghost(ui, Icon::Play, &format!("开始{suffix}"), true).clicked() {
+        out.actions.push(Action::Start);
+        ui.close();
+    }
+    if icons::ghost(ui, Icon::Pause, &format!("暂停{suffix}"), true).clicked() {
+        out.actions.push(Action::Pause);
+        ui.close();
+    }
+    if icons::ghost(ui, Icon::Info, "详情", !multi).clicked() {
+        out.actions.push(Action::Detail);
+        ui.close();
+    }
+    ui.separator();
+    ui.menu_button("优先级", |ui| {
+        if ui.button("高").clicked() {
+            out.actions
+                .push(Action::SetPriority(crate::model::PRIORITY_HIGH));
+            ui.close();
+        }
+        if ui.button("普通").clicked() {
+            out.actions
+                .push(Action::SetPriority(crate::model::PRIORITY_NORMAL));
+            ui.close();
+        }
+        if ui.button("低").clicked() {
+            out.actions
+                .push(Action::SetPriority(crate::model::PRIORITY_LOW));
+            ui.close();
+        }
+    });
+    if icons::ghost(ui, Icon::Folder, "在访达中显示", !multi).clicked() {
+        out.actions.push(Action::OpenFolder);
+        ui.close();
+    }
+    if icons::ghost(ui, Icon::Copy, "复制链接", true).clicked() {
+        out.actions.push(Action::CopyLink);
+        ui.close();
+    }
+    ui.separator();
+    if icons::ghost(ui, Icon::Trash, &format!("移除{suffix}"), true).clicked() {
+        state.confirm_remove = true;
+        ui.close();
+    }
+    let _ = (&p, task);
+}
+
+/// 空态：说明「为什么空」并给一条出路。比一行「没有匹配的任务」有用得多。
+fn empty_state(ui: &mut Ui, state: &mut UiState, out: &mut Outcome) {
+    let p = theme::pal(ui);
+    let height = ui.available_height().max(220.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let center = pos2(rect.center().x, rect.top() + height * 0.32);
+    ui.painter().circle_filled(center, 30.0, p.accent_soft);
+    Icon::Download.paint(
+        ui.painter(),
+        Rect::from_center_size(center, vec2(24.0, 24.0)),
+        p.accent,
+    );
+
+    let (title, hint) = if !state.query.trim().is_empty() {
+        (
+            format!("没有匹配「{}」的任务", state.query.trim()),
+            "换个关键词，或清空搜索查看全部".to_string(),
+        )
+    } else if state.category != "all" {
+        (
+            "这个分类还没有任务".to_string(),
+            "切回「全部任务」看看".to_string(),
+        )
+    } else {
+        (
+            "还没有任务".to_string(),
+            "粘贴链接或磁力，或从浏览器扩展一键接续".to_string(),
+        )
+    };
+    let title = elide(ui, &title, theme::strong(), rect.width() - 40.0, p.text);
+    ui.painter().galley(
+        pos2(center.x - title.size().x * 0.5, center.y + 44.0),
+        title,
+        p.text,
+    );
+    let hint = elide(ui, &hint, theme::small(), rect.width() - 40.0, p.muted);
+    ui.painter().galley(
+        pos2(center.x - hint.size().x * 0.5, center.y + 66.0),
+        hint,
+        p.muted,
+    );
+
+    // 按钮放在文字下方，用真实控件（可点、可聚焦）。
+    let button_rect = Rect::from_center_size(pos2(center.x, center.y + 104.0), vec2(120.0, 32.0));
+    let response = ui.interact(
+        button_rect,
+        ui.make_persistent_id("empty-cta"),
+        Sense::click(),
+    );
+    let bg = if response.hovered() {
+        p.accent_hover
+    } else {
+        p.accent
+    };
+    ui.painter()
+        .rect_filled(button_rect, CornerRadius::same(theme::RADIUS_SM + 1), bg);
+    let label = if !state.query.trim().is_empty() {
+        "清空搜索"
+    } else if state.category != "all" {
+        "查看全部任务"
+    } else {
+        "添加任务"
+    };
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), theme::strong(), p.on_accent);
+    ui.painter().galley(
+        pos2(
+            button_rect.center().x - text.size().x * 0.5,
+            button_rect.center().y - text.size().y * 0.5,
+        ),
+        text,
+        p.on_accent,
+    );
+    if response.clicked() {
+        if !state.query.trim().is_empty() {
+            state.query.clear();
+        } else if state.category != "all" {
+            state.category = "all".to_string();
+        } else {
+            out.actions.push(Action::Add);
+            state.add.open();
+        }
+    }
+}
+
+/// 一处小工具：给测试与详情窗口复用「状态色 + 胶囊文案」。
+pub fn state_pill_width(ui: &Ui, state: &str) -> f32 {
+    let p = theme::pal(ui);
+    let galley = ui.painter().layout_no_wrap(
+        format::state_label(state).to_string(),
+        theme::small(),
+        p.text,
+    );
+    galley.size().x + 22.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_fill_the_width_without_overlap() {
+        let cols = columns(1160.0);
+        assert_eq!(cols.len(), 7, "宽窗口应显示全部列");
+        assert_eq!(cols[0].col, Col::Name);
+        // 每列都在前一列右侧，且不重叠。
+        for pair in cols.windows(2) {
+            assert!(
+                pair[0].x + pair[0].width <= pair[1].x,
+                "{:?} 与 {:?} 重叠",
+                pair[0].col,
+                pair[1].col
+            );
+        }
+        let last = cols.last().unwrap();
+        assert!(
+            last.x + last.width <= 1160.0,
+            "最后一列超出可用宽度：{}",
+            last.x + last.width
+        );
+    }
+
+    #[test]
+    fn narrow_width_drops_columns_instead_of_squeezing() {
+        let wide = columns(1160.0);
+        let narrow = columns(640.0);
+        assert!(narrow.len() < wide.len(), "窄窗口必须丢列");
+        // 丢的是末尾列，不是把名称压到不可读。
+        assert_eq!(narrow[0].col, Col::Name);
+        assert!(narrow[0].width >= NAME_MIN);
+        // 状态列永远保留：它是判断「任务怎么了」的必需信息。
+        assert!(narrow.iter().any(|c| c.col == Col::State));
+        assert!(!narrow.iter().any(|c| c.col == Col::Eta));
+    }
+
+    #[test]
+    fn every_column_has_a_sort_key() {
+        for (col, _, _, _) in FIXED {
+            assert_eq!(col.sort_key(), col.sort_key());
+        }
+        assert_eq!(Col::Name.sort_key(), SortKey::Name);
+        assert_eq!(Col::Eta.sort_key(), SortKey::Eta);
+    }
+
+    #[test]
+    fn numeric_columns_are_right_aligned() {
+        let cols = columns(1160.0);
+        for col in cols {
+            match col.col {
+                Col::Size | Col::Speed | Col::Eta => assert!(col.right, "{:?} 应右对齐", col.col),
+                Col::Name | Col::Category | Col::State | Col::Progress => {
+                    assert!(!col.right, "{:?} 应左对齐", col.col)
+                }
+            }
+        }
+    }
 }

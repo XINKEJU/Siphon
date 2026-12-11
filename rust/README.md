@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1–3 完成，egui 桌面 UI 与 macOS 自更新已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）、macOS 打包与自更新均已实现；远程控制 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.88 MB**（预算 10–17 MB），测试 1156 项全绿。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1–3 完成，egui 桌面 UI 与 macOS 自更新已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）、macOS 打包与自更新均已实现；远程控制 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.99 MB**（预算 10–17 MB），测试 1177 项全绿。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -45,8 +45,9 @@ rust/
     siphon-cli/          命令行客户端：24 个入口、退出码 0/1/2/3/4；令牌来自环境变量或 0600 文件
     siphon-app/          无界面宿主 siphon-rust：令牌落盘、管理器、REST 18801 + MCP 18802
     siphon-ui/           跨平台 GUI（二进制 siphon）：eframe 0.38 + glow + 系统 CJK 字体；
-                          同进程复用 siphon-app 后端，侧栏/任务表/工具栏/状态栏/添加对话框
-                          + 设置窗口（/config 读写 + 偏好持久化 + 更新分节）+ 进度详情窗口（含 BT 文件）
+                          同进程复用 siphon-app 后端；theme/icons 设计系统（配色令牌 + 自绘图标）
+                          + 菜单/工具栏/侧栏/自绘任务表（右键、连选、排序）/状态栏
+                          + 添加、队列、设置、进度详情四个窗口
     siphon-update/       自更新：版本比较 / 源策略 / feed 与 GitHub 解析 / SHA-256 /
                           Ed25519 验签 / .app 身份与代码签名校验 / 外部 helper 换包回滚
 ```
@@ -115,9 +116,9 @@ rust/
 | `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 131 |
 | `siphon-cli` | 完成（24 个入口 + `update`、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 59 |
 | `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
-| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、侧栏分类树/任务表/工具栏/状态栏/添加对话框、异步添加通道、亮暗主题与 100–200% 缩放 + 偏好持久化、设置窗口（`/config` 增量写入 + 后端 notes + **更新分节**）、进度详情窗口（BT 文件/上传/分享率）；更新线程与启动检查；25 项测试 + 真进程 REST 与设置往返验证） | 25 |
+| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、**设计系统**（配色令牌 / 8px 网格 / 自绘矢量图标）、菜单栏 + 分组工具栏 + 侧栏（分组计数、累计下载）+ 自绘任务表（分类彩色图标、状态胶囊、进度条、优先级徽标、可排序表头、Shift 连选、右键菜单）+ 状态栏（计数 / 吞吐 / 控制面弹层）；添加对话框（分类与队列下拉、保存位置、回车提交）、队列窗口、设置窗口（分节 + `/config` 增量写入 + 更新分节）、进度详情窗口（按 id 取含落点的完整体、BT 文件/上传/分享率）；亮暗主题 + 100–200% 缩放 + 偏好持久化；42 项测试 + 真进程 REST 与设置往返验证） | 42 |
 | `siphon-update` | 完成（GitHub Releases（Atom 优先 / 资产页 / REST 兜底 + 资产标记筛选）与自定义签名源；HTTPS-only、SHA-256、Ed25519、bundle 身份与 `codesign` 校验、helper 换包回滚；CLI `update` 与 GUI 共用） | 77 |
-| **合计** | | **1156** |
+| **合计** | | **1177** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-11 实测）。

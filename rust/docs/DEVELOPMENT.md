@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端、设置窗口与进度详情窗口；release 二进制 7.88 MB）。**自更新（检查 / 校验 / 替换 / 重启）已落地**（`siphon-update`，契约见 `shared/contracts/self-update.v1.md`）。**远程控制 / 扩展生态未开始**。当前 1156 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端、设置窗口与进度详情窗口；release 二进制 7.99 MB）。**自更新（检查 / 校验 / 替换 / 重启）已落地**（`siphon-update`，契约见 `shared/contracts/self-update.v1.md`）。**远程控制 / 扩展生态未开始**。当前 1177 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -532,6 +532,49 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-12：界面重做（设计系统 / 分类图标 / 四个窗口打磨）
+
+**起点是一张截图**：界面全是 egui 默认控件，工具栏一排灰图标，文件名前是一个
+空心方框，后端已有的优先级、队列、BT 文件选择、落点信息一个都没露出来。
+
+**先修数据，再修皮肤。** 三个"看起来是 UI 问题"的缺陷，根因都在契约层：
+
+| 现象 | 真因 | 修法 |
+|---|---|---|
+| 分类列全显示 `main`，侧栏分类计数恒为 0 | `TaskView` 没有 `category`，视图被投影成队列名 | `TaskView`/`/tasks` 增加 `category`；记录为空时按扩展名推导 |
+| 速度列永远是 `0 B/s` | `view_of` 把 `speed` 写死为 0（记录不存速度） | 控制面加 `SpeedMeter`：两次快照差 / 时间差，<50 ms 采样不算 |
+| 详情显示"尚未确定落点"，按钮全灰 | `/tasks` 刻意不返回 `destination` | 详情按 id 取完整体（`face.task`），与列表同节奏刷新 |
+
+**添加对话框原本是摆设**：`start_paused` 写成 `later`、分类/队列选项后端不读。
+本轮让 `AddRequest::options()` 真正转发 `category` / `queue` / `paused`，并在
+`add_url` 落到 `TaskRecord`（`paused` 直接以暂停态入库，调度器不会拉起）。
+`add_request` 抽成纯函数并加断言，防止字段名再次写错。
+
+**视觉层**：
+
+- `theme.rs`：深浅两套配色令牌（新增 violet / teal 两个识别色）、8px 网格间距、
+  字号阶梯、卡片/浮层/胶囊样式；`set_style_of(Light/Dark)` 两份都写，避免跟随
+  系统切换时被默认样式盖回去。
+- `icons.rs`：12 枚手绘矢量图标扩到 19 枚（Music/Archive/Doc/Code/Contrast/Moon 等），
+  零字体体积；图标按钮 28→30 px。
+- 任务表：分类色块图标（24 px 淡底 + 13 px 图形）、状态胶囊、进度条、优先级
+  徽标、可排序表头、Shift 按可见顺序连选、右键菜单、空态引导。
+- 工具栏分组 + 竖分隔线；状态栏把 REST/MCP 收进"控制面"弹层（可复制），
+  并补"暂停"计数；侧栏底部改为累计下载量（不再与状态栏重复显示速度）。
+- 设置窗口分节（常规 / 更新）+ 分隔线 + 主按钮；更新源下拉与字段标签统一。
+
+**验证证据**：
+
+- 1177 项测试全绿（+21：UI 42、api 84、runtime 134 中的新增项），clippy 0 警告，fmt 干净。
+- 真机截图逐项核对：主界面（6 条任务：2 下载中 / 2 暂停 / 2 完成）、详情窗口
+  （落点显示真实路径）、添加对话框（分类/队列下拉 + 保存位置）、设置窗口、
+  队列窗口、深色主题。
+- release 7.99 MiB（+0.11 MiB），zip 7.18 MiB；已装入 `/Applications/Siphon Rust.app`，
+  `/ping` 与鉴权 `/tasks` 正常。
+
+**仍未做**：列表内 hovers 行内快捷按钮、i18n、Windows/Linux 安装包。
+
 
 ### 2026-12-11：自更新（检查 → 校验 → 替换 → 重启）
 

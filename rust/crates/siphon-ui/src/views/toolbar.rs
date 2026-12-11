@@ -1,10 +1,16 @@
-//! 顶部工具栏：添加任务、任务动作、详情/设置、查询与主题/缩放入口。
+//! 菜单栏与工具栏。
+//!
+//! 两者都不执行业务动作：只把点击翻译成 [`Action`]，由 `app` 层换成控制面
+//! 调用。这样「哪些按钮存在」与「按钮真能干什么」分开可测，也避免绘制层
+//! 悄悄持有后端句柄。
 
-use egui::Ui;
+use egui::{Align, CornerRadius, Layout, Margin, Sense, Stroke, Ui, vec2};
 
-use crate::model::UiState;
+use crate::icons::{self, Icon};
+use crate::model::{PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, UiState};
+use crate::theme;
 
-/// 工具栏动作；由 `app` 层翻译成控制面调用。
+/// 界面动作。新增动作时**必须**同时在 `app` 层实现，否则点了没反应比没有按钮更糟。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Add,
@@ -13,67 +19,257 @@ pub enum Action {
     Start,
     Remove,
     Detail,
-    Settings,
+    PauseAll,
+    ResumeAll,
+    RemoveCompleted,
+    SetPriority(i32),
+    CopyLink,
+    OpenFolder,
+    OpenSettings,
+    OpenQueues,
+    OpenDataDir,
+    OpenHomepage,
+    About,
+    CheckUpdate,
     ToggleTheme,
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToggleQueue { name: String, start: bool },
+    Quit,
 }
 
-pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<Action> {
-    let mut action = None;
+/// 菜单栏：把能力按「文件 / 任务 / 视图 / 帮助」摊开。
+///
+/// egui 没有原生菜单栏，这条 30px 的横条是 macOS 菜单的等价物。它同时解决
+/// 一个实际问题：工具栏只能放最常用的动作，其余功能（清除已完成、缩放、
+/// 关于）此前根本没有入口。
+pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
+    let p = theme::pal(ui);
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button("文件", |ui| {
+            if item(ui, "添加任务", "⌘N", true) {
+                actions.push(Action::Add);
+            }
+            if item(ui, "检查更新", "", true) {
+                actions.push(Action::CheckUpdate);
+            }
+            if item(ui, "打开数据目录", "", true) {
+                actions.push(Action::OpenDataDir);
+            }
+            ui.separator();
+            if item(ui, "设置…", "⌘,", true) {
+                actions.push(Action::OpenSettings);
+            }
+            ui.separator();
+            if item(ui, "退出 Siphon", "⌘Q", true) {
+                actions.push(Action::Quit);
+            }
+        });
+
+        ui.menu_button("任务", |ui| {
+            let has = !state.selected.is_empty();
+            let single = state.selected.len() == 1;
+            if item(ui, "开始所选", "", has) {
+                actions.push(Action::Start);
+            }
+            if item(ui, "暂停所选", "", has) {
+                actions.push(Action::Pause);
+            }
+            if item(ui, "全部开始", "", state.counts().paused > 0) {
+                actions.push(Action::ResumeAll);
+            }
+            if item(ui, "全部暂停", "", state.counts().running() > 0) {
+                actions.push(Action::PauseAll);
+            }
+            ui.separator();
+            if item(ui, "优先级：高", "", single) {
+                actions.push(Action::SetPriority(PRIORITY_HIGH));
+            }
+            if item(ui, "优先级：普通", "", single) {
+                actions.push(Action::SetPriority(PRIORITY_NORMAL));
+            }
+            if item(ui, "优先级：低", "", single) {
+                actions.push(Action::SetPriority(PRIORITY_LOW));
+            }
+            ui.separator();
+            if item(ui, "在访达中显示", "", single) {
+                actions.push(Action::OpenFolder);
+            }
+            if item(ui, "复制链接", "", single) {
+                actions.push(Action::CopyLink);
+            }
+            if item(ui, "移除所选…", "⌫", has) {
+                actions.push(Action::Remove);
+            }
+            if item(ui, "清除已完成", "", state.counts().done > 0) {
+                actions.push(Action::RemoveCompleted);
+            }
+        });
+
+        ui.menu_button("视图", |ui| {
+            let theme_label = if state.dark_mode {
+                "切换到浅色外观"
+            } else {
+                "切换到深色外观"
+            };
+            if item(ui, theme_label, "", true) {
+                actions.push(Action::ToggleTheme);
+            }
+            ui.separator();
+            if item(ui, "放大", "⌘+", state.zoom < 2.0) {
+                actions.push(Action::ZoomIn);
+            }
+            if item(ui, "缩小", "⌘-", state.zoom > 0.5) {
+                actions.push(Action::ZoomOut);
+            }
+            if item(ui, "实际大小", "⌘0", (state.zoom - 1.0).abs() > 0.001) {
+                actions.push(Action::ZoomReset);
+            }
+            ui.separator();
+            if item(ui, "队列…", "", true) {
+                actions.push(Action::OpenQueues);
+            }
+        });
+
+        ui.menu_button("帮助", |ui| {
+            if item(ui, "关于 Siphon", "", true) {
+                actions.push(Action::About);
+            }
+            if item(ui, "项目主页", "", true) {
+                actions.push(Action::OpenHomepage);
+            }
+        });
+
+        // 右上角常驻的事实：有多少任务在跑。菜单栏不抢工具栏的位置，但可以
+        // 承载「一眼可读」的状态。
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            summary(ui, &p, &state.counts());
+        });
+    });
+}
+
+/// 菜单栏右侧的任务摘要：`进行中 2 · 等待 1 · 已完成 12`。
+fn summary(ui: &mut Ui, p: &theme::Palette, counts: &crate::model::Counts) {
+    let text = if counts.total == 0 {
+        "就绪".to_string()
+    } else {
+        format!(
+            "进行中 {} · 等待 {} · 已完成 {}",
+            counts.active, counts.waiting, counts.done
+        )
+    };
+    let color = if counts.active > 0 { p.accent } else { p.faint };
+    ui.label(egui::RichText::new(text).font(theme::small()).color(color));
+}
+
+/// 工具栏一行。左侧主按钮 + 常用动作，右侧搜索与全局入口。
+pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
+    let p = theme::pal(ui);
     ui.horizontal(|ui| {
-        if ui.button("添加任务").clicked() {
-            state.add.open();
-            action = Some(Action::Add);
-        }
-        ui.separator();
-        let has_selection = !state.selected.is_empty();
-        if ui.button("暂停").clicked() && has_selection {
-            action = Some(Action::Pause);
-        }
-        if ui.button("继续").clicked() && has_selection {
-            action = Some(Action::Resume);
-        }
-        if ui.button("开始").clicked() && has_selection {
-            action = Some(Action::Start);
-        }
-        if ui.button("移除").clicked() && has_selection {
-            state.confirm_remove = true;
-        }
-        // 详情一次只看一个任务；多选时禁用，避免「到底看哪个」的歧义。
-        if ui
-            .add_enabled(state.selected.len() == 1, egui::Button::new("详情"))
+        ui.set_height(32.0);
+        if icons::primary(ui, Icon::Add, "添加任务", true)
+            .on_hover_text("添加链接、磁力或本地路径（⌘N）")
             .clicked()
         {
-            action = Some(Action::Detail);
+            actions.push(Action::Add);
         }
-        if ui.button("设置").clicked() {
-            action = Some(Action::Settings);
+        separator(ui, &p);
+
+        let has = !state.selected.is_empty();
+        let single = state.selected.len() == 1;
+        if icons::button(ui, Icon::Play, "开始所选（⌘R）", has).clicked() {
+            actions.push(Action::Start);
         }
-        ui.separator();
-        ui.label("搜索");
-        ui.text_edit_singleline(&mut state.query);
+        if icons::button(ui, Icon::Pause, "暂停所选（⌘P）", has).clicked() {
+            actions.push(Action::Pause);
+        }
+        if icons::button(ui, Icon::Trash, "移除所选（⌫）", has).clicked() {
+            state.confirm_remove = true;
+        }
+        if icons::button(ui, Icon::Info, "任务详情（双击行）", single).clicked() {
+            actions.push(Action::Detail);
+        }
+        separator(ui, &p);
+        if icons::ghost(ui, Icon::List, "队列", true)
+            .on_hover_text("查看队列并发与启停")
+            .clicked()
+        {
+            actions.push(Action::OpenQueues);
+        }
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let theme_tip = if state.dark_mode {
+                "切换到浅色外观"
+            } else {
+                "切换到深色外观"
+            };
+            if icons::button(ui, Icon::Contrast, theme_tip, true).clicked() {
+                actions.push(Action::ToggleTheme);
+            }
+            if icons::button(ui, Icon::Gear, "设置（⌘,）", true).clicked() {
+                actions.push(Action::OpenSettings);
+            }
+            ui.add_space(2.0);
+            search(ui, state);
+        });
     });
-    ui.horizontal(|ui| {
-        ui.label(format!("缩放 {}%", (state.zoom * 100.0).round() as i32));
-        if ui.small_button("-").clicked() {
-            action = Some(Action::ZoomOut);
-        }
-        if ui.small_button("重置").clicked() {
-            action = Some(Action::ZoomReset);
-        }
-        if ui.small_button("+").clicked() {
-            action = Some(Action::ZoomIn);
-        }
-        let theme = if state.dark_mode {
-            "切换到浅色"
-        } else {
-            "切换到深色"
-        };
-        if ui.button(theme).clicked() {
-            action = Some(Action::ToggleTheme);
-        }
-    });
-    action
+}
+
+/// 搜索框：图标 + 无边框输入 + 清空按钮，整体像一个输入框。
+fn search(ui: &mut Ui, state: &mut UiState) {
+    let p = theme::pal(ui);
+    egui::Frame::new()
+        .fill(p.input)
+        .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
+                Icon::Search.paint(ui.painter(), rect, p.faint);
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut state.query)
+                        .hint_text("搜索文件名或链接")
+                        .frame(egui::Frame::NONE)
+                        .desired_width(150.0)
+                        .text_color(p.text),
+                );
+                if !state.query.is_empty()
+                    && icons::button(ui, Icon::Close, "清空搜索", true).clicked()
+                {
+                    state.query.clear();
+                    response.request_focus();
+                }
+            });
+        });
+}
+
+/// 竖分隔线：不占满整行，留出上下呼吸空间。
+fn separator(ui: &mut Ui, p: &theme::Palette) {
+    ui.add_space(3.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
+    ui.painter()
+        .vline(rect.center().x, rect.y_range(), Stroke::new(1.0, p.border));
+    ui.add_space(3.0);
+}
+
+/// 菜单项。返回 `true` 表示被点击，并顺手关掉菜单。
+fn item(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+    let text = if shortcut.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label}    {shortcut}")
+    };
+    let clicked = ui
+        .add_enabled(
+            enabled,
+            egui::Button::new(text)
+                .frame(false)
+                .min_size(vec2(168.0, 24.0)),
+        )
+        .clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
 }

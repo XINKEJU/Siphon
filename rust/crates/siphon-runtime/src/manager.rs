@@ -587,6 +587,29 @@ impl DownloadManager {
                     req.proto,
                 );
                 record.queue_name = queue_name.clone();
+                // 显式分类 / 队列 / 添加后暂停。分类为空时保持 `None`，让视图
+                // 按扩展名推导；写空串反而会让侧栏分类计数全部落空。
+                if let Some(category) = options
+                    .get("category")
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+                {
+                    record.category = Some(category.to_string());
+                }
+                if let Some(queue) = options
+                    .get("queue")
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+                {
+                    record.queue_name = queue.to_string();
+                }
+                if options
+                    .get("paused")
+                    .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                {
+                    // `paused` 不是 pending，因此不会被 `start_pending` 选中。
+                    record.state = "paused".to_string();
+                }
                 // `origin` 是用户粘贴的原文：适配器给的是短命直链，重试要重新解析。
                 record.origin = Some(req.origin);
                 if !req.options.is_empty() {

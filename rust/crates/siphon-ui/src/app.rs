@@ -2,10 +2,17 @@
 //!
 //! # 线程模型
 //!
-//! `logic()` 每 500 ms 从 `ControlBackend` 拉一次任务快照；快照读取是内存操作，
-//! 可以直接在主线程做。**只有 `add`（可能触发 yt-dlp 解析与文件名探测）走后台
-//! 线程**，结果经 channel 回传，避免阻塞 UI 帧。暂停/继续/删除是内存操作，
-//! 也在主线程直接执行，但结果一律写进 `notice`，不允许静默失败。
+//! `logic()` 每 500 ms 从 `ControlBackend` 拉一次任务/队列快照；快照读取是
+//! 内存操作，可以直接在主线程做。**只有 `add`（可能触发 yt-dlp 解析与文件名
+//! 探测）与更新检查/安装走后台线程**，结果经 channel 回传，避免阻塞 UI 帧。
+//! 暂停/继续/删除/优先级/队列启停都是内存操作，也在主线程直接执行，但结果
+//! 一律写进 `notice` —— 静默失败会让用户以为按钮坏了。
+//!
+//! # 布局
+//!
+//! 窗口由四条面板拼成：菜单栏 → 工具栏 → 侧栏/内容 → 状态栏。全部用
+//! `*_panel::show_inside`，因为它们能正确处理「谁占满剩余高度」，自己算
+//! `available_height()` 减去若干固定高度会在缩放时错位。
 
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -15,7 +22,9 @@ use siphon_api::control::{ActOutcome, AddRequest, ConfigView};
 use siphon_core::mdm_contract::AddAnswer;
 
 use crate::model::{CategoryNode, UiState, build_config_patch};
-use crate::views::{detail, dialogs, settings, sidebar, status_bar, task_table, toolbar};
+use crate::theme;
+use crate::views::toolbar::Action;
+use crate::views::{detail, dialogs, queues, settings, sidebar, status_bar, task_table, toolbar};
 
 pub const USAGE: &str = "\
 Siphon — 跨平台桌面下载器（egui / glow）
@@ -31,6 +40,9 @@ Usage: siphon [options]
   --help, -h             本说明
 
 GUI 启动时 REST / MCP 同样监听，浏览器扩展与 CLI 可直接连上。";
+
+/// 项目主页（帮助菜单里的「项目主页」）。
+const HOMEPAGE: &str = "https://github.com/XINKEJU/Siphon";
 
 /// GUI 参数与无界面宿主一致，直接复用其解析器；只替换 USAGE 文案。
 pub fn parse_args(
@@ -82,11 +94,13 @@ pub struct SiphonApp {
     /// 安装助手已启动：下一帧关闭窗口，让进程退出给它让位。
     exit_after_install: bool,
     next_refresh: Option<std::time::Instant>,
-    /// 上次已应用到 egui 的主题/缩放，避免每帧重设 visuals（egui 会重建样式）。
+    /// 上次已应用到 egui 的主题/缩放，避免每帧重设样式（egui 会重建样式）。
     applied_theme: Option<(bool, f32)>,
     /// REST 与 MCP 的展示地址（在 creator 里拿到 runtime 后填）。
     rest: String,
     mcp: Option<String>,
+    /// 数据目录：帮助菜单的「打开数据目录」与启动清理都要用。
+    data_dir: std::path::PathBuf,
     /// GUI 私有偏好文件（数据目录下），只存主题/缩放，不进控制面。
     preferences_path: std::path::PathBuf,
     /// 上次写盘的偏好，避免每次缩放都落盘。
@@ -121,14 +135,14 @@ impl SiphonApp {
         let mcp = runtime.mcp_addr.map(|addr| format!("http://{addr}/mcp"));
 
         // 外观偏好从数据目录恢复；读不到就用默认值，不阻止启动。
-        let preferences_path = runtime.options.data_dir.join("ui-preferences.json");
+        let data_dir = runtime.options.data_dir.clone();
+        let preferences_path = data_dir.join("ui-preferences.json");
         let saved_preferences = crate::preferences::load(&preferences_path);
         let mut state = UiState::new();
         state.dark_mode = saved_preferences.dark_mode;
         state.zoom = saved_preferences.zoom;
 
         // 更新线程：网络与安装都是阻塞操作，不能放在 UI 帧里做。
-        let data_dir = runtime.options.data_dir.clone();
         let update_config = siphon_update::Config::detect(data_dir.clone());
         let update_prefs =
             siphon_update::Preferences::load(&siphon_update::preferences_path(&data_dir));
@@ -190,7 +204,10 @@ impl SiphonApp {
         // 启动检查不阻塞：命令进队列，结果稍后作为事件到达。
         let _ = update_tx.send(UpdateCommand::CheckOnLaunch);
 
-        // 演示 / 界面自动化用：egui 窗口没有菜单栏，设置只能靠点击进入，
+        // 启动时就把配置读一次：添加对话框要显示「保存到」、环境变量直接打开
+        // 设置窗口时也不能是空白表单。读本地后端，代价可以忽略。
+        state.settings.reload(&runtime.face.config());
+        // 演示 / 界面自动化用：egui 窗口没有原生菜单，设置只能靠点击进入，
         // 截图与回归脚本需要一个确定入口。只读环境变量，不影响正常启动。
         if std::env::var_os("SIPHON_UI_OPEN_SETTINGS").is_some() {
             state.settings.open = true;
@@ -209,6 +226,7 @@ impl SiphonApp {
             applied_theme: None,
             rest,
             mcp,
+            data_dir,
             preferences_path,
             saved_preferences,
         }
@@ -375,6 +393,35 @@ impl SiphonApp {
             .map(|task| task.id.clone())
             .collect();
         self.state.selected.retain(|id| alive.contains(id));
+        self.refresh_queues();
+        // 界面自动化 / 截图用：直接打开某个窗口，省掉「点开某个任务」这一步。
+        // 只读环境变量，不影响正常使用。
+        if std::env::var_os("SIPHON_UI_OPEN_DETAIL").is_some()
+            && self.state.detail.is_none()
+            && let Some(task) = self.state.tasks.first()
+        {
+            self.state.detail = Some(task.id.clone());
+        }
+        if std::env::var_os("SIPHON_UI_OPEN_QUEUES").is_some() {
+            self.state.queues_open = true;
+        }
+        if std::env::var_os("SIPHON_UI_OPEN_ADD").is_some() {
+            self.state.add.open();
+        }
+        // 详情窗口要显示保存位置，而 `/tasks` 列表刻意不返回它。这里按 id
+        // 取一次完整体，跟着 500 ms 的刷新走；逐帧取会把速度采样打乱。
+        self.state.detail_task = self
+            .state
+            .detail
+            .as_ref()
+            .and_then(|id| self.runtime.face.task(id));
+    }
+
+    /// 队列是低频变化的数据，跟着 500 ms 的刷新节奏一起读即可。
+    fn refresh_queues(&mut self) {
+        let (global, queues) = self.runtime.face.queues();
+        self.state.global_concurrent = global;
+        self.state.queues = queues;
     }
 
     fn act(&mut self, act: &str) {
@@ -384,43 +431,111 @@ impl SiphonApp {
             return;
         }
         let outcome: ActOutcome = self.runtime.face.act(act, &ids);
+        let label = act_label(act);
         self.state.notice = if outcome.done {
-            format!("已执行：{act}（{} 项）", ids.len())
+            format!("{label}（{} 项）", ids.len())
         } else {
-            format!("{act} 未能执行：{}", outcome.why.unwrap_or_default())
+            format!("{label}未执行：{}", outcome.why.unwrap_or_default())
         };
         self.refresh();
     }
 
-    fn submit_add(&mut self) {
-        let dialog = &self.state.add;
-        let url = dialog.url.trim().to_string();
-        if url.is_empty() {
-            self.state.add.error = "请输入链接".to_string();
+    /// 批量动作：按状态挑出目标，而不是把「全部」硬塞给后端。
+    fn act_all(&mut self, act: &str, want: fn(&str) -> bool) {
+        let ids: Vec<String> = self
+            .state
+            .tasks
+            .iter()
+            .filter(|task| want(&task.state))
+            .map(|task| task.id.clone())
+            .collect();
+        let label = act_label(act);
+        if ids.is_empty() {
+            self.state.notice = format!("没有需要{label}的任务");
             return;
         }
-        let mut raw = json!({"url": url});
-        if !dialog.name.trim().is_empty() {
-            raw["name"] = json!(dialog.name.trim());
+        let outcome: ActOutcome = self.runtime.face.act(act, &ids);
+        self.state.notice = if outcome.done {
+            format!("{label}（{} 项）", ids.len())
+        } else {
+            format!("{label}未执行：{}", outcome.why.unwrap_or_default())
+        };
+        self.refresh();
+    }
+
+    fn set_priority(&mut self, priority: i32) {
+        let ids = self.state.selected_ids();
+        if ids.is_empty() {
+            self.state.notice = "请先选择任务".to_string();
+            return;
         }
-        if !dialog.category.trim().is_empty() {
-            raw["category"] = json!(dialog.category.trim());
+        let mut refused = 0;
+        for id in &ids {
+            if !self.runtime.face.set_priority(id, priority).done {
+                refused += 1;
+            }
         }
-        if !dialog.queue.trim().is_empty() {
-            raw["queue"] = json!(dialog.queue.trim());
+        let band = crate::model::priority_label(priority);
+        self.state.notice = if refused == 0 {
+            format!("优先级已设为「{band}」（{} 项）", ids.len())
+        } else {
+            format!("{refused} 项优先级未能修改")
+        };
+        self.refresh();
+    }
+
+    /// 复制第一个所选任务的链接。
+    fn copy_link(&mut self, ctx: &egui::Context) {
+        let Some(task) = self.selected_task() else {
+            self.state.notice = "请先选择一个任务".to_string();
+            return;
+        };
+        ctx.copy_text(task.url.clone());
+        self.state.notice = "链接已复制".to_string();
+    }
+
+    fn reveal(&mut self) {
+        let Some(task) = self.selected_task() else {
+            self.state.notice = "请先选择一个任务".to_string();
+            return;
+        };
+        let Some(path) = task.destination.clone() else {
+            self.state.notice = "这个任务还没有落点（可能仍在等待开始）".to_string();
+            return;
+        };
+        if let Err(error) = crate::shell::reveal(std::path::Path::new(&path)) {
+            self.state.notice = error;
         }
-        if dialog.start_paused {
-            raw["later"] = json!(true);
-        }
-        let request = AddRequest {
-            url,
-            name: if dialog.name.trim().is_empty() {
-                None
-            } else {
-                Some(dialog.name.trim().to_string())
-            },
-            raw,
-            ..AddRequest::default()
+    }
+
+    /// 当前选中的唯一任务（多选时取第一个，用于「详情」这类单目标动作）。
+    fn selected_task(&self) -> Option<&siphon_api::control::TaskView> {
+        let id = self.state.selected.iter().next()?;
+        self.state.tasks.iter().find(|task| &task.id == id)
+    }
+
+    fn toggle_queue(&mut self, name: &str, start: bool) {
+        let action = if start { "start_queue" } else { "stop_queue" };
+        let outcome = self.runtime.face.queue_action(action, Some(name));
+        self.state.notice = if outcome.done {
+            format!("队列「{name}」已{}", if start { "启动" } else { "停止" })
+        } else {
+            format!(
+                "队列「{name}」未能{}：{}",
+                if start { "启动" } else { "停止" },
+                outcome.why.unwrap_or_default()
+            )
+        };
+        self.refresh_queues();
+    }
+
+    fn submit_add(&mut self) {
+        let request = match add_request(&self.state.add) {
+            Ok(request) => request,
+            Err(error) => {
+                self.state.add.error = error;
+                return;
+            }
         };
         if let Err(error) = self.add_tx.send(request) {
             self.state.add.error = format!("添加线程已退出：{error}");
@@ -434,21 +549,103 @@ impl SiphonApp {
         self.state.notice = "正在添加任务…".to_string();
     }
 
-    fn apply_action(&mut self, action: toolbar::Action) {
-        match action {
-            toolbar::Action::Add => self.state.add.open(),
-            toolbar::Action::Pause => self.act("pause"),
-            toolbar::Action::Resume => self.act("resume"),
-            toolbar::Action::Start => self.act("start"),
-            toolbar::Action::Remove => self.act("remove"),
-            toolbar::Action::Detail => {
-                self.state.detail = self.state.selected.iter().next().cloned();
+    /// 键盘快捷键。文本输入获得焦点时一律不接管，否则在搜索框里按退格
+    /// 会变成「移除任务」。
+    fn shortcuts(&self, ctx: &egui::Context) -> Vec<Action> {
+        if ctx.egui_wants_keyboard_input() {
+            return Vec::new();
+        }
+        ctx.input(|input| {
+            let mut out = Vec::new();
+            let command = input.modifiers.command;
+            if command {
+                if input.key_pressed(egui::Key::N) {
+                    out.push(Action::Add);
+                }
+                if input.key_pressed(egui::Key::Comma) {
+                    out.push(Action::OpenSettings);
+                }
+                if input.key_pressed(egui::Key::Q) {
+                    out.push(Action::Quit);
+                }
+                if input.key_pressed(egui::Key::R) {
+                    out.push(Action::Start);
+                }
+                if input.key_pressed(egui::Key::P) {
+                    out.push(Action::Pause);
+                }
+                if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
+                    out.push(Action::ZoomIn);
+                }
+                if input.key_pressed(egui::Key::Minus) {
+                    out.push(Action::ZoomOut);
+                }
+                if input.key_pressed(egui::Key::Num0) {
+                    out.push(Action::ZoomReset);
+                }
+            } else if input.key_pressed(egui::Key::Delete)
+                || input.key_pressed(egui::Key::Backspace)
+            {
+                out.push(Action::Remove);
+            } else if input.key_pressed(egui::Key::Space) {
+                // 空格 = 暂停/继续切换，和多数下载器一致。
+                out.push(Action::Pause);
             }
-            toolbar::Action::Settings => self.open_settings(),
-            toolbar::Action::ToggleTheme => self.state.dark_mode = !self.state.dark_mode,
-            toolbar::Action::ZoomIn => self.state.zoom = (self.state.zoom + 0.1).min(2.0),
-            toolbar::Action::ZoomOut => self.state.zoom = (self.state.zoom - 0.1).max(0.5),
-            toolbar::Action::ZoomReset => self.state.zoom = 1.0,
+            out
+        })
+    }
+
+    fn apply_action(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::Add => self.state.add.open(),
+            Action::Pause => self.act("pause"),
+            Action::Resume | Action::Start => self.act("start"),
+            Action::Remove => {
+                if self.state.selected.is_empty() {
+                    self.state.notice = "请先选择任务".to_string();
+                } else {
+                    self.state.confirm_remove = true;
+                }
+            }
+            Action::Detail => {
+                if self.state.selected.len() == 1 {
+                    self.state.detail = self.state.selected.iter().next().cloned();
+                }
+            }
+            Action::PauseAll => {
+                self.act_all("pause", |state| matches!(state, "active" | "pending"))
+            }
+            Action::ResumeAll => self.act_all("start", |state| state == "paused"),
+            Action::RemoveCompleted => self.act_all("remove", |state| state == "completed"),
+            Action::SetPriority(priority) => self.set_priority(priority),
+            Action::CopyLink => self.copy_link(ctx),
+            Action::OpenFolder => self.reveal(),
+            Action::OpenSettings => self.open_settings(),
+            Action::OpenQueues => {
+                self.refresh_queues();
+                self.state.queues_open = true;
+            }
+            Action::OpenDataDir => {
+                if let Err(error) = crate::shell::open_path(&self.data_dir) {
+                    self.state.notice = error;
+                }
+            }
+            Action::OpenHomepage => {
+                if let Err(error) = crate::shell::open_url(HOMEPAGE) {
+                    self.state.notice = error;
+                }
+            }
+            Action::About => self.state.about_open = true,
+            Action::CheckUpdate => {
+                self.state.settings.open = true;
+                self.request_check();
+            }
+            Action::ToggleTheme => self.state.dark_mode = !self.state.dark_mode,
+            Action::ZoomIn => self.state.zoom = (self.state.zoom + 0.1).min(2.0),
+            Action::ZoomOut => self.state.zoom = (self.state.zoom - 0.1).max(0.5),
+            Action::ZoomReset => self.state.zoom = 1.0,
+            Action::ToggleQueue { name, start } => self.toggle_queue(&name, start),
+            Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 
@@ -457,14 +654,17 @@ impl SiphonApp {
         if self.applied_theme == Some(wanted) {
             return;
         }
-        ctx.set_zoom_factor(self.state.zoom);
-        let visuals = if self.state.dark_mode {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        };
-        ctx.set_visuals(visuals);
+        theme::apply(ctx, self.state.dark_mode, self.state.zoom);
         self.applied_theme = Some(wanted);
+    }
+}
+
+fn act_label(act: &str) -> &'static str {
+    match act {
+        "pause" => "已暂停",
+        "start" | "resume" => "已开始",
+        "remove" | "delete" => "已移除",
+        _ => "已执行",
     }
 }
 
@@ -494,39 +694,107 @@ fn custom_categories(runtime: &siphon_app::Runtime) -> Vec<CategoryNode> {
     nodes
 }
 
+/// 把对话框内容折成一次添加请求。
+///
+/// 抽成纯函数是为了可断言**字段名**：这些键必须是控制面认识的
+/// （`category` / `queue` / `paused`），写错一个字符界面上不会报错，
+/// 只会「勾了也不生效」。
+fn add_request(dialog: &crate::model::AddDialog) -> Result<AddRequest, String> {
+    let url = dialog.url.trim().to_string();
+    if url.is_empty() {
+        return Err("请输入链接".to_string());
+    }
+    let mut raw = json!({ "url": url });
+    let name = dialog.name.trim();
+    if !name.is_empty() {
+        raw["name"] = json!(name);
+    }
+    if !dialog.category.trim().is_empty() {
+        raw["category"] = json!(dialog.category.trim());
+    }
+    if !dialog.queue.trim().is_empty() {
+        raw["queue"] = json!(dialog.queue.trim());
+    }
+    if dialog.start_paused {
+        raw["paused"] = json!(true);
+    }
+    Ok(AddRequest {
+        url,
+        name: (!name.is_empty()).then(|| name.to_string()),
+        raw,
+        ..AddRequest::default()
+    })
+}
+
 impl eframe::App for SiphonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.apply_theme(ui.ctx());
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(action) = toolbar::show(ui, &mut self.state) {
-                self.apply_action(action);
-            }
-            ui.separator();
-            ui.horizontal_top(|ui| {
-                let sidebar_width = 150.0;
-                ui.allocate_ui_with_layout(
-                    [sidebar_width, ui.available_height()].into(),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        egui::Frame::new().show(ui, |ui| {
-                            sidebar::show(ui, &mut self.state, &self.categories);
-                        });
-                    },
-                );
-                ui.separator();
-                ui.vertical(|ui| {
-                    if let Some(id) = task_table::show(ui, &mut self.state) {
-                        self.state.detail = Some(id);
-                    }
-                });
+        let p = theme::pal(ui);
+        ui.painter().rect_filled(ui.max_rect(), 0, p.bg);
+
+        let mut actions = self.shortcuts(ui.ctx());
+
+        egui::Panel::top("menu-bar")
+            .exact_size(theme::MENUBAR_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::symmetric(10, 1)),
+            )
+            .show(ui, |ui| toolbar::menu(ui, &self.state, &mut actions));
+
+        egui::Panel::top("toolbar")
+            .exact_size(theme::TOOLBAR_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::symmetric(14, 9)),
+            )
+            .show(ui, |ui| toolbar::show(ui, &mut self.state, &mut actions));
+
+        egui::Panel::bottom("status-bar")
+            .exact_size(theme::STATUS_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::symmetric(14, 4)),
+            )
+            .show(ui, |ui| {
+                if let Some(status) =
+                    status_bar::show(ui, &self.state, &self.rest, self.mcp.as_deref())
+                {
+                    actions.push(match status {
+                        status_bar::StatusAction::OpenSettings => Action::OpenSettings,
+                        status_bar::StatusAction::OpenQueues => Action::OpenQueues,
+                    });
+                }
             });
-            ui.separator();
-            if status_bar::show(ui, &self.state, &self.rest, self.mcp.as_deref())
-                == Some(status_bar::StatusAction::OpenSettings)
-            {
-                self.open_settings();
-            }
-        });
+
+        egui::Panel::left("sidebar")
+            .exact_size(theme::SIDEBAR_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.sidebar)
+                    .inner_margin(egui::Margin::symmetric(10, 10)),
+            )
+            .show(ui, |ui| {
+                sidebar::show(ui, &mut self.state, &self.categories, &mut actions)
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::ZERO),
+            )
+            .show(ui, |ui| {
+                let outcome = task_table::show(ui, &mut self.state);
+                if let Some(id) = outcome.opened {
+                    self.state.detail = Some(id);
+                }
+                actions.extend(outcome.actions);
+            });
 
         if dialogs::show_add(ui, &mut self.state).is_some() {
             self.submit_add();
@@ -536,6 +804,7 @@ impl eframe::App for SiphonApp {
         {
             self.act("remove");
         }
+        dialogs::about(ui, &mut self.state);
 
         // 设置窗口：动作由绘制层返回，app 层翻译成后端读写。
         if let Some(action) = settings::show(ui, &mut self.state) {
@@ -555,19 +824,57 @@ impl eframe::App for SiphonApp {
             }
         }
 
+        actions.extend(queues::show(ui, &mut self.state));
+
         // 详情窗口：按 id 回查当前任务，刷新后仍跟着同一任务；BT 详情按需取。
-        // 先把目标克隆成拥有值，避免持有 state.tasks 的引用跨越 `&mut state`。
         let target = self.state.detail.clone();
-        let detail = target.as_ref().and_then(|id| {
-            let task = self.state.tasks.iter().find(|task| &task.id == id)?.clone();
+        let detail_data = target.as_ref().and_then(|id| {
+            // 优先用完整体（带落点）；拿不到时退回列表视图，窗口至少还能显示
+            // 状态与进度，而不是变成空白。
+            let task = self
+                .state
+                .detail_task
+                .clone()
+                .filter(|task| &task.id == id)
+                .or_else(|| {
+                    self.state
+                        .tasks
+                        .iter()
+                        .find(|task| &task.id == id)?
+                        .clone()
+                        .into()
+                })?;
             let torrent = self.runtime.face.torrent(id);
             Some((task, torrent))
         });
-        let detail_view = detail.as_ref().map(|(task, torrent)| detail::DetailData {
-            task,
-            torrent: torrent.as_ref(),
-        });
-        detail::show(ui, &mut self.state, detail_view);
+        let detail_view = detail_data
+            .as_ref()
+            .map(|(task, torrent)| detail::DetailData {
+                task,
+                torrent: torrent.as_ref(),
+            });
+        let detail_outcome = detail::show(ui, &mut self.state, detail_view);
+        actions.extend(detail_outcome.actions);
+        if let (Some(indexes), Some(id)) = (detail_outcome.torrent_select, target.as_ref()) {
+            let outcome = self.runtime.face.torrent_select(id, &indexes);
+            self.state.notice = if outcome.done {
+                format!("已更新文件选择（{} 个）", indexes.len())
+            } else {
+                format!("文件选择未能更新：{}", outcome.why.unwrap_or_default())
+            };
+        }
+        if let Some(id) = detail_outcome.torrent_recheck.as_ref() {
+            let outcome = self.runtime.face.torrent_recheck(id);
+            self.state.notice = if outcome.done {
+                "已开始重校验".to_string()
+            } else {
+                format!("重校验未能开始：{}", outcome.why.unwrap_or_default())
+            };
+        }
+
+        for action in actions {
+            self.apply_action(ui.ctx(), action);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -599,8 +906,8 @@ pub fn launch(options: siphon_app::Options) -> Result<(), Box<dyn std::error::Er
     let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Siphon")
-            .with_inner_size([1160.0, 720.0])
-            .with_min_inner_size([820.0, 520.0]),
+            .with_inner_size([1180.0, 760.0])
+            .with_min_inner_size([860.0, 540.0]),
         ..Default::default()
     };
     native_options.renderer = eframe::Renderer::Glow;
@@ -619,6 +926,41 @@ pub fn launch(options: siphon_app::Options) -> Result<(), Box<dyn std::error::Er
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn add_request_uses_the_field_names_the_backend_reads() {
+        let dialog = crate::model::AddDialog {
+            url: "  https://example.com/a.mp3  ".to_string(),
+            category: "music".to_string(),
+            queue: "main".to_string(),
+            start_paused: true,
+            ..Default::default()
+        };
+        let request = add_request(&dialog).unwrap();
+        assert_eq!(request.url, "https://example.com/a.mp3");
+        assert_eq!(request.raw["category"], json!("music"));
+        assert_eq!(request.raw["queue"], json!("main"));
+        // 「添加后暂停」必须落在 `paused`；写成 `later` 之类的别名后端不认。
+        assert_eq!(request.raw["paused"], json!(true));
+        assert!(request.raw.get("later").is_none());
+
+        // 空链接直接报错，不发请求。
+        let blank = crate::model::AddDialog {
+            url: "   ".to_string(),
+            ..Default::default()
+        };
+        assert!(add_request(&blank).is_err());
+
+        // 留空的可选字段不该以空串下发：空分类会挡住后端的扩展名推导。
+        let sparse = crate::model::AddDialog {
+            url: "https://example.com/b.bin".to_string(),
+            ..Default::default()
+        };
+        let request = add_request(&sparse).unwrap();
+        assert!(request.raw.get("category").is_none());
+        assert!(request.raw.get("queue").is_none());
+        assert!(request.name.is_none());
+    }
 
     /// 从路径构造最小 options，避免测试依赖真实数据目录。
     fn test_options(dir: PathBuf) -> siphon_app::Options {
@@ -644,5 +986,17 @@ mod tests {
                 .is_none()
         );
         assert!(parse_args(&["--port".into(), "bad".into()], base).is_err());
+    }
+
+    #[test]
+    fn action_labels_never_leak_raw_command_names() {
+        // 状态栏会给用户看这些词，不能出现 "pause"/"remove" 这种英文命令。
+        for act in ["pause", "start", "resume", "remove", "delete"] {
+            let label = act_label(act);
+            assert!(
+                label.chars().all(|ch| !ch.is_ascii_alphabetic()),
+                "{act} 的文案没翻译：{label}"
+            );
+        }
     }
 }

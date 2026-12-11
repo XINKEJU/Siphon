@@ -7,8 +7,11 @@
 
 pub mod app;
 pub mod format;
+pub mod icons;
 pub mod model;
 pub mod preferences;
+pub mod shell;
+pub mod theme;
 pub mod views;
 
 pub use app::{SiphonApp, launch};

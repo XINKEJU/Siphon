@@ -60,6 +60,11 @@ pub fn duration(seconds: i64) -> String {
 
 /// 剩余时间估算：`(total - downloaded) / speed`，速度为 0 或大小未知返回 `--`。
 pub fn eta(downloaded: i64, total: i64, bytes_per_second: i64) -> String {
+    // 先判「是否已经下完」：完成的任务速度必然是 0，若先判速度就会显示成
+    // `--`，让人以为「剩余时间算不出来」而不是「已经完成」。
+    if total > 0 && downloaded >= total {
+        return "已完成".to_string();
+    }
     if bytes_per_second <= 0 || total <= 0 || downloaded < 0 {
         return "--".to_string();
     }
@@ -135,6 +140,8 @@ mod tests {
         assert_eq!(eta(0, 1000, 0), "--");
         assert_eq!(eta(0, -1, 100), "--");
         assert_eq!(eta(1000, 1000, 100), "已完成");
+        // 完成的任务速度是 0，也必须判成「已完成」而不是 `--`。
+        assert_eq!(eta(1000, 1000, 0), "已完成");
         assert_eq!(eta(0, 3600, 10), "6 分 0 秒");
     }
 
