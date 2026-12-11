@@ -3,7 +3,7 @@
     "message": "Siphon Connector"
   },
   "extDescription": {
-    "message": "把浏览器下载交给本机 Siphon macOS App。支持 Chrome、Edge、Brave 和 Firefox。"
+    "message": "把浏览器下载交给本机 Siphon 应用。支持 Chrome、Edge、Brave 和 Firefox。"
   },
   "popup_status_checking": {
     "message": "检查连接…"

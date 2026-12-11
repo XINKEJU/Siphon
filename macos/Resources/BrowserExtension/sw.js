@@ -1371,15 +1371,30 @@ async function shouldTakeEarly(url) {
   return true;
 }
 
+// Diagnostic trail: each download decision is persisted so a failed capture
+// can be inspected from chrome.storage.local without a devtools session.
+async function pushDiag(entry) {
+  try {
+    const list = (await chrome.storage.local.get("siphonDiag")).siphonDiag || [];
+    list.push({ at: Date.now(), ...entry });
+    if (list.length > 30) list.splice(0, list.length - 30);
+    await chrome.storage.local.set({ siphonDiag: list });
+  } catch (_) {}
+}
+
 chrome.downloads.onCreated.addListener(async item => {
+  const diag = { url: item.url, finalUrl: item.finalUrl || "", byExt: !!item.byExtensionId,
+    mime: item.mime || "", totalBytes: item.totalBytes ?? item.fileSize ?? 0, startTime: item.startTime };
+  await pushDiag({ step: "created", ...diag });
   const config = await getConfig();
   // Downloads created by another extension (including Siphon's own re-issue)
   // are not user clicks.
-  if (item.byExtensionId) { bumpStat("skipped"); return; }
+  if (item.byExtensionId) { bumpStat("skipped"); await pushDiag({ step: "skip-byExtension", ...diag }); return; }
   // A non-zero starting byte count means the browser resumed a download it
   // already knew about (session restore / auto-resume), not a fresh click.
   if (Number(item.bytesReceived || 0) > 0 || Number(item.fileSize || 0) > 0) {
     bumpStat("skipped");
+    await pushDiag({ step: "skip-bytes", ...diag, bytesReceived: item.bytesReceived, fileSize: item.fileSize });
     return;
   }
   // Browser startup replays downloads restored from the previous session.
@@ -1389,13 +1404,17 @@ chrome.downloads.onCreated.addListener(async item => {
   const startedAt = Date.parse(item.startTime || "");
   if (Number.isFinite(startedAt) && Date.now() - startedAt > 15000) {
     bumpStat("skipped");
+    await pushDiag({ step: "skip-stale", ...diag, ageMs: Date.now() - startedAt });
     return;
   }
   // Hold the browser copy *before* consulting the rules: the app handshake can
   // take seconds when it has to start Siphon, and pausing afterwards often
   // arrives too late for a small download to be cancellable.
   try { await chrome.downloads.pause(item.id); } catch (_) {}
-  if (!await shouldIntercept(item, config)) {
+  const intercept = await shouldIntercept(item, config);
+  await pushDiag({ step: "decision", ...diag, intercept, rules: !!(await loadRules())?.ok,
+    captureChoiceExplicit: !!config.captureChoiceExplicit, captureAll: !!config.captureAll });
+  if (!intercept) {
     bumpStat("skipped");
     try { await chrome.downloads.resume(item.id); } catch (_) {}
     return;
@@ -1421,6 +1440,8 @@ chrome.downloads.onCreated.addListener(async item => {
     postType: post.postType || "",
   });
 
+  await pushDiag({ step: "handoff", ...diag, ok: !!result.ok, via: result.via || "",
+    why: result.why || "", nativeError: result.nativeError || "", error: result.error || "" });
   if (result.ok) {
     bumpStat("intercepted");
     try { await chrome.downloads.cancel(item.id); } catch (_) {}

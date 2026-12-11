@@ -3,7 +3,7 @@
     "message": "Siphon Connector"
   },
   "extDescription": {
-    "message": "Send browser downloads to the native Siphon macOS app. Supports Chrome, Edge, Brave, and Firefox."
+    "message": "브라우저 다운로드를 로컬 Siphon 앱으로 전달합니다. Chrome, Edge, Brave, Firefox 지원."
   },
   "popup_status_checking": {
     "message": "Checking connection…"
