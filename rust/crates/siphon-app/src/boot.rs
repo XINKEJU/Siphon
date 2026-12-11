@@ -12,6 +12,7 @@
 //!    一轮改动写一次；退出（含 SIGKILL）最多丢一个 tick 窗口，而不是全部。
 
 use std::io;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -218,8 +219,29 @@ fn open_manager(
     Ok((manager, bt))
 }
 
-/// 启动全部后台服务并进入落盘循环；本函数正常不返回。
-pub fn run(options: Options) -> io::Result<()> {
+/// 一次启动的全部可复用句柄。GUI 与无界面宿主共用 [`start`]，区别只在
+/// 谁来驱动 `tick()`：无界面宿主自己循环，GUI 交给 eframe 的主循环。
+pub struct Runtime {
+    pub manager: Arc<DownloadManager>,
+    pub face: Arc<dyn siphon_api::ControlBackend>,
+    pub token: String,
+    pub rest_addr: SocketAddr,
+    pub mcp_addr: Option<SocketAddr>,
+    pub options: Options,
+}
+
+impl Runtime {
+    /// 驱动一次合并落盘。GUI 主循环按固定间隔调用；失败只告警不退出。
+    pub fn tick(&self) {
+        if let Err(error) = self.manager.tick() {
+            eprintln!("周期性落盘失败：{error}");
+        }
+    }
+}
+
+/// 启动全部后台服务（令牌、管理器、REST、MCP），返回句柄但**不**进入循环。
+/// 服务端线程随进程存活；调用方只需按自己的节奏调 [`Runtime::tick`]。
+pub fn start(options: Options) -> io::Result<Runtime> {
     let token = bootstrap_token(&options.data_dir)?;
     let (manager, bt) = open_manager(&options).map_err(io::Error::other)?;
     let face: Arc<dyn siphon_api::ControlBackend> = match bt {
@@ -246,11 +268,12 @@ pub fn run(options: Options) -> io::Result<()> {
             }
         })?;
 
+    let mut mcp_addr = None;
     if options.enable_mcp {
         let mut config = McpConfig::new(&token);
         config.port = options.mcp_port;
         let mcp = McpServer::bind(config, Arc::clone(&face))?;
-        let mcp_addr = mcp.local_addr()?;
+        let addr = mcp.local_addr()?;
         thread::Builder::new()
             .name("siphon-mcp".into())
             .spawn(move || {
@@ -258,7 +281,8 @@ pub fn run(options: Options) -> io::Result<()> {
                     eprintln!("MCP 服务退出：{error}");
                 }
             })?;
-        eprintln!("MCP:   http://{mcp_addr}/mcp");
+        eprintln!("MCP:   http://{addr}/mcp");
+        mcp_addr = Some(addr);
     }
 
     eprintln!("REST:  http://{rest_addr}");
@@ -266,10 +290,21 @@ pub fn run(options: Options) -> io::Result<()> {
     eprintln!("CLI:   SIPHON_TOKEN={token} siphon-cli status");
     eprintln!("数据：{}", options.data_dir.display());
 
+    Ok(Runtime {
+        manager,
+        face,
+        token,
+        rest_addr,
+        mcp_addr,
+        options,
+    })
+}
+
+/// 无界面宿主：启动服务后进入落盘循环，本函数正常不返回。
+pub fn run(options: Options) -> io::Result<()> {
+    let runtime = start(options)?;
     loop {
-        if let Err(error) = manager.tick() {
-            eprintln!("周期性落盘失败：{error}");
-        }
+        runtime.tick();
         thread::sleep(TICK_INTERVAL);
     }
 }

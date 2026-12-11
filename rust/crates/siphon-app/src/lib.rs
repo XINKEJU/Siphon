@@ -12,4 +12,4 @@
 
 pub mod boot;
 
-pub use boot::{Options, bootstrap_token, run};
+pub use boot::{Options, Runtime, bootstrap_token, run, start};

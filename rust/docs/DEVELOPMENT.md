@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui UI / 远程控制 / 打包更新 / 扩展生态未开始**。当前 1049 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui 桌面 UI（`siphon-ui`）已落地**（eframe 0.38 + glow、系统 CJK 字体、同进程复用宿主后端；release 二进制 7.79 MB）。**远程控制 / 打包更新 / 扩展生态未开始**。当前 1060 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -517,6 +517,15 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：egui 桌面 UI（跨平台，体积/性能达标）
+
+- **目标**：用户要求「跨平台、体积小、性能强」的 UI。复用 §5 已完成的选型论证（egui / eframe + glow），不动后端语义。
+- **依赖纪律**：`eframe 0.38` 显式 `default-features = false`，只开 `glow` / `accesskit` / `clipboard` / `default_fonts` / `links` / `wayland` / `x11`，**关掉 wgpu**（其依赖树 34–73 MB，是体积超标的唯一主因）；额外开 `system_fonts` —— 中文用户的硬需求，否则 egui 默认字体下界面全是豆腐块。`rust-version = 1.95` 只在本 crate 抬高（eframe 0.38 的 MSRV），不拖累其余 crate 的 1.89。
+- **同进程接线**：把 `siphon-app::boot` 拆出 `start() -> Runtime` 与 `run()`；GUI 与无界面宿主共用同一套令牌落盘 / 管理器 / REST + MCP 双监听 / 幂等持久化 / 周期落盘逻辑。GUI 启动后 `/ping` 免鉴权、`/tasks` 需鉴权返回 401 已用真进程验证 —— 不会出现「开了界面浏览器桥就断」。
+- **绘制层**：`views/`（侧栏分类树 / 任务表 / 工具栏 / 状态栏 / 添加与删除确认对话框）＋ 可单测的纯逻辑层 `format`（体积/速度/ETA/状态与分类中文名）和 `model`（分类/关键字过滤、四键排序、多选）。慢操作 `add` 放后台线程经 channel 回传并 `request_repaint`，不阻塞 UI 帧；500 ms 定时刷新任务表。亮暗主题与 100–200% 缩放仅在值变化时应用，避免每帧 `set_visuals` / `set_zoom_factor` 的无谓开销。
+- **体积实测**：`cargo build --release --bin siphon` → **8,165,168 字节（7.79 MiB）**，profile 已 `opt-level="z"` + `lto` + `codegen-units=1` + `panic="abort"` + `strip=true`；`otool -L` 仅链接系统框架（AppKit / OpenGL / CoreText 等），无捆绑第三方 dylib。显著低于 §4.2 的 10–17 MB 预算。
+- **验证**：11 项 UI 测试（10 单测 + 1 真进程后端接线）全绿；真机启动 PID 存活且 REST 对外可用；workspace 全量测试、`clippy`、`fmt` 干净。测试中途磁盘耗尽（仅剩 116 MB），清理 12 GB 可重建的 `target/debug` 缓存后恢复。
 
 ### 2026-12-11：自动化契约收口到 100%（运行时校验器 + 幂等层）
 
