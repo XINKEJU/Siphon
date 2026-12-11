@@ -16,10 +16,11 @@ import CoreGraphics
 
 let argv = CommandLine.arguments
 guard argv.count >= 2 else {
-    FileHandle.standardError.write("usage: makeicon <project-root>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: makeicon <macos-root>\n".data(using: .utf8)!)
     exit(2)
 }
 
+// argv[1] 是 macos/ 目录（不是仓库根）：产物写入 macos/Resources。
 let root = URL(fileURLWithPath: argv[1])
 let resources = root.appendingPathComponent("Resources")
 let iconset = resources.appendingPathComponent("AppIcon.iconset")

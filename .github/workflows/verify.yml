@@ -36,7 +36,7 @@ jobs:
       - name: Build (warnings are errors for this project)
         run: |
           set -o pipefail
-          swift build 2>&1 | tee /tmp/swift-build.log
+          swift build --package-path macos 2>&1 | tee /tmp/swift-build.log
 
       # verify.sh is invoked *without* a pipe: its exit status must reach CI.
       - name: Full regression suite

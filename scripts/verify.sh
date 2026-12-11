@@ -5,24 +5,28 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# SwiftPM 清单在 macos/Package.swift，产物与 overlay 都在 macos/.build。
+SWIFT_PKG="$ROOT/macos"
+SWIFT_BUILD="$SWIFT_PKG/.build"
+
 # Some Command Line Tools updates leave two module maps declaring SwiftBridging.
 # build-app.sh shadows the stale one with a VFS overlay; do the same here so the
 # swiftc type-check fallback and every unit-test compilation use one toolchain.
-SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$ROOT/.build/vfs-overlay.json}"
+SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$SWIFT_BUILD/vfs-overlay.json}"
 if [[ ! -f "$SDK_OVERLAY" ]]; then
     CLT_INCLUDE="$(cd "$(dirname "$(xcrun --find swiftc)")/../include/swift" 2>/dev/null && pwd || true)"
     if [[ -n "$CLT_INCLUDE" && -f "$CLT_INCLUDE/module.modulemap" \
           && -f "$CLT_INCLUDE/bridging.modulemap" ]] \
        && grep -q "module SwiftBridging" "$CLT_INCLUDE/module.modulemap" \
        && grep -q "module SwiftBridging" "$CLT_INCLUDE/bridging.modulemap"; then
-        mkdir -p "$ROOT/.build"
-        : > "$ROOT/.build/empty.modulemap"
+        mkdir -p "$SWIFT_BUILD"
+        : > "$SWIFT_BUILD/empty.modulemap"
         cat > "$SDK_OVERLAY" <<JSON
 {
   "version": 0,
   "roots": [
     { "type": "file", "name": "$CLT_INCLUDE/bridging.modulemap",
-      "external-contents": "$ROOT/.build/empty.modulemap" }
+      "external-contents": "$SWIFT_BUILD/empty.modulemap" }
   ]
 }
 JSON
@@ -113,7 +117,7 @@ done
 [[ "$REAPED" -gt 0 ]] && echo "NOTE  reaped $REAPED stale fixture process(es) from an earlier run"
 
 echo "== [1/34] swift build =="
-if swift build >"$TMP/build.log" 2>&1; then
+if swift build --package-path "$SWIFT_PKG" >"$TMP/build.log" 2>&1; then
     echo "PASS  swift build"
 else
     # Some Command Line Tools updates ship a PackageDescription dylib built by

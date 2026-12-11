@@ -94,7 +94,7 @@ esac
 # that typecheck.sh/verify.sh generate, and compile the signer to a binary so
 # this works on such toolchains too. A signer that cannot run is a release
 # blocker, so fail loudly rather than emitting an unsigned feed.
-SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$ROOT/.build/vfs-overlay.json}"
+SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$ROOT/macos/.build/vfs-overlay.json}"
 SIGNER_BIN="$(mktemp -d)/update-sign"
 compile_signer() {
     local args=(swiftc -O -o "$SIGNER_BIN" "$SIGNER")

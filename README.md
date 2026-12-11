@@ -64,7 +64,7 @@ open build/Siphon.app
 
 全新 clone 后一条 `./scripts/build-app.sh` 即可得到带图标的 `.app`（缺图标时会自动调用 `make-icon.sh`）。`aria2c` 查找顺序：app bundle → `~/Library/Application Support/Siphon/` → `PATH` → 常见绝对路径；可用 `ARIA2C=/path/to/aria2c ./scripts/build-app.sh` 指定。完整的环境要求、打包细节与 MCP / 扩展安装说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-也可直接调试运行（需先放好 `aria2c`）：`swift run Siphon`。
+也可直接调试运行（需先放好 `aria2c`）：`swift run --package-path macos Siphon`。
 
 ---
 

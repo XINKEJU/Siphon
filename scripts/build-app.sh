@@ -12,14 +12,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# SwiftPM 清单在 macos/Package.swift：产物落在 macos/.build，脚本自建的
+# module / overlay 也统一放进去，保持根目录只有 build/ 一个产物目录。
+SWIFT_PKG="$ROOT/macos"
+SWIFT_BUILD="$SWIFT_PKG/.build"
+
 APP="$ROOT/build/Siphon.app"
 CONTENTS="$APP/Contents"
 
 echo "==> Building release binary"
-BIN_DIR="$ROOT/.build/release"
+BIN_DIR="$SWIFT_BUILD/release"
 BIN="$BIN_DIR/Siphon"
 BUILD_MODE=swiftpm
-if ! swift build -c release >"$ROOT/build-swift.log" 2>&1; then
+if ! swift build -c release --package-path "$SWIFT_PKG" >"$ROOT/build-swift.log" 2>&1; then
     # Some Command Line Tools point releases ship a PackageDescription dylib
     # built by an older compiler than the installed swiftc. SwiftPM then cannot
     # link even a trivial manifest. Compile the same sources directly with
@@ -27,7 +32,7 @@ if ! swift build -c release >"$ROOT/build-swift.log" 2>&1; then
     echo "!!  swift build failed (see build-swift.log); using swiftc fallback" >&2
     sed -n '1,8p' "$ROOT/build-swift.log" >&2
     BUILD_MODE=swiftc
-    mkdir -p "$BIN_DIR" "$ROOT/.build/local-module"
+    mkdir -p "$BIN_DIR" "$SWIFT_BUILD/local-module"
     SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-}"
     SDK_PATH="${SIPHON_SDK_PATH:-}"
     # An interrupted Command Line Tools update can leave two module maps that
@@ -42,21 +47,21 @@ if ! swift build -c release >"$ROOT/build-swift.log" 2>&1; then
               && -f "$CLT_INCLUDE/bridging.modulemap" ]] \
            && grep -q "module SwiftBridging" "$CLT_INCLUDE/module.modulemap" \
            && grep -q "module SwiftBridging" "$CLT_INCLUDE/bridging.modulemap"; then
-            mkdir -p "$ROOT/.build"
-            : > "$ROOT/.build/empty.modulemap"
-            cat > "$ROOT/.build/vfs-overlay.json" <<JSON
+            mkdir -p "$SWIFT_BUILD"
+            : > "$SWIFT_BUILD/empty.modulemap"
+            cat > "$SWIFT_BUILD/vfs-overlay.json" <<JSON
 {
   "version": 0,
   "roots": [
     {
       "type": "file",
       "name": "$CLT_INCLUDE/bridging.modulemap",
-      "external-contents": "$ROOT/.build/empty.modulemap"
+      "external-contents": "$SWIFT_BUILD/empty.modulemap"
     }
   ]
 }
 JSON
-            SDK_OVERLAY="$ROOT/.build/vfs-overlay.json"
+            SDK_OVERLAY="$SWIFT_BUILD/vfs-overlay.json"
             echo "!!  duplicate SwiftBridging module maps; using VFS overlay" >&2
         fi
     fi
@@ -64,7 +69,7 @@ JSON
     if [[ -n "$SDK_OVERLAY" ]]; then EXTRA+=(-vfsoverlay "$SDK_OVERLAY"); fi
     if [[ -n "$SDK_PATH" ]]; then EXTRA+=(-sdk "$SDK_PATH"); fi
 
-    MODULE_DIR="$ROOT/.build/local-module"
+    MODULE_DIR="$SWIFT_BUILD/local-module"
     # Pin the deployment target: some toolchains default to the SDK's newest
     # version, which makes the bundle refuse to launch on older macOS.
     TARGET="$(uname -m)-apple-macosx14.0"
@@ -194,7 +199,7 @@ fi
 FRAMEWORKS="$CONTENTS/Frameworks"
 mkdir -p "$FRAMEWORKS"
 if [[ "$BUILD_MODE" == "swiftc" ]]; then
-    cp "$ROOT/.build/local-module/libSiphonBridge.dylib" "$FRAMEWORKS/libSiphonBridge.dylib"
+    cp "$SWIFT_BUILD/local-module/libSiphonBridge.dylib" "$FRAMEWORKS/libSiphonBridge.dylib"
     chmod u+w "$FRAMEWORKS/libSiphonBridge.dylib"
     install_name_tool -id "@executable_path/../Frameworks/libSiphonBridge.dylib" \
       "$FRAMEWORKS/libSiphonBridge.dylib" 2>/dev/null || true
@@ -242,7 +247,7 @@ echo "==> Bundled aria2c from $ARIA2C ($RELINK_COUNT image(s) relinked)"
 
 # Native Messaging gateway + unpacked browser extension. Chrome spawns the
 # gateway from the path written by Settings → 集成 → 安装原生网关.
-cp "$ROOT/.build/release/SiphonNM" "$CONTENTS/macos/Resources/SiphonNM"
+cp "$SWIFT_BUILD/release/SiphonNM" "$CONTENTS/macos/Resources/SiphonNM"
 chmod +x "$CONTENTS/macos/Resources/SiphonNM"
 SIPHON_NM_RELINK_BEFORE="$RELINK_COUNT"
 relink "$CONTENTS/macos/Resources/SiphonNM"

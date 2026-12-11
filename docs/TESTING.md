@@ -28,7 +28,7 @@
 
 ## CI
 
-GitHub Actions 在每次 push / PR 上执行 `swift build` 与完整 34 步套件；`./scripts/verify.sh` 请直接运行（不要用管道接 `tail`，否则退出码会被管道末端的命令覆盖）。
+GitHub Actions 在每次 push / PR 上执行 `swift build --package-path macos` 与完整 34 步套件；`./scripts/verify.sh` 请直接运行（不要用管道接 `tail`，否则退出码会被管道末端的命令覆盖）。
 
 ## 端口卫生
 

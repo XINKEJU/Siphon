@@ -1,6 +1,10 @@
 // swift-tools-version:5.10
 import PackageDescription
 
+// 本清单随 macOS 客户端一起放在 macos/ 下，三端（macos/ windows/ rust/）各自自包含。
+// 构建时用 `swift build --package-path macos`（或先 cd macos），SwiftPM 会在
+// macos/.build 下产出，不要在仓库根执行 `swift build`——根目录已没有清单。
+//
 // SwiftPM writes the deployment target into BOTH fields of LC_BUILD_VERSION:
 // minos *and* sdk. macOS 26+ reads the sdk field to decide whether an app gets
 // the modern window chrome (Liquid Glass toolbar/sidebar and the new window
@@ -31,22 +35,22 @@ let package = Package(
         // Shared stdio framing for the gateway (tests compile this file directly).
         .target(
             name: "SiphonBridge",
-            path: "macos/Sources/SiphonBridge"
+            path: "Sources/SiphonBridge"
         ),
         .executableTarget(
             name: "SiphonNM",
             dependencies: ["SiphonBridge"],
-            path: "macos/Sources/SiphonNM"
+            path: "Sources/SiphonNM"
         ),
         .executableTarget(
             name: "SiphonCLI",
-            path: "macos/Sources/SiphonCLI"
+            path: "Sources/SiphonCLI"
         ),
         .executableTarget(
             name: "Siphon",
             // LocalAuthBootstrap shares the token file path with SiphonNM.
             dependencies: ["SiphonBridge"],
-            path: "macos/Sources/Siphon",
+            path: "Sources/Siphon",
             swiftSettings: [
                 // Optimize the shipped binary for size (smaller .app, often better
                 // code locality) instead of the default speed tuning.

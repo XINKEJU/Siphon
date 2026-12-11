@@ -14,24 +14,27 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# overlay 与 SwiftPM 产物同在 macos/.build。
+SWIFT_BUILD="$ROOT/macos/.build"
+
 # Some Command Line Tools updates leave two module maps declaring SwiftBridging.
 # Shadow the stale copy through a VFS overlay, exactly like verify.sh does, so
 # this script and the full build see one toolchain.
-SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$ROOT/.build/vfs-overlay.json}"
+SDK_OVERLAY="${SIPHON_SDK_OVERLAY:-$SWIFT_BUILD/vfs-overlay.json}"
 if [[ ! -f "$SDK_OVERLAY" ]]; then
     CLT_INCLUDE="$(cd "$(dirname "$(xcrun --find swiftc)")/../include/swift" 2>/dev/null && pwd || true)"
     if [[ -n "$CLT_INCLUDE" && -f "$CLT_INCLUDE/module.modulemap" \
           && -f "$CLT_INCLUDE/bridging.modulemap" ]] \
        && grep -q "module SwiftBridging" "$CLT_INCLUDE/module.modulemap" \
        && grep -q "module SwiftBridging" "$CLT_INCLUDE/bridging.modulemap"; then
-        mkdir -p "$ROOT/.build"
-        : > "$ROOT/.build/empty.modulemap"
+        mkdir -p "$SWIFT_BUILD"
+        : > "$SWIFT_BUILD/empty.modulemap"
         cat > "$SDK_OVERLAY" <<JSON
 {
   "version": 0,
   "roots": [
     { "type": "file", "name": "$CLT_INCLUDE/bridging.modulemap",
-      "external-contents": "$ROOT/.build/empty.modulemap" }
+      "external-contents": "$SWIFT_BUILD/empty.modulemap" }
   ]
 }
 JSON

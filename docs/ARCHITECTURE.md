@@ -62,13 +62,13 @@
 
 | 分区 | 职责 | 构建链 |
 |---|---|---|
-| `macos/` | macOS 原生客户端（Swift/SwiftUI/AppKit），源码、资源、测试、生成 i18n | 根级 `Package.swift` + `scripts/build-app.sh` |
+| `macos/` | macOS 原生客户端（Swift/SwiftUI/AppKit），源码、资源、测试、生成 i18n | `macos/Package.swift`（`swift build --package-path macos`）+ `scripts/build-app.sh` |
 | `windows/` | WinUI 3 原生移植（C#），自带资源与安装器 | `windows/` 下独立 PowerShell / msbuild |
-| `rust/` | Rust 版本**预留位**：只有 README 与空 `src/` `tests/`，未立项、无实现代码 | 不参与任何现有构建或验证 |
+| `rust/` | Rust 客户端：15 个 crate 的 Cargo workspace，含 egui 桌面 UI | `rust/Cargo.toml`（`cargo build --manifest-path rust/Cargo.toml`） |
 | `shared/` | 三端共用的文案键集 `i18n/keys.txt`、规则用例 `specs/`、跨语言契约 `contracts/` | 由脚本读取，不作为源码编译 |
 | `third_party/` | 借鉴来源登记 `upstreams.toml`、`incoming/` 快照、`patches/`、`ATTRIBUTION.md` | 只由 `scripts/sync-upstreams.py` 管理 |
 
-`scripts/` 与 `tools/` 只放根级工具；各平台私有脚本留在本平台目录内。新增平台时新建顶层分区，不向 `macos/` 或根级塞入另一语言的代码。
+`scripts/` 与 `tools/` 只放根级工具；各平台私有脚本留在本平台目录内。新增平台时新建顶层分区，不向 `macos/` 或根级塞入另一语言的代码。**根目录不放任何语言的包清单**：SwiftPM 清单在 `macos/`，Cargo 在 `rust/`，msbuild 在 `windows/`，三端各自自包含。
 
 下面是当前 macOS 客户端的详细树：
 

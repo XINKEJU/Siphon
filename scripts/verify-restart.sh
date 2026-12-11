@@ -13,12 +13,12 @@
 #   6. a second crash with -Siphon.autoResumeInterrupted NO must leave the task
 #      paused (the preference gates the auto-resume).
 #
-# Requirements: macOS GUI session, port 17801 free, `.build/debug/Siphon` built
-# (run `swift build` first).
+# Requirements: macOS GUI session, port 17801 free, `macos/.build/debug/Siphon` built
+# (run `swift build --package-path macos` first).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN_SRC="$ROOT/.build/debug/Siphon"
+BIN_SRC="$ROOT/macos/.build/debug/Siphon"
 PORT="${SIPHON_E2E_PORT:-18791}"
 API="http://127.0.0.1:17801"
 TOKEN="siphon-e2e-$$"
@@ -236,7 +236,7 @@ json_field() {
 }
 
 # ---------------------------------------------------------------- preconditions
-[[ -x "$BIN_SRC" ]] || die "missing $BIN_SRC — run: swift build"
+[[ -x "$BIN_SRC" ]] || die "missing $BIN_SRC — run: swift build --package-path macos"
 lsof -nP -iTCP:17801 -sTCP:LISTEN >/dev/null 2>&1 \
     && die "port 17801 is already in use (is another Siphon instance running?)"
 cp "$BIN_SRC" "$BIN" && chmod +x "$BIN"

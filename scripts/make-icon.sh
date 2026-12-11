@@ -10,7 +10,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RES="$ROOT/Resources"
+# 图标产物属于 macOS 客户端，全部落在 macos/Resources（根目录不再有 Resources/）。
+MACOS_ROOT="$ROOT/macos"
+RES="$MACOS_ROOT/Resources"
 TMP="$(mktemp -d /tmp/siphon-icon.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -20,7 +22,7 @@ echo "==> Compiling vector icon renderer"
 swiftc -O -o "$TMP/makeicon" "$TMP/main.swift"
 
 echo "==> Rendering native-resolution PNGs"
-"$TMP/makeicon" "$ROOT"
+"$TMP/makeicon" "$MACOS_ROOT"
 
 echo "==> Building .icns"
 rm -rf "$RES/AppIcon.icns"

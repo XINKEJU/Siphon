@@ -20,8 +20,8 @@ cd Siphon
 # 2) 快速编译检查：约 40 秒，只做类型检查、不留产物（改代码时用这个循环）
 ./scripts/typecheck.sh
 
-# 3) 仅编译
-swift build
+# 3) 仅编译（SwiftPM 清单在 macos/Package.swift，产物落在 macos/.build）
+swift build --package-path macos
 
 # 4) 生成可双击运行的 .app（自动捆绑图标、aria2c / ffmpeg 及其依赖库）
 brew install aria2            # 若尚未安装
@@ -42,7 +42,7 @@ open build/Siphon.app
 **打包脚本已处理的分发细节**（已实测）：
 - Homebrew 的 `aria2c` 动态链接 6 个 `/opt/homebrew/opt/*/lib/*.dylib`。`build-app.sh` 会把这些库连同传递依赖复制进 `Contents/Frameworks/`，用 `install_name_tool` 改写为 `@executable_path/../Frameworks/`，产物在无 Homebrew 的机器上也能运行。
 - 改写 Mach-O 会使原代码签名失效（内核会以 SIGKILL/137 结束进程），脚本对每个嵌套二进制**逐个重签**后再签整个 bundle，并做 `codesign --verify --deep --strict` 校验。
-- `Package.swift` 用 `-platform_version` 把 `LC_BUILD_VERSION.sdk` 固定在 26.0；`build-app.sh` 再用 `vtool` 提升到本机实际 SDK（27.2），否则 macOS 26+ 会把整个窗口 chrome 降级为旧式不透明标题栏与老红绿灯（详见 §7.1）。可用 `vtool -show-build build/Siphon.app/Contents/MacOS/Siphon` 自查。
+- `macos/Package.swift` 用 `-platform_version` 把 `LC_BUILD_VERSION.sdk` 固定在 26.0；`build-app.sh` 再用 `vtool` 提升到本机实际 SDK（27.2），否则 macOS 26+ 会把整个窗口 chrome 降级为旧式不透明标题栏与老红绿灯（详见 §7.1）。可用 `vtool -show-build build/Siphon.app/Contents/MacOS/Siphon` 自查。
 - 当前实测产物约 **26.5 MB**（主程序 12 MB + 图标 1.7 MB + aria2c 3.1 MB + 依赖库 7.6 MB），arm64、adhoc 签名，含 `Contents/macos/Resources/AppIcon.icns`；打成 DMG 后约 11 MB。
 
 > 跨架构分发：当前为 arm64。若需通用二进制，用 `lipo -create` 合成 arm64 + x86_64 的 aria2c 及其 dylib（注意 OpenSSL 等库的架构也要匹配），或分别出两个架构的包。正式发布还需 Developer ID 签名 + 公证 + Hardened Runtime。
