@@ -1094,6 +1094,43 @@ public sealed class DownloadManager : IAsyncDisposable
         }
     }
 
+    /// <summary>G06：某队列子树的当前小时用量（自身 + 全部后代）。调用方需已持有 <c>_gate</c>。</summary>
+    private long QueueSubtreeUsed(string queue)
+    {
+        long total = 0;
+        foreach (var name in QueueTree.Subtree(Config, queue))
+        {
+            if (_queueQuotaUsed.TryGetValue(name, out var value))
+            {
+                total += value;
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// G06：该队列本身或其祖先里是否有配额已耗尽。
+    /// 父队列配额耗尽必须拦住挂在子队列下的任务，否则换个队列名就能绕过配额。
+    /// </summary>
+    private bool QueueQuotaBlocked(string queue)
+    {
+        if (_queueQuotaExhausted.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var exhausted in _queueQuotaExhausted)
+        {
+            if (QueueTree.IsSelfOrDescendantOf(Config, queue, exhausted))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>G06：每队列配额快照（调用方需已持有 <c>_gate</c>）。</summary>
     private List<QueueQuotaStatus> BuildQueueQuotaStatus()
     {
@@ -1109,7 +1146,7 @@ public sealed class DownloadManager : IAsyncDisposable
             list.Add(new QueueQuotaStatus(
                 queue,
                 limit,
-                _queueQuotaUsed.TryGetValue(queue, out var used) ? used : 0,
+                QueueSubtreeUsed(queue),
                 _queueQuotaExhausted.Contains(queue)));
         }
 
@@ -1391,8 +1428,8 @@ public sealed class DownloadManager : IAsyncDisposable
                     continue;
                 }
 
-                // G06：该队列自己的每小时配额用尽时，只跳过这个队列。
-                if (_queueQuotaExhausted.Contains(group.Key))
+                // G06：该队列（或它的任一祖先）配额用尽时，只跳过这个队列。
+                if (QueueQuotaBlocked(group.Key))
                 {
                     continue;
                 }
@@ -1901,7 +1938,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 }
             }
 
-            // G06：每队列独立配额。只暂停该队列的活动任务，其他队列继续。
+            // G06：每队列独立配额。只暂停该队列（含子树）的活动任务，其他队列继续。
             foreach (var (queue, policy) in Config.QueuePolicies)
             {
                 var queueLimit = SiphonConfig.ParseSpeedLimit(policy?.HourlyQuota ?? "");
@@ -1917,11 +1954,7 @@ public sealed class DownloadManager : IAsyncDisposable
                     continue;
                 }
 
-                if (!_queueQuotaUsed.TryGetValue(queue, out var queueUsed))
-                {
-                    continue;
-                }
-
+                var queueUsed = QueueSubtreeUsed(queue);
                 if (queueUsed < queueLimit)
                 {
                     // 配额被调大后用量回落，同样要解除暂停。
@@ -1941,11 +1974,13 @@ public sealed class DownloadManager : IAsyncDisposable
 
                 changed = true;
                 SiphonLog.Info($"队列「{queue}」每小时配额已用尽（{TaskNaming.FormatBytes(queueUsed)} / " +
-                               $"{TaskNaming.FormatBytes(queueLimit)}），仅暂停该队列，其他队列继续");
+                               $"{TaskNaming.FormatBytes(queueLimit)}），仅暂停该队列（含子队列），其他队列继续");
 
+                // 子树范围一次性算好，避免在循环里反复走层级。
+                var subtree = new HashSet<string>(QueueTree.Subtree(Config, queue), StringComparer.OrdinalIgnoreCase);
                 foreach (var task in _tasks.Values.Where(t =>
                              t.State == DownloadState.Downloading &&
-                             string.Equals(QueueTree.Normalize(t.Queue), queue, StringComparison.OrdinalIgnoreCase)))
+                             subtree.Contains(QueueTree.Normalize(t.Queue))))
                 {
                     task.State = DownloadState.Stopped;
                     task.Speed = 0;
@@ -2040,8 +2075,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 continue;
             }
 
-            if (onlyQueue is not null &&
-                !string.Equals(QueueTree.Normalize(task.Queue), onlyQueue, StringComparison.OrdinalIgnoreCase))
+            if (onlyQueue is not null && !QueueTree.IsSelfOrDescendantOf(Config, task.Queue, onlyQueue))
             {
                 continue;
             }

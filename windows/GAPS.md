@@ -83,8 +83,8 @@
 | G03 | DONE | `SystemCurlEngine` 下载与探测均追加 `--proxy` | 命令行含 `--proxy <url>`（curl 支持 socks5） |
 | G04 | DONE | `Aria2Bootstrap.AddUriAsync(IReadOnlyList<string>)`；`Aria2Engine` 传 `RankCandidates` | 多 URI 提交，主地址失败由 aria2 内部回退 |
 | G05 | DONE | 新增 `QueueTree`；`SiphonConfig.QueueParents`；`SetQueueParent` / `GetQueueTree`；主界面导航缩进；`/queues` 返回 depth/parent | 父队列即使无任务也显示；环与自指在 Load 时清洗 |
-| G06 | DONE | `QueuePolicy.HourlyQuota`；`_queueQuotaUsed/_queueQuotaPaused/_queueQuotaExhausted`；`AutomationStatus.QueueQuotas` | 超限只暂停该队列；整点或关闭配额后自动恢复 |
-| G07 | DONE | 新增 `DnsRouting`；接入 `OutboundBinding.Configure` 的 ConnectCallback；`SetDns` + 设置页卡片 | system 模式行为不变；doh/dot 失败按开关回退或报错 |
+| G06 | DONE | `QueuePolicy.HourlyQuota`；`_queueQuotaUsed/_queueQuotaPaused/_queueQuotaExhausted`；`QueueSubtreeUsed` / `QueueQuotaBlocked`；`AutomationStatus.QueueQuotas` | 实测：父队列 BT 配额 1M，子队列 BT/电影 下了 1.5 MB 后父队列 `used=1572864 exhausted=true`；同刻新任务在 BT → `queued` 不动，在「其他」队列 → 正常完成 |
+| G07 | DONE | 新增 `DnsRouting`；`OutboundBinding.Configure` 常驻 ConnectCallback（连接时动态读配置）；`SetDns` + 设置页卡片 | 实测：dnsMode=doh 时下载走 ConnectCallback，日志「自定义 DNS 解析 localhost 失败，回退系统解析」后下载成功；解析限时 4s + 60s 负缓存，避免 DoH 挂起拖死连接 |
 | G08 | DONE | 新增 Options「远程控制」页；`RemoteControlServer.Devices/RevokeDevices`、`PairedDeviceInfo` | 开关启停、配对码重发、设备吊销、浏览器打开 |
 | G09 | DONE | 新增 `SiteLinkResolver`；`DownloadManager.ResolveSiteLinkAsync` 在 `_router.Resolve` 之前执行；`ResolveSiteLinks` 开关 | 只对五个具体站点生效；失败保留原地址；首个链接为主、其余进 Mirrors |
 | G10 | DONE | 文件菜单「打开远程 ZIP…」对话框（列出条目 → 选一个解出） | 走 `RemoteZipReader` 的 Range 读取与 zip-slip 防护 |
@@ -98,4 +98,17 @@
 
 本轮同时修掉的既有缺陷：
 - `/queues` 路由原来回填 `globalConcurrent`、`sequential=false`，与真实策略不符 → 现在按 `QueuePolicies` + 层级输出，并附 `hourlyQuota/quotaUsedBytes/quotaExhausted`；
+- `/config` 原来只返回 13 个字段，代理/绑定/DNS/镜像设置全部不可见 → 现在补齐 `proxyMode/proxyUrl/proxyBypass/outboundInterface/dnsMode/dnsEndpoint/dnsFallbackToSystem/dnsStatus/resolveSiteLinks/mirrorFailover*`；
+- `NativeHttpEngine.CreateClient` 与 `SegmentHttpEngine.CreateClient` 原来不挂 ConnectCallback，导致自定义 DNS 与出站绑定对「无代理」这条主路径完全无效（实测 DNS 一通不上）；
+- 队列配额原来只按队列自身累计，把任务挂到子队列即可绕过父队列配额 → 改为按子树累计与拦截；
 - 设置页「代理与 DNS」原先没有真正生效的 DNS 配置（只有查询按钮）→ 现在有独立「下载使用的 DNS」卡片。
+
+## 8. 实测记录（2026-12-11）
+
+| 项 | 做法 | 结果 |
+|---|---|---|
+| 队列层级 | config 设 `{BT/电影: BT, BT/音乐: BT}` | `/queues` 返回 `BT depth=0`、`BT/电影 depth=1 parent=BT`，父队列无任务也出现 |
+| 子树配额 | BT 配额 1M，子队列任务下 1.5 MB | BT `used=1572864 exhausted=true`；新任务在 BT 停住，在「其他」队列正常完成 |
+| 自定义 DNS | dnsMode=doh + cloudflare 端点 | 命中 ConnectCallback；4s 超时后「回退系统解析」，下载仍成功；关闭回退时会直接报错 |
+| 启动 | 部署后启动 | 进程存活，日志无异常 |
+

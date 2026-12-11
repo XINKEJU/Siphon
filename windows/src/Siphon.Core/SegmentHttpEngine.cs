@@ -721,14 +721,16 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 
     private static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler
+        // G07：与 native 引擎一致——默认连接池也挂 ConnectCallback，
+        // 自定义 DNS 才能覆盖「无代理」这条主路径。
+        var handler = OutboundBinding.Configure(new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 10,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(30),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        };
+        });
 
         return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }

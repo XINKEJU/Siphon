@@ -313,14 +313,16 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
     private static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler
+        // G07：默认连接池也要挂 ConnectCallback，否则自定义 DNS / 出站绑定对
+        // 「无代理」这条最常见路径完全无效。
+        var handler = OutboundBinding.Configure(new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 10,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(30),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        };
+        });
 
         return new HttpClient(handler)
         {

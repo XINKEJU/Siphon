@@ -140,6 +140,64 @@ public static class QueueTree
         return result;
     }
 
+    /// <summary>
+    /// queue 自身 + 全部后代（带环保护）。父队列的配额要覆盖整棵子树，
+    /// 否则把任务挂到「BT/电影」就能绕开「BT」上的配额。
+    /// </summary>
+    public static IReadOnlyList<string> Subtree(SiphonConfig config, string queue)
+    {
+        var root = Normalize(queue);
+        var result = new List<string> { root };
+        var pending = new Queue<string>();
+        pending.Enqueue(root);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
+
+        while (pending.Count > 0 && result.Count < 512)
+        {
+            var current = pending.Dequeue();
+            foreach (var child in ChildrenOf(config, current))
+            {
+                if (seen.Add(child))
+                {
+                    result.Add(child);
+                    pending.Enqueue(child);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>该队列或其任一祖先是否在给定集合里（用于「父队列配额耗尽拦住子树」）。</summary>
+    public static bool IsSelfOrDescendantOf(SiphonConfig config, string queue, string ancestor)
+    {
+        var target = Normalize(ancestor);
+        var current = Normalize(queue);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var hop = 0; hop < 64; hop++)
+        {
+            if (string.Equals(current, target, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!seen.Add(current))
+            {
+                return false;
+            }
+
+            var parent = ParentOf(config, current);
+            if (parent is null)
+            {
+                return false;
+            }
+
+            current = parent;
+        }
+
+        return false;
+    }
+
     /// <summary>移到父队列下的相对路径（用于界面缩进与状态文案）。</summary>
     public static string DisplayPath(SiphonConfig config, string queue)
     {

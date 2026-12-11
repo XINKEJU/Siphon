@@ -974,7 +974,19 @@ public sealed class LoopbackApiServer : IDisposable
         webhookOnError = _manager.Config.WebhookOnError,
         clickNLoadEnabled = _manager.Config.ClickNLoadEnabled,
         ytDlpPath = _manager.Config.YtDlpPath,
-        galleryDlPath = _manager.Config.GalleryDlPath
+        galleryDlPath = _manager.Config.GalleryDlPath,
+        // 2026-12-11：把 B13/新 G07/G09 的设置也暴露出来，避免 REST 看不到实际生效值。
+        proxyMode = _manager.Config.ProxyMode,
+        proxyUrl = _manager.Config.ProxyUrl,
+        proxyBypass = _manager.Config.ProxyBypass,
+        outboundInterface = _manager.Config.OutboundInterface,
+        dnsMode = _manager.Config.DnsMode,
+        dnsEndpoint = _manager.Config.DnsEndpoint,
+        dnsFallbackToSystem = _manager.Config.DnsFallbackToSystem,
+        dnsStatus = DnsRouting.Describe(),
+        resolveSiteLinks = _manager.Config.ResolveSiteLinks,
+        mirrorFailoverEnabled = _manager.Config.MirrorFailoverEnabled,
+        mirrorAttemptTimeoutSeconds = _manager.Config.MirrorAttemptTimeoutSeconds
     };
 
     private static object TaskSummary(DownloadTask task) => new

@@ -21,7 +21,7 @@ public static class DnsRouting
     private static string _endpoint = "";
     private static bool _fallback = true;
 
-    private sealed record CacheEntry(IReadOnlyList<IPAddress> Addresses, DateTimeOffset Expires);
+    private sealed record CacheEntry(IReadOnlyList<IPAddress>? Addresses, DateTimeOffset Expires);
 
     /// <summary>system / doh / dot。</summary>
     public static string Mode
@@ -112,9 +112,16 @@ public static class DnsRouting
         {
             if (Cache.TryGetValue(host, out var entry) && entry.Expires > DateTimeOffset.UtcNow)
             {
+                // 负缓存：刚失败过的域名直接回退，避免并发分段各等一次超时。
                 return entry.Addresses;
             }
         }
+
+        // 解析卡住会把整条连接拖死（曾实测 DoH TLS 挂起 10 秒导致下载超时），
+        // 所以这里单独限时；超时按「解析失败」处理，走回退或报错。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        var queryToken = timeout.Token;
 
         try
         {
@@ -125,7 +132,7 @@ public static class DnsRouting
             {
                 try
                 {
-                    var result = await DnsResolver.QueryAsync(host, type, queryMode, endpoint, cancellationToken)
+                    var result = await DnsResolver.QueryAsync(host, type, queryMode, endpoint, queryToken)
                         .ConfigureAwait(false);
                     foreach (var text in result.Addresses)
                     {
@@ -135,7 +142,7 @@ public static class DnsRouting
                         }
                     }
                 }
-                catch (Exception ex) when (type == DnsRecordType.AAAA)
+                catch (Exception ex) when (type == DnsRecordType.AAAA && ex is not OperationCanceledException)
                 {
                     // AAAA 没有记录是常态，不影响 A 的结果。
                     SiphonLog.Info($"自定义 DNS：{host} 的 AAAA 查询无结果（{ex.Message}）");
@@ -162,12 +169,18 @@ public static class DnsRouting
             SiphonLog.Info($"自定义 DNS 解析 {host} → {string.Join(", ", distinct.AsEnumerable())}");
             return distinct;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
+            // 超时、TLS 失败、无记录都进这里；短时间负缓存避免并发重试雪崩。
+            lock (Gate)
+            {
+                Cache[host] = new CacheEntry(null, DateTimeOffset.UtcNow.AddSeconds(60));
+            }
+
             if (!FallbackToSystem)
             {
                 throw new InvalidOperationException(

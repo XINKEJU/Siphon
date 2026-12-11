@@ -221,20 +221,16 @@ public static class OutboundBinding
     /// </summary>
     public static SocketsHttpHandler Configure(SocketsHttpHandler handler)
     {
-        var address = Address;
-        var useCustomDns = DnsRouting.IsActive;
-        if (address is null && !useCustomDns)
-        {
-            return handler;
-        }
-
+        // G07：回调常驻安装，绑定地址与 DNS 模式都在「连接时」动态读取 ——
+        // 这样设置保存后无需重启，各引擎的静态连接池也能吃到新配置。
         handler.ConnectCallback = async (context, cancellationToken) =>
         {
             var endpoint = context.DnsEndPoint;
+            var local = Address;
 
             // G07：启用自定义 DNS 时先按 DoH/DoT 解析，再连 IP；解析结果族与绑定地址不一致
             // 的候选直接跳过（IPv4 绑定连 IPv6 目标注定失败）。
-            if (useCustomDns)
+            if (DnsRouting.IsActive)
             {
                 var resolved = await DnsRouting.ResolveAsync(endpoint.Host, cancellationToken).ConfigureAwait(false);
                 if (resolved is { Count: > 0 })
@@ -242,7 +238,7 @@ public static class OutboundBinding
                     Exception? last = null;
                     foreach (var candidate in resolved)
                     {
-                        if (address is not null && candidate.AddressFamily != address.AddressFamily)
+                        if (local is not null && candidate.AddressFamily != local.AddressFamily)
                         {
                             continue;
                         }
@@ -250,7 +246,7 @@ public static class OutboundBinding
                         try
                         {
                             return await DnsRouting
-                                .ConnectAsync(candidate.ToString(), endpoint.Port, address, cancellationToken)
+                                .ConnectAsync(candidate.ToString(), endpoint.Port, local, cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         catch (OperationCanceledException)
@@ -270,7 +266,7 @@ public static class OutboundBinding
                 }
             }
 
-            return await DnsRouting.ConnectAsync(endpoint.Host, endpoint.Port, address, cancellationToken)
+            return await DnsRouting.ConnectAsync(endpoint.Host, endpoint.Port, local, cancellationToken)
                 .ConfigureAwait(false);
         };
 
