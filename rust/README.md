@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1、2 已完成，阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主均已落地；egui 桌面 UI 与阶段 4/5 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1、2 已完成，阶段 3 后端全部完成（控制面 / CLI / 浏览器桥 / 自动化契约）**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等均已落地；egui 桌面 UI 与阶段 4/5 未开始）。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -73,7 +73,7 @@ rust/
 2. **共享资源只从 `../shared/` 读取，不复制**：
    - `../shared/specs/` —— 平台中立的规则测试用例（如限速最近值）。
    - `../shared/i18n/keys.txt` —— 两端共用的文案键集（501 键）。
-   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`。
+   - `../shared/contracts/` —— 跨语言契约：`task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`、`automation-contract.v1.md`。
    Rust 实现必须与 macOS / Windows 实现跑同一份用例，保证三端行为一致。
    前 3 份契约已由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定：
    契约字段集/枚举/投影一改，测试即失败，不再依赖人工逐字段比对。`TaskRecord`
@@ -82,7 +82,10 @@ rust/
    绑定：24 方法名、版本号、gid 示例、状态映射漂移即失败。第 5 份
    `native-messaging.v1.md` 由 `siphon-nm/tests/contracts.rs` 绑定：帧上限、控制面
    路径、应答形状、失败文案与视频超时漂移即失败；该契约 §6 还冻结了宿主名、两个扩展
-   ID、12 个浏览器与清单落盘位置，安装器实现与契约不一致同样会失败。
+   ID、12 个浏览器与清单落盘位置，安装器实现与契约不一致同样会失败。第 6 份
+   `automation-contract.v1.md` 由 `siphon-api/tests/automation_contract.rs` 绑定：
+   命令 schema 的 10 个 definition、校验器关键字、`Idempotency-Key` 的指纹公式、
+   `idempotency_conflict` 错误码/文案与 256 条上限漂移即失败。
 3. **命名隔离**：crate 名用 `siphon-*` 前缀，二进制名用 `siphon-rust` / `siphon-nm` / `siphon-cli`；不得与 `Siphon`（Swift）或 `Siphon.Core`（C#）同名。**已定取值**（详见 DEVELOPMENT.md §4.4）：Bundle ID `com.xinkeju.siphon.rust`、偏好域 `com.xinkeju.siphon.rust`、支持目录 `~/Library/Application Support/SiphonRust`、REST `127.0.0.1:18801`、MCP `127.0.0.1:18802` —— 全部与现有 Swift 版错位，可同机共存。Native Messaging 主机名**沿用** `com.xinkeju.siphon`（扩展首选通道，零改动复用的前提），因此两者是**替代关系**，同时安装时浏览器只会连到后注册者。
 4. **构建隔离**：Rust 的构建产物放进 `rust/target/`，不写入 `build/` 或 `.build/`；根级 `scripts/build-app.sh`、`scripts/verify.sh` 不会扫描 `rust/`，因此本目录不影响任何现有验证。
 5. **借鉴必须登记**：参考了第三方项目的新代码，先在 `../third_party/upstreams.toml` 增加条目（`id` / `remote` / `license` / `references` / `integrated_into`），并保留来源与许可证说明，再写实现。
@@ -102,12 +105,12 @@ rust/
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装 + **单任务下载限速** + **做种目标簿记**；5 单测 + 4 集成） | 9 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
 | `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 265 |
-| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **MCP 工具面与独立监听**） | 66 |
+| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **自动化契约：运行时校验器 + `Idempotency-Key` 幂等层** + **MCP 工具面与独立监听**） | 83 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
 | `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 130 |
 | `siphon-cli` | 完成（24 个入口、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 54 |
 | `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
-| **合计** | | **1032** |
+| **合计** | | **1049** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
 `cargo fmt --all -- --check` 三项均干净（2026-12-11 实测）。

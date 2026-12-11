@@ -69,7 +69,10 @@ pub fn document() -> Value {
             "title": "Siphon Control API",
             "version": VERSION,
             "description": "Siphon 回环控制面。除 /ping 外都需要 Bearer 令牌；\
-                            与 aria2 JSON-RPC 共用同一个端口。",
+                            与 aria2 JSON-RPC 共用同一个端口。REST POST 可带 \
+                            Idempotency-Key 头做幂等重放（同 key 异请求体回 409 \
+                            idempotency_conflict），详见 \
+                            ../../shared/contracts/automation-contract.v1.md。",
         },
         "servers": [{"url": "http://127.0.0.1:18801"}],
         "paths": {

@@ -15,6 +15,7 @@ use siphon_core::local_auth;
 
 use crate::control::{ControlBackend, Reply, dispatch};
 use crate::http_io::{Request, RequestLimits, read_request, write_response};
+use crate::idempotency::{self, Idempotency, Lookup};
 
 /// 控制面服务配置。
 #[derive(Debug, Clone)]
@@ -23,6 +24,8 @@ pub struct ControlConfig {
     /// Bearer token 明文（由上层从 0600 文件读入）。
     pub token: String,
     pub max_body: usize,
+    /// 跨连接共享的幂等缓存。默认内存态；宿主可注入带持久化的实例。
+    pub idempotency: Arc<Idempotency>,
 }
 
 impl ControlConfig {
@@ -31,7 +34,14 @@ impl ControlConfig {
             port,
             token: token.into(),
             max_body: 8 * 1024 * 1024,
+            idempotency: Arc::new(Idempotency::new()),
         }
+    }
+
+    /// 注入自定义幂等缓存（通常是绑定了数据目录持久化路径的实例）。
+    pub fn with_idempotency(mut self, cache: Arc<Idempotency>) -> Self {
+        self.idempotency = cache;
+        self
     }
 }
 
@@ -118,21 +128,60 @@ pub fn handle_connection(
     // aria2 JSON-RPC 与 REST 共用同一个端口：第三方客户端（AriaNg/Motrix）
     // 只会填一个地址，分成两个监听器会让「REST 能用、RPC 连不上」变成默认状态。
     let path = request.path.split('?').next().unwrap_or(&request.path);
+
+    // Idempotency-Key：仅 POST 且 key 非空时启用。命中回放上次成功应答，
+    // 同 key 异指纹回 409 —— 与 Swift NativeMessagingServer 两条 HTTP 路径同语义。
+    let idem_key = request
+        .header("Idempotency-Key")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string);
+    let idem_hash = idem_key
+        .as_ref()
+        .map(|_| idempotency::request_hash(&request.method, path, &request.body));
+    if let (Some(key), Some(hash)) = (idem_key.as_deref(), idem_hash.as_deref()) {
+        match config.idempotency.lookup("loopback", key, hash) {
+            Lookup::Hit(cached) => {
+                return write_response(&mut stream, 200, "OK", "application/json", &cached);
+            }
+            Lookup::Conflict => {
+                let body = br#"{"ok":false,"code":"idempotency_conflict","error":"Idempotency key already used with a different request"}"#;
+                return write_response(&mut stream, 409, "Conflict", "application/json", body);
+            }
+            Lookup::Miss => {}
+        }
+    }
+
+    let (status, body): (u16, Vec<u8>);
     if request.method.eq_ignore_ascii_case("POST")
         && path == "/jsonrpc"
-        && let Some(body) = backend.aria2(&request.body)
+        && let Some(rpc_body) = backend.aria2(&request.body)
     {
-        return write_response(&mut stream, 200, "OK", "application/json", &body);
+        status = 200;
+        body = rpc_body;
+    } else {
+        let reply: Reply = dispatch(&request.method, &request.path, &request.body, backend);
+        status = reply.status;
+        body = reply.encode();
     }
-    let reply: Reply = dispatch(&request.method, &request.path, &request.body, backend);
-    let body = reply.encode();
-    let (reason, content_type) = match reply.status {
+
+    // 只缓存成功应答（body 里 "ok":true），让客户端修正错误后能重试成功。
+    // JSON-RPC 的应答没有 ok 字段，不走幂等录制（它的幂等由 RPC id 保证）。
+    let ok_marker = br#""ok":true"#;
+    if let (Some(key), Some(hash)) = (idem_key.as_deref(), idem_hash.as_deref())
+        && body
+            .windows(ok_marker.len())
+            .any(|window| window == ok_marker)
+    {
+        config.idempotency.record("loopback", key, hash, &body);
+    }
+    let (reason, content_type) = match status {
         200 => ("OK", "application/json"),
         404 => ("Not Found", "application/json"),
         401 => ("Unauthorized", "text/plain"),
         _ => ("Error", "application/json"),
     };
-    write_response(&mut stream, reply.status, reason, content_type, &body)
+    write_response(&mut stream, status, reason, content_type, &body)
 }
 
 enum Auth {
@@ -167,5 +216,109 @@ fn authorize(request: &Request, config: &ControlConfig) -> Auth {
             }
         }
         None => Auth::MissingToken,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::{ActOutcome, AddRequest, TaskView};
+    use siphon_core::mdm_contract::{AddAnswer, DownloadInfo};
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting {
+        acts: AtomicUsize,
+    }
+
+    impl ControlBackend for Counting {
+        fn app_label(&self) -> String {
+            "Siphon".into()
+        }
+        fn recent(&self, _limit: usize) -> Vec<DownloadInfo> {
+            Vec::new()
+        }
+        fn tasks(&self) -> Vec<TaskView> {
+            Vec::new()
+        }
+        fn act(&self, _act: &str, _ids: &[String]) -> ActOutcome {
+            self.acts.fetch_add(1, Ordering::SeqCst);
+            ActOutcome::done()
+        }
+        fn add(&self, _request: &AddRequest) -> AddAnswer {
+            AddAnswer::ok("new-id")
+        }
+    }
+
+    /// 发一个带可选 Idempotency-Key 的 POST /act，返回 (状态行, body)。
+    fn act(addr: SocketAddr, key: &str, body: &str) -> (String, String) {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "POST /act HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer test-token\r\n\
+             Content-Type: application/json\r\nIdempotency-Key: {key}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let status = response.lines().next().unwrap_or("").to_string();
+        let text = response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.to_string())
+            .unwrap_or_default();
+        (status, text)
+    }
+
+    #[test]
+    fn idempotency_replays_success_and_rejects_key_reuse() {
+        let backend = Arc::new(Counting {
+            acts: AtomicUsize::new(0),
+        });
+        let server =
+            ControlServer::bind(ControlConfig::new(0, "test-token"), backend.clone()).unwrap();
+        let addr = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let _ = server.serve();
+        });
+
+        let body = r#"{"act":"pause"}"#;
+        let (s1, b1) = act(addr, "key-1", body);
+        assert!(s1.contains("200"), "{s1}");
+        assert!(b1.contains("\"ok\":true"), "{b1}");
+        assert_eq!(backend.acts.load(Ordering::SeqCst), 1);
+
+        // 同 key 同 body：回放，后端不再执行。
+        let (s2, b2) = act(addr, "key-1", body);
+        assert!(s2.contains("200"), "{s2}");
+        assert_eq!(b1, b2);
+        assert_eq!(backend.acts.load(Ordering::SeqCst), 1);
+
+        // 同 key 不同 body：409，后端也不执行。
+        let (s3, b3) = act(addr, "key-1", r#"{"act":"resume"}"#);
+        assert!(s3.contains("409"), "{s3}");
+        assert!(b3.contains("idempotency_conflict"), "{b3}");
+        assert_eq!(backend.acts.load(Ordering::SeqCst), 1);
+
+        // 不同 key：正常执行。
+        let (s4, _) = act(addr, "key-2", body);
+        assert!(s4.contains("200"), "{s4}");
+        assert_eq!(backend.acts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn missing_or_blank_idempotency_key_is_a_no_op() {
+        let backend = Arc::new(Counting {
+            acts: AtomicUsize::new(0),
+        });
+        let server =
+            ControlServer::bind(ControlConfig::new(0, "test-token"), backend.clone()).unwrap();
+        let addr = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let _ = server.serve();
+        });
+        let (status, _) = act(addr, "", r#"{"act":"pause"}"#);
+        assert!(status.contains("200"), "{status}");
+        assert_eq!(backend.acts.load(Ordering::SeqCst), 1);
     }
 }

@@ -21,6 +21,7 @@ pub mod aria2;
 pub mod control;
 pub mod control_server;
 pub mod http_io;
+pub mod idempotency;
 pub mod mcp;
 pub mod mcp_server;
 pub mod openapi;
@@ -33,6 +34,7 @@ pub use control::{
     QueueView, Reply, TaskView, TorrentDetail, TorrentFileView, TorrentView, dispatch,
 };
 pub use control_server::{ControlConfig, ControlServer};
+pub use idempotency::{Idempotency, Lookup as IdempotencyLookup};
 pub use mcp::Reply as McpReply;
 pub use mcp::{
     MCP_PORT, MCP_PROTOCOL_VERSION, handle_request as handle_mcp, server_card, tool_list,

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use siphon_api::mcp::MCP_PORT;
-use siphon_api::{ControlConfig, ControlServer, LOOPBACK_PORT, McpConfig, McpServer};
+use siphon_api::{ControlConfig, ControlServer, Idempotency, LOOPBACK_PORT, McpConfig, McpServer};
 use siphon_core::engine::DownloadEngine;
 use siphon_core::local_auth;
 use siphon_core::product::identity;
@@ -227,8 +227,14 @@ pub fn run(options: Options) -> io::Result<()> {
         None => ControlFace::new(Arc::clone(&manager)),
     };
 
+    // 幂等缓存绑定数据目录：重启后浏览器扩展用同一 Idempotency-Key 重试
+    // 仍能命中，不会因为进程重启而重复建任务。
+    let idempotency = Arc::new(Idempotency::with_persistence(
+        options.data_dir.join("automation-idempotency.json"),
+    ));
+    idempotency.load_from(&options.data_dir.join("automation-idempotency.json"));
     let control = ControlServer::bind(
-        ControlConfig::new(options.rest_port, &token),
+        ControlConfig::new(options.rest_port, &token).with_idempotency(idempotency),
         Arc::clone(&face),
     )?;
     let rest_addr = control.local_addr()?;

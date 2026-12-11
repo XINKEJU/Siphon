@@ -1,6 +1,6 @@
 # Siphon Rust 版开发文档
 
-> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**。**egui UI / 远程控制 / 打包更新 / 扩展生态未开始**。当前 1032 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
+> 状态：**阶段 1、2 已完成；阶段 3 的后端部分（控制面 / CLI / 浏览器桥）已完成**：引擎抽象层与任务存储/调度（siphon-core + siphon-runtime）、站点适配器接入预解析、「按 URL 加任务」与文件名探测、本地导入引擎、外部工具引擎（yt-dlp / gallery-dl / SSH 族 / NFS）、aria2 兼容 JSON-RPC 与**回环控制面**（siphon-api）、`/schema` 与 `/openapi.json`、Native Messaging 网关与宿主清单安装器（siphon-nm）、**CLI**、**无界面宿主 siphon-rust**、代理运行时、WebDAV / FTP 目录展开、eD2K 按块限速、BT 做种目标与单任务限速、运行中热改单任务限速、aria2 兼容层的真实存储适配、**MCP 工具面**、**yt-dlp 媒体解析（`/video/info`）**、**自动化契约（运行时校验器 + `Idempotency-Key` 幂等层）**。**egui UI / 远程控制 / 打包更新 / 扩展生态未开始**。当前 1049 项测试全绿，`clippy` 与 `fmt` 均干净。** 本文是移植方案与体积预算；实现进度见文末「实施记录」。
 > 基准：`macos/Sources/Siphon`（252 个 Swift 文件 / 46,006 行）与 `windows/src`（83 个 C# 文件 / 44,645 行）。
 > 返回 [rust/README.md](../README.md)
 
@@ -414,9 +414,9 @@ strip = true
 
 #### 4.5.2 `shared/contracts/`：创建，并先提取 3 份关键契约
 
-已落地：`shared/contracts/` 现有 5 份契约 —— `task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`（提取记录见 2026-12-09 / 2026-12-10 实施记录）。
+已落地：`shared/contracts/` 现有 6 份契约 —— `task-record.v1.json`、`sidecar.v1.json`、`state-machine.v1.md`、`aria2-rpc.v1.md`、`native-messaging.v1.md`、`automation-contract.v1.md`（提取记录见 2026-12-09 / 2026-12-10 / 2026-12-11 实施记录）。
 
-**契约漂移由测试拦截**：5 份契约全部已绑定 —— 前 3 份由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定（字段集 / `state` 枚举 / 六态→五态投影与 `TaskRecord` / `Sidecar` / `DownloadState` 双向比对）；`aria2-rpc.v1.md` 由 `siphon-api/tests/contracts.rs` 绑定（24 方法名双向、版本号、gid 示例、状态映射）；`native-messaging.v1.md` 由 `siphon-nm/tests/contracts.rs` 绑定（帧格式与上下限、控制面路径、应答形状、失败文案、视频超时，以及 §6 的宿主名、两个扩展 ID、12 个浏览器与清单落盘位置）。契约一改，测试即失败，不再依赖人工逐字段比对。
+**契约漂移由测试拦截**：6 份契约全部已绑定 —— 前 3 份由 `siphon-engine-http/tests/contracts.rs` 用 `include_str!` 绑定（字段集 / `state` 枚举 / 六态→五态投影与 `TaskRecord` / `Sidecar` / `DownloadState` 双向比对）；`aria2-rpc.v1.md` 由 `siphon-api/tests/contracts.rs` 绑定（24 方法名双向、版本号、gid 示例、状态映射）；`native-messaging.v1.md` 由 `siphon-nm/tests/contracts.rs` 绑定（帧格式与上下限、控制面路径、应答形状、失败文案、视频超时，以及 §6 的宿主名、两个扩展 ID、12 个浏览器与清单落盘位置）；`automation-contract.v1.md` 由 `siphon-api/tests/automation_contract.rs` 绑定（10 个 definition、校验器关键字、指纹公式、`idempotency_conflict` 错误码/文案、256 条上限）。契约一改，测试即失败，不再依赖人工逐字段比对。
 
 | 契约 | 来源 | 为什么优先 |
 |---|---|---|
@@ -517,6 +517,15 @@ DRM（Widevine/FairPlay/SAMPLE-AES/ClearKey）、Usenet/NNTP、BT v2/WebTorrent�
 ---
 
 ## 实施记录
+
+### 2026-12-11：自动化契约收口到 100%（运行时校验器 + 幂等层）
+
+- **目标**：进度表最后一项「进行中」的后端工作。`schema.rs` / `openapi.rs` 此前只生成文档，缺两处真实语义 —— Swift `AutomationSchema.validate` 的运行时校验器（CLI/REST/MCP 按同一份文档校验）与 `AutomationIdempotency` 的 `Idempotency-Key` 幂等重放（浏览器在不可靠网络上重试 POST 时会重复建任务）。
+- `schema.rs`（新 `validate` / `schema_for`）：轻量 JSON Schema 校验器，覆盖 `object/string/integer/boolean/array` 与 `required`/`additionalProperties`/`properties`/`minLength`/`format(uri,uuid)`/`enum`/`minimum`/`maximum`/`items`，语义对齐 Swift，不引 `jsonschema` crate（体积预算 §4.2）。补齐 Swift 有而 Rust 漏掉的 `listQuery` / `speedLimit` definitions；`taskID.id` 保留 `minLength:1`（Rust id 非 UUID，是有意差异，见新增契约 §1）。修复「类型不符时 `as_*()?` 被当成无错误」的校验器漏洞。
+- `idempotency.rs`（新）：`SHA256("<METHOD> <path>\n<body>")` 指纹（与 Swift 逐字节一致）、`Lookup{Miss,Conflict,Hit}`、只缓存 `ok:true` 应答（客户端修正后可重试）、256 条按写入顺序淘汰、可选持久化（0600 + 原子 rename，坏文件忽略不阻断启动）。
+- `control_server.rs`：`ControlConfig` 注入 `Arc<Idempotency>`（默认内存态，向后兼容），socket 层在鉴权后、dispatch 前做幂等查询（Hit 回放 / Conflict 回 409 `idempotency_conflict`），成功后录制。`siphon-app` 启动时绑定数据目录 `automation-idempotency.json` 并加载，重启后重试仍命中。
+- `shared/contracts/automation-contract.v1.md`（新第 6 份契约）+ `siphon-api/tests/automation_contract.rs`：`include_str!` 绑定版本、10 个 definition、校验关键字、指纹公式、错误码/文案、256 上限；socket 层端到端用计数后端断言「回放与冲突不再执行业务」。
+- 回归中抓到并修复一处真实 bug：幂等录制的 `ok:true` 字节匹配误写 `windows(7)`（标记长 9 字节），导致录制从未发生 —— 单元测试全绿但端到端计数暴露，故保留双层测试。
 
 ### 2026-12-11：控制面 / CLI / 浏览器桥收口到 100%（无界面宿主）
 
