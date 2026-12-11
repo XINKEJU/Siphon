@@ -43,11 +43,14 @@ public sealed class EngineRouter
         ExternalToolEngine external, Ed2kEngine? ed2k = null, LocalFileEngine? local = null,
         ScpRsyncEngine? system = null, SegmentHttpEngine? segment = null,
         Func<bool>? segmentEnabled = null,
+        Func<int>? segmentConcurrency = null,
         Func<bool>? mirrorFailoverEnabled = null,
         Func<int>? mirrorTimeoutSeconds = null)
     {
         _native = native;
-        _segment = segment ?? new SegmentHttpEngine();
+        // 未显式注入引擎时按配置建默认分段引擎，并把段并发接进来：
+        // 旧写法 new SegmentHttpEngine() 会永久用 4 条连接，大文件吃不满带宽。
+        _segment = segment ?? new SegmentHttpEngine(null, segmentConcurrency);
         _segmentEnabled = segmentEnabled ?? (() => false);
         _aria2 = aria2;
         _streaming = streaming;

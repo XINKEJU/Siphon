@@ -86,6 +86,7 @@ public sealed class DownloadManager : IAsyncDisposable
         _aria2 = new Aria2Engine(_aria2Bootstrap);
         _router = new EngineRouter(_native, _aria2, _streaming, _external,
             segmentEnabled: () => Config.SegmentDownloadEnabled,
+            segmentConcurrency: () => Config.SegmentConcurrency,
             mirrorFailoverEnabled: () => Config.MirrorFailoverEnabled,
             mirrorTimeoutSeconds: () => Config.MirrorAttemptTimeoutSeconds);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
@@ -678,6 +679,18 @@ public sealed class DownloadManager : IAsyncDisposable
         lock (_gate)
         {
             Config.SegmentDownloadEnabled = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>设置分段引擎的同时连接数（1–32）。只影响之后新建的分段任务。</summary>
+    public void SetSegmentConcurrency(int concurrency)
+    {
+        lock (_gate)
+        {
+            Config.SegmentConcurrency = Math.Clamp(concurrency, 1, 32);
             Config.Save();
         }
 

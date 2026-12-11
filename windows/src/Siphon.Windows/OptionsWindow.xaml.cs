@@ -261,6 +261,17 @@ public sealed partial class OptionsWindow : Window
             IsChecked = _manager.Config.SegmentDownloadEnabled
         };
 
+        // 分段引擎同时连接数：段数只是切分上限，真正并行的是这个值。
+        // 旧实现硬编码 4，多核机器上大文件吃不满带宽；默认 8，可调到 32。
+        var segmentConcurrency = new NumberBox
+        {
+            Value = _manager.Config.SegmentConcurrency,
+            Minimum = 1,
+            Maximum = 32,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 160
+        };
+
         var apply = new Button { Content = "应用常规设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
@@ -273,6 +284,7 @@ public sealed partial class OptionsWindow : Window
 
             _manager.SetAutoCategorize(autoCategorize.IsChecked == true);
             _manager.SetSegmentDownload(segmentDownload.IsChecked == true);
+            _manager.SetSegmentConcurrency(double.IsNaN(segmentConcurrency.Value) ? 8 : (int)segmentConcurrency.Value);
             StatusText.Text = "常规设置已保存并生效";
         };
 
@@ -282,6 +294,8 @@ public sealed partial class OptionsWindow : Window
             Field("同时下载数", concurrent, "1–32；调度器会按该上限启动排队任务。"),
             Field("文件名冲突策略", policy),
             autoCategorize,
+            segmentDownload,
+            Field("分段同时连接数", segmentConcurrency, "1–32，默认 8；段数是切分上限，真正并行的是这里。服务端单 IP 限速时开太多不会更快。"),
             apply,
             InfoLine($"当前下载目录：{_manager.Config.DownloadDirectory}")));
 

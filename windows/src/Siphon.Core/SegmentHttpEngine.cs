@@ -39,15 +39,22 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     private static readonly HttpClient Client = CreateClient();
 
     private readonly HttpClient _http;
+    private readonly Func<int> _concurrencyProvider;
 
     public string Name => "segment-http";
 
     public bool CanHandle(DownloadTask task) => task.Protocol is "http" or "https";
 
-    /// <summary>与 NativeHttpEngine 一致的默认构造；可注入 HttpClient 便于测试。</summary>
-    public SegmentHttpEngine(HttpClient? httpClient = null)
+    /// <summary>
+    /// 与 NativeHttpEngine 一致的默认构造；可注入 HttpClient 便于测试。
+    /// concurrencyProvider 由路由层注入（读 config.SegmentConcurrency），
+    /// 为空时回退 4 保持旧行为。旧实现的 RunAsync 不传 concurrency，永远用默认 4，
+    /// 多核机器上并行度被锁死，是大文件「开了分段也不见快」的直接原因。
+    /// </summary>
+    public SegmentHttpEngine(HttpClient? httpClient = null, Func<int>? concurrencyProvider = null)
     {
         _http = httpClient ?? Client;
+        _concurrencyProvider = concurrencyProvider ?? (() => 4);
     }
 
     /// <summary>探测 Range 支持性与文件总长。</summary>
@@ -116,6 +123,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         var result = await DownloadAsync(
             task.Source,
             task.Destination,
+            concurrency: _concurrencyProvider(),
             headers: task.Headers,
             overwrite: string.Equals(task.ConflictPolicy, "overwrite", StringComparison.OrdinalIgnoreCase),
             progress: progress,
@@ -576,7 +584,6 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
-        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
         ApplyHeaders(request, headers);
         var http = await ResolveClientAsync(url, ct).ConfigureAwait(false);
         using var ownedHttp = ReferenceEquals(http, _http) ? null : http;
@@ -634,8 +641,23 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             : null;
     }
 
+    /// <summary>
+    /// 所有分段请求的默认 UA。不少镜像站（如清华 TUNA）对空 User-Agent 的 GET/Range
+    /// 请求直接返回 403：旧实现只在单流回退里设 UA，探测与分段 Range 请求都是空 UA，
+    /// 于是「分段任务一建就 403、日志报 Range 探测失败」，看起来像引擎不能用。
+    /// </summary>
+    private const string DefaultUserAgent = "Siphon/0.6.2 (Windows)";
+
     private static void ApplyHeaders(HttpRequestMessage request, IReadOnlyDictionary<string, string>? headers)
     {
+        // 调用方没给 User-Agent 时补默认值，保证探测 / 分段 / 单流三条路径都带 UA。
+        var hasUserAgent = headers is not null &&
+            headers.Keys.Any(key => string.Equals(key, "User-Agent", StringComparison.OrdinalIgnoreCase));
+        if (!hasUserAgent)
+        {
+            request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
+        }
+
         if (headers is null)
         {
             return;
