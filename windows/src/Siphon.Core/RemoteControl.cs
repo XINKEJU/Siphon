@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Net.Sockets;
@@ -24,7 +25,10 @@ public sealed record PairedDeviceInfo(string Id, string Name, string PairedAt);
 /// </summary>
 public sealed class RemoteControlServer : IAsyncDisposable
 {
-    public const int DefaultPort = 17802;
+    // 17802 已被 MCP Server 占用（McpServer.DefaultPort），两者同端口会争抢监听：
+    // 远程控制监听 0.0.0.0、MCP 监听 127.0.0.1，Windows 允许这种「通配 + 具体」共存，
+    // 结果是本机访问 17802 可能落到明文 MCP 上，TLS 握手直接失败。默认错开到 17803。
+    public const int DefaultPort = 17803;
 
     private const string CertificateFile = "remote-cert.pfx";
     private const string PairCodeFile = "remote-pair-code";
@@ -45,6 +49,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
     private int _pairFailures;
     private int _port;
     private bool _running;
+    private DateTimeOffset _lastHandshakeNote;
 
     /// <summary>CLI/服务共享的单例；宿主可调用 RegisterManager 注入当前进程的任务管理器。</summary>
     public static RemoteControlServer Shared { get; } = new();
@@ -311,10 +316,32 @@ public sealed class RemoteControlServer : IAsyncDisposable
                 await ssl.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
         }
+        catch (AuthenticationException ex)
+        {
+            // 浏览器/端口扫描器直接用 http 连 https 端口、或客户端不信任自签证书而主动断开，
+            // 都会走到这里。这是正常现象，不该每来一次就写一条 WARN（日志会被刷满）；
+            // 但完全静默又会让「真配不上对」无从排查，所以限流成最多 10 分钟一条 INFO。
+            NoteHandshakeAbort(ex.Message);
+        }
         catch (Exception ex)
         {
             SiphonLog.Warn($"[remote] 处理连接失败：{ex.Message}");
         }
+    }
+
+    private void NoteHandshakeAbort(string message)
+    {
+        lock (_gate)
+        {
+            if (DateTimeOffset.UtcNow - _lastHandshakeNote < TimeSpan.FromMinutes(10))
+            {
+                return;
+            }
+
+            _lastHandshakeNote = DateTimeOffset.UtcNow;
+        }
+
+        SiphonLog.Info($"[remote] 客户端未完成 TLS 握手（多为 HTTP 直连或证书未受信）：{message}");
     }
 
     private async Task<(string Response, string RequestPath)> DispatchAsync(
@@ -819,6 +846,53 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
     private static string GetLocalAddress()
     {
+        // 以前取 Dns.GetHostAddresses 的第一个 IPv4，结果常常是 VMware/Hyper-V 的
+        // 仅主机网卡（192.168.x.1 之类）——那个地址手机/平板根本连不上。
+        // 这里改成：优先挑「有默认网关」的网卡地址，虚拟网卡通常没有网关，自然排在后面。
+        try
+        {
+            var candidates = new List<(int Rank, string Address)>();
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up
+                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                {
+                    continue;
+                }
+
+                var properties = nic.GetIPProperties();
+                var hasGateway = properties.GatewayAddresses.Any(g =>
+                    g.Address.AddressFamily == AddressFamily.InterNetwork
+                    && !g.Address.Equals(IPAddress.Any));
+
+                foreach (var unicast in properties.UnicastAddresses)
+                {
+                    if (unicast.Address.AddressFamily != AddressFamily.InterNetwork)
+                    {
+                        continue;
+                    }
+
+                    var text = unicast.Address.ToString();
+                    if (text.StartsWith("169.254.", StringComparison.Ordinal))
+                    {
+                        continue; // 自动专用地址，连不上也没有意义。
+                    }
+
+                    candidates.Add((hasGateway ? 0 : 1, text));
+                }
+            }
+
+            var best = candidates.OrderBy(c => c.Rank).Select(c => c.Address).FirstOrDefault();
+            if (best is not null)
+            {
+                return best;
+            }
+        }
+        catch
+        {
+            // 枚举网卡失败时退回下面的 DNS 方案。
+        }
+
         try
         {
             foreach (var address in Dns.GetHostAddresses(Dns.GetHostName()))

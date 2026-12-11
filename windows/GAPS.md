@@ -67,7 +67,7 @@
 
 | ID | 项目 | 理由 |
 |---|---|---|
-| W1 | MSIX 打包 | 需开发者证书与应用标识，本机无证书；MSI 已产出并通过元数据校验 |
+| W1 | MSIX 打包 | 需求明确不需要；交付物为 MSI，安装 / 升级 / 卸载已在本机实测通过（见 REGRESSION.md 第 8 节） |
 | W2 | DRM 解密 | 需 Widevine/FairPlay CDM，法律与实现成本都不成立；遇到 `ContentProtection`/`SAMPLE-AES` 明确拒绝 |
 | W3 | Liquid Glass 折射 | 需 macOS 系统合成器；Windows 无公开等价 API，glass 材质用亚克力 + 高光近似 |
 | W4 | eD2k Kad DHT | 需完整 Kademlia 实现；当前只支持 eD2k 服务器与链接解析，凭哈希寻源明确报错 |

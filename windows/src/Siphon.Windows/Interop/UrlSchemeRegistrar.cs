@@ -18,7 +18,7 @@ internal static class UrlSchemeRegistrar
     private const string MarkerValue = "Siphon.ShellIntegration";
 
     // 集成方案变更时递增，旧版本写入的标记不再命中，从而补齐新增项。
-    private const string IntegrationVersion = "2";
+    private const string IntegrationVersion = "3";
 
     private static readonly string[] UrlSchemes =
         { "http", "https", "ftp", "ftps", "sftp", "magnet" };
@@ -153,6 +153,16 @@ internal static class UrlSchemeRegistrar
     /// <summary>magnet 通常没有系统默认处理程序，直接写入后可被 `start magnet:...` 唤起。</summary>
     private static void EnsureMagnetHandler(string executable)
     {
+        // 这里的注释与类头一致：不抢已有默认程序。qBittorrent 等会写 HKCU 的 magnet\shell\open\command，
+        // 无条件覆盖会让用户的磁力链接改由 Siphon 打开——只在没有别人认领（或认领者就是自己）时才写。
+        using var existing = Registry.CurrentUser.OpenSubKey(@"Software\Classes\magnet\shell\open\command");
+        if (existing?.GetValue(null) is string command
+            && command.Length > 0
+            && command.IndexOf(executable, StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            return;
+        }
+
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\magnet");
         if (key is null)
         {

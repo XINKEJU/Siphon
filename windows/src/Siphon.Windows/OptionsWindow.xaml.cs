@@ -2010,11 +2010,18 @@ public sealed partial class OptionsWindow : Window
         var server = RemoteControlServer.Shared;
         var status = server.Status;
 
+        // 已在运行时跟随实际端口，避免「页面显示 17803、实际跑在 18000」的错觉。
+        var initialPort = RemoteControlServer.DefaultPort;
+        if (status.Running && Uri.TryCreate(status.Url, UriKind.Absolute, out var runningUri))
+        {
+            initialPort = runningUri.Port;
+        }
+
         var portBox = new NumberBox
         {
             Minimum = 1024,
             Maximum = 65535,
-            Value = 17802,
+            Value = initialPort,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Width = 140
         };
@@ -2092,7 +2099,7 @@ public sealed partial class OptionsWindow : Window
                 if (toggle.IsOn)
                 {
                     server.RegisterManager(_manager);
-                    var value = double.IsNaN(portBox.Value) ? 17802 : (int)portBox.Value;
+                    var value = double.IsNaN(portBox.Value) ? RemoteControlServer.DefaultPort : (int)portBox.Value;
                     var started = await server.StartAsync(value);
                     StatusText.Text = $"远程控制已启动：{started.Url}";
                 }
@@ -2175,7 +2182,7 @@ public sealed partial class OptionsWindow : Window
         PagePanel.Children.Add(Card(
             InfoLine("自签证书首次访问时浏览器会警告「不安全」，这是预期的：接受后即受指纹保护。"),
             InfoLine("远程控制台与本地 REST 共用同一套任务操作，不额外开放端口。"),
-            InfoLine("也可以用 CLI 启动：siphon feature remote-start --port 17802")));
+            InfoLine("也可以用 CLI 启动：siphon feature remote-start --port 17803")));
 
         Refresh();
     }
@@ -3252,10 +3259,6 @@ public sealed partial class OptionsWindow : Window
             applyIntegrity,
             InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。"),
             InfoLine("站点解析只对上面五个站点生效，失败会保留原地址继续下载，普通直链完全不受影响。")));
-
-        AddNotImplemented(
-            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）",
-            "MSI 在本机的安装 / 升级 / 卸载回归（安装包已产出并校验元数据）");
     }
 
     private static string DescribeTool(string name, string configured)
@@ -3549,12 +3552,10 @@ public sealed partial class OptionsWindow : Window
             InfoLine("协议：http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k"),
             InfoLine("本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接"),
             InfoLine("托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S"),
-            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 14 页")));
+            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 16 页")));
 
         AddNotImplemented(
             "DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）",
-            "Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）",
-            "MSIX 打包（需开发者证书与应用标识；当前交付物为已校验元数据的 MSI）",
-            "MSI 在本机的安装 / 升级 / 卸载回归（安装包已产出并校验元数据）");
+            "Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）");
     }
 }

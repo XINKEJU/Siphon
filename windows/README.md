@@ -860,8 +860,9 @@ HyperDM、AB Download Manager、Motrix、Persepolis。本轮**只搬引擎算法
   `LastWriteTime` 降序取最新的一份（与 win-x64 publish 产物配套）。
 
 **MSI**：`build/installer/output/Siphon-0.6.2-x64.msi`，75.0 MB，
-SHA256 `98CA520335F64B22093A9B8E47DF87B947624DBF110F09AA16494B815479CFE3`
-（本轮修复 DNS 负缓存与预览服务未观察异常后重打；同版本重装实测覆盖 `Siphon.dll` 与 `Siphon.pri`）。
+SHA256 `A1FA8041AE575D159943A1C9649DFCE3D2171414953C01DE5045C9945F8369F4`
+（本轮补上「卸载时清理运行期注册」后重打；安装 / 同版本重装 / 卸载已实测，卸载后 12 项残留检查全清，
+见 [REGRESSION.md](REGRESSION.md) 第 8 节）。
 
 ## 尚未实现（后续阶段）
 
@@ -869,9 +870,10 @@ SHA256 `98CA520335F64B22093A9B8E47DF87B947624DBF110F09AA16494B815479CFE3`
 从「文件存在／能力已注册」收紧为「有真实消费点 + 有界面入口 + 有可观察效果」，因此 GAPS.md
 在此前 96 项之外又列出了 16 项真实缺口，本轮已全部补齐（G01–G16 均为 DONE）。
 
-剩余只有四类明确不做的项（WONTFIX，理由见 GAPS.md 第 6 节）：
-MSIX 打包（缺证书与应用标识）、DRM 解密（需 CDM）、Liquid Glass 折射（无等价 API）、
+剩余只有三类明确不做的项（WONTFIX，理由见 GAPS.md 第 6 节）：
+DRM 解密（需 CDM）、Liquid Glass 折射（无等价 API）、
 eD2k Kad DHT（需完整 Kademlia 实现，凭哈希寻源目前明确报错）。
+MSIX 包装按需求不做，交付物是 MSI；安装 / 升级 / 卸载已在本机实测（见 REGRESSION.md）。
 
 另有若干「代码已就绪、受本机外部条件限制未能端到端实测」的能力：
 eD2K 真实服务器下载、UPnP 真实网关、Debrid 真实账号、OneDrive / Google Drive 真实页面。

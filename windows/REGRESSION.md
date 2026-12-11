@@ -150,6 +150,7 @@ FAIL 会单独列出断言原文。**SKIP 不等于通过**——例如没装 ar
 | 2026-12-11 | 0.6.2 | 15 PASS / 0 SKIP / 0 FAIL | 首次建立脚本化回归；首轮 6 项 FAIL，其中 3 项是本脚本自身的设计错误、3 项反证出真实缺陷（见 7.1–7.3），修完复跑全绿 |
 | 2026-12-11 | 0.6.2 | 15 PASS / 0 SKIP / 0 FAIL | 修完 `DnsRouting` 负缓存与 `PreviewServer` 未观察异常后复跑：日志不再出现「未观察的任务异常」 |
 | 2026-12-11 | 0.6.2 | 15 PASS / 0 SKIP / 0 FAIL | 数据还原成出厂状态（无任务、无队列）后对**部署版 MSI** 复跑；R01 因「`/queues` 为空」暴露 7.5，修完复跑全绿 |
+| 2026-12-11 | 0.6.2 | MSI：安装 / 同版本重装 / 卸载 全绿 | 卸载后 12 项残留检查全部「已清除」（含开机自启、默认应用登记、协议、右键动词、发送到）；见第 8 节 |
 
 ---
 
@@ -206,3 +207,63 @@ R01 原来直接取 `$queues.queues[0]` 断言字段。在跑过测试的机器�
 `$queues.queues[0]` 换成按名字查找 —— 队列顺序不属于契约。
 
 教训：只要用例依赖「上一次运行留下的状态」，它在干净机器上就一定会挂。
+
+---
+
+## 8. 安装包（MSI）生命周期
+
+这一步不能脚本化（装/卸载会动 `%LOCALAPPDATA%\Programs\Siphon`，脚本跑在已安装的实例上），
+所以按下面的顺序手验，每次发版前做一遍。
+
+```powershell
+$msi = "build\installer\output\Siphon-0.6.2-x64.msi"
+msiexec /i $msi /qn /norestart        # 安装
+msiexec /i $msi /qn /norestart        # 再装一次 = 同版本重装 / 升级路径
+msiexec /x $msi /qn /norestart        # 卸载
+```
+
+安装后逐项确认（PowerShell 一行一条，`True/False` 直接看）：
+
+| 检查点 | 期望 |
+|---|---|
+| `%LOCALAPPDATA%\Programs\Siphon\Siphon.exe` | 存在，版本与 MSI 一致 |
+| 开始菜单 `Siphon\Siphon.lnk` | 存在（`DESKTOP_SHORTCUT=0` 时桌面那条不存在） |
+| `HKCU\...\App Paths\Siphon.exe` | 指向安装目录 |
+| 卸载项（`DisplayName = Siphon`） | 恰好 **1** 条；重复安装不能变成两条 |
+| 应用启动后 `127.0.0.1:17801/config` | 200，且 `/mcp`（17802）与远程控制默认端口（17803）不冲突 |
+
+卸载后下列项必须全部消失（2026-12-11 实测全绿）：
+
+| 残留点 | 来源 | 清理方式 |
+|---|---|---|
+| 程序目录 / 快捷方式 / App Paths / 卸载项 | 安装组件 | 组件自带 |
+| `HKCU\...\Run\Siphon`（开机自启） | 应用运行期写入 | 卸载自定义动作 `reg delete`（`RemoveRegistry` 表只在安装期生效，实测删不掉） |
+| `HKCU\Software\RegisteredApplications\Siphon` | 应用运行期写入 | 同上 |
+| `HKCU\Software\Classes\siphon`、`Siphon.Url/Torrent/Metalink` | `UrlSchemeRegistrar` | `RemoveRegistryKey Action=removeOnUninstall` |
+| `HKCU\Software\Siphon`（Capabilities + 标记） | 同上 | 同上 |
+| `SystemFileAssociations\.{torrent,metalink,meta4}\shell\SiphonDownload` | 同上 | 同上 |
+| `%APPDATA%\...\SendTo\Siphon.lnk` | 同上 | `RemoveFile On=uninstall` |
+
+**不清理**：`%LOCALAPPDATA%\Siphon`（配置、任务、日志、证书）。卸载重装应当保留用户数据；
+`Software\Classes\magnet` 也不清 —— 只有确认没被别的客户端认领时我们才写它，删除会连累别人。
+
+### 8.1 升级时应用正在运行
+
+`msiexec /i` 在应用运行时返回 0、文件时间戳也更新，但正在使用的 `Siphon.exe` / 部分 dll
+会被写进 `PendingFileRenameOperations`，**真正替换要等重启**；期间 ARP 已显示新版本。
+这是 Windows Installer 的既有行为，不用 `util:CloseApplication` 就无法避免（本机 WiX 没装
+Util 扩展，离线构建会失败）。发版说明里应提醒：升级前先退出 Siphon。
+
+---
+
+## 9. 本轮（关于页与安装包）发现的问题
+
+| 问题 | 证据 | 处理 |
+|---|---|---|
+| 关于页/高级页仍把 MSIX 与「MSI 回归」列为未实现 | 截图：设置 → 关于底部「尚未实现」卡片 | MSIX 按需求不做；MSI 已实测（见第 8 节）。两处列表改为只留 DRM 与 Liquid Glass |
+| 远程控制默认端口 17802 与 MCP Server 相同 | `RemoteControlServer.DefaultPort == McpServer.DefaultPort`，MCP 在启动时就占 127.0.0.1:17802；远程监听 0.0.0.0，Windows 允许「通配 + 具体」共存，本机访问可能落到明文 MCP 上，TLS 直接失败 | 默认改 17803；设置页与 CLI 示例同步 |
+| 远程控制台显示的地址是虚拟网卡 | `GetLocalAddress()` 取 `Dns.GetHostAddresses` 第一个 IPv4，实测拿到 `192.168.225.1`（VMware 仅主机网卡），手机连不上 | 改为优先选「有默认网关」的网卡地址，APIPA（169.254）跳过 |
+| 卸载后 `Run\Siphon` 仍在 | 卸载后实测 `Run\Siphon` = 旧路径；下次登录系统去找已删除的 exe | 见第 8 节；`RemoveRegistry` 表实测删不掉「装完之后才写」的值，改用卸载自定义动作 |
+| 覆盖 `magnet` 处理程序 | `EnsureMagnetHandler` 无条件写 `HKCU\Software\Classes\magnet`，与类注释「不抢已有默认程序」矛盾，会顶掉 qBittorrent 等 | 先读 `magnet\shell\open\command`，已指向别人就跳过；集成版本号升到 3 以刷新旧安装 |
+| 关于页写「Options 14 页」 | 实际导航项 16 | 改为 16 |
+| 远程控制每次被非 TLS 客户端探测都写 WARN | 日志连续出现 `[remote] 处理连接失败：Authentication failed` | 握手失败单独归类，限流成 10 分钟一条 INFO |

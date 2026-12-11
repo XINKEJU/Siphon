@@ -98,6 +98,37 @@
       </RegistryKey>
     </Component>
 
+    <!--
+      开机自启、siphon:// 协议、ProgID、右键动词、发送到快捷方式都是应用运行期写进 HKCU 的，
+      不属于任何安装组件。卸载时若不管，会留下：
+        · 登录时系统去找已删除的 exe，弹「找不到文件」；
+        · 「打开方式 / 默认应用」里一条永远打不开的 Siphon；
+        · 资源管理器右键菜单残留「用 Siphon 下载」。
+      这里只做「卸载时删除」，安装时不写任何值。
+      magnet 不在此列：那一条只在我们确认没人认领时才写，删掉可能连累别的客户端。
+    -->
+    <Component Id="RemoveRuntimeRegistrations" Directory="INSTALLDIR" Guid="7F2A6C31-9D54-4B08-9A3E-2E5C8B14D6F7">
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\siphon" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\Siphon.Url" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\Siphon.Torrent" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\Siphon.Metalink" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\Siphon" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU"
+                         Key="Software\Classes\SystemFileAssociations\.torrent\shell\SiphonDownload"
+                         Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU"
+                         Key="Software\Classes\SystemFileAssociations\.metalink\shell\SiphonDownload"
+                         Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU"
+                         Key="Software\Classes\SystemFileAssociations\.meta4\shell\SiphonDownload"
+                         Action="removeOnUninstall" />
+    </Component>
+
+    <!-- 「发送到」快捷方式是运行期写进 SendTo 的普通文件，删除时要按文件处理。 -->
+    <Component Id="RemoveSendToShortcut" Directory="SendToFolder" Guid="C4E1B7D9-6A23-4F58-8B90-3D7E5A2C1F64">
+      <RemoveFile Id="RemoveSendToLink" Name="Siphon.lnk" On="uninstall" />
+    </Component>
+
     <Component Id="NativeMessagingManifest" Directory="INSTALLDIR" Guid="3BF251CB-5950-4832-ADAE-ADA3C0CE5A47"
                Condition="NATIVE_MESSAGING = 1">
       <File Id="NativeMessagingManifestFile"
@@ -124,11 +155,37 @@
                      KeyPath="yes" />
     </Component>
 
+    <!--
+      「开机自启」是单个注册表值，MSI 的 RemoveRegistry 表只在安装期处理，
+      对「装完之后才写进去」的值不会在卸载时删除（实测：卸载后 Run\Siphon 仍在，
+      下次登录系统去找已删除的 exe）。这里用两个 reg.exe 调用兜底，Return="ignore"
+      保证即使值不存在也不影响卸载。
+    -->
+    <CustomAction Id="DeleteAutoStartValue"
+                  Directory="SystemFolder"
+                  ExeCommand="reg.exe delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Siphon /f"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+    <CustomAction Id="DeleteRegisteredApplication"
+                  Directory="SystemFolder"
+                  ExeCommand="reg.exe delete &quot;HKCU\Software\RegisteredApplications&quot; /v Siphon /f"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="DeleteAutoStartValue" After="RemoveRegistryValues" Condition='REMOVE="ALL"' />
+      <Custom Action="DeleteRegisteredApplication" After="DeleteAutoStartValue" Condition='REMOVE="ALL"' />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="Siphon" Description="Siphon 下载管理器主程序" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="AppPaths" />
+      <ComponentRef Id="RemoveRuntimeRegistrations" />
+      <ComponentRef Id="RemoveSendToShortcut" />
       <ComponentRef Id="NativeMessagingManifest" />
       <ComponentRef Id="NativeMessagingChrome" />
       <ComponentRef Id="NativeMessagingEdge" />
