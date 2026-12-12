@@ -136,15 +136,15 @@ elif /usr/libexec/PlistBuddy -c "Print :SiphonDefaultUpdateFeed" \
 fi
 # 87-language catalog: TSV files are loaded at runtime by MDMI18n.
 if [[ -d "$ROOT/macos/Resources/i18n" ]]; then
-    cp -R "$ROOT/macos/Resources/i18n" "$CONTENTS/macos/Resources/i18n"
+    cp -R "$ROOT/macos/Resources/i18n" "$CONTENTS/Resources/i18n"
 fi
 
 # Third-party licences must travel with the bundle: aria2c is GPLv2+ and is
 # shipped as a real executable here, so "we only call it as a subprocess" is not
 # enough — the recipient needs the licence text and a source pointer too.
 if [[ -d "$ROOT/macos/Resources/ThirdPartyNotices" ]]; then
-    rm -rf "$CONTENTS/macos/Resources/ThirdPartyNotices"
-    cp -R "$ROOT/macos/Resources/ThirdPartyNotices" "$CONTENTS/macos/Resources/ThirdPartyNotices"
+    rm -rf "$CONTENTS/Resources/ThirdPartyNotices"
+    cp -R "$ROOT/macos/Resources/ThirdPartyNotices" "$CONTENTS/Resources/ThirdPartyNotices"
 fi
 
 # Lift LC_BUILD_VERSION.sdk to the SDK actually used for this build. Package.swift
@@ -174,7 +174,7 @@ if [[ ! -f "$ROOT/macos/Resources/AppIcon.icns" ]]; then
     echo "==> Generating app icon from vector source"
     "$ROOT/scripts/make-icon.sh"
 fi
-cp "$ROOT/macos/Resources/AppIcon.icns" "$CONTENTS/macos/Resources/AppIcon.icns"
+cp "$ROOT/macos/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 
 # Locate aria2c: explicit env var, Homebrew (Apple Silicon / Intel), or PATH.
 ARIA2C="${ARIA2C:-}"
@@ -240,20 +240,20 @@ relink() {
     done < <(otool -L "$target" 2>/dev/null | awk 'NR>1 {print $1}')
 }
 
-cp "$ARIA2C" "$CONTENTS/macos/Resources/aria2c"
-chmod +x "$CONTENTS/macos/Resources/aria2c"
-relink "$CONTENTS/macos/Resources/aria2c"
+cp "$ARIA2C" "$CONTENTS/Resources/aria2c"
+chmod +x "$CONTENTS/Resources/aria2c"
+relink "$CONTENTS/Resources/aria2c"
 echo "==> Bundled aria2c from $ARIA2C ($RELINK_COUNT image(s) relinked)"
 
 # Native Messaging gateway + unpacked browser extension. Chrome spawns the
 # gateway from the path written by Settings → 集成 → 安装原生网关.
-cp "$SWIFT_BUILD/release/SiphonNM" "$CONTENTS/macos/Resources/SiphonNM"
-chmod +x "$CONTENTS/macos/Resources/SiphonNM"
+cp "$SWIFT_BUILD/release/SiphonNM" "$CONTENTS/Resources/SiphonNM"
+chmod +x "$CONTENTS/Resources/SiphonNM"
 SIPHON_NM_RELINK_BEFORE="$RELINK_COUNT"
-relink "$CONTENTS/macos/Resources/SiphonNM"
+relink "$CONTENTS/Resources/SiphonNM"
 echo "==> Bundled SiphonNM gateway (relinked $((RELINK_COUNT - SIPHON_NM_RELINK_BEFORE)) image(s))"
-rm -rf "$CONTENTS/macos/Resources/BrowserExtension"
-cp -R "$ROOT/macos/Resources/BrowserExtension" "$CONTENTS/macos/Resources/BrowserExtension"
+rm -rf "$CONTENTS/Resources/BrowserExtension"
+cp -R "$ROOT/macos/Resources/BrowserExtension" "$CONTENTS/Resources/BrowserExtension"
 # One-click install: Chrome/Edge/Brave read a signed CRX from an external
 # extension entry. Repack it when Chrome is available (same key as the
 # manifest's "key"), otherwise ship the last packed copy.
@@ -265,7 +265,7 @@ if [[ -x "$CHROME_BIN" && -f "$EXT_KEY" ]]; then
         --pack-extension-key="$EXT_KEY" --no-message-box >/dev/null 2>&1 || true
 fi
 if [[ -f "$ROOT/macos/Resources/BrowserExtension.crx" ]]; then
-    cp "$ROOT/macos/Resources/BrowserExtension.crx" "$CONTENTS/macos/Resources/SiphonExtension.crx"
+    cp "$ROOT/macos/Resources/BrowserExtension.crx" "$CONTENTS/Resources/SiphonExtension.crx"
     echo "==> Bundled browser extension (v2, signed CRX for one-click install)"
 else
     echo "!!  BrowserExtension.crx missing; one-click install will be unavailable" >&2
@@ -299,8 +299,8 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
 fi
 
 echo "==> Signing nested binaries (identity: $SIGN_IDENTITY)"
-for img in "$CONTENTS/macos/Resources/aria2c" \
-           "$CONTENTS/macos/Resources/SiphonNM" \
+for img in "$CONTENTS/Resources/aria2c" \
+           "$CONTENTS/Resources/SiphonNM" \
            "$FRAMEWORKS"/*.dylib; do
     [[ -f "$img" ]] || continue
     # macOS ships bash 3.2: with `set -u`, expanding an empty array via

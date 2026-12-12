@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### Fixed（打包：资源落点）
+
+- `scripts/build-app.sh` 把 `Contents/Resources/...` 全部写成了 `Contents/macos/Resources/...`——仓库重构（`50183a9`）把源码路径前缀误加到了**目标**路径上，而 `Contents/macos` 从未被创建。结果是语言包、图标、`aria2c`、`SiphonNM`、浏览器扩展、第三方许可在装配阶段就 `cp` 失败，打包根本走不完；运行时又只看 `Contents/Resources`（`Bundle.main.url(forResource:)`、`resourceURL/i18n`、`CFBundleIconFile` 三处），即便目录凑巧存在也读不到。15 处落点改回 `Contents/Resources`。
+- `verify.sh` 新增守卫：`build-app.sh` 不得再出现 `CONTENTS/macos`。
+
 ### Fixed（错误契约统一：code 与状态行同源）
 
 审计最后剩下的是「契约说一套、实现做一套」：`docs/API.md` 承诺每个失败响应都带 `code`，但 401/403 只给了 `{"ok":false,"error":…}`；`AutomationError` 里 `unauthorized` / `forbidden` / `conflict` / `idempotencyConflict` 四个 case 从未被抛出，`code` / `message` / `httpStatus` 也没有读取方；而 `RESTRouter` 把同一套错误码重写成了 16 处字面量。

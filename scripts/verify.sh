@@ -733,6 +733,12 @@ grep -Fq 'func reject(_ error: AutomationError' \
 grep -Fq 'statusLine(forBody: text)' \
     macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift || {
     echo "handler bodies no longer decide their own status line" >&2; exit 1; }
+# 13) Bundle resources belong in Contents/Resources — `Bundle.main.url(forResource:)`,
+#     the i18n loader and `CFBundleIconFile` all read there. The repo restructure
+#     rewrote these destinations to Contents/macos/Resources, which failed the
+#     assembly step of every build.
+! grep -q 'CONTENTS/macos' scripts/build-app.sh || {
+    echo "build-app.sh copies bundle resources under Contents/macos again" >&2; exit 1; }
 
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.
