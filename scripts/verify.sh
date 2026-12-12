@@ -711,6 +711,12 @@ grep -q 'setGlobalUploadLimit(upload == 0 ? nil : upload)' \
 #     table returned constants nobody read).
 grep -q 'theme.scaled(' macos/Sources/Siphon/Views/TaskTableView+Coordinator+Appearance.swift || {
     echo "table metrics no longer come from MDMThemeStore.scaled" >&2; exit 1; }
+# 11) The derived index is resynced from the authoritative snapshot at launch,
+#     otherwise rows from a crashed session survive and the corruption-recovery
+#     path hands them back as phantom tasks.
+grep -q 'taskIndex.rebuild(from: records)' \
+    macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Persistence.swift || {
+    echo "task index is not resynced from the snapshot at launch" >&2; exit 1; }
 
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.

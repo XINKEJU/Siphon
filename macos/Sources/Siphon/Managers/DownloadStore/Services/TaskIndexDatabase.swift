@@ -8,13 +8,14 @@ private let indexLog = Logger(subsystem: "com.xinkeju.siphon.macos", category: "
 ///
 /// `tasks.json` remains the authoritative snapshot: it carries the backup
 /// rotation and "never overwrite an unreadable file" rules users depend on.
-/// This database exists for the other half of the problem — answering "how
-/// many tasks are in state X" without decoding every record, and writing only
-/// the rows that actually changed instead of re-encoding the whole list.
+/// This database exists for two things: writing only the rows that actually
+/// changed instead of re-encoding the whole list, and handing the list back
+/// when the snapshot *and* its three backups are unreadable (the only
+/// production reader is `loadAll`, used by the corruption-recovery path).
 ///
-/// The database is a *derived* index. It may be rebuilt at any time from the
-/// JSON snapshot (`rebuild(from:)`), so a corrupt or missing database never
-/// costs the user a task.
+/// The database is a *derived* index: `load()` calls `rebuild(from:)` on every
+/// launch so it exactly mirrors the snapshot, and a missing or corrupt database
+/// never costs the user a task.
 final class TaskIndexDatabase {
     private var handle: OpaquePointer?
     private let path: String
@@ -88,6 +89,11 @@ final class TaskIndexDatabase {
     }
 
     /// Row count for a state, answered by SQLite without decoding payloads.
+    ///
+    /// Only the index tests call this: it is the one way to prove the `state`
+    /// column really follows transitions instead of going stale, so it stays as
+    /// test support (same rule as `CnLCrypto.encryptCBC`). The UI counts rows
+    /// from the in-memory task list, which is exact and cheap at this scale.
     func count(state: String) -> Int {
         lock.lock(); defer { lock.unlock() }
         guard let handle else { return 0 }

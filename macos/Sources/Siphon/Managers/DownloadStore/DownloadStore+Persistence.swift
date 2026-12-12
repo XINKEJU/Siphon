@@ -63,6 +63,12 @@ extension DownloadStore {
         }
         guard let records else { return }
         hasLoadedSnapshot = true
+        // The snapshot is authoritative, so resync the derived index from it
+        // once per launch. Incremental `apply` only knows about ids it has seen
+        // this session, so rows left behind by a crash (or by a save whose
+        // index write failed) would otherwise survive and later be handed back
+        // by the corruption-recovery path as phantom tasks.
+        taskIndex.rebuild(from: records)
 
         tasks = records.map { $0.task }
         // A batch that was already complete before this launch must not fire a
