@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Fixed（更新检查：分支归档 tag 不再被当成新版本）
+
+`releases.atom` 按 **ref 创建时间**排序，而且除正式发布外还带**裸 tag**。`archive/windows-native`（2026-12-11，老结构 Windows 分支的 annotated tag）因此排到 feed 最前，而旧实现抓到第一个 `/releases/tag/` 命中就当版本——macOS「关于 → 软件更新」显示 **新版本 `archive%2Fwindows-native`**、「该版本未提供校验值，点安装会打开发布页」，真正的 0.6.4 反而看不到。两个缺陷叠加才发作：tag 的 `/` 在路径段里编码成 `%2F`，而 `isNewer` 遇到非数字段退回字典序，`"archive…" > "0"` 恒真。
+
+- 新增 `UpdateChecker.versionFromTag`：去掉前导 `v` / `V` 后核心必须是 2–4 段纯 ASCII 数字（`-` / `+` 之后的后缀原样保留），否则不算版本；顺带做百分号解码，版本号里不再出现 `%2F`。
+- Atom 解析改为**逐 `<entry>` 扫描**、取第一个版本形态的 tag，更新说明取自被选中的那条 entry（以前永远取第一条）。
+- REST 的 `tag_name` 同样过闸；不通过时降级到 Atom，而不是报「GitHub 返回了无法识别的内容」。
+- 资产选择跳过 Windows / Linux 包（`windows` / `win32` / `win64` / `.exe` / `.msi` / `linux` / `android` / `.apk` / `.deb` / `.rpm`），一个 release 同时挂多平台包时不会挑错。
+- Rust `siphon-update` 同步修好（`version_from_tag` + 逐 entry 扫描）；Windows 端按 `windows/HANDOFF.md` §8 跟进。`shared/contracts/self-update.v1.md` 的发现顺序与版本口径同步，`verify.sh` 与两端离线测试各补断言。
+
 ### Fixed（打包：资源落点）
 
 - `scripts/build-app.sh` 把 `Contents/Resources/...` 全部写成了 `Contents/macos/Resources/...`——仓库重构（`50183a9`）把源码路径前缀误加到了**目标**路径上，而 `Contents/macos` 从未被创建。结果是语言包、图标、`aria2c`、`SiphonNM`、浏览器扩展、第三方许可在装配阶段就 `cp` 失败，打包根本走不完；运行时又只看 `Contents/Resources`（`Bundle.main.url(forResource:)`、`resourceURL/i18n`、`CFBundleIconFile` 三处），即便目录凑巧存在也读不到。15 处落点改回 `Contents/Resources`。

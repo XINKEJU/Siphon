@@ -153,3 +153,202 @@ RenameTorrentFileAsync、界面提示串；命令数 30 → 29，README 与 PORT
 - [ ] README 四处 + `PORTING-AUDIT.md` D10 已改，命令数写作 29
 - [ ] 自动化契约已确认无 rename 残留（`SELECT` 两条 `Automation.cs` / `McpServer.cs`）
 - [ ] `git diff` 中没有与 rename 无关的顺手改动
+
+## 8. 追加（2026-12-13）：更新检查把分支 tag 当成新版本
+
+### 现象
+
+macOS「关于 → 软件更新」显示 **新版本 `archive%2Fwindows-native`**、提示「该版本未提供校验值，
+点安装会打开发布页」，而真正的 0.6.4 反而看不到。根因不在 macOS 的显示，而在三个平台共用的
+**Atom 解析取值方式**：
+
+1. `releases.atom` 按 **ref 创建时间**排序，而且除了正式发布还带**裸 tag**。本仓库 2026-12-11
+   推了一个归档 tag `archive/windows-native`（annotated tag，唯一指向老结构 Windows 分支，
+   不要删），它排在 feed 最前。
+2. 旧实现取**第一个** `/releases/tag/` 命中就当成版本，于是拿到 `archive%2Fwindows-native`
+   （`/` 在路径段里被编码成 `%2F`）。
+3. 版本比较遇到非数字段退回字典序，`"archive…" > "0"` 恒真，于是无条件判为「有新版本」。
+
+macOS 端已修（`UpdateChecker+VersionRules.swift`：新增 `versionFromTag` 形态闸，feed 改成逐
+entry 扫描，取第一个**版本形态**的 tag；顺便让资产选择跳过 Windows/Linux 包），Rust 端
+（`rust/crates/siphon-update`）已同样修好。Windows 是唯一残留。
+
+### 要改的代码：`windows/src/Siphon.Core/AutoUpdater.cs`
+
+**① 加三个私有/静态辅助（放在 `ParseGitHubAtom` 前面）**
+
+```csharp
+    /// <summary>
+    /// tag → 版本号；**不是版本形态的 tag 返回 null**（与 macOS 版
+    /// UpdateChecker.versionFromTag 逐条对齐）。
+    /// GitHub 的 releases.atom 按 ref 创建时间排序且带裸 tag，所以第一个 entry
+    /// 不一定是版本；分支归档 tag（如 archive%2Fwindows-native）必须被跳过，
+    /// 否则会被当成新版本提示安装。前导 v 可有可无，核心是 2–4 段纯 ASCII 数字；
+    /// `-`/`+` 后缀原样保留。
+    /// </summary>
+    public static string? VersionFromTag(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag))
+        {
+            return null;
+        }
+
+        var decoded = Uri.UnescapeDataString(tag.Trim());
+        var version = decoded.StartsWith('v') || decoded.StartsWith('V') ? decoded[1..] : decoded;
+        if (version.Length == 0)
+        {
+            return null;
+        }
+
+        var core = version.Split('-', '+')[0];
+        var parts = core.Split('.');
+        if (parts.Length < 2 || parts.Length > 4)
+        {
+            return null;
+        }
+
+        foreach (var part in parts)
+        {
+            if (part.Length == 0 || !part.All(c => c is >= '0' and <= '9'))
+            {
+                return null;
+            }
+        }
+
+        return version;
+    }
+
+    /// <summary>feed 里的 &lt;entry&gt; 片段；没有 &lt;entry&gt; 包裹时整段当一条。</summary>
+    private static IEnumerable<string> AtomEntries(string xml)
+    {
+        const string open = "<entry>";
+        const string close = "</entry>";
+        var rest = xml;
+        var found = false;
+        while (true)
+        {
+            var start = rest.IndexOf(open, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var after = rest[(start + open.Length)..];
+            var end = after.IndexOf(close, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                break;
+            }
+
+            found = true;
+            yield return after[..end];
+            rest = after[(end + close.Length)..];
+        }
+
+        if (!found)
+        {
+            yield return xml;
+        }
+    }
+
+    /// <summary>一条 entry 指向的 tag，只认 /releases/tag/ 链接，避免说明正文里
+    /// 提到别的 tag 时带偏版本。</summary>
+    private static string? AtomTag(string entry)
+    {
+        const string marker = "/releases/tag/";
+        var search = entry;
+        while (true)
+        {
+            var hit = search.IndexOf(marker, StringComparison.Ordinal);
+            if (hit < 0)
+            {
+                return null;
+            }
+
+            var rest = search[(hit + marker.Length)..];
+            var length = 0;
+            while (length < rest.Length && rest[length] is not ('"' or '\'' or '<' or '>' or '/' or '?' or '#' or '&'))
+            {
+                length++;
+            }
+
+            var tag = rest[..length].Trim();
+            if (tag.Length > 0)
+            {
+                return tag;
+            }
+
+            search = rest;
+        }
+    }
+```
+
+**② `ParseGitHubAtom` 整体换成逐 entry 扫描**（原 389–420 行，到 `Sha256Digest` 的注释前）
+
+```csharp
+    public static GitHubRelease? ParseGitHubAtom(string xml, string repo)
+    {
+        foreach (var entry in AtomEntries(xml))
+        {
+            var tag = AtomTag(entry);
+            var version = VersionFromTag(tag);
+            if (tag is null || version is null)
+            {
+                continue;
+            }
+
+            var page = $"https://github.com/{repo}/releases/tag/{tag}";
+            return new GitHubRelease(version, "", page, null, null, null, FromAtom: true);
+        }
+
+        return null;
+    }
+```
+
+**③ `ParseGitHubRelease` 里的版本提取换成同一个闸**（原 353–358 行）
+
+```csharp
+        var tag = node["tag_name"]?.ToString()?.Trim() ?? "";
+        var version = VersionFromTag(tag);
+        if (version is null)
+        {
+            return null;
+        }
+```
+
+`UpdateChecker.CheckAsync` 在 REST 解析为 null 时的降级路径也要落到 Atom（REST 的
+`releases/latest` 同样可能被裸 tag 抢到）。若现有代码在 `ParseGitHubRelease` 返回 null 时
+直接报「无法识别」，把它改成先试 `FetchGitHubAtomAsync(...)` 再报错。
+
+### 不要做
+
+- **不要删 tag `archive/windows-native`**：它是老结构 Windows 分支唯一的引用（仓库只有
+  `main` 一个分支），删了那批提交就只剩 reflog。
+- 不要在 `VersionFromTag` 里做「预发布语义」猜测——只判形态，比较语义仍是 `IsNewer` 的事。
+- 不要只补 `%2F` 解码就算修好：解码后 `archive/windows-native` 仍然是 `"archive…" > "0"`。
+
+### 验收
+
+```powershell
+# 1) 构建仍 0 警告 0 错误
+dotnet build windows\Siphon.sln -p:Platform=x64 -c Debug
+
+# 2) 静态：三处都应该有新实现（都应各有一行输出）
+Select-String -Path windows\src\Siphon.Core\AutoUpdater.cs -Pattern 'VersionFromTag\(|AtomEntries\(|AtomTag\('
+
+# 3) 真实 feed：打开选项 → 关于/更新 → 检查更新（来源 GitHub Releases）
+#    期望「已是最新版本」，且不再出现「新版本 archive%2Fwindows-native」
+```
+
+### 建议提交
+
+```
+fix(windows): 更新检查不再把分支归档 tag 当成新版本
+
+releases.atom 按 ref 创建时间排序且带裸 tag，取第一个 /releases/tag/ 命中会把
+archive/windows-native（百分号编码成 archive%2Fwindows-native）当成新版本，
+而非数字段退回字典序又让 "archive…" > "0" 恒真，于是真正的 0.6.4 被挡住。
+新增 VersionFromTag 形态闸（前导 v 可选 + 2–4 段纯数字），atom 改为逐 entry
+扫描，REST 的 tag_name 同样过闸并降级到 atom。对齐 macOS 0.6.4+ 与 Rust 端。
+```
+

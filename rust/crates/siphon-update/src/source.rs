@@ -18,7 +18,7 @@
 
 use serde_json::Value;
 
-use crate::version::strip_tag_prefix;
+use crate::version::version_from_tag;
 
 /// 通过策略检查的 HTTPS 地址。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,10 +231,7 @@ pub fn parse_github_release(body: &str) -> Option<UpdateInfo> {
         return None;
     }
     let tag = root.get("tag_name")?.as_str()?.trim().to_string();
-    let version = strip_tag_prefix(&tag).to_string();
-    if version.is_empty() {
-        return None;
-    }
+    let version = version_from_tag(&tag)?;
     let page = root
         .get("html_url")
         .and_then(Value::as_str)
@@ -296,37 +293,71 @@ pub fn parse_github_release(body: &str) -> Option<UpdateInfo> {
 /// API 的匿名配额是**每 IP 每小时 60 次**，一台共享出口的机器很容易在
 /// Siphon 自己没发请求的情况下就先耗尽。Atom 没有配额，代价只是拿不到资产
 /// 列表 —— 那一步由 [`parse_expanded_assets`] 补。
+///
+/// feed 里既有正式发布也有裸 tag，而且只承诺「新的在前」，所以第一个 entry
+/// **不是**最新的版本：整串 entry 逐个走，第一个 tag 通过
+/// [`version_from_tag`](./fn.version_from_tag.html) 的才是答案（这个闸挡掉的
+/// 就是 `archive/windows-native` 那类分支归档 tag）。
 pub fn parse_github_atom(body: &str, repo: &str) -> Option<UpdateInfo> {
-    const MARKER: &str = "/releases/tag/";
-    let start = body.find(MARKER)?;
-    let rest = &body[start + MARKER.len()..];
-    let tag: String = rest
-        .chars()
-        .take_while(|c| !matches!(c, '"' | '\'' | '<' | '>' | '/' | '?' | '#'))
-        .collect::<String>()
-        .trim()
-        .to_string();
-    if tag.is_empty() {
-        return None;
+    for entry in atom_entries(body) {
+        let Some(tag) = atom_tag(entry) else { continue };
+        let Some(version) = version_from_tag(&tag) else { continue };
+        let page = format!("https://github.com/{repo}/releases/tag/{tag}");
+        return Some(UpdateInfo {
+            version,
+            url: page.clone(),
+            sha256: None,
+            notes: atom_notes(entry),
+            signature: None,
+            page_url: Some(page),
+            tag: Some(tag),
+            origin: Origin::Github,
+        });
     }
-    let version = strip_tag_prefix(&tag).to_string();
-    if version.is_empty() {
-        return None;
-    }
-    let page = format!("https://github.com/{repo}/releases/tag/{tag}");
-    Some(UpdateInfo {
-        version,
-        url: page.clone(),
-        sha256: None,
-        notes: atom_notes(body),
-        signature: None,
-        page_url: Some(page),
-        tag: Some(tag),
-        origin: Origin::Github,
-    })
+    None
 }
 
-/// 从第一条 entry 的 `<content>` 里抽发布说明。
+/// feed 里的 `<entry>` 片段；没有包一层 `<entry>` 时把整段当一条（测试夹具、
+/// 单条 feed）。
+fn atom_entries(body: &str) -> Vec<&str> {
+    let mut entries = Vec::new();
+    let mut rest = body;
+    while let Some(open) = rest.find("<entry>") {
+        let after = &rest[open + "<entry>".len()..];
+        let Some(close) = after.find("</entry>") else {
+            break;
+        };
+        entries.push(&after[..close]);
+        rest = &after[close + "</entry>".len()..];
+    }
+    if entries.is_empty() {
+        entries.push(body);
+    }
+    entries
+}
+
+/// 一条 entry 指向的 release tag（取 `/releases/tag/` 链接）。只认链接里的
+/// tag，避免 release 说明正文提到别的 tag 时把版本带偏。
+fn atom_tag(entry: &str) -> Option<String> {
+    const MARKER: &str = "/releases/tag/";
+    let mut search = entry;
+    while let Some(hit) = search.find(MARKER) {
+        let rest = &search[hit + MARKER.len()..];
+        let tag: String = rest
+            .chars()
+            .take_while(|c| !matches!(c, '"' | '\'' | '<' | '>' | '/' | '?' | '#' | '&'))
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if !tag.is_empty() {
+            return Some(tag);
+        }
+        search = rest;
+    }
+    None
+}
+
+/// 从一条 entry 的 `<content>` 里抽发布说明。
 pub fn atom_notes(body: &str) -> Option<String> {
     let open = body.find("<content")?;
     let gt = body[open..].find('>')? + open;
@@ -691,6 +722,37 @@ mod tests {
     fn atom_without_tag_is_rejected() {
         assert!(parse_github_atom("<feed></feed>", "a/b").is_none());
         assert!(parse_github_atom("nonsense", "a/b").is_none());
+    }
+
+    /// feed 按 ref 创建时间排序且带裸 tag，所以第一篇可能不是版本。旧实现取
+    /// 第一个 `/releases/tag/` 命中，于是 `archive/windows-native` 被当成
+    /// macOS 的新版本（显示 `新版本 archive%2Fwindows-native`）。
+    #[test]
+    fn atom_skips_a_branch_tag_and_finds_the_version() {
+        let body = r#"<feed>
+        <entry><id>tag:github.com,2008:Repository/1/archive/windows-native</id>
+            <link rel="alternate" href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fwindows-native"/>
+            <title>archive/windows-native</title>
+            <content type="html">&lt;p&gt;归档：老结构分支&lt;/p&gt;</content></entry>
+        <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/v0.6.4"/>
+            <title>Siphon 0.6.4</title>
+            <content type="html">&lt;p&gt;真正的新版本&lt;/p&gt;</content></entry>
+        </feed>"#;
+        let info = parse_github_atom(body, "XINKEJU/Siphon").unwrap();
+        assert_eq!(info.version, "0.6.4");
+        assert_eq!(info.tag.as_deref(), Some("v0.6.4"));
+        // 说明必须取自被选中的那条 entry，而不是第一条。
+        assert_eq!(info.notes.as_deref(), Some("真正的新版本"));
+        assert!(!crate::version::is_newer(&info.version, "0.6.4"));
+    }
+
+    #[test]
+    fn atom_with_only_branch_tags_reports_nothing() {
+        let body = r#"<feed>
+        <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fwindows-native"/></entry>
+        <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fmacos-native"/></entry>
+        </feed>"#;
+        assert!(parse_github_atom(body, "XINKEJU/Siphon").is_none());
     }
 
     #[test]

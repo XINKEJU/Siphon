@@ -84,13 +84,20 @@ Info.plist `SiphonUpdateRepo` 覆盖）。
 ### 2.3 GitHub 发现顺序
 
 1. `GET https://github.com/{repo}/releases.atom` —— 无配额。
-2. 解析出 tag 后，`GET https://github.com/{repo}/releases/expanded_assets/{tag}`
-   取资产名 / 地址 / `sha256:`，按 `.zip`（名含 `siphon` 优先）→ `.dmg` 排序。
-3. Atom 不可用时才用 `GET https://api.github.com/repos/{repo}/releases/latest`，
+2. **逐 `<entry>` 扫描**，取第一个 tag 通过版本形态闸（见 §3）的 entry。Atom 按
+   **ref 创建时间**排序且带裸 tag，第一个 entry 不一定是版本：分支归档 tag
+   （如 `archive/windows-native`，路径段里编码成 `archive%2Fwindows-native`）
+   必须被跳过，否则会被当成「新版本」提示安装。
+3. 解析出 tag 后，`GET https://github.com/{repo}/releases/expanded_assets/{tag}`
+   取资产名 / 地址 / `sha256:`，按 `.zip`（名含 `siphon` 优先）→ `.dmg` 排序，
+   **并跳过 Windows/Linux 包**（名含 `windows`/`win32`/`win64`/`.exe`/`.msi`/
+   `linux`/`android`/`.apk`/`.deb`/`.rpm`）。
+4. Atom 不可用时才用 `GET https://api.github.com/repos/{repo}/releases/latest`，
    带 `If-None-Match`（304 不计配额）与 `X-GitHub-Api-Version: 2022-11-28`。
-4. `403` / `429`（配额耗尽）→ 回退 Atom；`404` → 「还没有发布版本」。
-5. `draft` / `prerelease` 一律忽略。
-6. 没有任何可下载资产的发布仍返回版本号与 `page_url`，供「打开发布页」。
+   其 `tag_name` 同样要过版本形态闸；不通过则回退 Atom，而不是报「无法识别」。
+5. `403` / `429`（配额耗尽）→ 回退 Atom；`404` → 「还没有发布版本」。
+6. `draft` / `prerelease` 一律忽略。
+7. 没有任何可下载资产的发布仍返回版本号与 `page_url`，供「打开发布页」。
 
 ### 2.4 签名载荷
 
@@ -123,7 +130,10 @@ Info.plist `SiphonUpdateRepo` 覆盖）。
 
 - 相等返回「不是更新」：`1.2` 与 `1.2.0` 视为相同，不提示升级。
 - 不实现预发布语义（`1.0.0-beta` 的先后由字典序决定）。
-- GitHub tag 去掉一个前导 `v` / `V` 作为版本。
+- GitHub tag 去掉一个前导 `v` / `V` 作为版本，**但 tag 必须是版本形态**：
+  去掉 `v` 后核心为 2–4 段纯 ASCII 数字（`-`/`+` 之后的后缀原样保留）。
+  不满足就不是版本，不能拿来比较——否则非数字首段会退回字典序，
+  `archive…` 恒大于 `0`，任何分支 tag 都会被判为「有新版」。
 
 ---
 

@@ -317,6 +317,10 @@ public final class UpdateChecker {
                 }
             }
             guard let info = Self.parseGitHubRelease(data) else {
+                // `releases/latest` can answer with a non-version ref; the Atom
+                // feed is where the newest *version* tag is found, so defer to
+                // it instead of reporting an unreadable release.
+                if await loadGitHubAtom() { return }
                 status = "GitHub 返回了无法识别的内容"
                 return
             }

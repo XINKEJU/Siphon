@@ -578,6 +578,19 @@ grep -Fq 'if updater.sourceChoice == .feed {' macos/Sources/Siphon/Views/Setting
 grep -Fq 'https://github.com/\(githubRepo)/releases.atom' macos/Sources/Siphon/Managers/UpdateChecker.swift
 grep -Fq 'nonisolated public static func parseGitHubAtom' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
 grep -Fq 'await checkGitHubAtom()' macos/Sources/Siphon/Managers/UpdateChecker.swift
+# A tag is only a version when it is dotted-numeric. `releases.atom` is ordered
+# by ref creation and carries plain tags too, so the branch-archive tag
+# `archive/windows-native` led the feed and macOS announced it as "新版本
+# archive%2Fwindows-native" — a Windows ref shown as a macOS update. The feed is
+# scanned entry by entry now; taking the first `/releases/tag/` hit is the bug.
+grep -Fq 'nonisolated public static func versionFromTag' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'let version = versionFromTag(tag) else { return nil }' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'for entry in atomEntries(in: text)' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+grep -Fq 'let version = versionFromTag(rawTag) else { continue }' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+! grep -Fq 'let tagStart = text.range(of: marker)' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
+# A release that ships one package per platform must resolve to the macOS one,
+# not to a sibling Windows/Linux archive.
+grep -Fq 'guard !isForeignPackage(name) else { return nil }' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
 # Zero-quota discovery: the REST API allows 60 requests/hour/IP and this machine
 # can burn that budget without Siphon asking anything, so the update check must
 # read the public pages (Atom for the tag + notes, expanded_assets for the

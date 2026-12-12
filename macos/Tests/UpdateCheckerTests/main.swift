@@ -157,6 +157,58 @@ check("atom notes unescape entities", bodyInfo?.notes?.contains("新功能") == 
 check("atom notes keep both list items",
       bodyInfo?.notes?.contains("检查更新") == true && bodyInfo?.notes?.contains("主题名") == true)
 
+// A tag that is not a version is not an update. `releases.atom` is ordered by
+// ref creation and carries plain tags too, so the archive marker
+// `archive/windows-native` (percent-encoded `%2F`) used to lead the feed and got
+// announced on macOS as "新版本 archive%2Fwindows-native" — a Windows ref shown
+// as a macOS update, with the real release pushed out of view.
+check("version from v tag", UpdateChecker.versionFromTag("v0.6.4") == "0.6.4")
+check("version from bare tag", UpdateChecker.versionFromTag("1.2") == "1.2")
+check("version keeps a prerelease suffix",
+      UpdateChecker.versionFromTag("v1.0.0-beta.2") == "1.0.0-beta.2")
+check("version accepts a build suffix", UpdateChecker.versionFromTag("1.0.0+7") == "1.0.0+7")
+check("branch tag is not a version",
+      UpdateChecker.versionFromTag("archive%2Fwindows-native") == nil)
+check("decoded branch tag is not a version",
+      UpdateChecker.versionFromTag("archive/windows-native") == nil)
+check("named tag is not a version", UpdateChecker.versionFromTag("nightly") == nil)
+check("calver-style single segment rejected", UpdateChecker.versionFromTag("v7") == nil)
+check("empty tag is not a version", UpdateChecker.versionFromTag("v") == nil)
+
+let atomWithBranchTag = """
+<feed>
+ <entry><id>tag:github.com,2008:Repository/1/archive/windows-native</id>
+  <link rel="alternate" href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fwindows-native"/>
+  <title>archive/windows-native</title>
+  <content type="html">&lt;p&gt;归档：老结构分支&lt;/p&gt;</content></entry>
+ <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/v0.6.4"/>
+  <title>Siphon 0.6.4</title>
+  <content type="html">&lt;p&gt;真正的新版本&lt;/p&gt;</content></entry>
+</feed>
+"""
+let branchFirst = UpdateChecker.parseGitHubAtom(Data(atomWithBranchTag.utf8),
+                                               repo: "XINKEJU/Siphon")
+check("atom skips a branch tag and finds the version",
+      branchFirst?.version == "0.6.4")
+check("atom takes the notes of the picked entry, not the first one",
+      branchFirst?.notes == "真正的新版本")
+
+let atomOnlyBranchTags = """
+<feed>
+ <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fwindows-native"/></entry>
+ <entry><link href="https://github.com/XINKEJU/Siphon/releases/tag/archive%2Fmacos-native"/></entry>
+</feed>
+"""
+check("atom with no version tag reports nothing",
+      UpdateChecker.parseGitHubAtom(Data(atomOnlyBranchTags.utf8),
+                                    repo: "XINKEJU/Siphon") == nil)
+
+// The REST path can answer with the same kind of ref (`releases/latest` is the
+// newest non-prerelease *release*, and a tag can win that too), so the JSON
+// parser applies the same gate and the caller falls back to Atom.
+check("REST ignores a branch tag", UpdateChecker.parseGitHubRelease(Data(
+    #"{"tag_name":"archive/windows-native","html_url":"https://github.com/x/y"}"#.utf8)) == nil)
+
 // Release asset list (zero-quota discovery). GitHub prints each asset's
 // sha256 in its row; the parser must bind it to the right asset.
 let hexA = String(repeating: "a", count: 64)
@@ -187,6 +239,19 @@ check("preferred asset falls back to dmg", UpdateChecker.preferredAsset([
 check("preferred asset ignores unrelated files", UpdateChecker.preferredAsset([
     UpdateChecker.ReleaseAsset(name: "notes.md", url: "https://github.com/x/y/notes.md"),
 ]) == nil)
+// A release that ships one package per platform must resolve to the macOS one.
+check("preferred asset skips a Windows zip",
+      UpdateChecker.preferredAsset([
+        UpdateChecker.ReleaseAsset(name: "Siphon-0.7.0-windows-x64.zip",
+                                   url: "https://github.com/x/y/win.zip"),
+        UpdateChecker.ReleaseAsset(name: "Siphon-0.7.0.zip",
+                                   url: "https://github.com/x/y/mac.zip"),
+      ])?.name == "Siphon-0.7.0.zip")
+check("foreign platform packages are rejected",
+      UpdateChecker.preferredAsset([
+        UpdateChecker.ReleaseAsset(name: "Siphon-Setup.exe", url: "https://github.com/x/y/a.exe"),
+        UpdateChecker.ReleaseAsset(name: "siphon-linux.tar.gz", url: "https://github.com/x/y/b"),
+      ]) == nil)
 check("expanded assets url is https only",
       UpdateChecker.expandedAssetsURL(tag: "v0.7.0", repo: "XINKEJU/Siphon")?.absoluteString
         == "https://github.com/XINKEJU/Siphon/releases/expanded_assets/v0.7.0")

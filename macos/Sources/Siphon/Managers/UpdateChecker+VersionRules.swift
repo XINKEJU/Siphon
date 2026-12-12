@@ -36,22 +36,54 @@ extension UpdateChecker {
                               ?? (payload["sig"] as? String))
     }
 
+    /// Marketing version of a release tag, or nil when the tag is not a version
+    /// at all.
+    ///
+    /// GitHub orders `releases.atom` by **ref creation**, and that feed carries
+    /// plain tags as well as releases. A tag named after a branch — this repo
+    /// has `archive/windows-native`, pushed 2026-12-11 — therefore sat at the
+    /// top of the feed, and the About page announced "新版本
+    /// archive%2Fwindows-native" on macOS as if a Windows branch archive were a
+    /// macOS update, while the real 0.6.4 was never offered. Two defects lined
+    /// up: the slash arrives percent-encoded (`%2F`), and `isNewer` compares a
+    /// non-numeric first segment as a string, where `"archive…" > "0"` is true.
+    /// The shape gate below is the fix: only dotted numeric tags are versions,
+    /// everything else in the feed is skipped.
+    nonisolated public static func versionFromTag(_ rawTag: String) -> String? {
+        let decoded = rawTag.removingPercentEncoding ?? rawTag
+        var version = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        if version.hasPrefix("v") || version.hasPrefix("V") { version.removeFirst() }
+        guard !version.isEmpty else { return nil }
+        // `0.7.0`, `1.2`, `0.7.0-beta.1`, `1.0.0+build.7`: the numeric core
+        // decides whether this is a version; the suffix is kept so two
+        // prereleases of the same core still order by `isNewer`.
+        guard let core = version.split(maxSplits: 1,
+                                       whereSeparator: { $0 == "-" || $0 == "+" }).first
+        else { return nil }
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+        guard (2...4).contains(parts.count),
+              parts.allSatisfy({ part in
+                  !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber }
+              })
+        else { return nil }
+        return version
+    }
+
     /// Parse a GitHub `GET /releases/latest` payload.
     ///
-    /// Version comes from `tag_name` with a leading `v` stripped. The install
-    /// package is the first asset whose name ends in `.zip` (preferring one that
-    /// mentions Siphon), and its integrity comes from GitHub's per-asset
-    /// `digest` field when the API provides one. A release without any
+    /// Version comes from `tag_name` (see `versionFromTag`); a tag that is not a
+    /// version returns nil so the caller can narrow further down the feed. The
+    /// install package is the first asset whose name ends in `.zip` (preferring
+    /// one that mentions Siphon), and its integrity comes from GitHub's
+    /// per-asset `digest` field when the API provides one. A release without any
     /// downloadable app still announces its version and links to the page, so a
     /// notes-only release is not silently ignored.
     nonisolated public static func parseGitHubRelease(_ data: Data) -> UpdateInfo? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (obj["draft"] as? Bool) != true,
               (obj["prerelease"] as? Bool) != true,
-              let tag = obj["tag_name"] as? String, !tag.isEmpty
-        else { return nil }
-        let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
-        guard !version.isEmpty else { return nil }
+              let tag = obj["tag_name"] as? String, !tag.isEmpty,
+              let version = versionFromTag(tag) else { return nil }
         let page = (obj["html_url"] as? String) ?? ""
         let notes = obj["body"] as? String
         let assets = (obj["assets"] as? [[String: Any]]) ?? []
@@ -75,28 +107,64 @@ extension UpdateChecker {
     /// mean "updates are broken". The Atom feed has the same tag and release
     /// notes, no quota; only the asset list is missing, and that comes from
     /// `parseExpandedAssets` below.
+    ///
+    /// The feed mixes releases and bare tags and only promises newest-first, so
+    /// the first entry is *not* the newest **version**: the whole entry list is
+    /// walked and the first one whose tag passes `versionFromTag` wins (see that
+    /// function for the Windows-tag incident this skips).
     nonisolated public static func parseGitHubAtom(_ data: Data, repo: String) -> UpdateInfo? {
         let text = String(decoding: data, as: UTF8.self)
-        let marker = "/releases/tag/"
-        guard let tagStart = text.range(of: marker) else { return nil }
-        let rest = text[tagStart.upperBound...]
-        let tag = String(rest.prefix { !"\"'<>/".contains($0) })
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tag.isEmpty else { return nil }
-        let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
-        guard !version.isEmpty else { return nil }
-        let page = "https://github.com/\(repo)/releases/tag/\(tag)"
-        return UpdateInfo(version: version, url: page, notes: atomNotes(in: text),
-                          pageURL: page, tag: tag, origin: .github)
+        for entry in atomEntries(in: text) {
+            guard let rawTag = atomTag(in: entry),
+                  let version = versionFromTag(rawTag) else { continue }
+            // Keep the tag exactly as published (still percent-encoded, so the
+            // page URL matches what GitHub serves); it is only ever appended to
+            // a path here and re-encoded again for `expanded_assets`.
+            let tag = rawTag
+            let page = "https://github.com/\(repo)/releases/tag/\(tag)"
+            return UpdateInfo(version: version, url: page, notes: atomNotes(in: entry),
+                              pageURL: page, tag: tag, origin: .github)
+        }
+        return nil
     }
 
-    /// Release body from the first Atom entry's escaped `<content>` block.
-    nonisolated static func atomNotes(in text: String) -> String? {
-        guard let open = text.range(of: "<content"),
-              let gt = text.range(of: ">", range: open.upperBound..<text.endIndex),
-              let close = text.range(of: "</content>", range: gt.upperBound..<text.endIndex)
+    /// `<entry>` bodies of the feed, or the whole document when it has no
+    /// wrapper (fixtures and single-entry feeds).
+    nonisolated static func atomEntries(in text: String) -> [Substring] {
+        var entries: [Substring] = []
+        var search = text.startIndex
+        while let open = text.range(of: "<entry>", range: search..<text.endIndex),
+              let close = text.range(of: "</entry>", range: open.upperBound..<text.endIndex) {
+            entries.append(text[open.upperBound..<close.lowerBound])
+            search = close.upperBound
+        }
+        return entries.isEmpty ? [text[...]] : entries
+    }
+
+    /// The release tag an entry points at, from its `/releases/tag/` link.
+    ///
+    /// Taking the link rather than the first URL-ish substring keeps a release
+    /// body that mentions another tag from hijacking the entry's version.
+    nonisolated static func atomTag(in entry: Substring) -> String? {
+        let marker = "/releases/tag/"
+        var search = entry.startIndex
+        while let hit = entry.range(of: marker, range: search..<entry.endIndex) {
+            let tag = String(entry[hit.upperBound...].prefix { c in
+                !"\"'<>/?#&".contains(c)
+            }).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tag.isEmpty { return tag }
+            search = hit.upperBound
+        }
+        return nil
+    }
+
+    /// Release body from an entry's escaped `<content>` block.
+    nonisolated static func atomNotes(in entry: Substring) -> String? {
+        guard let open = entry.range(of: "<content"),
+              let gt = entry.range(of: ">", range: open.upperBound..<entry.endIndex),
+              let close = entry.range(of: "</content>", range: gt.upperBound..<entry.endIndex)
         else { return nil }
-        let raw = String(text[gt.upperBound..<close.lowerBound])
+        let raw = String(entry[gt.upperBound..<close.lowerBound])
         let body = stripHTML(decodeHTMLEntities(raw))
         return body.isEmpty ? nil : String(body.prefix(4000))
     }
@@ -206,9 +274,15 @@ extension UpdateChecker {
     /// Install package preference: `.zip` (a bundle zip extracts with `ditto`),
     /// then `.dmg` (mounted and copied), each preferring an asset that names the
     /// app so a stray `checksums.txt` sibling is never picked.
+    ///
+    /// A release that ships one archive per platform is the dangerous case: the
+    /// Windows/Linux package must never be staged on macOS, because the bundle
+    /// identity check would only catch it after a download. `isForeignPackage`
+    /// drops those names up front.
     nonisolated static func preferredAsset(_ assets: [ReleaseAsset]) -> ReleaseAsset? {
         func rank(_ asset: ReleaseAsset) -> Int? {
             let name = asset.name.lowercased()
+            guard !isForeignPackage(name) else { return nil }
             let named = name.contains("siphon")
             if name.hasSuffix(".zip") { return named ? 0 : 1 }
             if name.hasSuffix(".dmg") { return named ? 2 : 3 }
@@ -217,6 +291,14 @@ extension UpdateChecker {
         return assets
             .compactMap { asset in rank(asset).map { (asset, $0) } }
             .min { $0.1 < $1.1 }?.0
+    }
+
+    /// Asset names that identify a non-macOS package (`.exe`, `.msi`, an
+    /// Android `.apk`, a `windows`/`linux` tag in the file name).
+    nonisolated static func isForeignPackage(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return ["windows", "win32", "win64", ".exe", ".msi", "linux", "android",
+                ".apk", ".deb", ".rpm"].contains { lower.contains($0) }
     }
 
     /// `"sha256:abc…"` → `"abc…"`; anything else (sha512, garbage, nil) → nil,
