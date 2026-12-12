@@ -26,14 +26,14 @@
 | `Queued / Downloading / Stopped / Complete / Error` 五态 | `macos/Sources/Siphon/MDM/ProductStatus.swift` 的 `MDMStatus`，映射原有 `DownloadState`，旧 `tasks.json` 不需迁移 |
 | All Downloads / Unfinished / Finished / Queues 分类树 + 内置文件类型 | `MDMCategoryTreeView`，宽度固定 143pt |
 | 14 槽列表（File Name / Q / Size / Status / Time left / Transfer rate / …） | `TaskTableRepresentable` 用 AppKit `NSTableView` 实装 14 列：可拖宽、可重排、可显隐、点表头排序、每列独立过滤，列宽/顺序/过滤条件持久化 |
-| 工具栏 10 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Scheduler / Start Queue / Stop Queue，全部直达，无「更多」折叠菜单；设置走标准 ⌘,（应用菜单 → 设置…），不占工具栏位，也不与快捷键争用 |
+| 工具栏 8 槽 + 更多菜单 | 当前 `ContentView+Toolbar.swift`：左侧栏开关、标题 + 新建下载、下载小窗、暂停/继续所选、删除所选、更多菜单（删除已完成 / 停止全部 / 启停全部队列 / 计划任务）、搜索、右侧栏开关；设置走标准 ⌘,（应用菜单 → 设置…），不占工具栏位。历史 MDM「11 项直达」口径已调整 |
 | Tasks / File / Downloads / View / Help 菜单 | `SiphonApp.swift` 的 `SiphonCommands`，每个工具栏动作都有菜单入口 |
 | 独立进度窗口：Status / Limiter / Completion 三 tab、分段位图、连接表 | `Views/MDM/MDMProgressPanel.swift` |
 | 单一设置窗口（⌘,）18 页侧栏 | `Views/SettingsSection.swift` + `Views/SettingsView.swift`。此前存在两套互不相干的偏好界面：macOS `Settings` 场景（7 个 tab）与 MDM 风格的「选项」sheet（13 页），二者瓜分同一批 `UserDefaults` 且各自都配不全。现已合并为唯一的设置窗口：侧栏 5 组 18 页，卡片式页面复用原「选项」内容，`Form` 页面保持系统原生风格；不再有 sheet、不再有第二个 ⌘, 绑定 |
 | 统一 Command / ListAnswer / RecentAnswer 契约 | `MDM/ProductContract.swift` + `MDM/StoreMDMBridge.swift` |
 | 远程/popup 答案不含本地路径 | `GET /recent`（Bearer）+ `MDMRecentAnswer` 结构化保证 |
 | 角色化色板 + 10 套主题（覆盖全部界面与对话框）+ 100–200% 界面缩放 + i18n 通道 | `MDM/ThemeSystem.swift`、`MDM/I18n.swift`、`tools/i18n/extract.py` |
-| 扩展 popup 三页 Downloads / This page / Settings | `macos/Resources/BrowserExtension/popup.*`（v0.6.0）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
+| 扩展 popup 三页 Downloads / This page / Settings | `macos/Resources/BrowserExtension/popup.*`（当前）：Downloads 搜索与状态筛选、暂停/继续/移除/清空已完成；This page 的 HLS/DASH/音视频清单、img/srcset 图片收集与宽高筛选、站点放行；Settings 的接管开关、代理显示、发送通道与「打开 Siphon 设置」（`siphon://options`）；只有 App 接受任务后才取消浏览器下载 |
 | 扩展连接握手 hello / rules | `BrowserCaptureRules` + `POST /rules`：把文件类型、排除站点、排除地址、最小体积、种子开关、按浏览器接管开关下发给扩展，改完即生效（无需重启浏览器） |
 | 原生网关自愈与连接状态 | 每次启动为已安装的 Chrome / Edge / Brave / Opera / Vivaldi / Chromium / Firefox / Zen / LibreWolf / Waterfox 补齐或修复清单（`repairIfNeeded`），`/extension-seen` 记录各浏览器与扩展版本；统一在「设置 → 浏览器扩展」查看 |
 | 浏览器扩展独立入口 | 「设置 → 浏览器扩展」单页承载：网关安装/修复/卸载、扩展目录、已连接浏览器、接管规则与浮钮大小，不再埋在「站点与登录 / 系统集成」里 |
@@ -43,9 +43,9 @@
 | 视频浮钮 | `page.js` 在每个 `<video>` 上覆盖「发送到 Siphon」，跟随滚动与全屏容器，发送中/已发送/失败三态；优先发送嗅探到的 HLS/DASH，无流时回退视频直链；检测到 EME 加密时标注「受 DRM 保护」并禁用 |
 | 页面早期拦截 | 已知文件扩展名的链接在点击时先问 Siphon：接受则不产生浏览器请求，一次性签名链接不会被烧掉；拒绝或失败则自动恢复浏览器导航，并先登记 browser-pass 避免二次交接 |
 | 扩展捕获判定 | 按 App 的 `rules` 判断类型、站点、地址、最小体积、种子与 `opened`；自动捕获先暂停浏览器副本，App 接受后才取消，失败则恢复 |
-| 扩展 51 个 locale | `macos/Resources/BrowserExtension/_locales/`（v0.6.0）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
+| 扩展 51 个 locale | `macos/Resources/BrowserExtension/_locales/`（当前）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
 
-**边界**：MDM 的 87 种语言目录结构与 RTL 已迁入；仍未移植的是 gallery-dl 图库对话框、Safari 扩展包装（需 Apple 开发者账号）、签名/公证凭据与官网/基准营销站。这些属于 MDM 生态层，不影响本机的下载核心。
+**边界**：MDM 的 87 种语言选择器与 RTL 已迁入（92 个语言 TSV + manifest；选择器 87 语言）；仍未移植的是 gallery-dl 图库对话框、Safari 扩展包装（需 Apple 开发者账号）、签名/公证凭据与官网/基准营销站。这些属于 MDM 生态层，不影响本机的下载核心。
 
 ---
 
@@ -58,7 +58,7 @@
 3. ⬜ Usenet：NNTP over TLS + NZB + yEnc + PAR2 修复
 4. ⬜ BT v2 / WebTorrent；HTTP/3 跟随系统 `URLSession` 协商，工程内没有独立 QUIC 内核
 5. ⚠️ WebDAV 目录浏览与上传（PROPFIND 递归）；当前支持单文件下载
-6. ✅ 持久化已改为 `tasks.json` 原子写 + `.bak` 回滚 + 崩溃恢复；⚠️ 段级续传记录仍是 sidecar JSON，可评估迁到 SQLite/WAL
+6. ✅ 持久化已改为 `tasks.json` 原子写 + `.bak` 回滚 + 崩溃恢复，并新增 `tasks-index.sqlite3` 派生索引（WAL，按状态计数）；⚠️ 段级续传记录仍是 sidecar JSON，可评估迁入
 7. ✅ 签名基础设施（entitlements、Hardened Runtime 可选签名、`notarize.sh`、更新包签名身份校验）已就位；⚠️ **实际 Developer ID 签名与公证仍需账号凭据**，见 [CONTRIBUTING.md](../CONTRIBUTING.md#签名沙盒与公证) 的「签名、沙盒与公证」一节
 8. ✅ BT 文件选择（Tracker 管理、RSS 订阅、下载完成脚本亦已实现）
 9. ⬜ 进程级插件沙箱：插件能力已收窄为 manifest 声明的 `network:host` 白名单（`fetchSync` 8 秒超时、2 MiB 上限、不跟随重定向）+ 每插件独立的 `storage`（≤256 KiB），解析在工作线程串行执行；但 JavaScriptCore 仍与 App 同进程、纯 JS 死循环无法中断，见设置页说明

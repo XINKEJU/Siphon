@@ -1,6 +1,6 @@
 # 界面、窗口代际与系统集成
 
-> 液态玻璃窗口的前提条件、系统 chrome 的边界、MDM 工具栏契约，以及接入了哪些 macOS 原生能力。
+> 液态玻璃窗口的前提条件、系统 chrome 的边界、当前工具栏布局，以及接入了哪些 macOS 原生能力。
 > 返回 [README](../README.md) · 产品契约见 [DESIGN.md](DESIGN.md)
 
 ## 窗口框架与液态玻璃 UI（macOS 26+）
@@ -37,16 +37,11 @@ vtool -show-build build/Siphon.app/Contents/MacOS/Siphon | grep -E 'minos|sdk'
 | 滚动边缘柔化 | `.scrollEdgeEffectStyle(.soft, for: .top)` |
 | 微小元素不用玻璃 | 协议徽章保留彩色胶囊，避免失去对比度 |
 
-### 顶部统一工具栏（MDM 11 项，全部直达）
+### 顶部统一工具栏（当前 8 槽 + 更多菜单）
 
-工具栏只保留 MDM 的 11 个动作，按用途分四类（`ToolbarItemGroup(placement: .primaryAction)`；macOS 26+ 在队列组前加 `ToolbarSpacer(.fixed)` 分隔）：
+当前工具栏以 `macos/Sources/Siphon/Views/ContentView+Toolbar.swift` 为准，共 8 个 `ToolbarItem` 槽位：左侧栏开关、标题 + 新建下载、下载小窗开关、暂停/继续所选、删除所选、`ellipsis`「更多」菜单、搜索框、右侧栏开关。macOS 26+ 用 `ToolbarSpacer` 把主操作分成玻璃胶囊，14/15 保持标准工具栏布局。
 
-- **添加**：`Add URL`（⌘N）、`Add Torrent`（`.torrent` / `.metalink` / `.meta4` 文件选择器）
-- **传输**：`Resume`、`Stop`、`Stop All`，按所选任务或全部任务执行；没有可操作任务时自动禁用
-- **列表与设置**：`Delete`（二次确认，可移到废纸篓或仅移出列表）、`Delete Completed`、`Scheduler`；设置窗口走标准 ⌘,（应用菜单 → 设置…）
-- **队列**：`Start Queue`、`Stop Queue`；左侧分类树选中具体队列时只作用于该队列，否则作用于全部队列
-
-没有 `ellipsis`「更多」菜单：MDM 的工具栏不留折叠项，低频动作（Link grabber、稍后下载、查找、属性、校验和、批量添加）放在「任务」菜单。搜索仍是系统 `.searchable`，按任务名 / 规范化 URL / 原始专用链 / 协议名过滤；详情区不声明自己的 `.toolbar`，避免向窗口工具栏注入未分组的第四组。
+「更多」菜单承载低频动作：删除已完成、停止全部、启动全部队列、停止全部队列、计划任务。此前文档写的「MDM 11 项全部直达、无 ellipsis」已被当前实现取代；MDM 契约的历史口径见 [MDM-GAP.md](../MDM-GAP.md)。搜索是工具栏内的自定义搜索字段（按任务名 / 规范化 URL / 原始专用链 / 协议名过滤），不是系统 `.searchable`；详情区不声明自己的 `.toolbar`，避免向窗口工具栏注入未分组的第四组。
 
 ### 详情呈现与侧边栏开关
 

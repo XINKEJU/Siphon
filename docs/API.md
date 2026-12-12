@@ -63,7 +63,7 @@ API 自描述有两个入口：`GET /schema` 是项目自己的版本化命令�
 
 ### 命令行与启动开关
 
-`SiphonCLI` 覆盖 30 个子命令（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：
+`SiphonCLI` 覆盖 29 个命令入口（另有 `info` / `delete` / `-v` 等别名）（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：
 
 ```bash
 export SIPHON_TOKEN=$(cat "$HOME/Library/Application Support/Siphon/local-api-token")

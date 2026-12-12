@@ -114,6 +114,7 @@ macos/Sources/Siphon/
       DownloadStore+*.swift       按职责拆分的扩展：生命周期 / 调度 / 新增 / 持久化 / REST / MCP …
     QueueManager.swift           命名队列、并发/顺序模式、下载时段窗口
     SpeedLimitController.swift   令牌桶（原生引擎）+ aria2 全局限速转发
+    CommandRegistry.swift        ⌘K 命令面板的动作元数据（执行仍交回 ContentView）
     ClipboardMonitor.swift       剪贴板链接捕获
     WebhookManager.swift         任务终态事件 Webhook（JSON POST + HMAC-SHA256 签名）
     SystemPresence.swift         菜单栏图标 + 通知（主类、存储属性、通知枚举）
@@ -121,6 +122,7 @@ macos/Sources/Siphon/
     PreviewServer.swift          边下边播回环 HTTP（Range 206/416、令牌、Host 校验）
     PreviewServer+*.swift        Request 请求解析路由 / Streaming 水位感知字节泵
     PreviewRegistry.swift        预览字节水位（引擎上报 → 服务端门控）
+    TaskIndexDatabase.swift      SQLite 派生任务索引（WAL，按状态计数；JSON 快照仍为权威）
     UpdateChecker.swift          自更新（Atom/资产页零配额发现、REST 补充、6 小时启动检查）
     UpdateChecker+*.swift        VersionRules 纯策略（含资产页解析）/ BundleTrust 签名与身份 / Install 下载→解包→交接助手
   BrowserExtension/
@@ -184,4 +186,4 @@ macos/Tests/                           向量、解析、协议矩阵与端到�
 
 ## 单一职责与文件规模
 
-拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `macos/Sources/` 下 **251 个 Swift 文件，没有任何一个超过 500 行**（最大 `AppDelegate.swift` 496 行）。
+拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `macos/Sources/` 下 **252 个 Swift 源文件 + 38 个测试文件**；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 496 行），3 份生成式语言目录各 523 行。

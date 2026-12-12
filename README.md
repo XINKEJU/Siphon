@@ -27,20 +27,21 @@
 | 协议 | 30+ 种真实可下：HTTP(S) / FTP / SFTP / BT / Magnet / Metalink、HLS（TS 与 fMP4）/ DASH、eD2K 客户端传输、FTPS / SMB / TFTP / RTSP 等 curl 族、SCP / rsync / NFS / AFP、`file://` / `data:` / 8 种批量列表。完整矩阵与边界见 [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
 | 传输 | 原生 HTTP 引擎（Range 分段 + 动态分段 work-stealing + 多 CDN 故障转移 + 就地扩容 + 低速熔断）；aria2 作 BT 类内核；HLS / DASH 共用有序分段装配器 |
 | 任务 | 命名队列、并发 / 顺序模式、下载时段窗口、令牌桶限速、按任务代理 / PAC、重试策略、自动归类归档、终态 Webhook |
-| 界面 | MDM 契约的交互层：五态状态机、分类树 + 14 槽可排序列表、11 项直达工具栏、单一设置窗口（⌘,，侧栏 18 页含简洁/高级两档）、独立进度窗口（含 BT 五标签页）、10 套主题、100–200% 缩放、87 语言通道 |
+| 界面 | MDM 契约的交互层：五态状态机、分类树 + 14 槽可排序列表、8 槽工具栏（含「更多」菜单承载低频动作）、单一设置窗口（⌘,，侧栏 18 页含简洁/高级两档）、独立进度窗口（含 BT 五标签页）、10 套主题、100–200% 缩放、87 种语言选择器 |
 | 集成 | 浏览器扩展（MV3，接管判定 / 页面拦截 / 视频浮钮 / 51 locale）、REST + MCP + CLI 三通道、`siphon://` scheme、Dock 进度、菜单栏面板、通知动作、Quick Look |
-| 工程 | 251 个源文件、单文件 ≤ 500 行、零第三方依赖、34 步可复现验证、GitHub Actions CI |
+| 工程 | 252 个 Swift 源文件（另 38 个测试文件）、业务源码单文件 ≤ 500 行（3 份生成式语言目录各 523 行）、零第三方 Swift 包依赖、34 步可复现验证 + 额外守卫、GitHub Actions CI |
 
 ---
 
 ## 安装
 
-最新发布：**v0.6.0**（build 7）— <https://github.com/XINKEJU/Siphon/releases/tag/v0.6.0>
+最新发布：**v0.6.4**（build 12）— <https://github.com/XINKEJU/Siphon/releases/tag/v0.6.4>
 
 | 资产 | 说明 |
 |---|---|
-| `Siphon-0.6.0.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
-| `checksums.txt` | 该 DMG 的 SHA-256，用 `shasum -a 256 -c checksums.txt` 校验 |
+| `Siphon-0.6.4.dmg` | 可拖拽安装的 DMG（约 11 MB，arm64） |
+| `Siphon-0.6.4.zip` | 自更新优先使用的压缩包（约 10.6 MB，arm64） |
+| `checksums.txt` | 上述资产的 SHA-256，用 `shasum -a 256 -c checksums.txt` 校验 |
 
 > **签名状态**：当前产物为 **adhoc 签名、未公证**（本机无 Developer ID 证书）。从网络下载的文件带 `com.apple.quarantine`，Gatekeeper 会拦截——首次打开请右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app`。正式分发需要 Developer ID + 公证，流程见 [CONTRIBUTING.md](CONTRIBUTING.md) 的「签名、沙盒与公证」一节；更新默认从 GitHub Releases 取版本与资产摘要，安装前会校验资产 SHA-256、bundle ID 与代码签名身份（`UpdateChecker.verifyStagedBundle`）；自定义 JSON 更新源还要求 Ed25519 签名。发现链路优先读不计配额的 `releases.atom` 与 `releases/expanded_assets/{tag}`（REST 的匿名配额只有 60 次/小时/IP），安装交给一个 detached 助手在本进程退出后替换 bundle，失败会回滚。发版走 `.github/workflows/release.yml`：`git tag vX.Y.Z && git push origin vX.Y.Z` 即产出 `.zip` / `.dmg` / `checksums.txt` 并创建 Release。
 
@@ -74,8 +75,8 @@ open build/Siphon.app
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层与职责边界、一次下载的数据流、并发与隔离模型、状态机、持久化与崩溃恢复、目录结构 |
 | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) | 协议矩阵（按引擎分组）、未纳入项及原因、增强能力来源、eD2K 与 HLS/DASH 的已知边界 |
-| [docs/API.md](docs/API.md) | 本地控制接口：令牌与鉴权模型、REST 端点、MCP、CLI 30 子命令、浏览器扩展握手、各协议公开自测链接 |
-| [docs/UI.md](docs/UI.md) | 链接 SDK 与窗口 chrome 代际、系统 chrome 的边界、11 项工具栏契约、详情列与侧栏、macOS 深度集成、图标规范 |
+| [docs/API.md](docs/API.md) | 本地控制接口：令牌与鉴权模型、REST 端点、MCP、CLI 29 个命令入口、浏览器扩展握手、各协议公开自测链接 |
+| [docs/UI.md](docs/UI.md) | 链接 SDK 与窗口 chrome 代际、系统 chrome 的边界、当前工具栏布局、详情列与侧栏、macOS 深度集成、图标规范 |
 | [docs/DESIGN.md](docs/DESIGN.md) | 与七个竞品的对照取舍、MDM 产品契约对齐表、后续路线与明确不做的部分 |
 | [docs/TESTING.md](docs/TESTING.md) | `verify.sh` 34 步各自在防什么、修过的 bug 对应的回归断言、如何为新改动补断言 |
 | [docs/EXTENSION-STORE.md](docs/EXTENSION-STORE.md) | 浏览器扩展上架 Chrome Web Store：开发者账号注册、打包、条目文案、逐条权限理由、审核与更新 |
@@ -84,7 +85,7 @@ open build/Siphon.app
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [MDM-GAP.md](MDM-GAP.md) | 与 Mister Download Manager 的功能差距清单 |
 | [windows/](windows/) | WinUI 3 原生移植的独立说明（不在本机构建链内） |
-| [rust/](rust/) | Rust 版本预留位置（仅目录与文档，暂无实现代码） |
+| [rust/](rust/) | Rust 客户端：15 crate Cargo workspace（egui UI、引擎抽象、REST/MCP、CLI、自更新），独立构建链 |
 | [shared/](shared/) | 跨平台共享的文案键集、规则用例与契约 |
 | [third_party/](third_party/) | 借鉴来源登记、可控同步机制与归属清单 |
 
@@ -95,7 +96,7 @@ open build/Siphon.app
 ```
 macos/                  macOS 原生客户端（Swift/SwiftUI，本机构建链）
 windows/                WinUI 3 移植（C#，独立构建链）
-rust/                   Rust 版本预留位（仅 README + 空 src/tests，未立项）
+rust/                   Rust 客户端：15 crate Cargo workspace（egui UI），独立构建链
 shared/                 跨平台共享：i18n/keys.txt、specs/规则用例、contracts/
 third_party/            借鉴来源登记 upstreams.toml、incoming/ 与 patches/、ATTRIBUTION.md
 scripts/ tools/ docs/   构建验证脚本、i18n 工具、设计文档

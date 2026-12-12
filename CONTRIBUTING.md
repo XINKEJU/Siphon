@@ -53,6 +53,8 @@ open build/Siphon.app
 - 提交前：`./scripts/verify.sh`（34 步，含真实 aria2 RPC 与协议矩阵端到端）。必须直接运行，不要接 `tail`——退出码会被管道覆盖。
 - 新增能力要同时补一条机械断言，见 [TESTING.md](docs/TESTING.md#给改动补一条断言)。
 
+**Rust 独立构建链**：`rust/` 是独立 Cargo workspace，根级 `scripts/verify.sh` 不扫描它。改动 Rust 代码时按 [rust/README.md](rust/README.md) 与 [rust/docs/DEVELOPMENT.md](rust/docs/DEVELOPMENT.md) 单独运行 `cargo test --manifest-path rust/Cargo.toml`；不要把它算进「零第三方 Swift 包」的约束。
+
 ## 代码组织规范
 
 
@@ -69,7 +71,7 @@ open build/Siphon.app
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
-**当前状态**：`macos/Sources/` 下共 251 个 Swift 文件，**没有任何文件超过 500 行**（最大的 `AppDelegate.swift` 为 496 行）。
+**当前状态**：`macos/Sources/` 下共 252 个 Swift 源文件（另 38 个测试文件）；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 为 496 行），3 份由 `tools/i18n/write_ui_catalogs.py` 生成的语言目录各 523 行。
 
 **拆分后的两项硬性约束**：
 
@@ -83,7 +85,7 @@ open build/Siphon.app
 
 **当前交付状态：adhoc 签名，未公证，未启用 App Sandbox。** 本机没有 Developer ID 证书，因此 `build-app.sh` 默认产物只能在本机直接打开；一旦通过下载/网络传输带上 `com.apple.quarantine`，Gatekeeper 会拒绝。正式分发必须完成下表三步。
 
-已发布的 **v0.6.0** Release 同样是 adhoc 产物：下载后首次打开需右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app` 清除隔离属性。
+已发布的 **v0.6.4** Release 同样是 adhoc 产物：下载后首次打开需右键点「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Siphon.app` 清除隔离属性。
 
 | 步骤 | 命令 | 前置条件 |
 |---|---|---|

@@ -1077,7 +1077,7 @@ grep -q "stop_queue" macos/Sources/Siphon/BrowserExtension/MCPServer.swift
 grep -q "processServerCard" macos/Sources/Siphon/BrowserExtension/MCPServer.swift
 grep -q "struct SiphonCLI" macos/Sources/SiphonCLI/SiphonCLI.swift
 grep -q "class RemoteControlServer" macos/Sources/Siphon/Remote/RemoteControlServer.swift
-grep -q "SiphonCLI" Package.swift
+grep -q "SiphonCLI" macos/Package.swift
 # Stage 5: 87 languages, RTL, real scaling.
 grep -q "availableLanguages" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift
 grep -q "rtlLanguages" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift

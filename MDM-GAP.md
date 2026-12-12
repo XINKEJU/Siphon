@@ -1,6 +1,6 @@
 # Siphon × Mister Download Manager 差距清单与重写里程碑
 
-> 基准：MDM `0.5.2`（Rust/egui，27.5 万行，16 crate，GPL-3.0）· Siphon 当前 `main`（Swift/SwiftUI，4.1 万行 + 5.4 千行测试，MIT）
+> 基准：MDM `0.5.2`（Rust/egui，27.5 万行，16 crate，GPL-3.0）· Siphon 当前 `main`（Swift/SwiftUI，46,023 行 Swift + 5,989 行测试，MIT）
 > 口径：只列**可验证的事实**；「MDM」列均指 `../misterdownloadmanager-main/` 下的代码/文档；「Siphon」列均指本仓库。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标/半成品 · ❌ 缺失 · — 平台不适用或建议不做
 > 优先级：**P0** 不补齐就不算「遵照 MDM」的核心 · **P1** 高频体验 · **P2** 长尾/生态
@@ -24,14 +24,14 @@
 | 维度 | MDM | Siphon | 差距定性 |
 |---|---|---|---|
 | 技术栈 | Rust + egui 自绘 + winit/wgpu，跨平台 | Swift 6.4 + SwiftUI/AppKit，macOS 原生 | 不可移植，只能行为对齐 |
-| 规模 | 274,534 行 Rust | 41,385 行 Swift（228 文件）+ 5,383 行测试（34 文件） | — |
+| 规模 | 274,534 行 Rust | 46,023 行 Swift（252 文件）+ 5,989 行测试（38 文件） | — |
 | 许可 | GPL-3.0-or-later | MIT（aria2 独立进程调用） | 代码借用会传染 GPL |
 | 平台 | Windows 主力 / Linux 完整 / macOS experimental | macOS 14+，26+ Liquid Glass | Siphon 平台更深 |
 | 下载内核 | 自研 Rust 引擎（probe/planner/稀疏盘/resume/修复）+ librqbit | 自研 Swift NativeHTTP + aria2 RPC + 9 引擎 | 各有胜负 |
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
-| 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(30) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 TSV × 157 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-09 刷新） | 键已齐；存量硬编码中文见 `macos/i18n/literal-baseline.txt` |
+| 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(29) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 501 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 1111 条，见 `tools/i18n/audit.py` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -43,7 +43,7 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| A1 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue（`app.rs` 工具栏数组） | 11 项全部直达（`ContentView.swift` 的 `toolbarContent`）；Add Torrent 走 `.torrent`/`.metalink`/`.meta4` 文件选择器；无「更多」折叠 | ✅ | — | — |
+| A1 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue（`app.rs` 工具栏数组） | 当前为 8 槽工具栏 + `ellipsis`「更多」菜单（`ContentView+Toolbar.swift`）：左侧栏 / 标题+新建 / 下载小窗 / 暂停或继续所选 / 删除所选 / 更多 / 搜索 / 右侧栏；更多含删除已完成、停止全部、启停全部队列、计划任务。Add Torrent 走 `.torrent`/`.metalink`/`.meta4` 文件选择器 | ⚠️ | P1 | MDM 的 11 项直达口径已调整 |
 | A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | AppKit `NSTableView` 实装 14 列：排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（`TaskTableView.swift`） | ✅ | — | — |
 | A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 表头右键「过滤…」逐列过滤；「显示 → 显示列…」打开 14 列显隐窗口，均写入同一布局 | ✅ | — | — |
 | A4 | Find 窗口 | 独立 Find + Find Next（`find.rs`） | 已有 `.searchable` + 查找下一个对话框 | ✅ | — | — |
@@ -51,9 +51,9 @@
 | A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、⌘B 剪贴板批量 ✅；「批量下载…」含星号/数字/字母序列生成器，输出 `{001..010}` / `{a,b,c}` 由统一入口展开（上限 1000） | ✅ | — | — |
 | A7 | Recent 应用内视图 | 弹窗“最近下载”数据 + `info/OnDisk`（`recent.rs`） | 下载 → 最近下载…：按 `completedAt` 倒序、显示大小/相对时间，支持打开与在访达中显示；`completedAt` 随 `tasks.json` 持久化 | ✅ | — | — |
 | A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 1.2 秒窗口内完成的任务合并为一条「下载完成 · N 个文件」；分组通知带「在访达中显示全部」动作 | ✅ | — | — |
-| A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 五菜单齐全，工具栏 11 项动作均有菜单入口，常用项带快捷键（`SiphonCommands`） | ✅ | — | — |
+| A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 五菜单齐全，工具栏与「更多」菜单动作均有菜单入口，常用项带快捷键（`SiphonCommands`） | ✅ | — | — |
 | A10 | 快捷键表 | 完整表（`docs/keyboard-shortcuts.md`） | Help → 键盘快捷键窗口列出四组、共 20 个快捷键；菜单补齐 ⌘F/⌘G/⌘B/⌥↩/⌘⌫/⌥⌘P，暂停与继续改为 ⌃⌘P/⌃⌘R | ✅ | — | — |
-| A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | 工具栏无 ellipsis，11 项动作直达；README §7.3 已同步 | ✅ | — | — |
+| A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | 当前保留 ellipsis，低频 5 项收进「更多」菜单；与 MDM 口径有差异，见 [UI.md](docs/UI.md#顶部统一工具栏当前-8-槽--更多菜单) | ⚠️ | P1 | 历史计划见第 4 节 |
 | A12 | 顶部筛选 | MDM 用列过滤 + 分类树 | 无顶部筛选标签；分类树（All/Unfinished/Finished/Queues）+ 每列过滤承担筛选，恒为 `.all` 的死状态已移除 | ✅ | — | — |
 | A13 | 窗口行为 | 固定像素布局 + 立即 viewport 对话框 | 原生窗口，布局已基本对齐 | ✅ | — | — |
 
@@ -255,7 +255,7 @@
 | N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
 | N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
-| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个 TSV（87 语言 + en/manifest），每个 157 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；剩余是存量硬编码字符串的逐页迁移 |
+| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 501 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 1111 条 |
 | N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
 | N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
 | N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `macos/i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
@@ -301,7 +301,7 @@
 
 ## 4. 分阶段重写计划（每阶段可编译 + verify.sh 通过 + UI 由你验收）
 
-> Siphon 验收惯例：我跑 `swift build` 与 `scripts/verify.sh`（34 步）；界面效果由你在真机 App 中确认。提交/推送分开指令。
+> 本节是 2026-12-08 的历史计划；当前事实以第 2 节矩阵与本文顶部口径为准。验收命令现为 `swift build --package-path macos` 与 `./scripts/verify.sh`（34 步 + 额外守卫）；界面效果由你在真机 App 中确认。提交/推送分开指令。
 
 ### 阶段 0 — 口径统一与先修（约 3–5 天）
 - ✅ 修 `ProxyRouter.loadPAC` NSLock 不平衡（`ProxyRouter.swift:213-223`）。
@@ -319,7 +319,7 @@
 - Options 12 页真实内容（D1–D5、D7、D9、D11 先行；D8/D12 待后续阶段）。
 - Find/Columns/Batch/Recent 对话框补齐。
 - ✅ 主窗口骨架 A5–A8/A10：预览窗格、批量序列生成器 + ⌘B 剪贴板批量、Recent 视图、完成分组通知、Help 快捷键表。
-- 验收：`swift build` + verify + 你按窗口逐项截图验收。
+- 验收：`swift build --package-path macos` + `./scripts/verify.sh` + 你按窗口逐项截图验收。
 
 ### 阶段 2 — 引擎/站点/抓取/归档/视频图库（约 20–30 天）
 - 站点适配 6 家（行为 clean-room）；UA 探测；CRC32 + 服务器摘要头；每主机学习上限；重叠校验；FTP 补强。
