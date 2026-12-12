@@ -5,6 +5,8 @@ import Foundation
 /// downloader is the right tool. When it is missing, gallery URLs fall through
 /// to the normal download path.
 public enum GalleryDlResolver {
+    /// Settings → External tools can pin a binary outside PATH.
+    public static let customPathKey = "Siphon.toolPath.gallerydl"
 
     public enum ResolverError: Error, LocalizedError {
         case unavailable
@@ -41,6 +43,12 @@ public enum GalleryDlResolver {
     /// Env override first so tests and non-standard installs work; an empty
     /// override disables gallery handling even if a binary is installed.
     public static func binaryPath() -> String? {
+        // Settings → Integration → External tools may pin a binary outside PATH.
+        if let raw = UserDefaults.standard.string(forKey: Self.customPathKey) {
+            let custom = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if custom.isEmpty { return nil }
+            if FileManager.default.isExecutableFile(atPath: custom) { return custom }
+        }
         if let p = ProcessInfo.processInfo.environment["SIPHON_GALLERY_DL_PATH"] {
             if p.isEmpty { return nil }
             if FileManager.default.isExecutableFile(atPath: p) { return p }

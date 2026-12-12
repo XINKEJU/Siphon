@@ -73,6 +73,7 @@ struct IntegrationSettingsView: View {
         Form {
             clipboardSection
             ytdlpSection
+            ExternalToolsSection()
             browserSection
             proxySection
             githubMirrorsSection

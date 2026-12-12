@@ -23,6 +23,7 @@ struct AddTaskView: View {
     @State private var clipboardLink: String?
     @State private var videoSite = false
     @State private var ytdlpQuality: YtDlpResolver.Quality = .auto
+    @State private var subtitleChoice: YtDlpResolver.SubtitleChoice = .none
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -75,7 +76,12 @@ struct AddTaskView: View {
                                 Text(q.label).tag(q)
                             }
                         }
-                        Text(MDMI18n.t("由 yt-dlp 下载，音视频分离时通过 ffmpeg 自动合并（需要本机安装 ffmpeg）。"))
+                        Picker(MDMI18n.t("字幕"), selection: $subtitleChoice) {
+                            ForEach(YtDlpResolver.SubtitleChoice.allCases) { choice in
+                                Text(choice.label).tag(choice)
+                            }
+                        }
+                        Text(MDMI18n.t("字幕会写成独立文件；本机有 ffmpeg 时同时嵌入视频。音视频合流也需要 ffmpeg。"))
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
 
@@ -193,6 +199,9 @@ struct AddTaskView: View {
         // in the native engine and in aria2.
         let trimmedProxy = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedProxy.isEmpty { options["Siphon.Proxy"] = trimmedProxy }
+        if videoSite, let languages = subtitleChoice.languages {
+            options["Siphon.Subtitles"] = languages
+        }
         let trimmedChecksum = checksumText.trimmingCharacters(in: .whitespacesAndNewlines)
         store.add(urlString: urlString,
                   name: name.isEmpty ? nil : name,

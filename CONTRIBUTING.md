@@ -71,7 +71,7 @@ open build/Siphon.app
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
-**当前状态**：`macos/Sources/` 下共 252 个 Swift 源文件（另 38 个测试文件）；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 为 496 行），3 份由 `tools/i18n/write_ui_catalogs.py` 生成的语言目录各 523 行。
+**当前状态**：`macos/Sources/` 下共 255 个 Swift 源文件（另 38 个测试文件）；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 为 496 行），3 份由 `tools/i18n/write_ui_catalogs.py` 生成的语言目录各 564 行。
 
 **拆分后的两项硬性约束**：
 

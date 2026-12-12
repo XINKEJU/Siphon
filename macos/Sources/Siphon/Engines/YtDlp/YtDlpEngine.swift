@@ -114,10 +114,19 @@ public final class YtDlpEngine: DownloadEngine {
         if impersonated.contains(task.id), let target = YtDlpResolver.impersonationTarget() {
             args += ["--impersonate", target]
         }
+        let hasFFmpeg = Self.ffmpegPath() != nil
         if let ffmpeg = Self.ffmpegPath() {
             args += ["--ffmpeg-location", ffmpeg]
         }
-        for (k, v) in task.options where !["dir", "out"].contains(k.lowercased()) {
+        // `Siphon.Subtitles` is a hand-off key, not an HTTP header. Separate
+        // subtitle files are always written; embedding needs ffmpeg, so it is
+        // only requested when the binary is actually present.
+        if let subs = task.options["Siphon.Subtitles"], !subs.isEmpty {
+            args += ["--write-subs", "--write-auto-subs", "--sub-langs", subs]
+            if hasFFmpeg { args += ["--embed-subs"] }
+        }
+        for (k, v) in task.options
+            where !["dir", "out", "siphon.subtitles"].contains(k.lowercased()) {
             args += ["--add-header", "\(k): \(v)"]
         }
         args.append(task.source.absoluteString)
@@ -250,6 +259,11 @@ public final class YtDlpEngine: DownloadEngine {
     }
 
     static func ffmpegPath() -> String? {
+        if let raw = UserDefaults.standard.string(forKey: "Siphon.toolPath.ffmpeg") {
+            let custom = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if custom.isEmpty { return nil }
+            if FileManager.default.isExecutableFile(atPath: custom) { return custom }
+        }
         if let p = ProcessInfo.processInfo.environment["SIPHON_FFMPEG_PATH"],
            FileManager.default.isExecutableFile(atPath: p) { return p }
         for candidate in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg",

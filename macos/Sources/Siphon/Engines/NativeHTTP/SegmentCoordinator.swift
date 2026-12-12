@@ -62,7 +62,8 @@ final class SegmentCoordinator: @unchecked Sendable {
             .sorted { $0.start < $1.start }
             .map { SegmentSnapshot(start: $0.start,
                                    end: $0.end == Self.unknownEnd ? -1 : $0.end,
-                                   cursor: $0.cursor) }
+                                   cursor: $0.cursor,
+                                   speed: Int64(speeds[$0.start]?.ewma ?? 0)) }
     }
 
     init(parts: [Part], maxConnections: Int, minSplit: Int64, stealThreshold: Int64,

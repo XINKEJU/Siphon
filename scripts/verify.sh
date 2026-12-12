@@ -747,6 +747,49 @@ awk 'END { if (NR > 500) { print FILENAME " is " NR " lines" > "/dev/stderr"; ex
     macos/Sources/Siphon/Managers/ArchiveManager.swift
 [[ -f macos/Sources/Siphon/Managers/ArchiveManager+PostProcessing.swift ]] || {
     echo "ArchiveManager post-processing file missing" >&2; exit 1; }
+# Optional helpers must keep a single detection/install surface. A dropped case
+# here silently sends users back to a bare "brew install" hint with no version
+# or override, which was the original onboarding gap.
+ET=macos/Sources/Siphon/Managers/ExternalTools.swift
+[[ -f "$ET" ]] || { echo "ExternalTools.swift missing" >&2; exit 1; }
+for tool in ytdlp ffmpeg gallerydl sevenzip; do
+    grep -q "case $tool" "$ET" || { echo "ExternalTool case $tool missing" >&2; exit 1; }
+done
+grep -q 'supportsDirectInstall' "$ET" || { echo "direct-install rule missing" >&2; exit 1; }
+grep -q 'Siphon.toolPath' "$ET" || { echo "tool path override missing" >&2; exit 1; }
+grep -q 'ExternalToolsSection()' macos/Sources/Siphon/Views/SettingsIntegrationView.swift || {
+    echo "External tools settings section not mounted" >&2; exit 1; }
+# The progress window used to hard-code an empty event stream and nil geo/RTT.
+# Guard the three wires that replaced it: real state events, per-segment EWMA
+# speed, and a visible events tab.
+grep -q 'TaskEventLog.shared.record' \
+    macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+EngineCallbacks.swift || {
+    echo "task event stream is not fed by state transitions" >&2; exit 1; }
+! grep -q 'events = \[\]' macos/Sources/Siphon/MDM/ProductContract.swift || {
+    echo "progress snapshot still hard-codes an empty event stream" >&2; exit 1; }
+grep -q 'speed: Int64(speeds' \
+    macos/Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift || {
+    echo "segment speed is not exposed to the progress window" >&2; exit 1; }
+grep -q '\.events: eventsTab' macos/Sources/Siphon/Views/MDM/MDMProgressPanel.swift || {
+    echo "progress events tab missing" >&2; exit 1; }
+# BT options used to exist only as runtime changeOption calls, so a torrent
+# added after the user changed them still used the old defaults.
+grep -q 'btSequentialByDefault' \
+    macos/Sources/Siphon/Engines/Aria2/Aria2Engine+Options.swift || {
+    echo "BT sequential default is not applied to new tasks" >&2; exit 1; }
+grep -q 'btCheckIntegrityByDefault' \
+    macos/Sources/Siphon/Engines/Aria2/Aria2Engine+Options.swift || {
+    echo "BT integrity default is not applied to new tasks" >&2; exit 1; }
+grep -q '新任务默认顺序下载' \
+    macos/Sources/Siphon/Views/SettingsIntegrationView+Integrations.swift || {
+    echo "BT defaults are not exposed in settings" >&2; exit 1; }
+# Subtitles travel as a Siphon hand-off key and must never leak into headers.
+grep -q 'Siphon.Subtitles' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "yt-dlp subtitle hand-off is missing" >&2; exit 1; }
+grep -q '"siphon.subtitles"' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "subtitle key would be sent as an HTTP header" >&2; exit 1; }
+grep -q 'subtitleChoice' macos/Sources/Siphon/Views/AddTaskView.swift || {
+    echo "subtitle picker missing from Add Task" >&2; exit 1; }
 # Hard-coded UI strings never reach the 90+ shipping catalogs. The ratchet lets
 # the number fall but not grow: new user-visible text must go through MDMI18n.t.
 python3 tools/i18n/audit.py --check
@@ -1024,7 +1067,7 @@ grep -q 'case fileName, queue, size, status, timeLeft, transferRate, lastTry' ma
 grep -q "case description, added, source, peers, shareRatio, uploadSpeed, saveTo" macos/Sources/Siphon/Views/TaskTableView*.swift
 grep -q 'case connection, proxySocks, remote' macos/Sources/Siphon/Views/SettingsSection.swift
 grep -q 'case .proxySocks: card(MDMProxySocksPage())' macos/Sources/Siphon/Views/SettingsView.swift
-grep -q "case status, limiter, completion" macos/Sources/Siphon/Views/MDM/MDMProgress*.swift macos/Sources/Siphon/Views/MDM/MDMProgressView*.swift
+grep -q "case status, events, limiter, completion" macos/Sources/Siphon/Views/MDM/MDMProgress*.swift macos/Sources/Siphon/Views/MDM/MDMProgressView*.swift
 grep -q "func mdmRecentAnswer" macos/Sources/Siphon/MDM/StoreMDMBridge.swift
 grep -q 'case ("GET", "/recent")' macos/Sources/Siphon/Managers/DownloadStore/*.swift macos/Sources/Siphon/Managers/DownloadStore/Control/*.swift macos/Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q 'case "recent"' macos/Sources/SiphonNM/main.swift

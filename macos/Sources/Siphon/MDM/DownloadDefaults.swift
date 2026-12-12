@@ -15,6 +15,8 @@ public enum DownloadDefaults {
     static let confirmDeleteKey = "Siphon.confirmDelete"
     static let setServerDateKey = "Siphon.setServerCreationDate"
     static let trayPanelKey = "Siphon.trayPanel"
+    static let btSequentialDefaultKey = "Siphon.btSequentialDefault"
+    static let btCheckIntegrityDefaultKey = "Siphon.btCheckIntegrityDefault"
 
     /// MDM's shipped ceiling, and the higher one unlocked by "Allow more than 32".
     public static let maxConnections = 32
@@ -82,6 +84,22 @@ public enum DownloadDefaults {
 
     public static func setConnectionTimeout(_ seconds: Int) {
         defaults.set(min(max(5, seconds), 600), forKey: timeoutKey)
+    }
+
+    // MARK: - BitTorrent defaults for new tasks
+
+    /// aria2's `stream-piece-selector`: `inorder` arrives front-first, `geom`
+    /// keeps the preview server playable early. Applied at submit time only.
+    public static var btSequentialByDefault: Bool {
+        get { defaults.object(forKey: btSequentialDefaultKey) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: btSequentialDefaultKey) }
+    }
+
+    /// aria2 re-verifies already written pieces on resume when this is on.
+    /// Costs one extra read pass, prevents corrupted pieces from being kept.
+    public static var btCheckIntegrityByDefault: Bool {
+        get { defaults.object(forKey: btCheckIntegrityDefaultKey) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: btCheckIntegrityDefaultKey) }
     }
 
     // MARK: - Retry policy

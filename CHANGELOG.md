@@ -8,6 +8,11 @@
 
 ### Added
 
+- **外部工具检测与一键安装**：设置 → 系统集成新增「外部工具」区，集中显示 yt-dlp、ffmpeg、gallery-dl、7z 的安装状态、版本与路径；yt-dlp 可从 GitHub 官方发布下载并按 `SHA2-256SUMS` 校验后安装到 `~/Library/Application Support/Siphon/Tools/`，其余工具提供可复制的安装命令与官网入口。四款工具都支持自定义路径覆盖，解析器与 ffmpeg 探测均读取该覆盖；工具放在应用包之外，自更新不会删除。
+- **进度窗口事件流与逐连接速度**：`TaskEventLog` 记录真实状态跃迁，进度窗口新增「事件」标签按时间倒序展示最近 30 条；原生 HTTP 引擎的 EWMA 分段速度接入连接表，国家/RTT 仅在引擎上报时显示，缺失时给出明确提示而非写死空值。
+- **BT 默认值可由新任务继承**：设置页新增「新任务默认顺序下载」与「新任务默认校验完整性」，在任务提交时写入 aria2 的 `stream-piece-selector` / `check-integrity`；已存在任务仍可在 BT 进度面板单独调整。
+- **视频字幕选择**：新建下载对话框在视频站点链接下提供字幕档位（不下载 / 跟随界面语言 / 中文 / 英文 / 中英双语）。选择经 `Siphon.Subtitles` hand-off 键传入 yt-dlp，生成外挂字幕文件，本机有 ffmpeg 时同时嵌入；该键不会被误当作 HTTP 头发给站点。
+
 - **多平台目录分区**：仓库顶层重排为 `macos/`（Swift 客户端，源码/资源/测试/i18n）、`windows/`（C# WinUI 3）、`rust/`（Rust 客户端，详见下条）、`shared/`（跨平台共享键集与规则用例）、`third_party/`（借鉴登记与同步）。各平台的命名、依赖与构建链互不相交；脚本、文档与 CI 的路径引用同步更新，`verify.sh` 全绿。
 - **Rust 客户端**（`rust/`）：已实现为 15 个 crate 的 Cargo workspace，含 egui/eframe GUI、任务核心与调度、HTTP / BT / eD2K / 外部工具 / 本地 / 流媒体引擎、aria2 兼容 JSON-RPC、REST / MCP、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、macOS 打包与自更新。命名、端口、产物目录与宿主名均与 Swift 版隔离；根级 `verify.sh` 不扫描它，按 `rust/README.md` 独立构建验证。
 - **借鉴项目的可控同步机制**（`third_party/`）：`upstreams.toml` 登记 8 个上游的 remote、许可证、参考文件 SHA-256 与已移植文件；`scripts/sync-upstreams.py` 的 `check` / `check-local` / `check-remote` / `incoming` 模式只把上游变化暂存到 `third_party/incoming/` 并打印差异，**绝不覆盖本地改动**；`ATTRIBUTION.md` 由登记表自动生成，逐文件标注来源与许可。AGPL/GPL 上游只移植思路、不引入源码。
@@ -19,7 +24,7 @@
 - **连接数顾问**（`SegmentAdvisor`）：每任务并发不再只按体积分两档，改为「每段至少 1 MiB」+「CPU 核数 + 2」+ 用户设置三者取最小，并回报被压缩的原因（写进诊断日志）。服务端不支持 Range 或总大小未知时固定单流。7 个边界用例进了 `SegmentTests`。
 - **转封装前的 2 倍磁盘预检**：HLS 音视频合流与 DASH 扁平化都会在源文件仍在的情况下写新容器，峰值约为 2 倍源体积。现在预检按 `peakMultiplier: 2` + 64 MiB 固定余量计算，空间不足时优雅降级（保留可直接播放的分片文件），而不是在最后一步撞 ENOSPC 白费整次下载。
 - **第三方许可随包分发**：`macos/Resources/ThirdPartyNotices/`（aria2 的 GPLv2 全文、OpenSSL 许可、组件清单与源码地址）随 `.app` 进入 `Contents/Resources/ThirdPartyNotices`，DMG 里另在 `.app` 同级放一份 `Licenses/`。捆绑 GPL 二进制必须带许可文本，此前只发二进制。
-- **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 1111 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
+- **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 1110 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
 - **任务列表页接入语言目录**：空状态、删除确认、拖放提示改走 `MDMI18n.t`，简繁英三语补齐键。
 - **⌘K 命令面板**：全局注册第二个 Carbon 热键（与 ⌥⌘D 互不干扰），搜索式面板列出 10 个常用动作；`CommandRegistry` 只存可测试的元数据，动作执行交回 `ContentView.runCommand`，不复制业务逻辑。中英三语标题与快捷键说明已入目录。
 - **GitHub 镜像解析**（gopeed `githubmirror` 模型）：release / raw 链接追加 gh-proxy 与 jsDelivr 候选，官方 URL 永远排第一；API、带凭据与非 GitHub 主机不改写。候选进入既有 `MirrorSelector` / `HostHealthStore` 按测速与健康度排序，设置页可关闭。15 个纯函数测试覆盖去重、凭据拒绝与路径规则。
@@ -27,12 +32,12 @@
 
 ### Changed
 
-- **文档口径同步**：README、CONTRIBUTING、docs/UI、docs/DESIGN、docs/TESTING、docs/API、MDM-GAP 与商店清单按当前代码对齐：最新 Release 为 v0.6.4（build 12）、macOS 工程 252 个源文件、语言目录 501 键 / 未覆盖字面量 1111 条、工具栏 8 槽 + 更多菜单、Rust 已是独立 Cargo workspace。历史里程碑以原日期保留，当前事实以代码与本节为准。
+- **文档口径同步**：README、CONTRIBUTING、docs/UI、docs/DESIGN、docs/TESTING、docs/API、MDM-GAP 与商店清单按当前代码对齐：最新 Release 为 v0.6.4（build 12）、macOS 工程 255 个源文件、语言目录 542 键 / 未覆盖字面量 1110 条、工具栏 8 槽 + 更多菜单、Rust 已是独立 Cargo workspace。历史里程碑以原日期保留，当前事实以代码与本节为准。
 - **任务列表刷新改为差量**：`updateNSView` 此前在每次 store 变更时无条件重设主题（遍历所有行视图 + 强制 `tile()` 重布局）并重绘全部行列；进度是每个活跃任务 4 次/秒，滚动因此掉帧。现在主题按「主题/外观/深色/缩放/自定义主题」签名短路，绘制只覆盖可见行，筛选表头只在筛选集合或语言变化时重建；`TaskListView.visible` 由每帧算两次改为一次。
 - **任务列表写盘移到后台**：`tasks.json` 的整表编码与原子写在主 actor 上执行，千级任务时一次状态变化会卡住主线程几十毫秒。现在由 `TaskPersistenceWriter` 在专用串行队列上编码并写盘，连续变更合并成一次写（N 次保存在突发里最多两次落盘），`applicationWillTerminate` 用 `flushPersistence()` 等它排空。坏文件保护与三代备份轮转逻辑不变。
 - **`ArchiveManager` 拆到 500 行以内**：后处理命令执行移入 `ArchiveManager+PostProcessing.swift`，跨文件访问的 `queue` / `setLastError` / `clearLastError` 按项目约定降级为 internal。
 - **CLI 不再硬编码版本号**：`--version` 从 `.app` 的 `CFBundleShortVersionString` 读取（此前印 `0.5.1`，而应用已是 `0.6.4`）。
-- **本地化键覆盖补齐到全部 92 个 TSV**：此前 89 个语言文件停在 127 键，缺命令面板、删除确认、空状态等 30 个新键，切语言后会露回 raw key。现在每个目录都是 501 键，`verify.sh` 加断言锁住键集一致性。
+- **本地化键覆盖补齐到全部 92 个 TSV**：此前 89 个语言文件停在 127 键，缺命令面板、删除确认、空状态等 30 个新键，切语言后会露回 raw key。现在每个目录都是 542 键，`verify.sh` 加断言锁住键集一致性。
 - **设置页与高频视图接入语言目录**：把 398 处 `Text("中文")` 改为 `MDMI18n.t("中文")`（中文原文作 key，中文用户零影响），英文与其余语言提供译文/英文回退，修掉「切到德语后设置页仍是中文」。审计基线从 1509 降到 1111。`extract.py` 同时修好含转义引号值的解析。
 
 ### Fixed

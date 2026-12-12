@@ -16,6 +16,9 @@ public struct SegmentSnapshot: Sendable, Identifiable, Equatable {
     /// 含结束字节；`-1` 表示总大小未知。
     public let end: Int64
     public let cursor: Int64
+    /// EWMA bytes/s for this connection. `0` means the engine does not expose
+    /// per-segment throughput (progress windows show an em dash instead).
+    public let speed: Int64
 
     public var id: Int64 { start }
     public var knownEnd: Bool { end >= start }
@@ -26,8 +29,8 @@ public struct SegmentSnapshot: Sendable, Identifiable, Equatable {
         return min(1, max(0, Double(cursor - start) / Double(span)))
     }
 
-    public init(start: Int64, end: Int64, cursor: Int64) {
-        self.start = start; self.end = end; self.cursor = cursor
+    public init(start: Int64, end: Int64, cursor: Int64, speed: Int64 = 0) {
+        self.start = start; self.end = end; self.cursor = cursor; self.speed = speed
     }
 }
 

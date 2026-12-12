@@ -27,12 +27,20 @@ extension Aria2Engine {
             }
         }
         opts = opts.filter { !$0.key.lowercased().hasPrefix("siphon.") }
-        // BitTorrent streaming: `geom` picks the piece closest to the previously
-        // completed one, so the beginning of a video arrives first and the
-        // preview server can start playback while the swarm is still working.
-        if [.bittorrent, .magnet, .metalink].contains(task.protocol),
-           opts["stream-piece-selector"] == nil {
-            opts["stream-piece-selector"] = "geom"
+        // BitTorrent piece policy for *new* tasks. `geom` (the historical
+        // default) fetches the piece closest to the last completed one so the
+        // preview server can start early; `inorder` is what MDM calls
+        // sequential download. Users can pick either as the default in Options
+        // → System integration, and still override a running task from the
+        // progress window via aria2.changeOption.
+        if [.bittorrent, .magnet, .metalink].contains(task.protocol) {
+            if opts["stream-piece-selector"] == nil {
+                opts["stream-piece-selector"] = DownloadDefaults.btSequentialByDefault
+                    ? "inorder" : "geom"
+            }
+            if DownloadDefaults.btCheckIntegrityByDefault, opts["check-integrity"] == nil {
+                opts["check-integrity"] = "true"
+            }
         }
         // Whole-file integrity: aria2 verifies HTTP/FTP payloads itself as bytes
         // arrive, so a mismatch fails the task before Siphon ever sees a file.

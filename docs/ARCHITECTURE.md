@@ -186,4 +186,4 @@ macos/Tests/                           向量、解析、协议矩阵与端到�
 
 ## 单一职责与文件规模
 
-拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `macos/Sources/` 下 **252 个 Swift 源文件 + 38 个测试文件**；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 496 行），3 份生成式语言目录各 523 行。
+拆分规范、可见性约定与验证循环见 [CONTRIBUTING.md](../CONTRIBUTING.md)。当前 `macos/Sources/` 下 **255 个 Swift 源文件 + 38 个测试文件**；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 496 行），3 份生成式语言目录各 564 行。

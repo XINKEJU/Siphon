@@ -208,6 +208,15 @@ extension IntegrationSettingsView {
                     .textFieldStyle(.roundedBorder)
             }
             Button(MDMI18n.t("应用做种设置")) { store.applySeedSettings(ratio: seedRatio, time: seedTime) }
+            Divider()
+            Toggle(MDMI18n.t("新任务默认顺序下载"), isOn: Binding(
+                get: { DownloadDefaults.btSequentialByDefault },
+                set: { DownloadDefaults.btSequentialByDefault = $0 }))
+            Toggle(MDMI18n.t("新任务默认校验完整性"), isOn: Binding(
+                get: { DownloadDefaults.btCheckIntegrityByDefault },
+                set: { DownloadDefaults.btCheckIntegrityByDefault = $0 }))
+            Text(MDMI18n.t("顺序下载让视频开头先到位；校验完整性会在续传时重查已写分片。仅影响之后新建的任务，已存在的任务可在进度窗口里单独调整。"))
+                .font(.caption).foregroundStyle(.tertiary)
             Text(MDMI18n.t("Tracker 列表定时从公开源拉取、去重后注入 aria2；做种比/时长作用于全部 BT 任务，达到后自动停止做种。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }

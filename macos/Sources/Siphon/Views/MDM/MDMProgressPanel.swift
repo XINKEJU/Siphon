@@ -93,13 +93,14 @@ struct MDMProgressView: View {
     @State var hiddenTabs: Set<Tab> = []
 
     enum Tab: String, CaseIterable, Identifiable {
-        case status, limiter, completion
+        case status, events, limiter, completion
         case files, peers, trackers, pieces, general
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .status: return MDMI18n.t("progress.status")
+            case .events: return MDMI18n.t("progress.events")
             case .limiter: return MDMI18n.t("progress.limiter")
             case .completion: return MDMI18n.t("progress.completion")
             case .files: return MDMI18n.t("torrent.files")
@@ -111,7 +112,7 @@ struct MDMProgressView: View {
         }
 
         static var torrentTabs: [Tab] { [.files, .peers, .trackers, .pieces, .general] }
-        static var normalTabs: [Tab] { [.status, .limiter, .completion] }
+        static var normalTabs: [Tab] { [.status, .events, .limiter, .completion] }
     }
 
     private var baseTabs: [Tab] { isTorrent ? Tab.torrentTabs : Tab.normalTabs }
@@ -188,6 +189,7 @@ struct MDMProgressView: View {
                 ScrollView {
                     switch tab {
                     case .status: statusTab(task)
+                    case .events: eventsTab(task)
                     case .limiter: limiterTab(task)
                     case .completion: completionTab(task)
                     case .files: torrentFilesTab(task)
@@ -245,6 +247,37 @@ struct MDMProgressView: View {
     }
 
     @ViewBuilder
+    func eventsTab(_ task: DownloadTask) -> some View {
+        let events = TaskEventLog.shared.recent(for: task.id, limit: 30)
+        VStack(alignment: .leading, spacing: 8) {
+            GroupBox(MDMI18n.t("progress.events")) {
+                if events.isEmpty {
+                    Text(MDMI18n.t("暂无事件。任务状态变化会显示在这里。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ForEach(events) { event in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(Self.eventTime(event.at))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                            Text(event.text).font(.caption)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(14)
+    }
+
+    private static func eventTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
     func statusTab(_ task: DownloadTask) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -275,8 +308,18 @@ struct MDMProgressView: View {
             GroupBox(MDMI18n.t("progress.connections")) {
                 let snapshot = MDMEngineSnapshot(task: task,
                                                  segments: store.segmentSnapshot(for: task.id))
+                if let country = snapshot.serverCountry {
+                    HStack(spacing: 8) {
+                        Text(MDMI18n.t("服务器：%@", country))
+                        if let rtt = snapshot.serverRTT {
+                            Text(MDMI18n.t("往返 %@ ms", String(Int(rtt * 1000))))
+                        }
+                    }
+                    .font(.caption2).foregroundStyle(.secondary)
+                }
                 if snapshot.connections.isEmpty {
-                    Text("该引擎不提供逐连接视图。").font(.caption).foregroundStyle(.secondary)
+                    Text(MDMI18n.t("该引擎不提供逐连接视图。"))
+                        .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ForEach(snapshot.connections) { conn in
@@ -285,7 +328,14 @@ struct MDMProgressView: View {
                             Text("\(Formatting.bytes(conn.cursor - conn.start)) / \(Formatting.bytes(max(0, conn.end - conn.start)))")
                                 .font(.caption.monospacedDigit())
                             Spacer()
+                            Text(conn.speed > 0 ? Formatting.speed(conn.speed) : "—")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(conn.speed > 0 ? .primary : .secondary)
                         }
+                    }
+                    if snapshot.connections.allSatisfy({ $0.speed == 0 }) {
+                        Text(MDMI18n.t("当前引擎不提供逐连接速度。"))
+                            .font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
             }

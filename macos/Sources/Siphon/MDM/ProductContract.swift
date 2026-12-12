@@ -205,6 +205,8 @@ public struct MDMEngineSnapshot: Sendable {
         public let start: Int64
         public let end: Int64
         public let cursor: Int64
+        /// EWMA bytes/s from the engine; `0` means "not reported".
+        public let speed: Int64
         public var id: Int { index }
     }
 
@@ -245,11 +247,17 @@ public struct MDMEngineSnapshot: Sendable {
         self.segments = segments
         connections = segments.enumerated().map {
             Connection(index: $0.offset, start: $0.element.start,
-                       end: $0.element.end, cursor: $0.element.cursor)
+                       end: $0.element.end, cursor: $0.element.cursor,
+                       speed: $0.element.speed)
         }
-        events = []
-        serverCountry = nil
-        serverRTT = nil
+        // Lifecycle events are now recorded at real state transitions. Engines
+        // that do not expose geo/RTT leave those fields nil; the progress view
+        // says so explicitly instead of showing a bogus zero.
+        events = TaskEventLog.shared.recent(for: task.id, limit: 30).map {
+            Event(at: $0.at, text: $0.text)
+        }
+        serverCountry = task.options["Siphon.ServerCountry"]
+        serverRTT = task.options["Siphon.ServerRTT"].flatMap(TimeInterval.init)
         finishing = false
     }
 }

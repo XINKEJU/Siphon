@@ -56,6 +56,18 @@ extension DownloadStore {
             if let error { tasks[i].errorDescription = error.localizedDescription }
             return
         }
+        // Only real transitions reach here (aria2 polls the same state every
+        // second), so the progress window's event tab stays meaningful.
+        let eventText: String
+        switch state {
+        case .pending: eventText = MDMI18n.t("已加入队列")
+        case .active: eventText = MDMI18n.t("开始下载")
+        case .paused: eventText = MDMI18n.t("已暂停")
+        case .completed: eventText = MDMI18n.t("下载完成")
+        case .error: eventText = MDMI18n.t("失败：%@", error?.localizedDescription ?? "")
+        case .removed: eventText = MDMI18n.t("已移除")
+        }
+        TaskEventLog.shared.record(eventText, taskID: taskID)
         // MDM's one retry: when a site refuses the clicked link itself (a one-time
         // link the browser already used), go on from the address the browser's
         // own download had reached. Other sites lose the old cookies.

@@ -107,6 +107,7 @@ palette.shortcut	Command Palette
 palette.title	Type a command…
 progress.completion	Completion
 progress.connections	Connections
+progress.events	Events
 progress.limiter	Limiter
 progress.resumeCapability	Resume capability
 progress.segments	Segments
@@ -115,6 +116,7 @@ progress.stopAndKeep	Stop and keep
 progress.window	Download progress
 queue.main	Main download queue
 queue.synchronization	Synchronization queue
+rar / 7z 解压与归档校验	rar / 7z extraction and archive verification
 s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Cloudflare R2、Wasabi、Backblaze B2。	s3://bucket/key generates an AWS SigV4 presigned URL. Compatible with AWS S3, MinIO, Cloudflare R2, Wasabi and Backblaze B2.
 status.complete	Complete
 status.downloading	Downloading
@@ -154,20 +156,27 @@ torrent.upSpeed	Up speed
 torrent.uploadLimit	Upload limit (bytes/s)
 torrent.uploaded	Uploaded
 「通用」分类始终使用下载根目录，子目录固定为空。	The "General" category always uses the download root, with an empty subdirectory.
+一键安装	Install now
 一键限速	One-click speed limit
 下载	Download
 下载中的文件直接写入目标文件夹，完成后自动改名，不需要额外整理。	In-progress files are written directly into the destination folder and renamed on completion, with no extra tidying.
 下载位置	Download location
 下载内核：Swift 原生 HTTP/HTTPS/FTP（URLSession 分段）	Download core: native Swift HTTP/HTTPS/FTP (URLSession segments)
 下载太慢时	When download is too slow
+下载失败：%@	Download failed: %@
+下载完成	Download complete
 下载完成 / 失败时推送系统通知	Send a system notification on completion / failure
 下载完成 / 失败时推送通知	Send a notification on completion / failure
 下载完成后自动校验，不符则自动重下一次。支持 sha512:/sha384:/sha256:/sha1:/md5: 前缀；纯十六进制串按 SHA-256 处理。	Verify automatically after download and re-fetch on mismatch. Supports sha512:/sha384:/sha256:/sha1:/md5: prefixes; a bare hex string is treated as SHA-256.
 下载完成后自动解压归档文件	Automatically extract archives after download
 下载弹窗	Download popup
+下载文件的 SHA-256 与官方清单不一致，已丢弃	SHA-256 does not match the official checksum; discarded
 下载限额	Download quota
+不下载字幕	No subtitles
 不单独使用临时目录：每个连接直接写入与成品同目录的 .part 文件，完成后原子重命名为最终文件，因此无需拼接步骤。开始前引擎会检查剩余空间，空间不足时以明确错误停止，不会把磁盘写满。	No separate temp directory: each connection writes a .part file next to the final file and is atomically renamed on completion, so no assembly step is needed. The engine checks free space before starting and stops with a clear error instead of filling the disk.
 不自动接管的链接	Links not taken over automatically
+中文字幕	Chinese subtitles
+中英双语字幕	Chinese and English subtitles
 临时减速和全局限速同时设置时，以更慢的那个为准。	When temporary slowdown and the global limit are both set, the slower one wins.
 临时减速（看网页、开会时用）	Temporary slowdown (for browsing or meetings)
 为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射（TCP 与 UDP/DHT），提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。	Map ports via UPnP / NAT-PMP for BT inbound connections (TCP and UDP/DHT) to improve seeding and peer count. Skipped automatically with a reported reason if no gateway is available or the sandbox blocks multicast; downloads are unaffected.
@@ -227,6 +236,7 @@ torrent.uploaded	Uploaded
 原始链接	Original URL
 原生 macOS 多协议下载管理器	Native multi-protocol download manager for macOS
 原生协议：HTTP/HTTPS/FTP · HLS · DASH · eD2K 传输 · 专用链 · 网关 · libcurl	Native protocols: HTTP/HTTPS/FTP, HLS, DASH, eD2K transfer, direct links, gateway, libcurl
+发布页没有可用的 %@ 构建	No %@ build is available on the release page
 取消	Cancel
 取消勾选的文件不会下载；对已完成的文件无效。	Unchecked files are not downloaded; no effect on completed files.
 取消定时	Cancel schedule
@@ -250,13 +260,20 @@ torrent.uploaded	Uploaded
 启用本地控制接口	Enable local control API
 启用网盘加速解析	Enable cloud-drive accelerated resolution
 哪些链接交给 Siphon	Which links go to Siphon
+图库与画集下载	Gallery and album downloads
 在 Dock 图标底部画真实进度条；关闭后改为在图标角上显示百分比。	Draw a real progress bar at the bottom of the Dock icon; when off, show a percentage badge instead.
 在其他应用前台时也能用；再次按下收起主窗口。	Works while another app is in front; press again to hide the main window.
 在文件「简介」中记录下载来源	Record the download source in the file's Get Info
 在访达「简介 › 更多信息 › 来自何处」里可以看到原始下载地址。	The original URL is visible in Finder's Get Info › More Info › Where from.
 填的是从 0 点算起的分钟数（例如 22:00 填 1320），可以跨午夜；只在这个时段减速。	Enter minutes since midnight (e.g. 1320 for 22:00); may cross midnight; slowdown applies only in this window.
+复制安装命令	Copy install command
+复制路径	Copy path
+外部工具	External tools
 多网卡聚合下载	Multi-NIC aggregated download
+失败：%@	Failed: %@
 如果速度连续 10 秒低于这个值，普通网页下载会自动重连或换一个来源重试。	If the speed stays below this value for 10 seconds, ordinary web downloads reconnect or retry from another source.
+字幕	Subtitles
+字幕会写成独立文件；本机有 ffmpeg 时同时嵌入视频。音视频合流也需要 ffmpeg。	Subtitles are written as separate files and embedded when ffmpeg is present. Audio/video merging also needs ffmpeg.
 安装、连接状态与接管规则已移到独立的「浏览器扩展」页。	Installation, connection status and takeover rules have moved to the separate "Browser extension" page.
 安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。	Before installation, asset digest, bundle ID and code-signing identity are verified and confirmed by you; a failed check cancels and a failed replacement is rolled back. Releases without a GitHub-provided digest only open the release page, with no automatic replacement.
 完成	Done
@@ -267,8 +284,15 @@ torrent.uploaded	Uploaded
 将配对码在远程设备 / MDXP 中继上验证即可完成握手；配对后设备令牌可直接作为 MDXP 桥的 Bearer 令牌。配对码 5 分钟内有效。	Verify the pairing code on the remote device / MDXP relay to complete the handshake; afterwards the device token can serve as the MDXP bridge Bearer token. The code is valid for 5 minutes.
 小于	Less than
 尚无队列，点击下方按钮创建。	No queues yet; click the button below to create one.
+工具安装在应用包之外，更新 Siphon 不会删除。	Tools live outside the app bundle and survive Siphon updates.
+已加入队列	Added to queue
 已启用签名验证	Signature verification enabled
+已安装	Installed
+已安装 %@（%@）	Installed %@ (%@)
+已暂停	Paused
+已检测到 yt-dlp	yt-dlp detected
 已生效	In effect
+已移除	Removed
 并发超过 16 可能被服务器限流或拒绝（403 / 429），建议保持在 8 左右。	Over 16 concurrent connections may be throttled or rejected (403 / 429) by servers; around 8 is recommended.
 应用	Apply
 应用做种设置	Apply seeding settings
@@ -292,6 +316,8 @@ torrent.uploaded	Uploaded
 归档自动解压与后处理（HyperDM 模型）	Auto-extract archives and post-processing (HyperDM model)
 归档解压前会校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。	Before archive extraction, entry paths are validated (rejecting ../ and absolute paths), symlinks and a 2 GiB expansion cap, preventing Zip Slip and zip bombs.
 当前可用 Tracker	Currently available trackers
+当前引擎不提供逐连接速度。	This engine does not report per-connection speed.
+往返 %@ ms	RTT %@ ms
 忽略	Ignore
 恢复	Resume
 恢复内置分类	Restore built-in categories
@@ -305,6 +331,7 @@ torrent.uploaded	Uploaded
 手动代理优先于系统 PAC；留空用户名即无认证，密码保存在系统钥匙串。	Manual proxy takes precedence over system PAC; an empty username means no authentication, and the password is stored in the Keychain.
 打开	Open
 打开下载的文件时提示安全警告	Show a safety warning when opening downloaded files
+打开官网	Open website
 打开插件目录	Open plugins folder
 打开浏览器扩展设置	Open browser extension settings
 把每个下载都保存到「通用」分类的文件夹	Save every download into the "General" category folder
@@ -325,6 +352,8 @@ torrent.uploaded	Uploaded
 断网时自动暂停	Auto-pause when the network drops
 新任务出现时弹出	Popup when a new task appears
 新任务出现时弹出进度面板	Show the progress panel when a new task appears
+新任务默认校验完整性	Verify integrity for new tasks
+新任务默认顺序下载	Sequential download for new tasks
 新增队列	Add queue
 新建…	New…
 新建下载	New download
@@ -336,19 +365,23 @@ torrent.uploaded	Uploaded
 普通（0）	Normal (0)
 智能识别会过滤网页等无关链接，仅匹配含下载扩展名或媒体流特征的 URL。	Smart detection filters out irrelevant links such as web pages and matches only URLs with download extensions or media-stream signatures.
 智能识别（仅下载类链接）	Smart detection (download links only)
+暂无事件。任务状态变化会显示在这里。	No events yet. Task state changes appear here.
 更改…	Change…
 最多重试	Max retries
 最近自定义	Recent custom
 最高（自动）	Highest (auto)
 有任务时图标变为实心；点按可查看实时速度、全部暂停/恢复与新建下载。	The icon becomes solid when tasks exist; click it for live speed, pause/resume all and new download.
 有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。	On a new download, a small panel shows speed and progress in the lower right without interrupting your work.
+服务器：%@	Server: %@
 未加载任何插件。插件目录：~/Library/Application Support/Siphon/plugins/	No plugins loaded. Plugins folder: ~/Library/Application Support/Siphon/plugins/
+未安装 yt-dlp，请在下方「外部工具」中安装	yt-dlp is not installed; install it under External tools below
 本机接口 127.0.0.1:17801 使用 0600 令牌文件；远程配对使用设备码。	The local API at 127.0.0.1:17801 uses a 0600 token file; remote pairing uses a device code.
 条	items
 来源（规范化后）	Source (normalized)
 校验和未验证：目标为目录、多文件产物或文件缺失，没有单一文件可校验。	Checksum not verified: the target is a directory, a multi-file output or missing, so there is no single file to check.
 检测 NAT 类型	Detect NAT type
 次（1–100，无进展才计数）	times (1–100; counted only without progress)
+正在下载并校验 yt-dlp…	Downloading and verifying yt-dlp…
 此类新下载自动开始	Auto-start this kind of new download
 每个下载的默认最大连接数	Default max connections per download
 每个队列还能单独设置数量和时段（见「队列」页）。	Each queue can also set its own count and window (see the "Queues" page).
@@ -379,7 +412,6 @@ torrent.uploaded	Uploaded
 用空格分开，子网站同样生效	Separate with spaces; subdomains are affected too
 用系统声音	Use system sound
 用默认应用打开	Open with the default app
-由 yt-dlp 下载，音视频分离时通过 ffmpeg 自动合并（需要本机安装 ffmpeg）。	Downloaded by yt-dlp; separate audio and video are merged automatically via ffmpeg (requires a local ffmpeg install).
 电脑同时连了有线和 Wi-Fi 时，大文件会尝试用两个网络一起下载；不成功会自动退回普通方式。	When connected to both Ethernet and Wi-Fi, large files try to download over both networks; on failure it falls back to the normal method.
 界面：SwiftUI · Liquid Glass（macOS 26+）	UI: SwiftUI · Liquid Glass (macOS 26+)
 留空为不限速	Leave empty for no limit
@@ -422,11 +454,14 @@ torrent.uploaded	Uploaded
 自定义	Custom
 自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。	A custom update feed must provide a full SHA-256 digest and Ed25519 signature, otherwise installation is refused.
 自定义请求头会传给 aria2、libcurl 与原生 HLS/DASH 引擎。	Custom headers are passed to aria2, libcurl and the native HLS/DASH engines.
+自定义路径（可选）	Custom path (optional)
 至	To
+英文字幕	English subtitles
 菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。	The menu bar icon is always available: show the main window, pause/resume all, open the download folder, settings and quit.
 规则只作用于新条目；被过滤的条目会标记为已读，不会在下次刷新时重试。	Rules apply only to new entries; filtered entries are marked read and not retried on the next refresh.
 规则只填补调用方未显式提供的请求头，不会覆盖扩展 / 表单传入的值；前缀与后缀作用于文件名（后缀插入扩展名前）。Cookie 由扩展随链接透传，并按主机缓存复用。	Rules only fill headers the caller did not explicitly provide and never override values from the extension / form; prefix and suffix apply to the filename (suffix is inserted before the extension). Cookies are passed through with the link by the extension and cached per host.
 规则只填补调用方未显式提供的请求头；Cookie 由扩展随链接透传并按主机缓存复用。	Rules only fill headers the caller did not explicitly provide; cookies are passed through with the link by the extension and cached per host.
+视频站解析、画质与字幕下载	Video sites, quality and subtitles
 视频站解析（yt-dlp）	Video site resolution (yt-dlp)
 解析视频站链接为直链	Resolve video site links to direct URLs
 计划任务…	Scheduled tasks…
@@ -435,10 +470,12 @@ torrent.uploaded	Uploaded
 许可证：MIT。aria2 以独立进程调用，不随本应用分发。	Licence: MIT. aria2 is invoked as a separate process and is not distributed with this app.
 设为开始时间	Set as start time
 试听	Preview
+该引擎不提供逐连接视图。	This engine does not expose a per-connection view.
 该语言使用从右到左布局（RTL），界面将自动镜像。	This language uses right-to-left layout (RTL); the interface is mirrored automatically.
 该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。	When a completed task already exists for this link: skip selects the original task; redownload creates a new file per the conflict policy.
 读取画质列表	Read quality list
 跟随全局代理	Follow global proxy
+跟随界面语言	Follow interface language
 跟随系统	Follow system
 软件更新	Software update
 边下边播	Play while downloading
@@ -452,6 +489,7 @@ torrent.uploaded	Uploaded
 配对码	Pairing code
 重新加载	Reload
 重新启动引擎	Restart engine
+重新检测	Recheck
 重试间隔	Retry interval
 重试间隔是最短等待：服务器要求更长时（429 / 503）按服务器为准。对进行中的任务下次启动生效。	The retry interval is a minimum wait: when the server asks for longer (429 / 503), the server value wins. Takes effect on next start for in-progress tasks.
 链接、专用链、网关地址，或多行批量列表	URL, direct link, gateway address, or a multi-line batch list
@@ -462,6 +500,8 @@ torrent.uploaded	Uploaded
 限速 B/s	Speed limit B/s
 除 /ping 外所有请求需带 Authorization: Bearer <令牌>。	All requests except /ping require Authorization: Bearer <token>.
 需要 curl-impersonate 类辅助程序，Siphon 暂不内置。	Requires a curl-impersonate-like helper, which Siphon does not bundle yet.
+音视频合流与格式转换	Audio/video merging and format conversion
+顺序下载让视频开头先到位；校验完整性会在续传时重查已写分片。仅影响之后新建的任务，已存在的任务可在进度窗口里单独调整。	Sequential download fetches the video head first; integrity check re-verifies written pieces on resume. Applies to new tasks only; existing tasks can be changed in the progress window.
 顺序下载（同一时间只跑一个）	Sequential download (only one at a time)
 预览弹窗	Preview popup
 预览进度面板	Preview progress panel

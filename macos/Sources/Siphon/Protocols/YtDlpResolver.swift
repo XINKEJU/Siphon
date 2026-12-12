@@ -9,6 +9,9 @@ import Foundation
 /// page as before. `SIPHON_YTDLP_PATH` overrides the binary location (tests use
 /// this to inject a stub).
 public enum YtDlpResolver {
+    /// Settings → External tools can pin a binary outside PATH. Defined here
+    /// so the resolver stays compilable on its own in `verify.sh`.
+    public static let customPathKey = "Siphon.toolPath.ytdlp"
 
     public struct Media: Sendable, Equatable {
         public let url: String
@@ -67,6 +70,46 @@ public enum YtDlpResolver {
         }
     }
 
+    /// Subtitle languages requested for a yt-dlp download. The choice travels
+    /// as the `Siphon.Subtitles` hand-off key in `task.options`, the same
+    /// convention already used for proxies and private-window cookies, so it
+    /// persists and works for every submission entry point without a new
+    /// field in `DownloadTask`.
+    public enum SubtitleChoice: String, CaseIterable, Identifiable, Sendable {
+        case none
+        case system
+        case chinese
+        case english
+        case both
+
+        public var id: String { rawValue }
+
+        public var label: String {
+            switch self {
+            case .none: return MDMI18n.t("不下载字幕")
+            case .system: return MDMI18n.t("跟随界面语言")
+            case .chinese: return MDMI18n.t("中文字幕")
+            case .english: return MDMI18n.t("英文字幕")
+            case .both: return MDMI18n.t("中英双语字幕")
+            }
+        }
+
+        public var languages: String? {
+            switch self {
+            case .none: return nil
+            case .system:
+                switch MDMI18n.shared.languageCode {
+                case "zh-Hant", "zh-TW": return "zh-Hant,zh-TW,zh"
+                case "zh-Hans", "zh-CN": return "zh-Hans,zh-CN,zh"
+                default: return "en"
+                }
+            case .chinese: return "zh-Hans,zh-CN,zh,zh-Hant"
+            case .english: return "en"
+            case .both: return "zh-Hans,zh-CN,zh,en"
+            }
+        }
+    }
+
     public enum ResolverError: Error, LocalizedError {
         case unavailable
         case resolveFailed(String)
@@ -100,6 +143,14 @@ public enum YtDlpResolver {
     /// Locate yt-dlp: env override first, then the usual Homebrew / system spots,
     /// then PATH via `which`.
     public static func binaryPath() -> String? {
+        // Settings → Integration → External tools may pin a binary that PATH
+        // cannot see (e.g. one downloaded by the in-app installer). The
+        // environment override still wins for tests and scripted setups.
+        if let raw = UserDefaults.standard.string(forKey: Self.customPathKey) {
+            let custom = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if custom.isEmpty { return nil }
+            if FileManager.default.isExecutableFile(atPath: custom) { return custom }
+        }
         if let p = ProcessInfo.processInfo.environment["SIPHON_YTDLP_PATH"] {
             // An empty override is an explicit opt-out, so a machine with a
             // Homebrew yt-dlp can still turn video-site resolution off.

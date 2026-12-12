@@ -40,8 +40,8 @@ extension IntegrationSettingsView {
                     .fill(YtDlpResolver.available() ? Color.green : Color.orange)
                     .frame(width: 8, height: 8)
                 Text(YtDlpResolver.available()
-                     ? "已检测到 yt-dlp"
-                     : "未安装 yt-dlp（brew install yt-dlp）")
+                     ? MDMI18n.t("已检测到 yt-dlp")
+                     : MDMI18n.t("未安装 yt-dlp，请在下方「外部工具」中安装"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

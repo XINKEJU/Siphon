@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈81、⚠️≈46、❌≈37，另有 2 项标注「不做」、1 项平台不适用。2026-12-01 代码审计确认 B7/H4/H10/H11/N6/N7/E18/F3/F4/F9/I1/I2/D8/K15 等已有实现，逐行状态将在下一轮刷新；全部对齐剩余项约 **40–60 人日**（单人 + AI 辅助）。
+3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈87、⚠️≈40、❌≈37，另有 2 项标注「不做」、1 项平台不适用。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 542；2026-12-01 审计确认的 N7/E18/F3/F4/F9/I1/I2/D8/K15 等仍按原状态保留。用户已明确签名公证不做，远程 HTTPS 与 Safari 扩展降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -31,7 +31,7 @@
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
 | 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(29) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 501 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 1111 条，见 `tools/i18n/audit.py` |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 542 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 1110 条，见 `tools/i18n/audit.py` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -63,8 +63,8 @@
 |---|---|---|---|---|---|---|
 | B1 | 每任务独立窗口 | 每个下载各自一个进度窗（`progress.rs`） | 单例面板复用（`MDMProgressPanel.swift:11-30`） | ⚠️ | P0 | Swift 原生 |
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | ✅ | — | — |
-| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表有；国家/RTT 恒 nil（`ProductContract.swift`） | ⚠️ | P1 | Swift 原生（IP→国家需离线表，P2） |
-| B4 | 事件流 | 引擎事件进度/完成/失败 | `events=[]` 恒空 | ⚠️ | P1 | Swift 原生 |
+| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 由引擎经 `Siphon.ServerCountry` / `Siphon.ServerRTT` 上报才显示，当前引擎通常不提供并显示提示 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需引擎上报或离线 IP 表 |
+| B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁，进度窗口「事件」标签按时间倒序显示（最多 30 条） | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
 | B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | ⚠️ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | ✅ | — | Swift 原生 |
 | B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | ❌ | P1 | 见 I 组 |
@@ -86,7 +86,7 @@
 | D1 | General | 托盘点击行为、全局热键、剪贴板、浏览器选择、按钮大小、Keys | General 页：开机启动、后台/仅菜单栏、托盘点击行为、全局热键、剪贴板、接管浏览器与集成测试、Keys 表、浮钮大小、删除确认 | ✅ | — | — |
 | D2 | File types | 自动开始类别、扩展名映射、排除 | 自动开始类型、排除站点、排除地址列表、最小体积；写入 `BrowserCaptureRules`，由扩展 hello/rules 执行 | ✅ | — | Swift 原生 |
 | D3 | Save to | 默认/分类/临时目录、空间策略 | 分类下拉 + 新建/编辑；每类文件类型与子目录、单一目录、服务器创建日期、Gatekeeper 标记、临时目录说明、恢复内置分类；引擎写入前校验磁盘空间 | ✅ | — | Swift 原生 |
-| D4 | Downloads | 默认连接/重试/UA/完成动作/进度窗行为 | Downloads 页：进度面板三开关与预览、完成通知/动作、重复链接、UA 自动/自定义、仅入队；病毒扫描保留禁用态 | ⚠️ | P0 | 缺失败自动重试（现为手动/断点续传） |
+| D4 | Downloads | 默认连接/重试/UA/完成动作/进度窗行为 | Downloads 页：进度面板三开关与预览、完成通知/动作、重复链接、UA 自动/自定义、仅入队；失败重试由 `DownloadDefaults.maxTries` / `retryWait` + `NetFailure` 指数退避与断网恢复实现，aria2 另有 `--max-tries` / `--retry-wait` | ✅ | — | 旧的「缺失败自动重试」口径已失效 |
 | D5 | Connection | 1–32/128 连接、服务器例外、Site rules、超时、browser-like | Connection 页：1–32/128 默认连接、服务器例外表（含引擎学习行）、每小时限额、超时（探测/分段共用）、站点规则入口；browser-like 标注不支持 | ✅ | — | browser-like 按既定取舍不做 |
 | D6 | Proxy / Socks | 手动/PAC/SOCKS/DNS(系统/DoH/DoT)/适配器绑定/例外 | 手动 HTTP/SOCKS5 + PAC；无 DoH/DoT、无 kill-switch | ⚠️ | P1 | Swift 原生 |
 | D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | ⚠️ | P1 | Swift 原生 |
@@ -94,7 +94,7 @@
 | D9 | Sounds | 事件音效开关 + 文件 | 开关存在但无消费者（grep `soundsEnabled` 仅 1 处） | ⚠️ | P2 | Swift 原生 |
 | D10 | Regional | 语言、数字/日期、界面大小 | 87 语言 Picker（标注人工/机器翻译）+ 界面缩放；数字/日期走系统 Locale | ⚠️ | P1 | 见 N 组 |
 | D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z），无密码列表/测试/修复 | ⚠️ | P1 | Swift + 7z 外挂 |
-| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对已有，无 HTTPS 服务/页面/指纹 | ⚠️ | P1 | 见 M 组 |
+| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓） | ⚠️ | P2 | 见 M 组 |
 
 ### E. 下载核心（18 项）
 
@@ -156,13 +156,13 @@
 | H2 | magnet/.torrent | 有 | 有 | ✅ | — | — |
 | H3 | 文件选择 | 有（含未选文件磁盘归属） | 有（`applyBTFileSelection`） | ✅ | — | — |
 | H4 | 五 tab 详情 | Files/Peers/Trackers/Pieces/General | 仅 Details 列 | ❌ | P1 | aria2 数据 + 自绘 |
-| H5 | 做种目标 | 比率/时间/策略 | aria2 `seed-ratio` 可配，无按任务面板 | ⚠️ | P1 | Swift 原生 |
+| H5 | 做种目标 | 比率/时间/策略 | 全局做种比/时长在设置页；每任务做种比/时长/上传限速在 BT 进度面板「General」，经 aria2 per-GID `changeOption` 应用 | ✅ | — | 完成后 aria2 拒绝改选项，界面会报错而非静默失败 |
 | H6 | 全局上传限速 | 有（≥16KB/s 步进） | 未暴露 | ⚠️ | P2 | aria2 选项 |
 | H7 | 每任务上传限速 | librqbit fork | aria2 不支持 | ❌ | P2 | 需新内核/放弃 |
 | H8 | Blocklist | PeerGuardian/eMule .dat | 无 | ❌ | P2 | aria2 不支持，需新内核/放弃 |
 | H9 | 公共 tracker 注入 | 有 | 有（TrackerManager） | ✅ | — | — |
-| H10 | 顺序下载 | 有 | 未暴露 | ❌ | P1 | aria2 `bt-sequential` |
-| H11 | Recheck | 有 | 未暴露 | ❌ | P2 | aria2 `--check-integrity` |
+| H10 | 顺序下载 | 有 | BT 进度面板有每任务开关（`stream-piece-selector` = `inorder`/`geom`）；设置页新增「新任务默认顺序下载」，在提交时写入 aria2 选项 | ✅ | — | aria2 无 `bt-sequential` 选项，等价实现为 `stream-piece-selector` |
+| H11 | Recheck | 有 | BT 进度面板有 Recheck 按钮（aria2 `check-integrity=true` + resume）；设置页新增「新任务默认校验完整性」 | ✅ | — | `Aria2TorrentBackend.recheck` |
 | H12 | 多文件重命名 | 插件实现 | 不支持 | ❌ | P2 | aria2 不支持，需新内核/放弃 |
 | H13 | 安全开关（DHT/LSD/UPnP/uTP/SOCKS-only） | 有 | 部分（UPnP/NAT-PMP） | ⚠️ | P1 | aria2 选项 |
 | H14 | RSS 规则 | 剧集语法 | 有（正则/上限/队列/子目录） | ⚠️ | P2 | Swift 原生 |
@@ -211,7 +211,7 @@
 | K13 | Recent 列表 | 有 | 有 `/recent` | ✅ | — | — |
 | K14 | 原生网关安装 | 安装程序写入 + app 提示 | 手动填 ID 后每次启动自愈，覆盖 12 种浏览器目录；Options 与系统设置均新增独立「浏览器扩展」页/标签页，按浏览器展示连接状态、网关写入、扩展目录与打开扩展页。Chrome 44+ 禁止本地 CRX 静默安装，改为一次「加载已解压的扩展程序」引导；Firefox 生成带 `allowed_extensions` 的网关清单与独立包 + `.xpi` | ✅ | — | `repairIfNeeded` / `BrowserExtensionInstallPanel` |
 | K15 | 自动绑定 | MDM 无此概念（安装器绑定） | 已改手动 | ⚠️ | P2 | 对齐 MDM 模式 |
-| K16 | 版本一致性 | — | App 0.6.0 = 扩展 0.6.0 | ✅ | P0 | 已统一 |
+| K16 | 版本一致性 | — | App 0.6.4（build 12）/ 扩展 0.6.2，两者版本独立，扩展递增即可 | ✅ | — | `docs/STORE_LISTING.md` 已说明 |
 | K17 | 交接字段 | referrer/cookies/UA/finalUrl/size/mime/post/proxy | 全量映射；finalUrl 一次性回退；按任务代理/PAC；私有窗口 Cookie 不落盘 | ✅ | — | `mdmBrowserAdd` |
 | K18 | 右键与批量 | 链接/图片/媒体/选区/全部链接 | 六类菜单 + `linksPart` 批量 + Option/Alt 放行 | ✅ | — | `background.js` |
 
@@ -219,12 +219,12 @@
 
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 30 个子命令（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*；图库已支持自动识别，CLI 命令待补） | ✅ | — | `macos/Sources/SiphonCLI` |
+| L1 | CLI 子命令 | 25+（get/resume/status/list/pause/…/torrent-*/video-*/gallery-*） | `SiphonCLI` 29 个命令入口（add/list/get/status/pause/resume/priority/…/torrent-*/video-info/schema；无 gallery-*；图库已支持自动识别，CLI 命令待补） | ✅ | — | `macos/Sources/SiphonCLI` |
 | L2 | IDM 式启动开关 | `/d /p /f /a /n /s /exit /startup` | `AppDelegate.parseLaunchCommand` 全支持，`/` 或 `-`、大小写不敏感；冷启动缓冲、第二实例经 DistributedNotificationCenter 交接后静默退出 | ✅ | — | `AppDelegate.swift` |
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | ✅ | — | `MCPServer.swift` |
 | L5 | MCP server card | `/.well-known/mcp/server-card.json` | 已有（17802，免鉴权静态元数据） | ✅ | — | `MCPServer.processServerCard` |
-| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机；无 HTTPS 服务/页面/二维码 | ⚠️ | P1 | Swift 原生（Network.framework + CIQRCodeGenerator） |
+| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码 | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
 | L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | ❌ | P2 | 可选做（macOS 场景弱） |
 | L8 | 服务器环境变量 | `MDM_DATA_DIR` 等 | `SIPHON_DATA_DIR` 已有 | ✅ | — | — |
 | L9 | 手机/远程页面 | 自带 Web app | 无 | ❌ | P1 | 见 L6 |
@@ -255,7 +255,7 @@
 | N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
 | N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
-| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 501 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 1111 条 |
+| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 542 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 1110 条 |
 | N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
 | N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
 | N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `macos/i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
@@ -269,12 +269,12 @@
 | O2 | 符号化堆栈 | rust-minidump | 异常堆栈已带符号，冻结用 `sample` 输出符号；信号地址未自动 atos | ⚠️ | P2 | atos |
 | O3 | 冻结看门狗 | 8 秒 | 主线程心跳 10 秒无响应即 `sample` 落盘，60 秒节流 | ✅ | — | 自研心跳 |
 | O4 | 日志 | logs/ 2MB 轮转 | `~/Library/Logs/Siphon/siphon.log`，2 MB 轮转保留 1 份；记录提交与终态，设置页可打开 | ✅ | — | — |
-| O5 | 更新器 | 签名校验 + 替换 + 重启 | 有（feed 默认空） | ⚠️ | P0 | 填默认 feed + 发版 |
+| O5 | 更新器 | 签名校验 + 替换 + 重启 | 读 `releases.atom` + `expanded_assets` 发现版本（不耗 GitHub API 配额），支持 `.dmg`/`.zip`，SHA-256 + 签名身份校验后由 detached 助手换入 | ✅ | — | 用户决定不做 Developer ID 签名/公证，以 adhoc 发布 |
 | O6 | 便携模式 | portable.zip | 无 | ❌ | 不做（macOS 弱需求） | — |
 | O7 | 单实例 | token socket | flock | ✅ | — | — |
 | O8 | DMG/安装器 | 全平台矩阵 | DMG 脚本 | ✅（macOS） | — | — |
 | O9 | 签名/公证 | 未签名（README） | 脚本就位、无凭据 | ⚠️ | P1 | 需你的 Developer ID |
-| O10 | 版本一致性 | — | 0.6.0（App = 扩展） | ✅ | P0 | 已统一 |
+| O10 | 版本一致性 | — | App 0.6.4（build 12）/ 扩展 0.6.2；CLI 版本号从 Bundle 读取，不再硬编码 | ✅ | — | 已统一为各自独立版本线 |
 
 ### P. 生态层（7 项）
 
@@ -306,7 +306,7 @@
 ### 阶段 0 — 口径统一与先修（约 3–5 天）
 - ✅ 修 `ProxyRouter.loadPAC` NSLock 不平衡（`ProxyRouter.swift:213-223`）。
 - ✅ AddURL 的 Save-to/Category/Description 接通到 `MDMCommand` → bridge（目录、分类落盘并持久化）。
-- ✅ 版本号统一（App 0.6.0 / 扩展 0.6.0 / Info.plist build 7）。
+- ✅ 版本号按各自独立版本线统一：App 0.6.4 / Info.plist build 12 / 扩展 0.6.2。
 - ✅ README 与实现不一致处修正（14 列、ellipsis、筛选标签、`/ping` 令牌、路线图第 8 条）。
 - ✅ 删除死代码 `SidebarView` / `SpeedGraphView`。
 - 验收：34 步 verify 全过；文档口径一致。
