@@ -42,4 +42,23 @@ extension NativeMessagingServer {
         return payload.data(using: .utf8) ?? Data()
     }
 
+    /// Transport-level rejection. Path, status line and body all come from one
+    /// `AutomationError`, so 401/403 answers carry the `code` `docs/API.md`
+    /// promises instead of an `error` string no client can branch on.
+    func reject(_ error: AutomationError,
+                reason: String? = nil) -> Data {
+        http(error.statusText, error.body(reason: reason))
+    }
+
+    /// Status line for a body produced further down the stack. `code` decides
+    /// it — reading the status off a `"ok":false` substring labelled every
+    /// `not_found` and `conflict` answer as `400 Bad Request`.
+    func statusLine(forBody body: String) -> String {
+        guard let data = body.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (dict["ok"] as? Bool) == false else { return "200 OK" }
+        let code = dict["code"] as? String ?? "invalid_params"
+        return AutomationError(code: code).statusText
+    }
+
 }

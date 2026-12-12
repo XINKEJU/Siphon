@@ -67,6 +67,10 @@ public final class AutomationIdempotency: @unchecked Sendable {
         guard let persistURL else { return }
         saveQueue.async { [weak self] in
             guard let self, let data = self.encoded() else { return }
+            // The writer owns its directory: `dataDirectory()` only resolves the
+            // path, and a missing folder used to make this a silent no-op.
+            try? FileManager.default.createDirectory(at: persistURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
             try? data.write(to: persistURL, options: .atomic)
         }
     }

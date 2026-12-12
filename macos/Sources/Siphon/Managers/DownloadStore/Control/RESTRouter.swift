@@ -19,12 +19,12 @@ final class RESTRouter {
     /// POST /add                   — handled above via onURL
     func handle(method: String, path: String, body: Data) -> Data {
         func reply(_ dict: [String: Any]) -> Data {
-            (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(#"{"ok":false}"#.utf8)
+            (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(AutomationError.internalError("response encoding failed").body().utf8)
         }
         // Machine-readable code next to the legacy human string: existing
         // clients keep reading `error`, new ones branch on `code`.
-        func fail(_ code: String, _ message: String) -> Data {
-            reply(["ok": false, "code": code, "error": message])
+        func fail(_ error: AutomationError) -> Data {
+            reply(["ok": false, "code": error.code, "error": error.message])
         }
         switch (method, path) {
         case ("GET", "/schema"):
@@ -48,7 +48,7 @@ final class RESTRouter {
                 integrationOn: store.browserCaptureEnabled))
         case ("POST", "/browser/add"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-                return fail("invalid_params", "malformed json")
+                return fail(.invalidParams("malformed json"))
             }
             return reply(store.mdmBrowserAdd(json))
         case ("POST", "/extension-seen"):
@@ -73,7 +73,7 @@ final class RESTRouter {
         case ("GET", "/recent"):
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            let data = (try? encoder.encode(store.mdmRecentAnswer())) ?? Data(#"{"ok":false}"#.utf8)
+            let data = (try? encoder.encode(store.mdmRecentAnswer())) ?? Data(AutomationError.internalError("response encoding failed").body().utf8)
             return data
         case ("GET", "/tasks"):
             let list = store.tasks.map { t -> [String: Any] in
@@ -85,7 +85,7 @@ final class RESTRouter {
         case ("GET", let p) where p.hasPrefix("/tasks/"):
             guard let id = UUID(uuidString: String(p.dropFirst("/tasks/".count))),
                   let t = store.tasks.first(where: { $0.id == id }) else {
-                return fail("not_found", "task not found")
+                return fail(.notFound("task not found"))
             }
             return reply(["ok": true, "task": [
                 "id": t.id.uuidString, "name": t.name, "url": t.source.absoluteString,
@@ -119,14 +119,14 @@ final class RESTRouter {
             switch json["action"] as? String {
             case "start_queue": store.startQueue(name)
             case "stop_queue": store.stopQueue(name)
-            default: return fail("invalid_params", "unknown queue action")
+            default: return fail(.invalidParams("unknown queue action"))
             }
             return reply(["ok": true])
         case ("GET", "/config"):
             return reply(configPayload())
         case ("POST", "/config"):
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-                return fail("invalid_params", "malformed json")
+                return fail(.invalidParams("malformed json"))
             }
             if let n = json["globalConcurrent"] as? Int { store.queues.setGlobalConcurrent(n) }
             if let limit = json["speedLimit"] as? String { store.applySpeedLimit(limit) }
@@ -142,7 +142,7 @@ final class RESTRouter {
         case ("POST", "/pause"), ("POST", "/resume"), ("POST", "/remove"):
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString) else {
-                return fail("invalid_params", "missing id")
+                return fail(.invalidParams("missing id"))
             }
             switch path {
             case "/pause": store.pause(id)
@@ -156,12 +156,12 @@ final class RESTRouter {
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString),
                   let priority = json["priority"] as? Int,
                   store.tasks.contains(where: { $0.id == id }) else {
-                return fail("invalid_params", "missing id or priority")
+                return fail(.invalidParams("missing id or priority"))
             }
             store.setTaskPriority(id, priority)
             return reply(["ok": true])
         default:
-            return fail("not_found", "not found")
+            return fail(.notFound("not found"))
         }
     }
 
@@ -172,10 +172,10 @@ final class RESTRouter {
     @MainActor
     func handleAsync(method: String, path: String, body: Data) async -> Data? {
         func reply(_ dict: [String: Any]) -> Data {
-            (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(#"{"ok":false}"#.utf8)
+            (try? JSONSerialization.data(withJSONObject: dict)) ?? Data(AutomationError.internalError("response encoding failed").body().utf8)
         }
-        func fail(_ code: String, _ message: String) -> Data {
-            reply(["ok": false, "code": code, "error": message])
+        func fail(_ error: AutomationError) -> Data {
+            reply(["ok": false, "code": error.code, "error": error.message])
         }
         func isTorrent(_ t: DownloadTask) -> Bool {
             t.protocol == .bittorrent || t.protocol == .magnet
@@ -190,13 +190,13 @@ final class RESTRouter {
             return await Aria2CompatRouter.handle(body: body, store: store)
         case ("GET", "/openapi.json"):
             return (try? JSONSerialization.data(withJSONObject: OpenAPIDocument.document))
-                ?? Data(#"{"ok":false}"#.utf8)
+                ?? Data(AutomationError.internalError("response encoding failed").body().utf8)
         case ("POST", "/browser/add"):
             // Wait for the real enqueue result: the browser only cancels its
             // own copy after seeing ok, so a failure here must be reported as
             // ok:false rather than promised before normalisation runs.
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-                return fail("invalid_params", "malformed json")
+                return fail(.invalidParams("malformed json"))
             }
             return reply(await store.mdmBrowserAddAsync(json))
         case ("POST", "/browser/video"):
@@ -204,13 +204,13 @@ final class RESTRouter {
             // then enqueue. Waits for the real result so the button reports what
             // happened (`no-ytdlp` / `unresolved` / `drm`), not a generic ok.
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-                return fail("invalid_params", "malformed json")
+                return fail(.invalidParams("malformed json"))
             }
             return reply(await store.mdmBrowserVideoAsync(json))
         case ("POST", "/video/info"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let urlString = json["url"] as? String, !urlString.isEmpty else {
-                return fail("invalid_params", "missing url")
+                return fail(.invalidParams("missing url"))
             }
             let quality = (json["quality"] as? String)
                 .flatMap(YtDlpResolver.Quality.init(rawValue:)) ?? .auto
@@ -222,7 +222,7 @@ final class RESTRouter {
                      "pageUrl": m.pageURL ?? "", "selector": m.selector ?? ""]
                 }])
             } catch {
-                return fail("upstream_failure", error.localizedDescription)
+                return fail(.upstreamFailure(error.localizedDescription))
             }
         case ("GET", "/torrents"):
             let list = store.tasks.filter(isTorrent).map { t -> [String: Any] in
@@ -234,7 +234,7 @@ final class RESTRouter {
         case ("GET", let p) where p.hasPrefix("/torrents/"):
             guard let id = UUID(uuidString: String(p.dropFirst("/torrents/".count))),
                   let task = store.tasks.first(where: { $0.id == id }), isTorrent(task) else {
-                return fail("not_found", "torrent not found")
+                return fail(.notFound("torrent not found"))
             }
             let snap = await store.torrentSnapshot(for: id)
             return reply(["ok": true, "torrent": [
@@ -254,20 +254,20 @@ final class RESTRouter {
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString),
                   let indexes = json["indexes"] as? [Int], !indexes.isEmpty else {
-                return fail("invalid_params", "missing id or indexes")
+                return fail(.invalidParams("missing id or indexes"))
             }
             let applied = await store.applyBTFileSelection(id, indexes: indexes)
-            return applied ? reply(["ok": true]) : fail("conflict", "selection rejected")
+            return applied ? reply(["ok": true]) : fail(.conflict("selection rejected"))
         case ("POST", "/torrent/recheck"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString) else {
-                return fail("invalid_params", "missing id")
+                return fail(.invalidParams("missing id"))
             }
             do {
                 try await store.recheckTorrent(id)
                 return reply(["ok": true])
             } catch {
-                return fail("upstream_failure", error.localizedDescription)
+                return fail(.upstreamFailure(error.localizedDescription))
             }
         default:
             return nil

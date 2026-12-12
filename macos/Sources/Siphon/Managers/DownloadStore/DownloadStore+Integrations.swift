@@ -83,10 +83,14 @@ extension DownloadStore {
             }, api: { [weak self] method, path, body in
                 // This closure runs on the server's private queue. The store is
                 // @MainActor @Observable, so hop before touching any task state.
-                guard let self else { return Data(#"{"ok":false}"#.utf8) }
+                guard let self else {
+                    return Data(AutomationError
+                        .internalError("store released").body().utf8)
+                }
                 return runOnMainActor {
                     self.handleRESTAPI(method: method, path: path, body: body)
-                } ?? Data(#"{"ok":false,"error":"main actor timeout"}"#.utf8)
+                } ?? Data(AutomationError
+                    .internalError("main actor timeout").body().utf8)
             })
             nativeMessaging = server
         }

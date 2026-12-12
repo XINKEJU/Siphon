@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+### Fixed（错误契约统一：code 与状态行同源）
+
+审计最后剩下的是「契约说一套、实现做一套」：`docs/API.md` 承诺每个失败响应都带 `code`，但 401/403 只给了 `{"ok":false,"error":…}`；`AutomationError` 里 `unauthorized` / `forbidden` / `conflict` / `idempotencyConflict` 四个 case 从未被抛出，`code` / `message` / `httpStatus` 也没有读取方；而 `RESTRouter` 把同一套错误码重写成了 16 处字面量。
+
+- `AutomationError` 独立成文件（`Automation/AutomationError.swift`），新增 `statusText`（状态行）、`body(reason:)`（统一响应体）、`init(code:message:)`（反解）。`code` ↔ 状态 ↔ 响应体同源，传输层与其测试可以只编这一个文件。
+- `NativeMessagingServer` 全部经 `reject(_:reason:)` 出错误：401/403 补齐 `code`（`unauthorized` / `forbidden`），409 走 `idempotency_conflict`，MDXP 未启用与未知路径走 `not_found`，请求体不是 UTF-8 走 `invalid_params`。
+- **状态行不再靠猜**：同步 REST 路径原先用 `text.contains("\"ok":false") ? "400 Bad Request"`，于是 `not_found`、`conflict`、`upstream_failure` 全被标成 400。新增 `statusLine(forBody:)`，按响应体的 `code` 出状态行（404 / 409 / 502 …）。
+- `RESTRouter` 的 16 处 `fail("not_found", …)` 改为 `fail(.notFound(…))`，错误码回到 `AutomationError.code` 单一口径；`DownloadStore+Integrations` 的两个兜底响应体也补上 `code`。
+- 幂等文件名两处字面量合并为 `AutomationService.idempotencyFile`；`AutomationIdempotency` 写盘前自建父目录（`dataDirectory()` 只解析路径，目录不存在时原来会静默写失败）。
+- `verify.sh` 新增守卫：传输层不得再手写 4xx 状态行、`RESTRouter` 不得再出现 `fail("` 字面量、状态行必须由 `statusLine(forBody:)` 决定。`NativeMessagingTests` 新增 35 条断言，覆盖 8 个错误码的响应体 / 状态行 / 反解一致性。
+
 ### Removed（死代码清仓第四轮）
 
 扫描口径换成「词法级零引用」：先剥注释/字符串（保留 `\(…)` 插值内的真实调用），再统计每个声明在全仓的出现次数，因此框架回调、`@main`、`Info.plist` 里声明的 selector 都能排除掉。

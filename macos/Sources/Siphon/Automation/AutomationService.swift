@@ -8,75 +8,26 @@ public final class AutomationService {
 
     public weak var store: DownloadStore?
 
+    /// One file name for both halves: `AutomationIdempotency` writes it, the
+    /// loader below reads it. Two literals had to be kept in sync by hand.
+    public static let idempotencyFile = "automation-idempotency.json"
+
     /// Shared with `NativeMessagingServer` so transport retries are idempotent.
     /// The store is pointed at this same directory, so replay survives a restart.
     public let idempotency = AutomationIdempotency(
-        persistURL: MDMProduct.dataDirectory().appendingPathComponent("automation-idempotency.json"))
+        persistURL: MDMProduct.dataDirectory()
+            .appendingPathComponent(AutomationService.idempotencyFile))
 
     private init() {}
 
-    // MARK: - Errors
-
-    public enum AutomationError: Error, Codable, Sendable {
-        case invalidParams(String)
-        case unauthorized
-        case forbidden
-        case notFound(String)
-        case conflict(String)
-        case idempotencyConflict
-        case upstreamFailure(String)
-        case internalError(String)
-
-        public var code: String {
-            switch self {
-            case .invalidParams: return "invalid_params"
-            case .unauthorized: return "unauthorized"
-            case .forbidden: return "forbidden"
-            case .notFound: return "not_found"
-            case .conflict: return "conflict"
-            case .idempotencyConflict: return "idempotency_conflict"
-            case .upstreamFailure: return "upstream_failure"
-            case .internalError: return "internal_error"
-            }
-        }
-
-        public var message: String {
-            switch self {
-            case .invalidParams(let s): return s
-            case .unauthorized: return "Authentication required"
-            case .forbidden: return "Permission denied"
-            case .notFound(let s): return s
-            case .conflict(let s): return s
-            case .idempotencyConflict: return "Idempotency key already used with a different request"
-            case .upstreamFailure(let s): return s
-            case .internalError(let s): return s
-            }
-        }
-
-        public var httpStatus: Int {
-            switch self {
-            case .invalidParams: return 400
-            case .unauthorized: return 401
-            case .forbidden: return 403
-            case .notFound: return 404
-            case .conflict, .idempotencyConflict: return 409
-            case .upstreamFailure: return 502
-            case .internalError: return 500
-            }
-        }
-    }
-
     // MARK: - Idempotency
-
-    private let idempotencyFile = "automation-idempotency.json"
 
     /// Reload replays saved by a previous run. Lookup/record happen in the HTTP
     /// transport (`NativeMessagingServer`) that owns the `Idempotency-Key`
     /// header; this only rehydrates the shared cache at launch.
     public func loadIdempotency() {
-        let dir = MDMProduct.dataDirectory()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(idempotencyFile)
+        let url = MDMProduct.dataDirectory()
+            .appendingPathComponent(AutomationService.idempotencyFile)
         guard let data = try? Data(contentsOf: url) else { return }
         idempotency.load(data)
     }

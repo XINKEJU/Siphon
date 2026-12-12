@@ -196,5 +196,29 @@ let off = BrowserCaptureRules.answer(browser: "Google Chrome", appVersion: "9.9.
 check(off["capture"] as? Bool == false, "capture off when integration is off")
 check(off["captureOff"] as? String == "integration-off", "captureOff names the reason")
 
+// One error vocabulary: body, `code` and status line all come from the same case.
+// 401/403 used to answer with `{"ok":false,"error":…}` and no `code` at all, and
+// the REST path dressed every `not_found` / `conflict` up as `400 Bad Request`.
+let allErrors: [AutomationError] = [
+    .invalidParams("bad"), .unauthorized, .forbidden, .notFound("nope"),
+    .conflict("taken"), .idempotencyConflict, .upstreamFailure("net"),
+    .internalError("boom"),
+]
+for error in allErrors {
+    let object = (try? JSONSerialization.jsonObject(with: Data(error.body().utf8))) as? [String: Any]
+    check(object?["code"] as? String == error.code, "body carries code \(error.code)")
+    check(object?["ok"] as? Bool == false, "body says ok:false for \(error.code)")
+    check(error.statusText.hasPrefix("\(error.httpStatus) "),
+          "status line matches status for \(error.code)")
+    check(AutomationError(code: error.code).statusText == error.statusText,
+          "code decodes back to the same status for \(error.code)")
+}
+check(AutomationError.forbidden.body(reason: "invalid host")
+        .contains(#""error":"invalid host""#),
+      "reason overrides the canned message without adding a case")
+check(AutomationError.notFound("x").statusText == "404 Not Found",
+      "not_found maps to 404, not the 400 the REST path used to send")
+check(AutomationError.conflict("x").httpStatus == 409, "conflict maps to 409")
+
 if failures == 0 { print("NATIVE MESSAGING TESTS PASSED") }
 else { print("NATIVE MESSAGING TESTS FAILED: \(failures)"); exit(1) }

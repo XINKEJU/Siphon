@@ -80,13 +80,12 @@ extension NativeMessagingServer {
         guard let raw = String(data: request, encoding: .utf8) else { conn.cancel(); return }
         let lines = raw.components(separatedBy: "\r\n")
         guard isLocalHost(lines) else {
-            conn.send(content: http("403 Forbidden", #"{"ok":false,"error":"invalid host"}"#),
+            conn.send(content: reject(.forbidden, reason: "invalid host"),
                       completion: .contentProcessed { _ in conn.cancel() })
             return
         }
         guard let auth = header(named: "Authorization", in: lines), authorized(auth) else {
-            conn.send(content: http("401 Unauthorized",
-                                    #"{"ok":false,"error":"missing or invalid token"}"#),
+            conn.send(content: reject(.unauthorized, reason: "missing or invalid token"),
                       completion: .contentProcessed { _ in conn.cancel() })
             return
         }
@@ -110,8 +109,7 @@ extension NativeMessagingServer {
                           completion: .contentProcessed { _ in conn.cancel() })
                 return
             case .conflict:
-                conn.send(content: http("409 Conflict",
-                                        #"{"ok":false,"code":"idempotency_conflict","error":"Idempotency key already used with a different request"}"#),
+                conn.send(content: reject(.idempotencyConflict),
                           completion: .contentProcessed { _ in conn.cancel() })
                 return
             case .miss:
@@ -120,8 +118,7 @@ extension NativeMessagingServer {
         }
 
         guard let handler = asyncAPIHandler else {
-            conn.send(content: http("404 Not Found",
-                                    #"{"ok":false,"code":"not_found","error":"not found"}"#),
+            conn.send(content: reject(.notFound("not found")),
                       completion: .contentProcessed { _ in conn.cancel() })
             return
         }
@@ -129,8 +126,7 @@ extension NativeMessagingServer {
             let result = await handler(method, path, body)
             guard let self else { conn.cancel(); return }
             guard let result else {
-                conn.send(content: self.http("404 Not Found",
-                                             #"{"ok":false,"code":"not_found","error":"not found"}"#),
+                conn.send(content: self.reject(.notFound("not found")),
                           completion: .contentProcessed { _ in conn.cancel() })
                 return
             }
@@ -140,7 +136,7 @@ extension NativeMessagingServer {
                 store.record(principal: "loopback", key: usableKey,
                              requestHash: hash, response: result)
             }
-            conn.send(content: self.http(ok ? "200 OK" : "400 Bad Request", text),
+            conn.send(content: self.http(self.statusLine(forBody: text), text),
                       completion: .contentProcessed { _ in conn.cancel() })
         }
     }
@@ -151,13 +147,12 @@ extension NativeMessagingServer {
         guard let raw = String(data: request, encoding: .utf8) else { conn.cancel(); return }
         let lines = raw.components(separatedBy: "\r\n")
         guard isLocalHost(lines) else {
-            conn.send(content: http("403 Forbidden", #"{"ok":false,"error":"invalid host"}"#),
+            conn.send(content: reject(.forbidden, reason: "invalid host"),
                       completion: .contentProcessed { _ in conn.cancel() })
             return
         }
         guard let auth = header(named: "Authorization", in: lines), authorized(auth) else {
-            conn.send(content: http("401 Unauthorized",
-                                    #"{"ok":false,"error":"missing or invalid token"}"#),
+            conn.send(content: reject(.unauthorized, reason: "missing or invalid token"),
                       completion: .contentProcessed { _ in conn.cancel() })
             return
         }
@@ -238,14 +233,16 @@ extension NativeMessagingServer {
     }
 
     func process(_ data: Data) -> Data {
-        guard let raw = String(data: data, encoding: .utf8) else { return http("400 Bad Request", #"{"ok":false}"#) }
+        guard let raw = String(data: data, encoding: .utf8) else {
+            return reject(.invalidParams("request body is not UTF-8"))
+        }
         let lines = raw.components(separatedBy: "\r\n")
         // DNS-rebinding guard: a rebound attacker page resolves its own domain
         // to 127.0.0.1 and talks to us with a foreign Host header. CORS alone
         // is not enough because /ping is a simple GET the page CAN read once
         // the socket is "same-origin". Only loopback names are ours.
         guard isLocalHost(lines) else {
-            return http("403 Forbidden", #"{"ok":false,"error":"invalid host"}"#)
+            return reject(.forbidden, reason: "invalid host")
         }
         let requestLine = lines.first ?? ""
         let parts = requestLine.split(separator: " ")
@@ -262,7 +259,7 @@ extension NativeMessagingServer {
         // carry Authorization (that would require a preflight), so this is what
         // actually keeps drive-by pages from adding tasks or reading task URLs.
         guard let auth = header(named: "Authorization", in: lines), authorized(auth) else {
-            return http("401 Unauthorized", #"{"ok":false,"error":"missing or invalid token"}"#)
+            return reject(.unauthorized, reason: "missing or invalid token")
         }
 
         // Idempotency: a retried POST with the same key and body replays the
@@ -278,8 +275,7 @@ extension NativeMessagingServer {
             case .hit(let cached):
                 return http("200 OK", String(data: cached, encoding: .utf8) ?? "{}")
             case .conflict:
-                return http("409 Conflict",
-                            #"{"ok":false,"code":"idempotency_conflict","error":"Idempotency key already used with a different request"}"#)
+                return reject(.idempotencyConflict)
             case .miss:
                 break
             }
@@ -299,7 +295,7 @@ extension NativeMessagingServer {
         }
         if method == "POST" && path == "/mdxp" {
             guard let bodyStart = raw.range(of: "\r\n\r\n")?.upperBound, let mdxpHandler else {
-                return http("404 Not Found", #"{"ok":false,"error":"mdxp disabled"}"#)
+                return reject(.notFound("mdxp disabled"))
             }
             let body = raw[bodyStart...].data(using: .utf8) ?? Data()
             let response = mdxpHandler(body)
@@ -308,11 +304,11 @@ extension NativeMessagingServer {
         }
         if method == "POST" && path == "/add" {
             guard let bodyStart = raw.range(of: "\r\n\r\n")?.upperBound else {
-                return http("400 Bad Request", #"{"ok":false,"error":"malformed request"}"#)
+                return reject(.invalidParams("malformed request"))
             }
             let body = String(raw[bodyStart...]).data(using: .utf8) ?? Data()
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-                return http("400 Bad Request", #"{"ok":false,"error":"malformed json"}"#)
+                return reject(.invalidParams("malformed json"))
             }
             // CRLF injection guard (Motrix's aria2-config-builder lesson): argv and
             // header values must never contain control characters.
@@ -331,8 +327,7 @@ extension NativeMessagingServer {
                 // would report ok while silently dropping the rejected URLs.
                 for u in urls where !u.isEmpty {
                     guard urlValidator?(sanitized(u)) ?? true else {
-                        return http("400 Bad Request",
-                                    #"{"ok":false,"error":"unsupported url"}"#)
+                        return reject(.invalidParams("unsupported url"))
                     }
                 }
                 for u in urls where !u.isEmpty {
@@ -341,10 +336,10 @@ extension NativeMessagingServer {
                 return finalized(http("200 OK", #"{"ok":true,"count":"# + "\(urls.count)}"))
             }
             guard let url = json["url"] as? String, !url.isEmpty else {
-                return http("400 Bad Request", #"{"ok":false,"error":"missing url"}"#)
+                return reject(.invalidParams("missing url"))
             }
             guard urlValidator?(sanitized(url)) ?? true else {
-                return http("400 Bad Request", #"{"ok":false,"error":"unsupported url"}"#)
+                return reject(.invalidParams("unsupported url"))
             }
             onURL?(sanitized(url), options, checksum, mirrors.map(sanitized))
             return finalized(http("200 OK", #"{"ok":true}"#))
@@ -355,9 +350,8 @@ extension NativeMessagingServer {
             let body = raw[bodyStart...].data(using: .utf8) ?? Data()
             let response = apiHandler(method, path, body)
             let text = String(data: response, encoding: .utf8) ?? "{}"
-            let status = text.contains("\"ok\":false") ? "400 Bad Request" : "200 OK"
-            return finalized(http(status, text))
+            return finalized(http(statusLine(forBody: text), text))
         }
-        return http("404 Not Found", #"{"ok":false,"error":"not found"}"#)
+        return reject(.notFound("not found"))
     }
 }

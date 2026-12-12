@@ -74,7 +74,9 @@ SiphonCLI video-info https://www.youtube.com/watch?v=… --quality 1080p
 SiphonCLI schema            # 与 REST / MCP 共用的 JSON Schema
 ```
 
-`GET /schema` 返回同一份版本化契约；所有写请求可带 `Idempotency-Key`，同一键+同一请求体重放首个成功响应，同键不同体返回 `409`。错误响应同时给出 `code`（`invalid_params` / `not_found` / `conflict` / `idempotency_conflict` / `upstream_failure` …）与旧版 `error` 文本。
+`GET /schema` 返回同一份版本化契约；所有写请求可带 `Idempotency-Key`，同一键+同一请求体重放首个成功响应，同键不同体返回 `409`。
+
+每个失败响应都是 `{"ok":false,"code":…,"error":…}`，`code` 与 HTTP 状态行来自同一张表（`AutomationError`）：`invalid_params` 400 / `unauthorized` 401 / `forbidden` 403 / `not_found` 404 / `conflict` 409 / `idempotency_conflict` 409 / `upstream_failure` 502 / `internal_error` 500。`error` 保留旧版可读文本，老客户端不受影响。
 
 IDM 式启动开关同样可用（`/` 或 `-` 前缀、大小写不敏感）；第二个实例会把命令交给已运行实例后静默退出：
 

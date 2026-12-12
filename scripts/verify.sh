@@ -300,6 +300,7 @@ swiftc -framework Network -o "$TMP/nativemsg" \
     macos/Tests/NativeMessagingTests/main.swift \
     macos/Sources/Siphon/BrowserExtension/NativeMessagingServer.swift macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+*.swift \
     macos/Sources/Siphon/BrowserExtension/AutomationIdempotency.swift \
+    macos/Sources/Siphon/Automation/AutomationError.swift \
     macos/Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift \
     macos/Sources/Siphon/BrowserExtension/BrowserCaptureRules.swift \
     macos/Sources/Siphon/MDM/ProductIdentity.swift \
@@ -535,6 +536,7 @@ swiftc -framework Network -o "$TMP/localauth" \
     macos/Tests/LocalAuthTests/main.swift \
     macos/Sources/Siphon/BrowserExtension/NativeMessagingServer.swift macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+*.swift \
     macos/Sources/Siphon/BrowserExtension/AutomationIdempotency.swift \
+    macos/Sources/Siphon/Automation/AutomationError.swift \
     macos/Sources/Siphon/BrowserExtension/NativeMessagingHostInstaller*.swift \
     macos/Sources/Siphon/BrowserExtension/MCPServer.swift \
     macos/Sources/Siphon/MDM/ProductIdentity.swift \
@@ -717,6 +719,20 @@ grep -q 'theme.scaled(' macos/Sources/Siphon/Views/TaskTableView+Coordinator+App
 grep -q 'taskIndex.rebuild(from: records)' \
     macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Persistence.swift || {
     echo "task index is not resynced from the snapshot at launch" >&2; exit 1; }
+# 12) One error vocabulary. Every failure body carries a `code`, and both the
+#     code and the status line come from `AutomationError` — 401/403 used to
+#     ship `{"ok":false,"error":…}` with no code, and every `not_found` /
+#     `conflict` answer was labelled `400 Bad Request`.
+grep -Fq 'func reject(_ error: AutomationError' \
+    macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+Helpers.swift || {
+    echo "transport no longer builds rejections from AutomationError" >&2; exit 1; }
+! grep -q 'http("4' macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift || {
+    echo "a hand-written 4xx status line came back (use reject(_:reason:))" >&2; exit 1; }
+! grep -q 'fail("' macos/Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift || {
+    echo "REST error codes are string literals again instead of AutomationError.code" >&2; exit 1; }
+grep -Fq 'statusLine(forBody: text)' \
+    macos/Sources/Siphon/BrowserExtension/NativeMessagingServer+HTTPProtocol.swift || {
+    echo "handler bodies no longer decide their own status line" >&2; exit 1; }
 
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.
