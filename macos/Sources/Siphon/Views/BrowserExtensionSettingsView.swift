@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-
 
 /// App Settings → 浏览器扩展.
 ///

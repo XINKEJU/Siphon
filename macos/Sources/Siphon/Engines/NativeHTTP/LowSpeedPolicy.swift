@@ -1,8 +1,5 @@
 import Foundation
-import CryptoKit
 import os
-import OSLog
-
 
 /// 低速熔断阈值（aria2 `lowest-speed-limit` 的最小版）。
 /// 0 = 关闭；持续低于阈值超过 `sustainedSeconds` 才判断开，避免瞬时抖动误杀。

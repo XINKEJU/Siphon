@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// BitTorrent-specific surface: per-file selection inside a multi-file torrent
 /// plus the global tracker / seeding knobs exposed by the five-tab progress

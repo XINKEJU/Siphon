@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 extension ContentView {
     /// Dispatch a palette action to existing stores/sheets. Keeping the switch

@@ -2,10 +2,6 @@ import Foundation
 import JavaScriptCore
 import OSLog
 
-import Foundation
-import JavaScriptCore
-import OSLog
-
 /// JavaScript plugin system (ABD's app.js plugins, minimal viable shape).
 ///
 /// A plugin is a directory under `Application Support/Siphon/plugins/<name>/`

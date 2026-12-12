@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 /// bar and the Tasks menu, so all three paths share one store implementation.
 struct BatchSelectionPanel: View {

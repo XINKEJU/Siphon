@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 struct MDMFindDialog: View {
     @Binding var isPresented: Bool

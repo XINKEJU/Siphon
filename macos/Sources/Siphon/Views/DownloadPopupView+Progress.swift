@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 struct IndeterminateSlide: ViewModifier {
     let containerWidth: CGFloat

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 extension MDMProgressView {
     // MARK: - Torrent five tabs

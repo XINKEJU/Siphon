@@ -1,7 +1,5 @@
 import Foundation
-import CryptoKit
 import os
-import OSLog
 
 // 校验和验证与断点续传探测。
 extension HTTPDownloadEngine {

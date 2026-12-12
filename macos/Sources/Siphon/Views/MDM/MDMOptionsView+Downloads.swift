@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 /// MDM's Downloads page: what the progress panel does, what happens when all
 /// downloads finish, duplicate links, the User-Agent for manual downloads and

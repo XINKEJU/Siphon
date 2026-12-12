@@ -1,7 +1,5 @@
 import Foundation
-import CryptoKit
 import os
-import OSLog
 
 // 传输主流程：调度协调器、镜像回退、分段落盘。
 extension HTTPDownloadEngine {

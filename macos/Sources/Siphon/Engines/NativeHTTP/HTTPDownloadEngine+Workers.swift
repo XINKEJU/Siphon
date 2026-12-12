@@ -1,7 +1,5 @@
 import Foundation
-import CryptoKit
 import os
-import OSLog
 
 // 分段工作池：慢启动分段的领取/调度、镜像探测、多网卡尾段与拼接。
 extension HTTPDownloadEngine {

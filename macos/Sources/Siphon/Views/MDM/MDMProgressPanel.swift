@@ -1,9 +1,6 @@
 import SwiftUI
 import AppKit
 
-import SwiftUI
-import AppKit
-
 /// MDM shows a separate progress window per active download with three tabs:
 /// Status (segment bitmap + connection table), Limiter and Completion.
 /// Siphon already exposes segment snapshots and per-task limits; this window

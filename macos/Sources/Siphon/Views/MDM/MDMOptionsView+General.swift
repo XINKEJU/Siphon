@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 /// MDM's Save to page: pick a category, edit its file types / folder, choose
 /// whether every download shares one folder, and set file attributes.

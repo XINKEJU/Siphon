@@ -1,6 +1,5 @@
 import Foundation
 import AppKit
-import Darwin
 
 /// Policy helpers around task lifecycle that are not engine-specific:
 /// schedule windows, completion actions, keep-awake.

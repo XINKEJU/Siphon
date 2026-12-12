@@ -1,6 +1,5 @@
 import Foundation
 import JavaScriptCore
-import OSLog
 
 extension PluginHost {
 

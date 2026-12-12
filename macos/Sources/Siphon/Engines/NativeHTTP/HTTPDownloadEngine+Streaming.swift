@@ -1,7 +1,6 @@
 import Foundation
 import CryptoKit
 import os
-import OSLog
 
 // 单分段流式下载、分片校验与修复。
 extension HTTPDownloadEngine {

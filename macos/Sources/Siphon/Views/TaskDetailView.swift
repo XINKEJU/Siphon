@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Inspector column: an opaque grouped form. The inspector sits beside the
 /// system's glass sidebar, so adding another custom glass surface here would

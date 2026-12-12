@@ -1,11 +1,5 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
-
-import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
-
 
 /// MDM/IDM window layout: menu bar (in `SiphonCommands`), a 143pt category
 /// tree, the 14-column download list, a status strip, and an optional preview

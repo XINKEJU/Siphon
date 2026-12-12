@@ -1,9 +1,6 @@
 import SwiftUI
 import AppKit
 
-import SwiftUI
-import AppKit
-
 /// NDM 风格「下载弹窗」的焦点状态。
 ///
 /// AppKit 窗口只创建一次（避免反复新建 NSHostingView 丢掉动画与用户拖动的

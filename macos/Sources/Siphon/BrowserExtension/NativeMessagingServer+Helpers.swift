@@ -1,9 +1,6 @@
 import Foundation
-import Network
-import CryptoKit
 
 extension NativeMessagingServer {
-
 
     /// Only loopback names are ours; a rebound attacker domain resolving to
     /// 127.0.0.1 sends a foreign Host header and must be rejected.

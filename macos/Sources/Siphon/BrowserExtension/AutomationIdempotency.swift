@@ -1,7 +1,5 @@
 import Foundation
-import Network
 import CryptoKit
-
 
 /// Thread-safe idempotency cache shared by the automation service and the
 /// loopback HTTP transport. Defined beside the transport so the transport tests

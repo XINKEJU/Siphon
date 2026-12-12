@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 struct MDMSitesLoginsPage: View {
     @Environment(DownloadStore.self) private var store

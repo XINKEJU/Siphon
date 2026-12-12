@@ -2,10 +2,6 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-import AppKit
-import SwiftUI
-import UserNotifications
-
 /// macOS-level presence for downloads: a menu-bar item with live progress,
 /// a Dock progress tile, and completion/error banners with real actions.
 /// Motrix/Persepolis keep the app reachable from the tray; Siphon mirrors that

@@ -1,10 +1,5 @@
 import Foundation
 import Network
-import CryptoKit
-
-import Foundation
-import Network
-import CryptoKit
 
 /// Local HTTP control endpoint for browser extensions and scripts.
 ///

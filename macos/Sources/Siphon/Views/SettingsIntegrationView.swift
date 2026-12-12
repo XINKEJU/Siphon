@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-
 
 /// 集成 tab（剪贴板 / yt-dlp / 本地接口 / MCP / Webhook / RSS / BT 增强 /
 /// 每主机规则 / 归档后处理 / UPnP / eD2K 服务器 / 插件 / 远程配对 / aria2 引擎）。

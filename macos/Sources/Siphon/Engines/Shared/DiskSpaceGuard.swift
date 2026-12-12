@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 /// 下载前的磁盘空间预检与文件预分配。
 ///

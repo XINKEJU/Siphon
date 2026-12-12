@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// User-configurable protocol gateways. Strings live in UserDefaults; the S3 secret
 /// is stored in the login Keychain rather than plaintext preferences.

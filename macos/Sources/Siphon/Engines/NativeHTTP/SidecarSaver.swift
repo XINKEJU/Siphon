@@ -1,8 +1,5 @@
 import Foundation
-import CryptoKit
 import os
-import OSLog
-
 
 /// Throttled sidecar writer: saves at most once per 2 s, plus explicit forceSave
 /// on pause. Digest-dedup like aria2's control-file writer would be overkill here

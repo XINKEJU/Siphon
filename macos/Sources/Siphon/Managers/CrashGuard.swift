@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 
 /// Lightweight crash and freeze reporting, matching MDM's O1–O3 intent without
 /// shipping a separate crash helper. Uncaught exceptions and fatal signals are

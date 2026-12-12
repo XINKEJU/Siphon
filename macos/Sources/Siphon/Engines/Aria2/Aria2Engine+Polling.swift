@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// The poll loop: one `tellActive`/`tellWaiting`/`tellStopped` sweep per tick,
 /// fanned out to the main-actor delegate. Adaptive cadence (1 s active / 3 s

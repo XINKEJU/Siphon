@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Status-item popover: the compact surface people reach for without pulling
 /// the main window forward. Left-click opens this; right-click keeps the

@@ -3,9 +3,7 @@ import Foundation
 import AppKit
 #endif
 
-import Foundation
 #if canImport(AppKit)
-import AppKit
 #endif
 
 /// Installs the Siphon Native Messaging host manifest and prepares a stable
