@@ -159,7 +159,7 @@ struct MDMAccountsPage: View {
 
 
 struct MDMSoundsPage: View {
-    @State private var notifyEnabled = true
+    @AppStorage("Siphon.notificationsEnabled") private var notifyEnabled = true
     @State private var enabled: [SoundEvent: Bool] = [:]
     @State private var names: [SoundEvent: String] = [:]
     @State private var files: [SoundEvent: String] = [:]
@@ -170,9 +170,6 @@ struct MDMSoundsPage: View {
 
             MDMSection(MDMI18n.t("通知")) {
                 Toggle(MDMI18n.t("下载完成 / 失败时推送系统通知"), isOn: $notifyEnabled)
-                    .onChange(of: notifyEnabled) { _, new in
-                        UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
-                    }
                 Text(MDMI18n.t("第一次使用需要允许通知；关闭后不再弹出横幅。提示音与通知互不影响。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -209,8 +206,6 @@ struct MDMSoundsPage: View {
             }
         }
         .onAppear {
-            notifyEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
-                || UserDefaults.standard.bool(forKey: "Siphon.notificationsEnabled")
             for event in SoundEvent.allCases {
                 enabled[event] = event.isEnabled
                 names[event] = event.soundName

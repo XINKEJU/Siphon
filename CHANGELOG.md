@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+### Changed（接线审计第三批）
+
+- **事件日志写盘移出主线程**：`DownloadStore` 是 `@MainActor`，而 `TaskEventLog.record` 每条事件都做 `FileHandle.synchronize()`——一批任务同时完成时（队列结束是最常见的一次多条事件）主线程被逐个 `fsync` 拖住。现在内存环形缓冲仍在调用线程同步更新（进度窗口读同一份数据），JSONL 追加与压缩改到串行 utility 队列，新增 `flush()` 供测试与 `applicationWillTerminate` 排空；新增「文件不会无限增长」的单测。
+- **通知开关改为单一数据源**：同一个偏好原来在「完成与通知」「事件提示音」「系统集成」三个页面各持一份 `@State` 并手动读写 `UserDefaults`，改一处另两处要重开窗口才同步。三处统一为 `@AppStorage("Siphon.notificationsEnabled")`。
+- **⌘A 全选**：`DownloadStore.selectAll` 此前无调用者，列表也没有全选入口。菜单「任务 → 全选」发通知，列表按当前分类 / 队列 / 搜索过滤后的可见行应用，而不是无差别选中全部任务。
+- **全局做种上传限速**：`Aria2TorrentBackend.setGlobalUploadLimit`（`max-overall-upload-limit`）此前零调用。设置 → 速度新增「做种上传限速」，值持久化并在 aria2 每次启动后重新推送（该上限存在 aria2 自己的配置里，只放内存会在重启后丢失）；下载限速不受影响。
+- **退出时回收路由器端口映射**：`PortMapper.unmapAll()` 此前零调用，用户在设置页点过「映射端口」后退出，UPnP / NAT-PMP 转发规则会一直留在路由器上（指向一个已经不存在的进程）。现在 `applicationWillTerminate` 先删除本次创建的映射再退出。
+- **去掉「浏览器式 TLS 指纹」假开关**：`.constant(false)` + `.disabled(true)` 的开关会让用户以为功能存在只是没开。改为一行说明（需要 curl-impersonate 类辅助程序），不再渲染不可用的控件。
+
+### Removed（接线审计第三批）
+
+- **aria2 无法实现的 Blocklist 接口**：`TorrentBackend.reloadBlocklist` / `supportsBlocklist` 全仓零调用且恒抛「需要 librqbit helper」，与 `torrent-rename` 同类，从协议与 aria2 实现一并删除（`MDM-GAP` H8 记为「不做」）。
+- **Debrid 主机在线状态**：`HostStatus`、`hostStatus`、`refreshHostStatus`、`status(for:)` 只在内部写入、没有任何界面读取，整块删除；`unrestrict` 仍记录 `lastError`。
+- **无调用者的便利 API**：`SiteAdapterRegistry.isKnownSite`、`PlaylistImporter.extractURLs`、`ED2KEngine.hashOfFile`、`DownloadStore.taskProxy`。代理设置的读取逻辑下沉为 `DownloadTask.proxySetting`（详情页初始化改用该属性，大小写不敏感的处理只保留一处）。
+
+### Added（接线审计第三批）
+
+- `verify.sh` 新增 8 组接线守卫：事件日志不得回到主线程且退出前 flush、退出时回收 UPnP/NAT-PMP 映射、⌘A 必须走可见行、通知偏好只能有一个 `@AppStorage` 源、上传限速必须接到 aria2 并在重启后重推、不得重新引入 Blocklist 接口、视图不得渲染永久禁用的开关、已删的死 API 不得无调用者复活。
+- 新增两个文案键（「做种上传限速」及其说明）并同步 macOS + Windows 92 个 TSV、三份内嵌字典与 `shared/i18n/keys.txt`（670 → 671）；同时清掉「浏览器式 TLS 指纹」的孤立键。审计棘轮基线由 984 下调到 981（新增文案全部走 `MDMI18n.t`，未新增硬编码）。
+
 ### Added（体验收尾）
 
 - **事件日志跨重启保留**：`TaskEventLog` 从纯内存环形缓冲改为 JSONL 落盘（`~/Library/Application Support/Siphon/task-events.jsonl`），每 200 次追加压缩一次；新增可注入目录的初始化钩子与独立单测，验证重启后仍能查看任务状态变化，损坏行会被跳过而非丢失全部历史。
@@ -32,11 +52,11 @@
 - **BT 默认值可由新任务继承**：设置页新增「新任务默认顺序下载」与「新任务默认校验完整性」，在任务提交时写入 aria2 的 `stream-piece-selector` / `check-integrity`；已存在任务仍可在 BT 进度面板单独调整。
 - **视频字幕选择**：新建下载对话框在视频站点链接下提供字幕档位（不下载 / 跟随界面语言 / 中文 / 英文 / 中英双语）。选择经 `Siphon.Subtitles` hand-off 键传入 yt-dlp，生成外挂字幕文件，本机有 ffmpeg 时同时嵌入；该键不会被误当作 HTTP 头发给站点。
 - **默认字幕档位覆盖所有视频入口**：设置 → 系统集成的 yt-dlp 区新增「新任务默认字幕」，浏览器视频按钮、CLI 与本地接口提交的视频任务在共同入队点 `enqueueMedias` 继承该默认值；新建下载对话框中的单次选择（含「不下载字幕」的空值信号）优先，不会被全局默认覆盖。
-- **本地化硬编码清理（第二轮）**：把 8 个高集中视图的 126 处静态 UI 文案接入 `MDMI18n.t`，新增 126 个键并给出英文译文；审计基线从 1111 降到 985 并下调棘轮，键集扩至 670，macOS + Windows 92 个 TSV 与内嵌目录同步。
+- **本地化硬编码清理（第二轮）**：把 8 个高集中视图的 126 处静态 UI 文案接入 `MDMI18n.t`，新增 126 个键并给出英文译文；审计基线从 1111 降到 985 并下调棘轮，键集扩至 670（现为 671），macOS + Windows 92 个 TSV 与内嵌目录同步。
 - **多平台目录分区**：仓库顶层重排为 `macos/`（Swift 客户端，源码/资源/测试/i18n）、`windows/`（C# WinUI 3）、`rust/`（Rust 客户端，详见下条）、`shared/`（跨平台共享键集与规则用例）、`third_party/`（借鉴登记与同步）。各平台的命名、依赖与构建链互不相交；脚本、文档与 CI 的路径引用同步更新，`verify.sh` 全绿。
 - **Rust 客户端**（`rust/`）：已实现为 15 个 crate 的 Cargo workspace，含 egui/eframe GUI、任务核心与调度、HTTP / BT / eD2K / 外部工具 / 本地 / 流媒体引擎、aria2 兼容 JSON-RPC、REST / MCP、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、macOS 打包与自更新。命名、端口、产物目录与宿主名均与 Swift 版隔离；根级 `verify.sh` 不扫描它，按 `rust/README.md` 独立构建验证。
 - **借鉴项目的可控同步机制**（`third_party/`）：`upstreams.toml` 登记 8 个上游的 remote、许可证、参考文件 SHA-256 与已移植文件；`scripts/sync-upstreams.py` 的 `check` / `check-local` / `check-remote` / `incoming` 模式只把上游变化暂存到 `third_party/incoming/` 并打印差异，**绝不覆盖本地改动**；`ATTRIBUTION.md` 由登记表自动生成，逐文件标注来源与许可。AGPL/GPL 上游只移植思路、不引入源码。
-- **共享文案键集**（`scripts/sync-shared-i18n.py`）：把 macOS 与 Windows 两端 `en.tsv` 的键抽到 `shared/i18n/keys.txt`（当前 670 个），`verify.sh` 增加一致性断言，防止一端加键另一端静默回退到键名。
+- **共享文案键集**（`scripts/sync-shared-i18n.py`）：把 macOS 与 Windows 两端 `en.tsv` 的键抽到 `shared/i18n/keys.txt`（当前 671 个），`verify.sh` 增加一致性断言，防止一端加键另一端静默回退到键名。
 - **最近自定义限速值**（FluxDown `speed_limit_recent.rs`，AGPL-3.0-only）：内置档位不占最近三位、重复值前移而非追加、非正整数与字符串丢弃。纯函数实现在 `SpeedLimitRecent.swift`，接进偏好键与设置页；`shared/specs/speed_limit_recent_cases.tsv` 是三端共用的用例来源。
 
 - **aria2 兼容的 JSON-RPC 端点**（`POST /jsonrpc`）：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `pause` / `unpause` / `remove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `getVersion` / `saveSession`，含 `system.multicall` 与 `system.listMethods`。gid 由任务 UUID 前 16 位十六进制派生，无需会话表即可反查。据此 AriaNg、Motrix 的 Web 扩展与既有 aria2 脚本可直接驱动 Siphon，不必再装 aria2。`out` 只保留最后一段路径，远程调用者无法用 `../` 跳出下载目录；`header` / `referer` / `user-agent` 翻译成引擎认识的请求头。未实现的 BT 专用方法返回 `-32601`，而不是假装成功。

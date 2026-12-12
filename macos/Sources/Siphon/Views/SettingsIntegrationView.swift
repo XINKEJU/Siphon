@@ -67,7 +67,7 @@ struct IntegrationSettingsView: View {
     @State var proxyPACEnabled = false
 
     // Notifications
-    @State var notificationsEnabled = true
+    @AppStorage("Siphon.notificationsEnabled") var notificationsEnabled = true
 
     var body: some View {
         Form {
@@ -124,9 +124,6 @@ struct IntegrationSettingsView: View {
             proxyPort = mp.port > 0 ? String(mp.port) : ""
             proxyUsername = mp.username
             proxyPassword = mp.password
-            // Notifications (default on)
-            notificationsEnabled = UserDefaults.standard.object(forKey: "Siphon.notificationsEnabled") == nil
-                || UserDefaults.standard.bool(forKey: "Siphon.notificationsEnabled")
         }
         .onChange(of: btPortText) { _, newValue in
             guard let port = UInt16(newValue), port > 0,

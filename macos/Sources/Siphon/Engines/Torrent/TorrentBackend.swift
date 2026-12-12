@@ -126,12 +126,12 @@ public struct TorrentSnapshot: Sendable, Equatable {
 }
 
 /// Operations every torrent backend must support. aria2 implements the subset it
-/// can express; a future librqbit helper will fill the remaining gaps (per-task
-/// upload cap, blocklist) without changing the UI or automation contracts.
+/// can express; a future librqbit helper can add the rest without changing the
+/// UI or automation contracts.
 ///
-/// There is deliberately no per-file rename: aria2 exposes no RPC for it, so the
-/// operation was removed from the CLI, REST, OpenAPI and automation schema
-/// rather than advertised and left to fail.
+/// There is deliberately no per-file rename and no blocklist reload: aria2
+/// exposes no RPC for either, so both were removed rather than advertised and
+/// left to fail (rename also left the CLI / REST / OpenAPI / automation schema).
 public protocol TorrentBackend: AnyObject {
     func snapshot(taskID: UUID) async -> TorrentSnapshot
     func selectFiles(taskID: UUID, indexes: [Int]) async throws
@@ -140,7 +140,7 @@ public protocol TorrentBackend: AnyObject {
     func setSeedRatio(taskID: UUID, ratio: Double?) async throws
     func setSeedTime(taskID: UUID, minutes: Int?) async throws
     func setUploadLimit(taskID: UUID, bytesPerSec: Int64?) async throws
-    func reloadBlocklist() async throws
+    /// Global seeding cap shared by every torrent task (`nil` = unlimited).
+    func setGlobalUploadLimit(_ bytesPerSec: Int64?) async throws
     var supportsPerTaskUploadLimit: Bool { get }
-    var supportsBlocklist: Bool { get }
 }

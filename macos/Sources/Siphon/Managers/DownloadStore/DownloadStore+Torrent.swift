@@ -31,6 +31,30 @@ extension DownloadStore {
         try await torrentBackend?.setUploadLimit(taskID: id, bytesPerSec: bytesPerSec)
     }
 
+    /// Persisted global seeding cap, in bytes/s. `0` means unlimited.
+    public static var storedGlobalUploadLimit: Int64 {
+        Int64(UserDefaults.standard.integer(forKey: PreferenceKey.globalUploadLimit))
+    }
+
+    /// Validate → persist → push to aria2. Mirrors `applySpeedLimit`: an invalid
+    /// string is rejected with an error instead of silently becoming unlimited.
+    public func applyGlobalUploadLimit(_ text: String) {
+        switch SpeedPolicy.parseLimitText(text) {
+        case .invalid:
+            globalUploadLimitError = "请输入 0 或正整数（字节/秒）；留空表示不限速。"
+            return
+        case .unlimited:
+            globalUploadLimitText = ""
+            UserDefaults.standard.set(0, forKey: PreferenceKey.globalUploadLimit)
+        case .bytesPerSecond(let value):
+            globalUploadLimitText = String(value)
+            UserDefaults.standard.set(Int(value), forKey: PreferenceKey.globalUploadLimit)
+        }
+        globalUploadLimitError = nil
+        let limit = Self.storedGlobalUploadLimit
+        Task { try? await torrentBackend?.setGlobalUploadLimit(limit == 0 ? nil : limit) }
+    }
+
     /// Per-task seeding goals. `ratio`/`minutes` of 0 mean "seed forever".
     /// aria2 refuses `changeOption` once a download has finished, so the caller
     /// must surface the thrown error instead of assuming success.

@@ -689,4 +689,6 @@ let English: [String: String] = [
     "重新读取浏览器与连接记录": "Reread browser and connection records",
     "在终端安装": "Install in Terminal",
     "未检测到 Homebrew，请复制安装命令手动执行。": "Homebrew was not found; copy the install command and run it manually.",
+    "做种上传限速": "Seeding upload limit",
+    "只限制 BT 做种的上传带宽，不影响下载。留空或 0 为不限速；aria2 重启后自动重新应用。": "Caps upload bandwidth for BitTorrent seeding only; downloads are unaffected. Empty or 0 means unlimited; re-applied automatically after an aria2 restart.",
 ]

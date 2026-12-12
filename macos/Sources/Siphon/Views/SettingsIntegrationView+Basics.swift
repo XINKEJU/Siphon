@@ -158,9 +158,6 @@ extension IntegrationSettingsView {
     var notificationSection: some View {
         Section("通知") {
             Toggle(MDMI18n.t("下载完成 / 失败时推送通知"), isOn: $notificationsEnabled)
-                .onChange(of: notificationsEnabled) { _, new in
-                    UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
-                }
             Text(MDMI18n.t("首次使用需授权；关闭后不再弹出系统通知。"))
                 .font(.caption).foregroundStyle(.secondary)
         }

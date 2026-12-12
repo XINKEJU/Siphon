@@ -234,6 +234,7 @@ torrent.uploaded	Uploaded
 保存到	Save to
 保存并应用	Save and apply
 修复网关	Repair gateway
+做种上传限速	Seeding upload limit
 做种时长（分）	Seed duration (min)
 做种比	Seed ratio
 停止全部	Stop all
@@ -281,6 +282,7 @@ torrent.uploaded	Uploaded
 只加入队列，不自动开始下载	Add to queue only; do not start automatically
 只在这些星期生效（不勾选 = 每天）。时段外自动暂停（支持跨零点，如 22:00–07:00），时段内自动恢复。每 15 秒检查一次。	Active only on selected weekdays (none selected = every day). Auto-paused outside the window (crosses midnight, e.g. 22:00–07:00) and resumed inside it. Checked every 15 seconds.
 只影响连接数；User-Agent 与请求头在「站点规则」中设置。	Affects connection count only; set User-Agent and headers under "Site rules".
+只限制 BT 做种的上传带宽，不影响下载。留空或 0 为不限速；aria2 重启后自动重新应用。	Caps upload bandwidth for BitTorrent seeding only; downloads are unaffected. Empty or 0 means unlimited; re-applied automatically after an aria2 restart.
 可为下载完成、失败、队列开始 / 结束分别设置提示音，不需要通知权限。	Separate sounds can be set for completion, failure and queue start / end; no notification permission required.
 可以从文件导入自己配好的配色方案。	You can import a prepared color scheme from a file.
 可用环境变量：$SIPHON_FILE / $SIPHON_NAME / $SIPHON_DIR。解压前校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。	Environment variables: $SIPHON_FILE / $SIPHON_NAME / $SIPHON_DIR. Before extraction, entry paths are validated (rejecting ../ and absolute paths), symlinks and a 2 GiB expansion cap, preventing Zip Slip and zip bombs.
@@ -478,7 +480,6 @@ torrent.uploaded	Uploaded
 测试	Test
 浏览…	Browse…
 浏览器与脚本	Browser & scripts
-浏览器式 TLS 指纹	Browser-like TLS fingerprint
 浏览器接管、剪贴板链接或手动新建下载后，这里会立即显示速度、总进度和分段进度。	After a browser hand-off, clipboard link, or manual add, speed, overall progress and segment progress appear here immediately.
 浏览器接管（原生消息）	Browser takeover (native messaging)
 浏览器视频按钮、命令行与本地接口提交的视频任务会继承此默认档位；新建下载对话框中的选择仅作用于当前任务。	Video tasks submitted from the browser button, CLI, or local API inherit this default; the choice in the Add Task dialog applies only to the current task.

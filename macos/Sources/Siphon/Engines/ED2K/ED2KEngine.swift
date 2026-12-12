@@ -251,9 +251,4 @@ public final class ED2KEngine: DownloadEngine {
         }
         finish(id)
     }
-
-    /// Public helper used by the UI / tests: compute the eD2K hash of a local file.
-    public static func hashOfFile(at url: URL) throws -> String {
-        ED2KHash.hex(try ED2KHash.hash(fileAt: url))
-    }
 }

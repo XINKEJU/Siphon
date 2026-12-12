@@ -387,11 +387,6 @@ public final class DebridService {
         TorBoxProvider(), MegaDebridProvider(),
     ]
 
-    public enum HostStatus: String, Sendable {
-        case unknown, online, offline
-    }
-
-    public private(set) var hostStatus: [String: HostStatus] = [:]
     public private(set) var lastError: String?
 
     public var enabled: Bool {
@@ -436,14 +431,9 @@ public final class DebridService {
         }
         let token = token(for: provider.id)
         do {
-            let resolved = try await provider.unrestrict(link, token: token, session: session)
-            hostStatus[link.host ?? ""] = .online
-            return resolved
+            return try await provider.unrestrict(link, token: token, session: session)
         } catch {
             lastError = error.localizedDescription
-            if case DebridError.upstream = error {
-                hostStatus[link.host ?? ""] = .offline
-            }
             throw error
         }
     }
@@ -453,23 +443,5 @@ public final class DebridService {
             throw DebridError.missingToken
         }
         return try await provider.account(token: token(for: providerID), session: session)
-    }
-
-    /// Probe a host with a short HEAD to refresh its online/offline badge.
-    public func refreshHostStatus(_ host: String, session: URLSession = .shared) async {
-        guard !host.isEmpty, let url = URL(string: "https://\(host)/") else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 6
-        do {
-            _ = try await session.data(for: request)
-            hostStatus[host] = .online
-        } catch {
-            hostStatus[host] = .offline
-        }
-    }
-
-    public func status(for host: String) -> HostStatus {
-        hostStatus[host] ?? .unknown
     }
 }

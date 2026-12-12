@@ -102,6 +102,16 @@ public final class DownloadStore: EngineDelegate {
     /// Validation feedback for the global-cap text field. An invalid string is
     /// rejected instead of being persisted and silently treated as unlimited.
     public var speedLimitError: String?
+    /// Global seeding upload cap (aria2 `max-overall-upload-limit`), bytes/s.
+    /// Empty = unlimited. Seeding is the one thing that can saturate a home
+    /// uplink for hours, and aria2 owns that rate, so this is a separate knob
+    /// from the download cap (no token bucket involved).
+    public var globalUploadLimitText: String =
+        UserDefaults.standard.object(forKey: PreferenceKey.globalUploadLimit) == nil
+            ? "" : String(UserDefaults.standard.integer(forKey: PreferenceKey.globalUploadLimit))
+    /// Validation feedback for the upload-cap field, same contract as
+    /// `speedLimitError`.
+    public var globalUploadLimitError: String?
     /// MDM's "only while I'm using the computer": lift the global cap when there
     /// has been no keyboard/mouse input for a minute. Re-evaluated on the 15 s tick.
     public var limitOnlyWhenActive: Bool =

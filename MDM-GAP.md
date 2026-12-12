@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈89、⚠️≈39、❌≈34，另有 5 项标注「不做」、1 项平台不适用。2026-12-13 刷新：D8 账户（钥匙串 + 逐家实测）、D9 音效（逐事件播放）经核对为已实现，H12 多文件重命名改记为「不做」；D12/L6 的远程 HTTPS 存根已删除。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 670。2026-12-01 审计项中 N7/E18/F3/F4/F9/I1/I2/K15 仍按原状态保留；用户已明确签名公证与 Safari 扩展不做，远程 HTTPS 降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
+3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈92、⚠️≈38、❌≈31，另有 6 项标注「不做」、1 项平台不适用。2026-12-13 刷新：D8 账户（钥匙串 + 逐家实测）、D9 音效（逐事件播放）经核对为已实现，H12 多文件重命名、H8 Blocklist 改记为「不做」；D12/L6 的远程 HTTPS 存根已删除；H6 全局上传限速、H7 每任务上传限速经核对为已实现。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 671。2026-12-01 审计项中 N7/E18/F3/F4/F9/I1/I2/K15 仍按原状态保留；用户已明确签名公证与 Safari 扩展不做，远程 HTTPS 降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -31,7 +31,7 @@
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
 | 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(29) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 670 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 984 条，见 `tools/i18n/audit.py` |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 671 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 981 条，见 `tools/i18n/audit.py` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -64,7 +64,7 @@
 | B1 | 每任务独立窗口 | 每个下载各自一个进度窗（`progress.rs`） | 单例面板复用（`MDMProgressPanel.swift:11-30`） | ⚠️ | P0 | Swift 原生 |
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | ✅ | — | — |
 | B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需离线 IP 表 + 实测 RTT 重做 |
-| B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘，重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
+| B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘（写入在后台串行队列，退出前 flush），重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
 | B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | ⚠️ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | ✅ | — | Swift 原生 |
 | B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | ❌ | P1 | 见 I 组 |
@@ -155,11 +155,11 @@
 | H1 | 内核 | librqbit（fork） | aria2 JSON-RPC | ✅（不同内核） | — | — |
 | H2 | magnet/.torrent | 有 | 有 | ✅ | — | — |
 | H3 | 文件选择 | 有（含未选文件磁盘归属） | 有（`applyBTFileSelection`） | ✅ | — | — |
-| H4 | 五 tab 详情 | Files/Peers/Trackers/Pieces/General | 仅 Details 列 | ❌ | P1 | aria2 数据 + 自绘 |
+| H4 | 五 tab 详情 | Files/Peers/Trackers/Pieces/General | 进度窗口五个标签页都在（`MDMProgressPanel.swift:195-199` 分发）：文件勾选、Peers 速度与连接、Trackers、Pieces 位图、General 含做种/上传限速 | ✅ | — | 数据全部来自 aria2 快照 |
 | H5 | 做种目标 | 比率/时间/策略 | 全局做种比/时长在设置页；每任务做种比/时长/上传限速在 BT 进度面板「General」，经 aria2 per-GID `changeOption` 应用 | ✅ | — | 完成后 aria2 拒绝改选项，界面会报错而非静默失败 |
-| H6 | 全局上传限速 | 有（≥16KB/s 步进） | 未暴露 | ⚠️ | P2 | aria2 选项 |
-| H7 | 每任务上传限速 | librqbit fork | aria2 不支持 | ❌ | P2 | 需新内核/放弃 |
-| H8 | Blocklist | PeerGuardian/eMule .dat | 无 | ❌ | P2 | aria2 不支持，需新内核/放弃 |
+| H6 | 全局上传限速 | 有（≥16KB/s 步进） | 设置 → 速度 →「做种上传限速」，经 aria2 `max-overall-upload-limit`（`changeGlobalOption`）生效；值持久化并在 aria2 每次启动后自动重推 | ✅ | — | 与下载限速分开：做种上传由 aria2 自己控速，不走令牌桶 |
+| H7 | 每任务上传限速 | librqbit fork | 已实现：BT 进度面板「General」按 GID `changeOption` 写 `max-upload-limit`，能力位 `supportsPerTaskUploadLimit` 为 true | ✅ | — | 比 MDM 的 librqbit fork 路线少一个内核算子，效果等价 |
+| H8 | Blocklist | PeerGuardian/eMule .dat | 无；`TorrentBackend.reloadBlocklist` / `supportsBlocklist` 这两个恒失败的存根接口已删除 | 不做 | — | aria2 无 RPC，需新内核 |
 | H9 | 公共 tracker 注入 | 有 | 有（TrackerManager） | ✅ | — | — |
 | H10 | 顺序下载 | 有 | BT 进度面板有每任务开关（`stream-piece-selector` = `inorder`/`geom`）；设置页新增「新任务默认顺序下载」，在提交时写入 aria2 选项 | ✅ | — | aria2 无 `bt-sequential` 选项，等价实现为 `stream-piece-selector` |
 | H11 | Recheck | 有 | BT 进度面板有 Recheck 按钮（aria2 `check-integrity=true` + resume）；设置页新增「新任务默认校验完整性」 | ✅ | — | `Aria2TorrentBackend.recheck` |
@@ -255,7 +255,7 @@
 | N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
 | N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
-| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 670 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 984 条 |
+| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 671 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 981 条 |
 | N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
 | N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
 | N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `macos/i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |
@@ -330,8 +330,9 @@
 - 验收：本地 lab 场景 + verify 新步骤；站点适配用公开测试链接。
 
 ### 阶段 3 — Torrent 完整化（约 10–15 天，或 +20 天需新内核）
-- aria2 路线：五 tab 详情、顺序下载、recheck、做种策略面板、全局上传限速、安全开关、RSS 剧集规则。
-- 需你决策：H7/H8/H12（每任务上传限速/Blocklist/重命名）是否接受“无”，或捆绑 librqbit helper。
+- aria2 路线：五 tab 详情、安全开关、RSS 剧集规则。
+- 已完成路线内的：顺序下载、recheck、做种策略面板（含全局/每任务上传限速）。
+- 已决策不做：H8 Blocklist、H12 重命名（两者在 aria2 下无实现路径，相关存根接口已删除）。
 - 验收：magnet/.torrent 全流程 + 五 tab 数据真实性。
 
 ### 阶段 4 — 自动化与系统集成（约 15–25 天）
@@ -377,7 +378,7 @@
 
 - **SwiftUI Table 10 列限制**：14 列必须换 AppKit 表格（阶段 1 最大不确定项）。
 - **GPL 传染**：任何 MDM 代码/资源（含主题 TOML、图标、文案）都不能进 MIT 仓库；只能学行为。
-- **aria2 能力上限**：每任务上传限速、blocklist、多文件重命名无解。
+- **aria2 能力上限**：blocklist 与多文件重命名无解（相关接口已删除，不再对外承诺）；上传限速（全局/每任务）已用 `max-overall-upload-limit` / `max-upload-limit` 实现。
 - **零依赖 vs helper**：librqbit/curl-impersonate 会打破“纯系统框架”叙事，并影响签名/公证与更新链。
 - **87 语言**：机器翻译质量与维护成本极高；建议分批。
 - **未签名/未公证**：目前 adhoc，Gatekeeper 会拦；更新链需签名身份。

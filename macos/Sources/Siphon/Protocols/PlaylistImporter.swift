@@ -46,23 +46,6 @@ public enum PlaylistImporter {
         return result
     }
 
-    /// Extract plaintext URLs from arbitrary multi-line text (e.g. pasted from a page).
-    public static func extractURLs(from text: String, limit: Int = 500) -> [Entry] {
-        var seen = Set<String>()
-        var out: [Entry] = []
-        for line in text.components(separatedBy: .newlines) {
-            let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !s.isEmpty, let u = makeURL(s, baseURL: nil),
-                  let scheme = u.scheme?.lowercased(), !scheme.isEmpty else { continue }
-            let key = u.absoluteString
-            if seen.insert(key).inserted {
-                out.append(Entry(url: u))
-                if out.count >= limit { break }
-            }
-        }
-        return out
-    }
-
     // MARK: - formats
     private static func parsePLS(_ text: String, baseURL: URL?) -> [Entry] {
         var files: [Int: String] = [:]

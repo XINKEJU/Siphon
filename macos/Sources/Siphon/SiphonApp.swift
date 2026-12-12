@@ -91,6 +91,8 @@ extension Notification.Name {
     static let mdmShowRecent = Notification.Name("mdm.showRecent")
     static let mdmShowShortcuts = Notification.Name("mdm.showShortcuts")
     static let mdmTaskColumnsChanged = Notification.Name("mdm.taskColumnsChanged")
+    /// ⌘A: the list view owns the filtered "visible" set, the menu only posts.
+    static let mdmSelectAll = Notification.Name("mdm.selectAll")
 }
 
 /// MDM's menu bar: Tasks / File / Downloads / View / Help. The order and
@@ -126,6 +128,16 @@ struct SiphonCommands: Commands {
             Button(MDMI18n.t("menu.batch")) { showingAdd = true }
             Button("从剪贴板批量导入") { importClipboard() }
                 .keyboardShortcut("b", modifiers: .command)
+
+            Divider()
+
+            // Selects the rows the list is currently showing (category, queue
+            // and search filter applied), not every task in the store.
+            Button(MDMI18n.t("全选")) {
+                NotificationCenter.default.post(name: .mdmSelectAll, object: nil)
+            }
+            .keyboardShortcut("a", modifiers: .command)
+            .disabled(store.tasks.isEmpty)
 
             Divider()
 

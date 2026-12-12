@@ -116,9 +116,19 @@ public struct DownloadTask: Identifiable, Sendable {
     }
 
     /// The hand-off came from a private/incognito window. Its cookies are never
-/// persisted; the tasks list may keep the row unless the user opts out.
+    /// persisted; the tasks list may keep the row unless the user opts out.
     public var isPrivate: Bool {
         options.contains { $0.key.lowercased() == "siphon.private" && $0.value == "1" }
+    }
+
+    /// Per-task proxy override: `nil` follows the global proxy, `"direct"`
+    /// bypasses it, anything else is the proxy URL. Keyed case-insensitively
+    /// because the browser hand-off and the inspector have both written
+    /// `Siphon.Proxy` and `siphon.proxy` over the app's lifetime.
+    public var proxySetting: String? {
+        let raw = options.first { $0.key.lowercased() == "siphon.proxy" }?.value
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Human-readable fallback name. Custom schemes carry their filename in

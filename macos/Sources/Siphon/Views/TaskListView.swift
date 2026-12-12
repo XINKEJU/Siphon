@@ -51,6 +51,10 @@ struct TaskListView: View {
 
     var body: some View {
         listContent
+            .onReceive(NotificationCenter.default.publisher(for: .mdmSelectAll)) { _ in
+                // ⌘A must respect the same filters the table is showing.
+                store.selectAll(visible.map(\.id))
+            }
             .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers)
             }

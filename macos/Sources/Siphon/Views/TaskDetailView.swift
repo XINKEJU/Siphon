@@ -25,8 +25,7 @@ struct TaskDetailView: View {
         // Seed from the task rather than an .onAppear: the inspector is rebuilt
         // when the selection changes, and an onAppear would briefly show
         // "跟随全局代理" for a task that actually has a custom proxy.
-        let stored = task.options.first { $0.key.lowercased() == "siphon.proxy" }?.value
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let stored = task.proxySetting ?? ""
         if stored.isEmpty {
             _proxyMode = State(initialValue: .global)
         } else if stored.lowercased() == "direct" {

@@ -120,7 +120,15 @@ extension DownloadStore {
             // Apply persisted seeding preferences (0 = unlimited) once aria2 is up.
             let ratio = UserDefaults.standard.double(forKey: PreferenceKey.seedRatio)
             let time = UserDefaults.standard.integer(forKey: PreferenceKey.seedTime)
-            Task { await self.aria2?.applySeedRatio(ratio); await self.aria2?.applySeedTime(time) }
+            let upload = Self.storedGlobalUploadLimit
+            Task {
+                await self.aria2?.applySeedRatio(ratio)
+                await self.aria2?.applySeedTime(time)
+                // `max-overall-upload-limit` lives in aria2's own config, so it
+                // has to be re-pushed after every restart.
+                try? await self.torrentBackend?
+                    .setGlobalUploadLimit(upload == 0 ? nil : upload)
+            }
         } catch {
             aria2Status = "aria2 不可用（应用未正确打包 aria2c，BT/Magnet/Metalink/SFTP 暂不可用）"
             aria2Ready = false

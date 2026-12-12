@@ -653,6 +653,53 @@ grep -q 'openHomebrewInstall(for tool: ExternalTool)' macos/Sources/Siphon/Manag
 grep -q '在终端安装' macos/Sources/Siphon/Views/SettingsIntegrationView+Tools.swift || {
     echo "Terminal install button is not mounted" >&2; exit 1; }
 ! grep -Fq 'rar 暂不支持' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
+
+# Wiring guards (2026-12-13 audit). Each one pins a path that used to have a
+# backend implementation with no caller, or a control that persisted nothing.
+# 1) The event log appends + fsyncs on a utility queue, not on @MainActor, and
+#    the quit hook drains it so the last state change reaches disk.
+grep -q 'ioQueue.async' macos/Sources/Siphon/Managers/TaskEventLog.swift || {
+    echo "event log writes are back on the calling (main) actor" >&2; exit 1; }
+grep -q 'TaskEventLog.shared.flush()' macos/Sources/Siphon/AppDelegate.swift || {
+    echo "event log is not flushed at quit" >&2; exit 1; }
+# 2) Router mappings created by the port-mapping button must be removed at quit,
+#    otherwise the forwarding rule outlives the process.
+grep -q 'PortMapper.shared.unmapAll()' macos/Sources/Siphon/AppDelegate.swift || {
+    echo "UPnP/NAT-PMP mappings are never removed" >&2; exit 1; }
+# 3) ⌘A: the menu posts, the list applies it to the rows it is showing.
+grep -q 'mdmSelectAll' macos/Sources/Siphon/SiphonApp.swift || {
+    echo "Select All menu command is missing" >&2; exit 1; }
+grep -Fq 'store.selectAll(visible.map(\.id))' macos/Sources/Siphon/Views/TaskListView.swift || {
+    echo "Select All does not respect the active filter" >&2; exit 1; }
+# 4) Notification switch: three entry points, one preference. Local @State copies
+#    used to disagree until the window was reopened.
+[[ $(grep -l '@AppStorage("Siphon.notificationsEnabled")' \
+      macos/Sources/Siphon/Views/SettingsIntegrationView.swift \
+      macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift \
+      macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift | wc -l | tr -d ' ') -eq 3 ]] || {
+    echo "notification switch no longer shares one @AppStorage source" >&2; exit 1; }
+! grep -rq 'set(.*forKey: "Siphon.notificationsEnabled")' macos/Sources/Siphon/Views || {
+    echo "a view still writes the notification pref by hand" >&2; exit 1; }
+# 5) Global seeding upload cap: UI → store → aria2, and re-applied after restart
+#    (aria2 keeps its own config, so an in-memory value is lost on relaunch).
+grep -q 'applyGlobalUploadLimit' macos/Sources/Siphon/Views/SettingsSpeedView.swift || {
+    echo "seeding upload cap has no UI" >&2; exit 1; }
+grep -q 'setGlobalUploadLimit(upload == 0 ? nil : upload)' \
+    macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Lifecycle.swift || {
+    echo "seeding upload cap is not re-applied after an aria2 restart" >&2; exit 1; }
+# 6) aria2 has no RPC for blocklist reloading; the protocol must not advertise it
+#    again (same rule that retired per-file rename).
+! grep -q 'reloadBlocklist\|supportsBlocklist' macos/Sources/Siphon/Engines/Torrent/*.swift || {
+    echo "torrent backend advertises a blocklist API aria2 cannot implement" >&2; exit 1; }
+# 7) A disabled switch is not a feature. `.constant(false)` toggles told users a
+#    capability existed and was off; the caption-only form is the honest one.
+! grep -rq 'isOn: .constant(' macos/Sources/Siphon/Views || {
+    echo "a view still renders a permanently disabled switch" >&2; exit 1; }
+# 8) Convenience APIs with no caller are deleted, not kept "for later".
+! grep -rq 'isKnownSite\|extractURLs(from\|refreshHostStatus\|func hashOfFile\|HostStatus' \
+    macos/Sources macos/Tests || {
+    echo "a dead convenience API came back without a caller" >&2; exit 1; }
+
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.
 grep -Fq 'static func parseStatus(at url: URL)' macos/Sources/Siphon/MDM/I18n.swift

@@ -123,6 +123,8 @@ macos/Sources/Siphon/
     PreviewServer+*.swift        Request 请求解析路由 / Streaming 水位感知字节泵
     PreviewRegistry.swift        预览字节水位（引擎上报 → 服务端门控）
     TaskIndexDatabase.swift      SQLite 派生任务索引（WAL，按状态计数；JSON 快照仍为权威，索引仅在一次快照与三代备份都不可读时兜底恢复）
+    TaskEventLog.swift           任务生命周期事件（200 条环形缓冲 + JSONL；写盘在串行 utility 队列，退出前 flush）
+    PortMapper.swift             UPnP / NAT-PMP 端口映射与回收（退出时 unmapAll，不留路由器转发规则）
     UpdateChecker.swift          自更新（Atom/资产页零配额发现、REST 补充、6 小时启动检查）
     UpdateChecker+*.swift        VersionRules 纯策略（含资产页解析）/ BundleTrust 签名与身份 / Install 下载→解包→交接助手
   BrowserExtension/

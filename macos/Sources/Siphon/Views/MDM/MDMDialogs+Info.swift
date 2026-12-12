@@ -143,6 +143,7 @@ struct MDMShortcutsDialog: View {
         Group(title: "所选任务", items: [
             Item(keys: "⌥↩", action: "属性"),
             Item(keys: "⌘Y", action: "快速查看"),
+            Item(keys: "⌘A", action: MDMI18n.t("全选")),
             Item(keys: "⌘⌫", action: "删除（先确认）"),
             Item(keys: "⇧⌘C", action: "拷贝所选链接"),
             Item(keys: "Esc", action: "取消选择")

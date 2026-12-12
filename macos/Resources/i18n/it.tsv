@@ -391,7 +391,6 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 测试	Test
 浏览…	Browse…
 浏览器与脚本	Browser & scripts
-浏览器式 TLS 指纹	Browser-like TLS fingerprint
 浏览器接管（原生消息）	Browser takeover (native messaging)
 深色	Dark
 添加	Add
@@ -671,3 +670,5 @@ Siphon 通过一个浏览器扩展接管下载。点下面的按钮，会自动�
 重新读取浏览器与连接记录	重新读取浏览器与连接记录
 在终端安装	Install in Terminal
 未检测到 Homebrew，请复制安装命令手动执行。	Homebrew was not found; copy the install command and run it manually.
+做种上传限速	Seeding upload limit
+只限制 BT 做种的上传带宽，不影响下载。留空或 0 为不限速；aria2 重启后自动重新应用。	Caps upload bandwidth for BitTorrent seeding only; downloads are unaffected. Empty or 0 means unlimited; re-applied automatically after an aria2 restart.

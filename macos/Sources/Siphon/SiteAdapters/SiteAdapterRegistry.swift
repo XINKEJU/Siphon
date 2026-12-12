@@ -96,12 +96,6 @@ public enum SiteAdapterRegistry {
             return h == pat
         }
     }
-
-    /// Convenience: does any registered adapter claim this host? (Used by the
-    /// UI to show a "site adapter" badge without doing network I/O.)
-    public static func isKnownSite(_ url: URL) -> Bool {
-        adapter(for: url) != nil
-    }
 }
 
 // MARK: - shared fetching + HTML helpers

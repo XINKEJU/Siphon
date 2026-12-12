@@ -5,9 +5,15 @@ import Foundation
 ///
 /// `DiagnosticLog` is a file sink for bug reports; it is asynchronous and has
 /// no task filter, so it cannot back a live "what just happened" view. This log
-/// keeps the last 200 lifecycle events, is synchronous (state callbacks are
-/// already on the main actor), and survives an app restart so a failed task can
-/// still be inspected after relaunch.
+/// keeps the last 200 lifecycle events and survives an app restart so a failed
+/// task can still be inspected after relaunch.
+///
+/// `record` is called from `DownloadStore`, which is `@MainActor`: the in-memory
+/// ring stays synchronous (the progress window reads it on the same actor), but
+/// the JSONL append + `fsync` runs on a serial utility queue. Writing every
+/// event synchronously on the main thread made a burst of completions — the
+/// common case, since a queue finishing produces one event per task — stall the
+/// UI. `flush()` drains the queue for tests and for `applicationWillTerminate`.
 public struct TaskEvent: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public let at: Date
@@ -33,6 +39,9 @@ public final class TaskEventLog: @unchecked Sendable {
     private let fileURL: URL?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    /// Serial: keeps line order identical to the call order and confines the
+    /// blocking writes (`synchronize`) off the main thread.
+    private let ioQueue = DispatchQueue(label: "siphon.task-event-log", qos: .utility)
 
     private convenience init() {
         let fm = FileManager.default
@@ -71,19 +80,35 @@ public final class TaskEventLog: @unchecked Sendable {
 
     public func record(_ text: String, taskID: UUID? = nil, at: Date = Date()) {
         let event = TaskEvent(at: at, taskID: taskID, text: text)
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         events.append(event)
         if events.count > Self.capacity {
             events.removeFirst(events.count - Self.capacity)
         }
-        guard let fileURL else { return }
-        if let line = try? encoder.encode(event) {
-            append(line, to: fileURL)
-            appendsSinceCompaction += 1
-            // The in-memory ring is capped, but the file would otherwise grow
-            // without bound. Rewrite it from the ring every `capacity` appends.
-            if appendsSinceCompaction >= Self.capacity { rewriteLocked() }
+        guard let fileURL else { lock.unlock(); return }
+        appendsSinceCompaction += 1
+        // The in-memory ring is capped, but the file would otherwise grow
+        // without bound. Rewrite it from the ring every `capacity` appends; the
+        // snapshot is taken under the lock so the file never lags the ring.
+        let compacting = appendsSinceCompaction >= Self.capacity
+        if compacting { appendsSinceCompaction = 0 }
+        let snapshot = compacting ? events : []
+        lock.unlock()
+
+        ioQueue.async { [self] in
+            if compacting {
+                write(snapshot, to: fileURL)
+            } else if let line = try? encoder.encode(event) {
+                append(line, to: fileURL)
+            }
         }
+    }
+
+    /// Block until every queued append has hit the file. Used by the tests and
+    /// by `applicationWillTerminate`, so a crash right after "已暂停" cannot
+    /// drop the last lines.
+    public func flush() {
+        ioQueue.sync {}
     }
 
     /// Newest first, limited to `limit` events for one task (or all tasks when
@@ -100,13 +125,18 @@ public final class TaskEventLog: @unchecked Sendable {
     }
 
     public func clear() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         events.removeAll()
-        guard let fileURL else { return }
-        try? Data().write(to: fileURL, options: .atomic)
+        appendsSinceCompaction = 0
+        let url = fileURL
+        lock.unlock()
+        guard let url else { return }
+        ioQueue.async {
+            try? Data().write(to: url, options: .atomic)
+        }
     }
 
-    // MARK: - file helpers (caller holds `lock`)
+    // MARK: - file helpers (serial `ioQueue`, or init before the queue is used)
 
     private func append(_ line: Data, to url: URL) {
         let fm = FileManager.default
@@ -125,15 +155,21 @@ public final class TaskEventLog: @unchecked Sendable {
         try? handle.synchronize()
     }
 
-    private func rewriteLocked() {
-        guard let fileURL else { return }
+    /// Rewrite the whole file from a snapshot of the ring. Runs on `ioQueue`
+    /// (from `record`) or during init, before any other thread can see the log.
+    private func write(_ snapshot: [TaskEvent], to url: URL) {
         var data = Data()
-        for event in events {
+        for event in snapshot {
             guard let line = try? encoder.encode(event) else { continue }
             data.append(line)
             data.append(0x0A)
         }
-        try? data.write(to: fileURL, options: .atomic)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func rewriteLocked() {
+        guard let fileURL else { return }
+        write(events, to: fileURL)
         appendsSinceCompaction = 0
     }
 }

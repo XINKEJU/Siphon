@@ -160,14 +160,6 @@ extension DownloadStore {
         broadcastTask(tasks[i])
     }
 
-    /// 当前任务代理（未设置时为 nil，表示跟随全局）。
-    public func taskProxy(_ id: UUID) -> String? {
-        guard let task = tasks.first(where: { $0.id == id }) else { return nil }
-        let raw = task.options.first { $0.key.lowercased() == "siphon.proxy" }?.value
-        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     /// HLS 画质：按 BANDWIDTH 选择；`nil` 为最高画质。下次开始/续传生效。
     public func setHLSBandwidth(_ id: UUID, _ bandwidth: Int?) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }

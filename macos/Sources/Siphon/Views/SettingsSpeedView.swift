@@ -84,6 +84,23 @@ struct SpeedSettingsView: View {
                 Text(MDMI18n.t("你离开电脑 1 分钟后自动解除限速，回来操作时恢复。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section(MDMI18n.t("做种上传限速")) {
+                HStack {
+                    TextField("", text: Binding(
+                        get: { store.globalUploadLimitText },
+                        set: { store.globalUploadLimitText = $0 }),
+                        prompt: Text(MDMI18n.t("留空为不限速")))
+                        .textFieldStyle(.roundedBorder)
+                    Button(MDMI18n.t("应用")) {
+                        store.applyGlobalUploadLimit(store.globalUploadLimitText)
+                    }
+                }
+                if let err = store.globalUploadLimitError {
+                    Text(err).font(.caption).foregroundStyle(.red)
+                }
+                Text(MDMI18n.t("只限制 BT 做种的上传带宽，不影响下载。留空或 0 为不限速；aria2 重启后自动重新应用。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section(MDMI18n.t("下载限额")) {
                 HStack {
                     Text(MDMI18n.t("每小时最多下载"))

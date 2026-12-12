@@ -435,6 +435,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // （例如「已暂停」）可能落在进程消失之后。
         store?.flushPersistence()
         TransferStats.shared.flush()
+        // Event-log appends run on a utility queue now; drain it so the last
+        // lines ("已暂停", "下载完成") are on disk before the process disappears.
+        TaskEventLog.shared.flush()
+        // Remove the UPnP / NAT-PMP rules we created. Without this the router
+        // keeps forwarding a port to a dead process until it reboots.
+        PortMapper.shared.unmapAll()
         if instanceLockFD >= 0 {
             // 显式解锁不是必需的（进程退出内核就会释放），但能让紧接着的
             // 自更新重启立刻拿到锁，不必等本进程完全消失。

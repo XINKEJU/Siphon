@@ -41,6 +41,9 @@ enum PreferenceKey {
     static let hourlyQuotaMB = "Siphon.hourlyQuotaMB"
     static let seedRatio = "Siphon.seedRatio"
     static let seedTime = "Siphon.seedTime"
+    /// Global seeding upload cap in bytes/s (aria2 `max-overall-upload-limit`).
+    /// 0 = unlimited; absent means the user never set one.
+    static let globalUploadLimit = "Siphon.globalUploadLimit"
 
     // MARK: 完成动作
     static let completionAction = "Siphon.completionAction"

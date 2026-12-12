@@ -101,8 +101,25 @@ macOS，不是把 Windows 改回去：
 
 | 能力 | Windows 现状 | macOS 现状（待补） |
 |---|---|---|
-| 远程 HTTPS 控制台 | 选项页有启动/停止 + `feature remote-control`（`RemoteControl.cs:990`、`OptionsWindow.xaml.cs:2024`） | `RemoteControlServer.shared.start()` 全仓零调用，357 行死代码 |
-| UPnP / NAT-PMP 映射回收 | `UnmapAsync` 有 UI 与 feature 调用（`PortMapper.cs:571`、`OptionsWindow.xaml.cs:590`） | `PortMapper.unmapAll()` 零调用，用户映射后规则残留 |
+| 远程 HTTPS 控制台 | 选项页有启动/停止 + `feature remote-control`（`RemoteControl.cs:990`、`OptionsWindow.xaml.cs:2024`） | 已按「不做」收口：357 行存根（证书永不生成 + `/api/*` 无鉴权）整体删除，MDXP 配对与设备列表保留 |
+| UPnP / NAT-PMP 映射回收 | `UnmapAsync` 有 UI 与 feature 调用（`PortMapper.cs:571`、`OptionsWindow.xaml.cs:590`） | 已补齐：`applicationWillTerminate` 调用 `PortMapper.shared.unmapAll()`，并有 verify 守卫 |
+
+## 4b. macOS 侧 2026-12-13 的收口项（Windows 对照，供你决定是否跟）
+
+这几项在 macOS 上是「后端有实现、链路没接通」的收尾，做完后 `verify.sh` 全绿。Windows 侧不必
+照抄，但如果哪天有人问「为什么 Windows 没有 X」，这里是答案：
+
+| 能力 | macOS 本轮 | Windows 对照 |
+|---|---|---|
+| 全局做种上传限速 | 设置 → 速度新增「做种上传限速」，落 `Siphon.globalUploadLimit`，aria2 `max-overall-upload-limit`，启动后自动重推 | **缺**：只有每任务 `--upload-limit`（`Aria2Engine.cs:236`、`TaskProgressWindow.xaml.cs:141`），没有全局值 |
+| Blocklist 接口 | 删除 `reloadBlocklist` / `supportsBlocklist`（aria2 无 RPC，恒抛错） | 无对应实现，保持「无」 |
+| 通知开关 | 三个入口统一为 `@AppStorage` 单一数据源 | 单一选项页，无此问题 |
+| ⌘A 全选 | 菜单「任务 → 全选」，按当前过滤后的可见行选中 | 见下方核查项 |
+| 事件日志写盘 | 移出主线程（串行 utility 队列 + 退出前 `flush()`） | 无对应模块 |
+
+**自动化 schema 已核查**：`src/Siphon.Core/Automation.cs` 与 `McpServer.cs` 里没有
+`rename` / `Rename` 字样，所以 §1 的移除**不需要**改自动化契约——与你手动 `Select-String`
+的结果应当一致；如果 Windows 侧新增过自动化动作，再跑一次这条命令确认。
 
 ## 5. 已知但本轮不处理
 
@@ -134,4 +151,5 @@ RenameTorrentFileAsync、界面提示串；命令数 30 → 29，README 与 PORT
 - [ ] CLI `torrent-rename` 退出码 1；REST `POST /torrent/rename` 返回 404
 - [ ] `torrents / torrent-info / torrent-select / torrent-recheck / torrent-seed` 仍可用
 - [ ] README 四处 + `PORTING-AUDIT.md` D10 已改，命令数写作 29
+- [ ] 自动化契约已确认无 rename 残留（`SELECT` 两条 `Automation.cs` / `McpServer.cs`）
 - [ ] `git diff` 中没有与 rename 无关的顺手改动

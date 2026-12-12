@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// the queue-only behaviour.
 struct MDMDownloadsPage: View {
     @Environment(DownloadStore.self) private var store
-    @State private var notifications = true
+    @AppStorage("Siphon.notificationsEnabled") private var notifications = true
     @State private var userAgentAuto = DownloadDefaults.userAgentAutomatic
     @State private var userAgentText = DownloadDefaults.userAgent
 
@@ -47,10 +47,10 @@ struct MDMDownloadsPage: View {
             }
 
             MDMSection(MDMI18n.t("完成与通知")) {
+                // @AppStorage (not @State + manual read) so the three places that
+                // expose this switch — here, the sounds page and the integration
+                // tab — stay in sync while both windows are open.
                 Toggle(MDMI18n.t("下载完成 / 失败时推送系统通知"), isOn: $notifications)
-                    .onChange(of: notifications) { _, new in
-                        UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
-                    }
                 HStack {
                     Text(MDMI18n.t("全部完成后"))
                     Picker("", selection: Binding(
@@ -110,9 +110,6 @@ struct MDMDownloadsPage: View {
             }
         }
         .onAppear {
-            let d = UserDefaults.standard
-            notifications = d.object(forKey: "Siphon.notificationsEnabled") == nil
-                || d.bool(forKey: "Siphon.notificationsEnabled")
             userAgentAuto = DownloadDefaults.userAgentAutomatic
             userAgentText = DownloadDefaults.userAgent
         }
@@ -270,8 +267,9 @@ struct MDMConnectionPage: View {
                     Spacer()
                 }
                 HStack(spacing: 8) {
-                    Toggle(MDMI18n.t("浏览器式 TLS 指纹"), isOn: .constant(false))
-                        .disabled(true)
+                    // Deliberately not a switch: there is no curl-impersonate
+                    // helper behind it, so a disabled toggle would promise a
+                    // capability the app does not have.
                     Text(MDMI18n.t("需要 curl-impersonate 类辅助程序，Siphon 暂不内置。"))
                         .font(.caption).foregroundStyle(.tertiary)
                     Spacer()

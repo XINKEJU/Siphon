@@ -1,4 +1,4 @@
-985
+981
 30	macos/Sources/Siphon/SiphonApp.swift
 25	macos/Sources/Siphon/Views/MDM/MDMDialogs+Info.swift
 25	macos/Sources/Siphon/Views/TaskTableView+Coordinator+ContextMenus.swift
@@ -19,9 +19,9 @@
 15	macos/Sources/Siphon/Managers/MDXPBridge.swift
 15	macos/Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 15	macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
-14	macos/Sources/Siphon/Managers/ArchiveManager.swift
 14	macos/Sources/Siphon/Views/MDM/MDMDialogs+Tasks.swift
 14	macos/Sources/Siphon/Views/SettingsGeneralView.swift
+13	macos/Sources/Siphon/Managers/ArchiveManager.swift
 13	macos/Sources/Siphon/Protocols/URINormalizer.swift
 13	macos/Sources/Siphon/Views/AddTaskView.swift
 13	macos/Sources/Siphon/Views/MDM/MDMOptionsView+FileTypes.swift
@@ -67,7 +67,6 @@
 5	macos/Sources/Siphon/Engines/ED2K/ED2KURI.swift
 5	macos/Sources/Siphon/Engines/Shared/CompletionSizePolicy.swift
 5	macos/Sources/Siphon/MDM/StoreMDMBridge.swift
-5	macos/Sources/Siphon/Managers/ArchiveTestRepairService.swift
 5	macos/Sources/Siphon/Managers/LaunchAtLogin.swift
 5	macos/Sources/Siphon/Package/PackageResolver.swift
 5	macos/Sources/Siphon/Views/SettingsIntegrationView+Helpers.swift
@@ -115,9 +114,11 @@
 1	macos/Sources/Siphon/Engines/Shared/DiskSpaceGuard.swift
 1	macos/Sources/Siphon/MDM/ThemeSystem.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+EngineCallbacks.swift
+1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Persistence.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Policy.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Scheduler.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+SpeedControl.swift
+1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Torrent.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/DownloadStore.swift
 1	macos/Sources/Siphon/Managers/DownloadStore/Services/TaskPersistenceWriter.swift
 1	macos/Sources/Siphon/Managers/RemotePairing.swift

@@ -20,7 +20,6 @@ public final class Aria2TorrentBackend: TorrentBackend {
     /// advertised capability without constructing an engine + RPC pair.
     public static let supportsPerTaskUploadLimitCapability = true
     public var supportsPerTaskUploadLimit: Bool { Self.supportsPerTaskUploadLimitCapability }
-    public var supportsBlocklist: Bool { false }
 
     public func snapshot(taskID: UUID) async -> TorrentSnapshot {
         guard let gid = engine.gid(for: taskID) else { return TorrentSnapshot() }
@@ -138,10 +137,6 @@ public final class Aria2TorrentBackend: TorrentBackend {
 
     public func setGlobalUploadLimit(_ bytesPerSec: Int64?) async throws {
         try await rpc.setMaxOverallUploadLimit(bytesPerSec ?? 0)
-    }
-
-    public func reloadBlocklist() async throws {
-        throw TorrentBackendError.unsupported("blocklist requires librqbit helper")
     }
 
     // MARK: - bitfield helpers
