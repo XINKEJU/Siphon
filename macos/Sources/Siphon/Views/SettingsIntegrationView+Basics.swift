@@ -83,13 +83,13 @@ extension IntegrationSettingsView {
                     NSPasteboard.general.setString(apiToken, forType: .string)
                 } label: {
                     Image(systemName: "doc.on.doc")
-                }.help("复制令牌")
+                }.help(MDMI18n.t("复制令牌"))
                 Button {
                     apiToken = LocalAuthToken.rotate()
                     LocalAuthToken.publishBootstrapFile()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                }.help("重新生成令牌（本机网关自动同步；HTTP 回退的扩展与 curl 调用需更新）")
+                }.help(MDMI18n.t("重新生成令牌（本机网关自动同步；HTTP 回退的扩展与 curl 调用需更新）"))
             }
             Text(MDMI18n.t("所有请求（除 /ping）需带 Authorization: Bearer <令牌>，防止任意网页跨站调用本机接口。"))
                 .font(.caption).foregroundStyle(.secondary)

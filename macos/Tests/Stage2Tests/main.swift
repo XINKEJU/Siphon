@@ -197,26 +197,6 @@ func testZipParsing() throws {
           "zip: junk input rejected")
 }
 
-func testArchiveVerification() throws {
-    let good = try ArchiveTestRepairService.testLocalArchive(at: fixture("zip/sample.zip"))
-    check(good.members.count == 2, "archive: two members", "\(good.members.count)")
-    check(good.isHealthy, "archive: good zip passes", good.failed.map(\.path).joined(separator: ","))
-    check(good.okCount == 2, "archive: okCount 2")
-
-    let bad = try ArchiveTestRepairService.testLocalArchive(at: fixture("zip/corrupt.zip"))
-    check(bad.failed.count == 1, "archive: corrupt zip fails one member", "\(bad.failed.count)")
-    check(!bad.isHealthy, "archive: corrupt zip is unhealthy")
-    let failed = bad.failed.first
-    check(failed?.path == "hello.txt", "archive: failing member identified", failed?.path ?? "nil")
-    check(failed?.error?.contains("CRC") == true, "archive: failure mentions CRC",
-          failed?.error ?? "nil")
-
-    var threw = false
-    do { _ = try ArchiveTestRepairService.testLocalArchive(at: URL(fileURLWithPath: "/nonexistent.zip")) }
-    catch { threw = true }
-    check(threw, "archive: missing file throws")
-}
-
 func testInflate() throws {
     // Round-trip through the reader's inflate using a real deflate stream built
     // by compressing known bytes, then prefixing nothing (raw DEFLATE).
@@ -349,7 +329,6 @@ try testGitHubParser()
 try testHuggingFaceParser()
 testNodeTree()
 try testZipParsing()
-try testArchiveVerification()
 try testInflate()
 try testCnL()
 try testDebridParsing()

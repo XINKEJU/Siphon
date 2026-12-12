@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+### Added（体验收尾）
+
+- **事件日志跨重启保留**：`TaskEventLog` 从纯内存环形缓冲改为 JSONL 落盘（`~/Library/Application Support/Siphon/task-events.jsonl`），每 200 次追加压缩一次；新增可注入目录的初始化钩子与独立单测，验证重启后仍能查看任务状态变化，损坏行会被跳过而非丢失全部历史。
+- **归档完整性校验与坏档重下**：已完成任务若为可识别归档，详情页提供「校验归档」（zip 用 `unzip -t`、tar 用 `tar -tf`、7z/rar 用 `7z t`），损坏时给出一键「重新下载」——复用原链接、选项与校验和，由既有冲突策略生成新文件名，绝不覆盖损坏副本。校验命令映射为纯函数并有单测。
+- **其余外部工具的终端一键安装**：ffmpeg / gallery-dl / 7z 没有 yt-dlp 级别的带校验和独立 macOS 构建，因此不臆造静默下载器；检测到 Homebrew 时显示「在终端安装」，打开含固定命令的终端脚本供用户审阅后执行，未安装 Homebrew 时保留复制命令与官网入口。
+
+### Removed（接线清理）
+
+- **`torrent-rename` 从所有对外承诺中移除**：`aria2` 不提供 torrent 内单文件重命名的 RPC，后端一直恒抛 `unsupported`，但同一条命令仍出现在 CLI 用法、`POST /torrent/rename`、OpenAPI 文档和 `AutomationSchema` 的 `torrentRename` 定义里——调用必然失败。本轮从 CLI 命令与用法、REST 路由、OpenAPI 路径与 `TorrentRename` schema、自动化 schema、原生消息白名单以及 `TorrentBackend.renameFile` / `supportsFileRename` 一并删除；OpenAPI 现在声明 25 条路径、CLI 27 条命令分支。
+- **删除零调用的 `ArchiveTestRepairService`**：163 行的 ZIP 逐条目 CRC 校验与成员恢复只在测试里被调用，生产入口为零；归档「修复」的实际路径是「校验归档 → 损坏则重新下载」。同时移除其专属单测与 `verify.sh` 的编译/存在断言，`RemoteZIPReader` 的解析测试保留。
+
+### Fixed（接线清理）
+
+- **归档「重新下载」落回原目录**：此前只复用链接、选项与校验和，不传目录，重新下载的文件会落到默认下载目录（开启自动分类时还会再嵌一层同名类型文件夹）。`add` / `addNormalized` / `enqueueMedias` 新增 `exactDirectory`，重新下载传入原任务的父目录，由 `taskDirectory` 跳过分类推断。
+- **归档页错误提示归位**：`ArchiveManager.lastError` 同时服务自动解压与后处理命令，原先只渲染在「完成后处理命令」区块内，解压失败看起来像命令有问题；现改为页面级状态行，显示在两个区块之上。
+
 ### Added
 
 - **外部工具检测与一键安装**：设置 → 系统集成新增「外部工具」区，集中显示 yt-dlp、ffmpeg、gallery-dl、7z 的安装状态、版本与路径；yt-dlp 可从 GitHub 官方发布下载并按 `SHA2-256SUMS` 校验后安装到 `~/Library/Application Support/Siphon/Tools/`，其余工具提供可复制的安装命令与官网入口。四款工具都支持自定义路径覆盖，解析器与 ffmpeg 探测均读取该覆盖；工具放在应用包之外，自更新不会删除。
@@ -13,10 +29,11 @@
 - **BT 默认值可由新任务继承**：设置页新增「新任务默认顺序下载」与「新任务默认校验完整性」，在任务提交时写入 aria2 的 `stream-piece-selector` / `check-integrity`；已存在任务仍可在 BT 进度面板单独调整。
 - **视频字幕选择**：新建下载对话框在视频站点链接下提供字幕档位（不下载 / 跟随界面语言 / 中文 / 英文 / 中英双语）。选择经 `Siphon.Subtitles` hand-off 键传入 yt-dlp，生成外挂字幕文件，本机有 ffmpeg 时同时嵌入；该键不会被误当作 HTTP 头发给站点。
 - **默认字幕档位覆盖所有视频入口**：设置 → 系统集成的 yt-dlp 区新增「新任务默认字幕」，浏览器视频按钮、CLI 与本地接口提交的视频任务在共同入队点 `enqueueMedias` 继承该默认值；新建下载对话框中的单次选择（含「不下载字幕」的空值信号）优先，不会被全局默认覆盖。
+- **本地化硬编码清理（第二轮）**：把 8 个高集中视图的 126 处静态 UI 文案接入 `MDMI18n.t`，新增 126 个键并给出英文译文；审计基线从 1111 降到 985 并下调棘轮，键集扩至 670，macOS + Windows 92 个 TSV 与内嵌目录同步。
 - **多平台目录分区**：仓库顶层重排为 `macos/`（Swift 客户端，源码/资源/测试/i18n）、`windows/`（C# WinUI 3）、`rust/`（Rust 客户端，详见下条）、`shared/`（跨平台共享键集与规则用例）、`third_party/`（借鉴登记与同步）。各平台的命名、依赖与构建链互不相交；脚本、文档与 CI 的路径引用同步更新，`verify.sh` 全绿。
 - **Rust 客户端**（`rust/`）：已实现为 15 个 crate 的 Cargo workspace，含 egui/eframe GUI、任务核心与调度、HTTP / BT / eD2K / 外部工具 / 本地 / 流媒体引擎、aria2 兼容 JSON-RPC、REST / MCP、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、macOS 打包与自更新。命名、端口、产物目录与宿主名均与 Swift 版隔离；根级 `verify.sh` 不扫描它，按 `rust/README.md` 独立构建验证。
 - **借鉴项目的可控同步机制**（`third_party/`）：`upstreams.toml` 登记 8 个上游的 remote、许可证、参考文件 SHA-256 与已移植文件；`scripts/sync-upstreams.py` 的 `check` / `check-local` / `check-remote` / `incoming` 模式只把上游变化暂存到 `third_party/incoming/` 并打印差异，**绝不覆盖本地改动**；`ATTRIBUTION.md` 由登记表自动生成，逐文件标注来源与许可。AGPL/GPL 上游只移植思路、不引入源码。
-- **共享文案键集**（`scripts/sync-shared-i18n.py`）：把 macOS 与 Windows 两端 `en.tsv` 的 501 个键抽到 `shared/i18n/keys.txt`，`verify.sh` 增加一致性断言，防止一端加键另一端静默回退到键名。
+- **共享文案键集**（`scripts/sync-shared-i18n.py`）：把 macOS 与 Windows 两端 `en.tsv` 的键抽到 `shared/i18n/keys.txt`（当前 670 个），`verify.sh` 增加一致性断言，防止一端加键另一端静默回退到键名。
 - **最近自定义限速值**（FluxDown `speed_limit_recent.rs`，AGPL-3.0-only）：内置档位不占最近三位、重复值前移而非追加、非正整数与字符串丢弃。纯函数实现在 `SpeedLimitRecent.swift`，接进偏好键与设置页；`shared/specs/speed_limit_recent_cases.tsv` 是三端共用的用例来源。
 
 - **aria2 兼容的 JSON-RPC 端点**（`POST /jsonrpc`）：`addUri` / `tellStatus` / `tellActive` / `tellWaiting` / `tellStopped` / `getFiles` / `pause` / `unpause` / `remove` / `pauseAll` / `unpauseAll` / `purgeDownloadResult` / `getGlobalStat` / `getGlobalOption` / `changeGlobalOption` / `getVersion` / `saveSession`，含 `system.multicall` 与 `system.listMethods`。gid 由任务 UUID 前 16 位十六进制派生，无需会话表即可反查。据此 AriaNg、Motrix 的 Web 扩展与既有 aria2 脚本可直接驱动 Siphon，不必再装 aria2。`out` 只保留最后一段路径，远程调用者无法用 `../` 跳出下载目录；`header` / `referer` / `user-agent` 翻译成引擎认识的请求头。未实现的 BT 专用方法返回 `-32601`，而不是假装成功。
@@ -24,7 +41,7 @@
 - **连接数顾问**（`SegmentAdvisor`）：每任务并发不再只按体积分两档，改为「每段至少 1 MiB」+「CPU 核数 + 2」+ 用户设置三者取最小，并回报被压缩的原因（写进诊断日志）。服务端不支持 Range 或总大小未知时固定单流。7 个边界用例进了 `SegmentTests`。
 - **转封装前的 2 倍磁盘预检**：HLS 音视频合流与 DASH 扁平化都会在源文件仍在的情况下写新容器，峰值约为 2 倍源体积。现在预检按 `peakMultiplier: 2` + 64 MiB 固定余量计算，空间不足时优雅降级（保留可直接播放的分片文件），而不是在最后一步撞 ENOSPC 白费整次下载。
 - **第三方许可随包分发**：`macos/Resources/ThirdPartyNotices/`（aria2 的 GPLv2 全文、OpenSSL 许可、组件清单与源码地址）随 `.app` 进入 `Contents/Resources/ThirdPartyNotices`，DMG 里另在 `.app` 同级放一份 `Licenses/`。捆绑 GPL 二进制必须带许可文本，此前只发二进制。
-- **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 1110 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
+- **本地化债务的度量与棘轮**：`tools/i18n/audit.py` 统计未走 `MDMI18n` 的字面量（当前 984 条，按文件给出分布），`--check` 只允许下降不允许上升，已接入 `verify.sh`。
 - **任务列表页接入语言目录**：空状态、删除确认、拖放提示改走 `MDMI18n.t`，简繁英三语补齐键。
 - **⌘K 命令面板**：全局注册第二个 Carbon 热键（与 ⌥⌘D 互不干扰），搜索式面板列出 10 个常用动作；`CommandRegistry` 只存可测试的元数据，动作执行交回 `ContentView.runCommand`，不复制业务逻辑。中英三语标题与快捷键说明已入目录。
 - **GitHub 镜像解析**（gopeed `githubmirror` 模型）：release / raw 链接追加 gh-proxy 与 jsDelivr 候选，官方 URL 永远排第一；API、带凭据与非 GitHub 主机不改写。候选进入既有 `MirrorSelector` / `HostHealthStore` 按测速与健康度排序，设置页可关闭。15 个纯函数测试覆盖去重、凭据拒绝与路径规则。
@@ -32,12 +49,14 @@
 
 ### Changed
 
-- **文档口径同步**：README、CONTRIBUTING、docs/UI、docs/DESIGN、docs/TESTING、docs/API、MDM-GAP 与商店清单按当前代码对齐：最新 Release 为 v0.6.4（build 12）、macOS 工程 255 个源文件、语言目录 544 键 / 未覆盖字面量 1110 条、工具栏 8 槽 + 更多菜单、Rust 已是独立 Cargo workspace。历史里程碑以原日期保留，当前事实以代码与本节为准。
+- **文档口径同步**：README、CONTRIBUTING、docs/UI、docs/DESIGN、docs/TESTING、docs/API、MDM-GAP 与商店清单按当前代码对齐：最新 Release 为 v0.6.4（build 12）、macOS 工程 257 个源文件、语言目录 670 键 / 未覆盖字面量 984 条、工具栏 8 槽 + 更多菜单、Rust 已是独立 Cargo workspace。历史里程碑以原日期保留，当前事实以代码与本节为准。
+- **README 改为三平台定位**：此前 README 只描述 macOS，`windows/` 还写作「仅说明、不在构建链内」。现补「平台与状态」表，按真实代码交代 macOS（Swift，功能基线）、Windows（C#/.NET 8 + WinUI 3，P0 链路 + MSI 脚本）与 Rust（15 crate、egui、跨平台）的技术栈、完成度、构建命令与独立构建链；能力摘要、安装资产与 `verify.sh` 明确标注为 macOS 端口径。
+- **Safari 扩展明确不做**：签名公证与 Safari 扩展一并记为已定决策（2026-12-12）。`MDM-GAP.md` 的 K3 行从「P2 待办」改为「不做」，P4、阶段 5 与决策节同步；`docs/DESIGN.md`、`dist/STORE_LISTING.md`、`docs/EXTENSION-STORE.md` 一并改写，避免后续按待办排期。
 - **任务列表刷新改为差量**：`updateNSView` 此前在每次 store 变更时无条件重设主题（遍历所有行视图 + 强制 `tile()` 重布局）并重绘全部行列；进度是每个活跃任务 4 次/秒，滚动因此掉帧。现在主题按「主题/外观/深色/缩放/自定义主题」签名短路，绘制只覆盖可见行，筛选表头只在筛选集合或语言变化时重建；`TaskListView.visible` 由每帧算两次改为一次。
 - **任务列表写盘移到后台**：`tasks.json` 的整表编码与原子写在主 actor 上执行，千级任务时一次状态变化会卡住主线程几十毫秒。现在由 `TaskPersistenceWriter` 在专用串行队列上编码并写盘，连续变更合并成一次写（N 次保存在突发里最多两次落盘），`applicationWillTerminate` 用 `flushPersistence()` 等它排空。坏文件保护与三代备份轮转逻辑不变。
 - **`ArchiveManager` 拆到 500 行以内**：后处理命令执行移入 `ArchiveManager+PostProcessing.swift`，跨文件访问的 `queue` / `setLastError` / `clearLastError` 按项目约定降级为 internal。
 - **CLI 不再硬编码版本号**：`--version` 从 `.app` 的 `CFBundleShortVersionString` 读取（此前印 `0.5.1`，而应用已是 `0.6.4`）。
-- **本地化键覆盖补齐到全部 92 个 TSV**：此前 89 个语言文件停在 127 键，缺命令面板、删除确认、空状态等 30 个新键，切语言后会露回 raw key。现在每个目录都是 544 键，`verify.sh` 加断言锁住键集一致性。
+- **本地化键覆盖补齐到全部 92 个 TSV**：此前 89 个语言文件停在 127 键，缺命令面板、删除确认、空状态等 30 个新键，切语言后会露回 raw key。现在每个目录都是 670 键，`verify.sh` 加断言锁住键集一致性。
 - **设置页与高频视图接入语言目录**：把 398 处 `Text("中文")` 改为 `MDMI18n.t("中文")`（中文原文作 key，中文用户零影响），英文与其余语言提供译文/英文回退，修掉「切到德语后设置页仍是中文」。审计基线从 1509 降到 1111。`extract.py` 同时修好含转义引号值的解析。
 
 ### Fixed

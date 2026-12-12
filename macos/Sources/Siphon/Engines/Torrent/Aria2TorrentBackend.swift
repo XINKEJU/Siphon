@@ -21,7 +21,6 @@ public final class Aria2TorrentBackend: TorrentBackend {
     public static let supportsPerTaskUploadLimitCapability = true
     public var supportsPerTaskUploadLimit: Bool { Self.supportsPerTaskUploadLimitCapability }
     public var supportsBlocklist: Bool { false }
-    public var supportsFileRename: Bool { false }
 
     public func snapshot(taskID: UUID) async -> TorrentSnapshot {
         guard let gid = engine.gid(for: taskID) else { return TorrentSnapshot() }
@@ -103,11 +102,6 @@ public final class Aria2TorrentBackend: TorrentBackend {
         }
         try await rpc.changeOption(gid,
             ["select-file": indexes.sorted().map(String.init).joined(separator: ",")])
-    }
-
-    public func renameFile(taskID: UUID, index: Int, newPath: String) async throws {
-        // aria2 has no RPC for renaming individual files inside a torrent.
-        throw TorrentBackendError.unsupported("aria2 does not support per-file rename")
     }
 
     public func setSequential(taskID: UUID, enabled: Bool) async throws {

@@ -422,7 +422,7 @@ public final class ArchiveManager: @unchecked Sendable {
 
     /// Locate a p7zip binary: prefer well-known Homebrew / system paths, otherwise
     /// fall back to PATH resolution via `/usr/bin/env`. Returns `nil` if unavailable.
-    private func resolve7z() -> URL? {
+    func resolve7z() -> URL? {
         let known = ["/usr/local/bin/7z", "/opt/homebrew/bin/7z",
                      "/opt/homebrew/bin/7za", "/usr/bin/7z", "/usr/bin/7za"]
         if let p = known.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {

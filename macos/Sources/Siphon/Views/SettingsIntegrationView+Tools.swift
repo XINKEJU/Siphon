@@ -77,6 +77,15 @@ struct ExternalToolsSection: View {
                         Button(MDMI18n.t("一键安装")) { install(tool) }
                             .controlSize(.small)
                     }
+                    if !tool.supportsDirectInstall,
+                       ExternalTool.homebrewPath() != nil {
+                        Button(MDMI18n.t("在终端安装")) {
+                            if !ToolInstaller.openHomebrewInstall(for: tool) {
+                                message = MDMI18n.t("未检测到 Homebrew，请复制安装命令手动执行。")
+                            }
+                        }
+                        .controlSize(.small)
+                    }
                     Button(MDMI18n.t("复制安装命令")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(tool.installCommand,

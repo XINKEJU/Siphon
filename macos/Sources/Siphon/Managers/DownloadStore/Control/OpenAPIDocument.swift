@@ -68,8 +68,6 @@ enum OpenAPIDocument {
               tag: "torrent", body: nil, isAsync: true),
         .init(method: "post", path: "/torrent/select", summary: "Choose which files to download",
               tag: "torrent", body: "TorrentSelect", isAsync: true),
-        .init(method: "post", path: "/torrent/rename", summary: "Rename a file inside a torrent",
-              tag: "torrent", body: "TorrentRename", isAsync: true),
         .init(method: "post", path: "/torrent/recheck", summary: "Re-verify torrent data",
               tag: "torrent", body: "TaskID", isAsync: true),
         .init(method: "post", path: "/jsonrpc", summary: "aria2-compatible JSON-RPC 2.0",
@@ -241,15 +239,6 @@ enum OpenAPIDocument {
                 "indexes": ["type": "array", "items": ["type": "integer"]],
             ],
             "required": ["id", "indexes"],
-        ],
-        "TorrentRename": [
-            "type": "object",
-            "properties": [
-                "id": ["type": "string", "format": "uuid"],
-                "index": ["type": "integer"],
-                "newPath": ["type": "string"],
-            ],
-            "required": ["id", "index", "newPath"],
         ],
     ]
 }

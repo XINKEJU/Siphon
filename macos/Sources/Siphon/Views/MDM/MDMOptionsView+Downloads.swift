@@ -13,9 +13,9 @@ struct MDMDownloadsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("进度窗口、完成动作与新建下载的默认行为。")
+            MDMPageIntro(MDMI18n.t("进度窗口、完成动作与新建下载的默认行为。"))
 
-            MDMSection("图库批量下载") {
+            MDMSection(MDMI18n.t("图库批量下载")) {
                 Toggle(MDMI18n.t("自动批量下载图库网站的图片"), isOn: Binding(
                     get: { GalleryDlResolver.enabled },
                     set: { GalleryDlResolver.enabled = $0 }))
@@ -33,7 +33,7 @@ struct MDMDownloadsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("「下载进度」窗口") {
+            MDMSection(MDMI18n.t("「下载进度」窗口")) {
                 Toggle(MDMI18n.t("新任务出现时弹出进度面板"), isOn: Binding(
                     get: { DownloadPopupController.showsOnNewDownload },
                     set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
@@ -46,7 +46,7 @@ struct MDMDownloadsPage: View {
                 Button(MDMI18n.t("预览进度面板")) { DownloadPopupController.shared.show(store: store) }
             }
 
-            MDMSection("完成与通知") {
+            MDMSection(MDMI18n.t("完成与通知")) {
                 Toggle(MDMI18n.t("下载完成 / 失败时推送系统通知"), isOn: $notifications)
                     .onChange(of: notifications) { _, new in
                         UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
@@ -65,8 +65,8 @@ struct MDMDownloadsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("重复链接") {
-                Picker("若加入的下载链接已存在", selection: Binding(
+            MDMSection(MDMI18n.t("重复链接")) {
+                Picker(MDMI18n.t("若加入的下载链接已存在"), selection: Binding(
                     get: { DuplicatePolicy.current },
                     set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
@@ -104,7 +104,7 @@ struct MDMDownloadsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("病毒检查") {
+            MDMSection(MDMI18n.t("病毒检查")) {
                 Text(MDMI18n.t("Siphon 不自带杀毒软件。高级模式的「压缩与归档」页可以设置完成后自动调用本机杀毒软件。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
@@ -142,9 +142,9 @@ struct MDMConnectionPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("调整连接数、服务器例外、下载限额与站点规则。")
+            MDMPageIntro(MDMI18n.t("调整连接数、服务器例外、下载限额与站点规则。"))
 
-            MDMSection("最大连接数") {
+            MDMSection(MDMI18n.t("最大连接数")) {
                 HStack {
                     Text(MDMI18n.t("每个下载的默认最大连接数"))
                     Spacer()
@@ -154,23 +154,23 @@ struct MDMConnectionPage: View {
                             DownloadDefaults.setConnections(new)
                         }
                 }
-                Toggle("允许超过 \(DownloadDefaults.maxConnections) 条连接", isOn: $many)
+                Toggle(MDMI18n.t("允许超过 %@ 条连接", DownloadDefaults.maxConnections), isOn: $many)
                     .onChange(of: many) { _, on in
                         DownloadDefaults.setManyConnections(on)
                         many = DownloadDefaults.manyConnections
                         connections = DownloadDefaults.connections
                         exceptions = PerHostSettings.shared.rules
                     }
-                Text("默认上限 \(DownloadDefaults.maxConnections) 条；解锁后每个下载最多 \(DownloadDefaults.unlockedConnections) 条。")
+                Text(MDMI18n.t("默认上限 %@ 条；解锁后每个下载最多 %@ 条。", DownloadDefaults.maxConnections, DownloadDefaults.unlockedConnections))
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("服务器例外") {
+            MDMSection(MDMI18n.t("服务器例外")) {
                 ForEach(exceptions) { rule in
                     HStack(spacing: 8) {
                         Text(rule.host).font(.caption.monospaced())
                         Spacer()
-                        Text("\(rule.maxConnections) 条连接")
+                        Text(MDMI18n.t("%@ 条连接", rule.maxConnections))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Button(MDMI18n.t("编辑")) {
@@ -191,7 +191,7 @@ struct MDMConnectionPage: View {
                     HStack {
                         Text(item.host).font(.caption.monospaced())
                         Spacer()
-                        Text("\(item.cap) （自动）")
+                        Text(MDMI18n.t("%@ （自动）", item.cap))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.tertiary)
                     }
@@ -210,7 +210,7 @@ struct MDMConnectionPage: View {
             MDMSection(MDMI18n.t("下载限额")) {
                 HStack {
                     Text(MDMI18n.t("每小时最多下载"))
-                    TextField("0 = 不限", value: Binding(
+                    TextField(MDMI18n.t("0 = 不限"), value: Binding(
                         get: { store.hourlyQuotaMB },
                         set: { store.hourlyQuotaMB = max(0, $0) }), format: .number)
                         .textFieldStyle(.roundedBorder)
@@ -224,10 +224,10 @@ struct MDMConnectionPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
 
-            MDMSection("连接与站点") {
+            MDMSection(MDMI18n.t("连接与站点")) {
                 HStack {
                     Text(MDMI18n.t("连接超时"))
-                    TextField("秒", value: $timeout, format: .number)
+                    TextField(MDMI18n.t("秒"), value: $timeout, format: .number)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 80)
                         .onChange(of: timeout) { _, new in
@@ -239,7 +239,7 @@ struct MDMConnectionPage: View {
                 }
                 HStack {
                     Text(MDMI18n.t("最多重试"))
-                    TextField("次", value: $maxTries, format: .number)
+                    TextField(MDMI18n.t("次"), value: $maxTries, format: .number)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 80)
                         .onChange(of: maxTries) { _, new in
@@ -251,7 +251,7 @@ struct MDMConnectionPage: View {
                 }
                 HStack {
                     Text(MDMI18n.t("重试间隔"))
-                    TextField("秒", value: $retryWait, format: .number)
+                    TextField(MDMI18n.t("秒"), value: $retryWait, format: .number)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 80)
                         .onChange(of: retryWait) { _, new in
@@ -278,8 +278,8 @@ struct MDMConnectionPage: View {
                 }
             }
 
-            MDMSection("DNS 解析") {
-                Picker("解析方式", selection: $dns.mode) {
+            MDMSection(MDMI18n.t("DNS 解析")) {
+                Picker(MDMI18n.t("解析方式"), selection: $dns.mode) {
                     ForEach(DNSMode.allCases) { Text($0.label).tag($0) }
                 }
                 switch dns.mode {
@@ -287,21 +287,21 @@ struct MDMConnectionPage: View {
                     Text(MDMI18n.t("使用 macOS 系统 DNS；所有引擎一致。"))
                         .font(.caption).foregroundStyle(.tertiary)
                 case .custom:
-                    TextField("DNS 服务器（逗号分隔，如 1.1.1.1, 8.8.8.8）", text: $dns.servers)
+                    TextField(MDMI18n.t("DNS 服务器（逗号分隔，如 1.1.1.1, 8.8.8.8）"), text: $dns.servers)
                         .textFieldStyle(.roundedBorder)
                     Text(MDMI18n.t("启动 aria2 时传入 --async-dns-server；curl 通过 --resolve 绑定解析结果；修改后需重启下载引擎。"))
                         .font(.caption).foregroundStyle(.tertiary)
                     Text(EngineCapabilities.summary(.customDNS))
                         .font(.caption).foregroundStyle(.tertiary)
                 case .doh:
-                    TextField("DoH 地址", text: $dns.dohURL)
+                    TextField(MDMI18n.t("DoH 地址"), text: $dns.dohURL)
                         .textFieldStyle(.roundedBorder)
                     Text(MDMI18n.t("curl 引擎使用 --doh-url；aria2 与系统引擎不支持 DoH，仍走系统 DNS。"))
                         .font(.caption).foregroundStyle(.tertiary)
                     Text(EngineCapabilities.summary(.doh))
                         .font(.caption).foregroundStyle(.tertiary)
                 case .dot:
-                    TextField("DoT 主机", text: $dns.dotHost)
+                    TextField(MDMI18n.t("DoT 主机"), text: $dns.dotHost)
                         .textFieldStyle(.roundedBorder)
                     Text(MDMI18n.t("DoT 用于应用内解析与测试；curl 通过 --resolve 使用解析结果。"))
                         .font(.caption).foregroundStyle(.tertiary)
@@ -381,7 +381,7 @@ struct ExceptionEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(isNew ? "新建服务器例外" : "编辑服务器例外").font(.headline)
-            TextField("服务器（example.com 或 *.example.com）", text: $host)
+            TextField(MDMI18n.t("服务器（example.com 或 *.example.com）"), text: $host)
                 .textFieldStyle(.roundedBorder)
             Stepper("连接数：\(count)", value: $count,
                     in: 1...DownloadDefaults.maxAllowedConnections)

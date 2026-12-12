@@ -7,9 +7,9 @@ struct MDMRemotePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("让 Siphon 接收来自浏览器或自动化工具的任务。")
+            MDMPageIntro(MDMI18n.t("让 Siphon 接收来自浏览器或自动化工具的任务。"))
 
-            MDMSection("连接方式") {
+            MDMSection(MDMI18n.t("连接方式")) {
                 Toggle(MDMI18n.t("浏览器接管（原生消息）"), isOn: Binding(
                     get: { store.browserCaptureEnabled },
                     set: { store.setBrowserCaptureEnabled($0) }
@@ -43,9 +43,9 @@ struct MDMAccountsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("账号与令牌只保存在系统钥匙串，不会出现在列表或日志里。")
+            MDMPageIntro(MDMI18n.t("账号与令牌只保存在系统钥匙串，不会出现在列表或日志里。"))
 
-            MDMSection("网盘加速解析") {
+            MDMSection(MDMI18n.t("网盘加速解析")) {
                 Toggle(MDMI18n.t("启用网盘加速解析"), isOn: Binding(
                     get: { debrid.enabled },
                     set: { debrid.enabled = $0 }
@@ -58,7 +58,7 @@ struct MDMAccountsPage: View {
             }
 
             MDMSection("Click'n'Load 2") {
-                Toggle("启用本地接收（127.0.0.1:\(String(cnl.port)))", isOn: Binding(
+                Toggle(MDMI18n.t("启用本地接收（127.0.0.1:%@）", String(cnl.port)), isOn: Binding(
                     get: { cnl.enabled },
                     set: { cnl.enabled = $0 }
                 ))
@@ -73,7 +73,7 @@ struct MDMAccountsPage: View {
                 if !cnl.pending.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("待确认的链接（\(cnl.pending.count)）").font(.subheadline)
+                            Text(MDMI18n.t("待确认的链接（%@）", cnl.pending.count)).font(.subheadline)
                             Spacer()
                             Button(MDMI18n.t("全部加入")) { cnl.confirmAll() }.controlSize(.small)
                             Button(MDMI18n.t("全部忽略")) { cnl.rejectAll() }.controlSize(.small)
@@ -118,7 +118,7 @@ struct MDMAccountsPage: View {
                     .disabled(tokens[provider.id, default: ""].isEmpty)
             }
             HStack {
-                SecureField("API 令牌", text: Binding(
+                SecureField(MDMI18n.t("API 令牌"), text: Binding(
                     get: { tokens[provider.id] ?? "" },
                     set: { tokens[provider.id] = $0 }
                 ))
@@ -166,9 +166,9 @@ struct MDMSoundsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("下载完成或失败时，可以用系统通知或提示音提醒你。")
+            MDMPageIntro(MDMI18n.t("下载完成或失败时，可以用系统通知或提示音提醒你。"))
 
-            MDMSection("通知") {
+            MDMSection(MDMI18n.t("通知")) {
                 Toggle(MDMI18n.t("下载完成 / 失败时推送系统通知"), isOn: $notifyEnabled)
                     .onChange(of: notifyEnabled) { _, new in
                         UserDefaults.standard.set(new, forKey: "Siphon.notificationsEnabled")
@@ -177,7 +177,7 @@ struct MDMSoundsPage: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            MDMSection("事件提示音") {
+            MDMSection(MDMI18n.t("事件提示音")) {
                 ForEach(SoundEvent.allCases) { event in
                     HStack(spacing: 8) {
                         Toggle(event.title, isOn: enabledBinding(event))
@@ -262,10 +262,10 @@ struct MDMRegionalPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("选择界面语言、配色主题和显示大小。")
+            MDMPageIntro(MDMI18n.t("选择界面语言、配色主题和显示大小。"))
 
-            MDMSection("语言与外观") {
-                Picker("界面语言", selection: $selected) {
+            MDMSection(MDMI18n.t("语言与外观")) {
+                Picker(MDMI18n.t("界面语言"), selection: $selected) {
                     ForEach(languages) { Text($0.name).tag($0.code) }
                 }
                 .onChange(of: selected) { _, newValue in MDMI18n.shared.language = newValue }
@@ -275,7 +275,7 @@ struct MDMRegionalPage: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Picker("主题", selection: $theme.theme) {
+                Picker(MDMI18n.t("主题"), selection: $theme.theme) {
                     ForEach(MDMTheme.allCases) { Text($0.displayName).tag($0) }
                 }
                 HStack(spacing: 8) {
@@ -288,18 +288,18 @@ struct MDMRegionalPage: View {
                 Text(MDMI18n.t("可以从文件导入自己配好的配色方案。"))
                     .font(.caption).foregroundStyle(.secondary)
 
-                Picker("外观", selection: $theme.appearance) {
+                Picker(MDMI18n.t("外观"), selection: $theme.appearance) {
                     Text(MDMI18n.t("跟随系统")).tag(MDMAppearance.system)
                     Text(MDMI18n.t("浅色")).tag(MDMAppearance.light)
                     Text(MDMI18n.t("深色")).tag(MDMAppearance.dark)
                 }
 
                 VStack(alignment: .leading) {
-                    Text("界面缩放：\(Int(theme.scale * 100))%")
+                    Text(MDMI18n.t("界面缩放：%@%%", Int(theme.scale * 100)))
                     Slider(value: $theme.scale, in: 1.0...2.0, step: 0.05)
                 }
 
-                Text("共 \(MDMI18n.availableLanguages.count) 种语言，其中 \(MDMI18n.reviewedCount) 种已人工校对，带「机器翻译」标记的是自动翻译，专有名词可能不准。")
+                Text(MDMI18n.t("共 %@ 种语言，其中 %@ 种已人工校对，带「机器翻译」标记的是自动翻译，专有名词可能不准。", MDMI18n.availableLanguages.count, MDMI18n.reviewedCount))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -338,9 +338,9 @@ struct MDMProxySocksPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("设置下载时使用的网络代理。")
+            MDMPageIntro(MDMI18n.t("设置下载时使用的网络代理。"))
 
-            MDMSection("系统代理 / PAC") {
+            MDMSection(MDMI18n.t("系统代理 / PAC")) {
                 Toggle(MDMI18n.t("自动使用系统代理 / PAC 脚本"), isOn: Binding(
                     get: { ProxyRouter.shared.enabled },
                     set: { ProxyRouter.shared.enabled = $0 }))
@@ -354,18 +354,18 @@ struct MDMProxySocksPage: View {
                     get: { ProxyRouter.shared.manualEnabled },
                     set: { ProxyRouter.shared.manualEnabled = $0 }))
                 if ProxyRouter.shared.manualEnabled {
-                    Picker("类型", selection: $proxyType) {
+                    Picker(MDMI18n.t("类型"), selection: $proxyType) {
                         Text("HTTP").tag(ManualProxy.ProxyType.http)
                         Text("SOCKS5").tag(ManualProxy.ProxyType.socks5)
                     }
                     .pickerStyle(.segmented)
                     HStack {
-                        TextField("地址", text: $host).textFieldStyle(.roundedBorder)
-                        TextField("端口", text: $port).textFieldStyle(.roundedBorder).frame(width: 80)
+                        TextField(MDMI18n.t("地址"), text: $host).textFieldStyle(.roundedBorder)
+                        TextField(MDMI18n.t("端口"), text: $port).textFieldStyle(.roundedBorder).frame(width: 80)
                     }
                     HStack {
-                        TextField("用户名（可选）", text: $username).textFieldStyle(.roundedBorder)
-                        SecureField("密码（可选）", text: $password).textFieldStyle(.roundedBorder)
+                        TextField(MDMI18n.t("用户名（可选）"), text: $username).textFieldStyle(.roundedBorder)
+                        SecureField(MDMI18n.t("密码（可选）"), text: $password).textFieldStyle(.roundedBorder)
                     }
                     Button(MDMI18n.t("保存")) { save() }
                         .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty
@@ -376,7 +376,7 @@ struct MDMProxySocksPage: View {
                         .font(.caption).foregroundStyle(.tertiary)
                 }
             }
-            MDMSection("当前状态") {
+            MDMSection(MDMI18n.t("当前状态")) {
                 HStack(spacing: 8) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(statusText).font(.caption).foregroundStyle(.secondary)
@@ -434,9 +434,18 @@ struct MDMArchivesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("下载完成后自动解压，或运行你确认过的命令。")
+            MDMPageIntro(MDMI18n.t("下载完成后自动解压，或运行你确认过的命令。"))
 
-            MDMSection("归档自动解压") {
+            // `ArchiveManager.lastError` is shared by extraction and the
+            // post-process command, so it belongs to the page rather than to
+            // either section — an extraction failure used to appear under
+            // 「完成后处理命令」, where it read as a problem with the command.
+            if !archiveStatus.isEmpty {
+                Text(archiveStatus)
+                    .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+            }
+
+            MDMSection(MDMI18n.t("归档自动解压")) {
                 Toggle(MDMI18n.t("下载完成后自动解压归档文件"), isOn: Binding(
                     get: { autoExtract },
                     set: { autoExtract = $0
@@ -444,13 +453,13 @@ struct MDMArchivesPage: View {
                 Text(MDMI18n.t("支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
-            MDMSection("完成后处理命令") {
+            MDMSection(MDMI18n.t("完成后处理命令")) {
                 Toggle(MDMI18n.t("启用后处理命令"), isOn: Binding(
                     get: { postProcessEnabled },
                     set: { postProcessEnabled = $0
                           UserDefaults.standard.set($0, forKey: ArchiveManager.postProcessKey) }))
-                TextField("Shell 命令（/bin/sh -c 执行）", text: $postProcessCommand,
-                          prompt: Text("例如：mv \"$SIPHON_DIR\"/* ~/Movies/"))
+                TextField(MDMI18n.t("Shell 命令（/bin/sh -c 执行）"), text: $postProcessCommand,
+                          prompt: Text(MDMI18n.t("例如：mv \"$SIPHON_DIR\"/* ~/Movies/")))
                     .textFieldStyle(.roundedBorder)
                     .disabled(!postProcessEnabled)
                     .onChange(of: postProcessCommand) { _, v in
@@ -468,9 +477,6 @@ struct MDMArchivesPage: View {
                 Text(postProcessStatus).font(.caption).foregroundStyle(.secondary)
                 Text(MDMI18n.t("可用环境变量：$SIPHON_FILE / $SIPHON_NAME / $SIPHON_DIR。解压前校验条目路径（拒绝 ../ 与绝对路径）、符号链接及 2 GiB 展开上限，防止 Zip Slip 与解压炸弹。"))
                     .font(.caption).foregroundStyle(.tertiary)
-                if !archiveStatus.isEmpty {
-                    Text(archiveStatus).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
-                }
             }
         }
         .onAppear {

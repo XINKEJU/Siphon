@@ -71,8 +71,6 @@ struct SiphonCLI {
                 try await printJSON("/torrents/\(try requireID(Array(args.dropFirst())))")
             case "torrent-select":
                 try await torrentSelect(Array(args.dropFirst()))
-            case "torrent-rename":
-                try await torrentRename(Array(args.dropFirst()))
             case "torrent-recheck":
                 try await torrentRecheck(Array(args.dropFirst()))
             case "video-info":
@@ -130,7 +128,6 @@ struct SiphonCLI {
           torrents
           torrent-info <id>
           torrent-select <id> <index...>
-          torrent-rename <id> <index> <new-path>
           torrent-recheck <id>
           video-info <url> [--quality auto|1080p|720p|480p|audio]
           api-status
@@ -299,17 +296,6 @@ struct SiphonCLI {
             exit(1)
         }
         _ = try await post("/torrent/select", ["id": id, "indexes": indexes])
-        print("ok")
-    }
-
-    static func torrentRename(_ args: [String]) async throws {
-        let id = try requireID(args)
-        guard args.count > 2, let index = Int(args[1]) else {
-            FileHandle.standardError.write("error: use torrent-rename <id> <index> <new-path>\n".data(using: .utf8)!)
-            exit(1)
-        }
-        let newPath = args[2]
-        _ = try await post("/torrent/rename", ["id": id, "index": index, "newPath": newPath])
         print("ok")
     }
 

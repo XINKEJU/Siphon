@@ -212,4 +212,4 @@ cd macos/Resources/BrowserExtension && zip -qrX ../../build/Siphon-firefox-{VERS
   -x "manifest-firefox.json" "*.pem"
 ```
 （AMO 同样要求 `manifest.json` 的名字；提交时把 `manifest-firefox.json` 改名为 `manifest.json` 再打包，
-或用 AMO 的「源代码提交」流程。Safari 需要 Apple 开发者账号，不在此列。）
+或用 AMO 的「源代码提交」流程。Safari 需要 Apple 开发者账号与完整 Xcode，本项目已明确不做。）

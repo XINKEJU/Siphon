@@ -37,6 +37,23 @@ extension DownloadStore {
         destinationResolver.directory(for: fileName, base: base, category: category)
     }
 
+    /// Directory for a task the caller can place exactly.
+    ///
+    /// `exact` wins over category / file-type inference. Re-submitting a task we
+    /// already have (the archive "re-download" action) must land in the folder
+    /// the original landed in: that folder already *contains* the category
+    /// subfolder, so running it through `destinationDirectory` again would nest
+    /// `视频/视频` or fall back to the default download directory.
+    func taskDirectory(for fileName: String, base: URL?, category: String?,
+                       exact: URL?) -> URL {
+        if let exact {
+            // The folder may have been removed since the original finished.
+            try? FileManager.default.createDirectory(at: exact, withIntermediateDirectories: true)
+            return exact
+        }
+        return destinationDirectory(for: fileName, base: base, category: category)
+    }
+
     /// 按当前冲突策略解析目标文件；nil 表示调用方应丢弃这个任务（跳过）。
     func uniqueDestination(for fileName: String, in dir: URL? = nil) -> URL? {
         destinationResolver.uniqueDestination(

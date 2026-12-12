@@ -143,6 +143,11 @@ swiftc -o "$TMP/commands" macos/Tests/CommandRegistryTests/main.swift \
     macos/Sources/Siphon/Managers/CommandRegistry.swift
 "$TMP/commands"
 
+echo "== [1e/34] task event log (JSONL persistence + reopen) =="
+swiftc -o "$TMP/events" macos/Tests/TaskEventLogTests/main.swift \
+    macos/Sources/Siphon/Managers/TaskEventLog.swift
+"$TMP/events"
+
 echo "== [1d/34] recent speed limits (shared spec) =="
 swiftc -o "$TMP/speedrecent" macos/Tests/SpeedLimitRecentTests/main.swift \
     macos/Sources/Siphon/Managers/SpeedLimitRecent.swift
@@ -595,6 +600,55 @@ grep -Fq 'hdiutil' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
 grep -Fq 'case .sevenZip, .rar:' macos/Sources/Siphon/Managers/ArchiveManager.swift
 grep -Fq 'private func missingTool(for kind: ArchiveKind)' macos/Sources/Siphon/Managers/ArchiveManager.swift
 grep -Fq 'brew install p7zip' macos/Sources/Siphon/Managers/ArchiveManager.swift
+# Archive integrity verification + one-tap re-download must stay wired.
+grep -q 'public func verify(_ archive: URL) -> VerifyResult' macos/Sources/Siphon/Managers/ArchiveManager+Verification.swift || {
+    echo "archive integrity verification is missing" >&2; exit 1; }
+grep -q 'static func verifyCommand(for kind: ArchiveKind' macos/Sources/Siphon/Managers/ArchiveManager+Verification.swift || {
+    echo "archive verify command mapping is not testable" >&2; exit 1; }
+grep -q 'ArchiveVerifySection' macos/Sources/Siphon/Views/TaskDetailView.swift || {
+    echo "archive verify UI is not mounted on task detail" >&2; exit 1; }
+grep -q 'store.add(urlString: task.source.absoluteString' macos/Sources/Siphon/Views/TaskDetailView+ArchiveVerify.swift || {
+    echo "re-download does not resubmit the original source" >&2; exit 1; }
+# Re-download must pin the folder the original landed in. Going through the
+# save-to / category resolution again either nests 视频/视频 or drops the file
+# into the default download directory.
+grep -q 'exactDirectory: task.destination.deletingLastPathComponent()' macos/Sources/Siphon/Views/TaskDetailView+ArchiveVerify.swift || {
+    echo "re-download does not reuse the original folder" >&2; exit 1; }
+grep -q 'func taskDirectory(for fileName: String, base: URL?, category: String?,' macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Destination.swift || {
+    echo "exact-directory bypass for re-download is missing" >&2; exit 1; }
+# One archive status line for both features: an extraction failure used to be
+# rendered inside 「完成后处理命令」, where it read as a command problem.
+python3 - <<'PY'
+import io, sys
+page = io.open("macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift",
+               encoding="utf-8").read()
+start = page.index("struct MDMArchivesPage")
+end = page.find("\nstruct ", start + 10)
+body = page[start:] if end < 0 else page[start:end]
+status = body.find("Text(archiveStatus)")
+command_section = body.find('MDMSection(MDMI18n.t("完成后处理命令"))')
+if status < 0 or command_section < 0 or status > command_section:
+    sys.exit("FAIL  archive status is not shown above the post-process section")
+PY
+# aria2 has no RPC for renaming a file inside a torrent, so the operation must
+# not be advertised anywhere: it used to exist in CLI usage, the REST router,
+# the OpenAPI document and the automation schema, and every call failed.
+if grep -q 'torrent-rename\|torrentRename\|/torrent/rename\|renameFile' \
+     macos/Sources/SiphonCLI/SiphonCLI.swift \
+     macos/Sources/Siphon/Managers/DownloadStore/Control/RESTRouter.swift \
+     macos/Sources/Siphon/Managers/DownloadStore/Control/OpenAPIDocument.swift \
+     macos/Sources/Siphon/Automation/AutomationSchema.swift \
+     macos/Sources/Siphon/Engines/Torrent/TorrentBackend.swift; then
+    echo "torrent-rename is advertised again but every backend call fails" >&2; exit 1
+fi
+# The other helpers have no checksummed standalone build; the honest one-tap
+# path is a fixed Homebrew command the user reviews in Terminal.
+grep -q 'static func homebrewPath()' macos/Sources/Siphon/Managers/ExternalTools.swift || {
+    echo "Homebrew detection for helper install is missing" >&2; exit 1; }
+grep -q 'openHomebrewInstall(for tool: ExternalTool)' macos/Sources/Siphon/Managers/ExternalTools.swift || {
+    echo "Homebrew install handoff is missing" >&2; exit 1; }
+grep -q '在终端安装' macos/Sources/Siphon/Views/SettingsIntegrationView+Tools.swift || {
+    echo "Terminal install button is not mounted" >&2; exit 1; }
 ! grep -Fq 'rar 暂不支持' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.
@@ -685,6 +739,7 @@ PY
 swiftc -o "$TMP/archivesafety" macos/Tests/ArchiveSafetyTests/main.swift \
     macos/Sources/Siphon/Managers/ArchiveManager.swift \
     macos/Sources/Siphon/Managers/ArchiveManager+PostProcessing.swift \
+    macos/Sources/Siphon/Managers/ArchiveManager+Verification.swift \
     macos/Sources/Siphon/Protocols/ContentDisposition.swift
 "$TMP/archivesafety" "$TMP/traversal.zip" "$TMP/symlink.zip" "$TMP/clean.zip"
 
@@ -767,6 +822,11 @@ grep -q 'TaskEventLog.shared.record' \
     echo "task event stream is not fed by state transitions" >&2; exit 1; }
 ! grep -q 'events = \[\]' macos/Sources/Siphon/MDM/ProductContract.swift || {
     echo "progress snapshot still hard-codes an empty event stream" >&2; exit 1; }
+# Events must survive a restart: JSONL persistence + reopen hook.
+grep -q 'task-events.jsonl' macos/Sources/Siphon/Managers/TaskEventLog.swift || {
+    echo "task event log is not persisted" >&2; exit 1; }
+grep -q 'init(directory: URL?)' macos/Sources/Siphon/Managers/TaskEventLog.swift || {
+    echo "task event log has no testable storage hook" >&2; exit 1; }
 grep -q 'speed: Int64(speeds' \
     macos/Sources/Siphon/Engines/NativeHTTP/SegmentCoordinator.swift || {
     echo "segment speed is not exposed to the progress window" >&2; exit 1; }
@@ -1198,7 +1258,6 @@ PY
 grep -q "struct PackageNode" macos/Sources/Siphon/Package/PackageNode.swift
 grep -q "enum PackageResolver" macos/Sources/Siphon/Package/PackageResolver.swift
 grep -q "struct RemoteZIPReader" macos/Sources/Siphon/Protocols/RemoteZIPReader.swift
-grep -q "enum ArchiveTestRepairService" macos/Sources/Siphon/Managers/ArchiveTestRepairService.swift
 grep -q "class CnLService" macos/Sources/Siphon/Protocols/CnLService.swift
 grep -q "enum CnLCrypto" macos/Sources/Siphon/Protocols/CnLPayload.swift
 grep -q "protocol DebridProvider" macos/Sources/Siphon/Managers/DebridService.swift
@@ -1241,13 +1300,12 @@ swiftc -o "$TMP/sites" macos/Tests/SiteAdapterTests/main.swift \
     macos/Sources/Siphon/SiteAdapters/SiteAdapters.swift
 "$TMP/sites"
 
-echo "== stage 2 tests: package tree, remote zip, archive repair, CnL, debrid =="
+echo "== stage 2 tests: package tree, remote zip, CnL, debrid =="
 python3 macos/Tests/fixtures/make_stage2_fixtures.py >/dev/null
 swiftc -o "$TMP/stage2" macos/Tests/Stage2Tests/main.swift \
     macos/Sources/Siphon/Package/PackageNode.swift \
     macos/Sources/Siphon/Package/PackageResolver.swift \
     macos/Sources/Siphon/Protocols/RemoteZIPReader.swift \
-    macos/Sources/Siphon/Managers/ArchiveTestRepairService.swift \
     macos/Sources/Siphon/Protocols/CnLPayload.swift \
     macos/Sources/Siphon/Managers/DebridService.swift \
     macos/Sources/Siphon/Managers/Keychain.swift \
@@ -1286,7 +1344,7 @@ grep -Fq '已连接 \(connectedBrowsers) 个浏览器' macos/Sources/Siphon/View
 # bootstrap token. Hiding its switch in simple mode would make "开始连接" a
 # no-op, so the plain-language toggle must stay on the surface and the primary
 # action must enable capture itself.
-grep -Fq 'Toggle("让浏览器里的下载交给 Siphon"' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
+grep -Fq 'Toggle(MDMI18n.t("让浏览器里的下载交给 Siphon")' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 ! grep -Fq 'autoEnableCaptureIfNeeded()' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 grep -Fq '注意：「让浏览器里的下载交给 Siphon」目前是关闭的' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
@@ -1302,11 +1360,11 @@ echo "== settings visual consistency guards =="
 grep -Fq 'struct MDMPageIntro' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'init(_ text: String) { self.text = text }' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 grep -Fq 'Section("连接状态")' macos/Sources/Siphon/Views/BrowserExtensionSettingsView.swift
-grep -Fq 'MDMSection("通知")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection("事件提示音")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection("语言与外观")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection("连接方式")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection("网盘加速解析")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection(MDMI18n.t("通知")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection(MDMI18n.t("事件提示音")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection(MDMI18n.t("语言与外观")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection(MDMI18n.t("连接方式")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'MDMSection(MDMI18n.t("网盘加速解析")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 ! grep -q '        Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 ! grep -q 'formStyle(.grouped)' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
 ! grep -q 'glassCard' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift

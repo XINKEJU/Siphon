@@ -59,11 +59,11 @@ curl -X POST http://127.0.0.1:17801/jsonrpc \
 - **`out` 只保留最后一段文件名**：远程调用者不能用 `../../etc/x` 跳出下载目录。`header`（`"Name: value"` 数组）、`referer`、`user-agent` 翻译成引擎认识的请求头。
 - **没实现的就报没实现**：BT 专用方法（`addTorrent` 等）返回 `-32601`，而不是返回一个看似成功的空结果。`split` / `max-connection-per-server` 被接受但忽略——连接数由引擎自己的 `SegmentAdvisor` 决定，谎报一个数字只会误导客户端。
 
-API 自描述有两个入口：`GET /schema` 是项目自己的版本化命令契约（CLI / MCP / 远程客户端共用），`GET /openapi.json` 是标准 OpenAPI 3.1 描述（26 条已实现路径、bearer 认证、请求体 schema），用来生成 SDK 或让 AI 客户端自发现能力。`verify.sh` 断言 OpenAPI 里声明的每条路径在 `RESTRouter` 中确有对应分支，避免文档漂移。
+API 自描述有两个入口：`GET /schema` 是项目自己的版本化命令契约（CLI / MCP / 远程客户端共用），`GET /openapi.json` 是标准 OpenAPI 3.1 描述（25 条已实现路径、bearer 认证、请求体 schema），用来生成 SDK 或让 AI 客户端自发现能力。`verify.sh` 断言 OpenAPI 里声明的每条路径在 `RESTRouter` 中确有对应分支，避免文档漂移。
 
 ### 命令行与启动开关
 
-`SiphonCLI` 覆盖 29 个命令入口（另有 `info` / `delete` / `-v` 等别名）（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-rename` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：
+`SiphonCLI` 覆盖 27 条命令分支（`get`/`info`、`remove`/`delete`、`pause`/`resume`、`start`/`stop`、`--version`/`-v` 等别名共用分支）（`add` / `list` / `get` / `status` / `pause` / `resume` / `priority` / `pause-all` / `resume-all` / `remove` / `remove-completed` / `start-queue` / `stop-queue` / `queues` / `config` / `config-set` / `torrents` / `torrent-info` / `torrent-select` / `torrent-recheck` / `video-info` / `api-status` / `schema` …），退出码固定为 0 成功 / 1 用法错误 / 2 无法连接 / 3 API 错误 / 4 鉴权失败：
 
 ```bash
 export SIPHON_TOKEN=$(cat "$HOME/Library/Application Support/Siphon/local-api-token")

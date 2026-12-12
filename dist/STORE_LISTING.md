@@ -116,13 +116,9 @@ Siphon Connector is the browser extension for Siphon Download Manager, enabling 
 6. 填写隐私政策
 7. 提交审核（通常 1-7 个工作日）
 
-### Safari Web Extension
-Safari 扩展需要通过 Mac App Store 提交，需要：
-1. Apple Developer Program 会员资格（$99/年）
-2. 使用 Xcode 的 Safari Web Extension 模板包装
-3. 通过 App Store Connect 提交
+### Safari Web Extension（不做）
 
-**注意：** Safari 扩展需要额外的 Xcode 项目包装，建议单独处理。
+本项目**不做 Safari 扩展**（2026-12-12 决定）。若将来重启，需要：Apple Developer Program 会员资格（$99/年）、用 Xcode 的 Safari Web Extension 模板包装、经 App Store Connect 提交；`dist/safari/` 因此保持为空。
 
 ## 隐私政策模板
 

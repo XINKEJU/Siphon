@@ -51,12 +51,12 @@ struct AddTaskView: View {
 
             Form {
                 Section {
-                    TextField("链接（可多行，每行一个）", text: $urlString, prompt: Text("https://… / thunder:// / ipfs:// / s3:// / img_{001..100}.jpg"), axis: .vertical)
+                    TextField(MDMI18n.t("链接（可多行，每行一个）"), text: $urlString, prompt: Text("https://… / thunder:// / ipfs:// / s3:// / img_{001..100}.jpg"), axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...6)
                         .onChange(of: urlString) { _, v in updateDetection(v) }
 
-                    LabeledContent("下载引擎", value: detected.transport.displayName)
+                    LabeledContent(MDMI18n.t("下载引擎"), value: detected.transport.displayName)
 
                     Text(URINormalizer.capabilitySummary)
                         .font(.caption2)
@@ -67,11 +67,11 @@ struct AddTaskView: View {
                         BatchSequencePanel(urlString: $urlString)
                     }
 
-                    TextField("文件名（可选）", text: $name)
+                    TextField(MDMI18n.t("文件名（可选）"), text: $name)
                         .textFieldStyle(.roundedBorder)
 
                     if videoSite {
-                        Picker("视频画质", selection: $ytdlpQuality) {
+                        Picker(MDMI18n.t("视频画质"), selection: $ytdlpQuality) {
                             ForEach(YtDlpResolver.Quality.allCases) { q in
                                 Text(q.label).tag(q)
                             }
@@ -85,12 +85,12 @@ struct AddTaskView: View {
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
 
-                    Picker("队列", selection: $queueName) {
+                    Picker(MDMI18n.t("队列"), selection: $queueName) {
                         ForEach(store.queues.queues) { q in
                             Text(q.name).tag(q.name)
                         }
                     }
-                    Picker("优先级", selection: $priority) {
+                    Picker(MDMI18n.t("优先级"), selection: $priority) {
                         Text(MDMI18n.t("低（-1）")).tag(-1)
                         Text(MDMI18n.t("普通（0）")).tag(0)
                         Text(MDMI18n.t("高（1）")).tag(1)
@@ -118,13 +118,13 @@ struct AddTaskView: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
 
-                    TextField("代理（可选，如 http://host:port 或 socks5://host:port）", text: $proxy)
+                    TextField(MDMI18n.t("代理（可选，如 http://host:port 或 socks5://host:port）"), text: $proxy)
                         .textFieldStyle(.roundedBorder)
                     Text(MDMI18n.t("留空跟随全局代理；填 direct 则本任务直连。"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
 
-                    TextField("校验和（可选）", text: $checksumText)
+                    TextField(MDMI18n.t("校验和（可选）"), text: $checksumText)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
                     Text(MDMI18n.t("下载完成后自动校验，不符则自动重下一次。支持 sha512:/sha384:/sha256:/sha1:/md5: 前缀；纯十六进制串按 SHA-256 处理。"))
@@ -259,11 +259,11 @@ private struct BatchSequencePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("模板（用 * 代表序号）", text: $template,
+            TextField(MDMI18n.t("模板（用 * 代表序号）"), text: $template,
                       prompt: Text("https://example.com/file_*.jpg"))
                 .textFieldStyle(.roundedBorder)
 
-            Picker("序列", selection: $mode) {
+            Picker(MDMI18n.t("序列"), selection: $mode) {
                 ForEach(Mode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -305,7 +305,7 @@ private struct BatchSequencePanel: View {
                     .textFieldStyle(.roundedBorder).frame(width: 56)
             }
         case .list:
-            TextField("用逗号或空格分隔，如 hd,sd,原画", text: $list)
+            TextField(MDMI18n.t("用逗号或空格分隔，如 hd,sd,原画"), text: $list)
                 .textFieldStyle(.roundedBorder)
         }
     }

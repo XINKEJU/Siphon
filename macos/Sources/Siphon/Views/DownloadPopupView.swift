@@ -74,7 +74,7 @@ struct DownloadPopupView: View {
                     .font(theme.font(size: 16))
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Siphon 下载").font(theme.font(size: 12, weight: .semibold))
+                    Text(MDMI18n.t("Siphon 下载")).font(theme.font(size: 12, weight: .semibold))
                     Text(headerSubtitle)
                         .font(theme.font(size: 10))
                         .foregroundStyle(.secondary)
@@ -91,7 +91,7 @@ struct DownloadPopupView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("收起这个弹窗（下载继续进行）")
+            .help(MDMI18n.t("收起这个弹窗（下载继续进行）"))
         }
         .padding(.horizontal, 13)
         .frame(height: 46)
@@ -117,7 +117,7 @@ struct DownloadPopupView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("实时速度").font(.caption).foregroundStyle(.secondary)
+                    Text(MDMI18n.t("实时速度")).font(.caption).foregroundStyle(.secondary)
                     Text(Formatting.speed(store.aggregateSpeed))
                         .font(.system(size: theme.scaled(28), weight: .semibold, design: .rounded))
                         .monospacedDigit()
@@ -131,9 +131,9 @@ struct DownloadPopupView: View {
                     .allowsHitTesting(false)
             }
             HStack(spacing: 10) {
-                Text("峰值 \(Formatting.speed(peak))")
-                Text("平均 \(Formatting.speed(average))")
-                Text("\(active) 个活动中")
+                Text(MDMI18n.t("峰值 %@", Formatting.speed(peak)))
+                Text(MDMI18n.t("平均 %@", Formatting.speed(average)))
+                Text(MDMI18n.t("%@ 个活动中", active))
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.tertiary)
@@ -151,7 +151,7 @@ struct DownloadPopupView: View {
         let speed = store.aggregateSpeed
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
-                Text("总进度").font(.caption).foregroundStyle(.secondary)
+                Text(MDMI18n.t("总进度")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text(total > 0 ? Formatting.percent(fraction) : "大小未知")
                     .font(.system(size: theme.scaled(14), weight: .semibold, design: .rounded))
@@ -211,7 +211,7 @@ struct DownloadPopupView: View {
                 PopupProgressTrack(fraction: task.progress.totalBytes > 0 ? task.progress.percent : nil)
                     .allowsHitTesting(false)
 
-                Text("分段进度").font(.caption2).foregroundStyle(.secondary)
+                Text(MDMI18n.t("分段进度")).font(.caption2).foregroundStyle(.secondary)
                 PopupSegmentBar(taskID: task.id, connectionCount: task.connections)
                     .allowsHitTesting(false)
 
@@ -234,7 +234,7 @@ struct DownloadPopupView: View {
         let recent = Array(store.tasks.suffix(6).reversed())
         if recent.count > 1 {
             VStack(alignment: .leading, spacing: 5) {
-                Text("最近任务").font(.caption).foregroundStyle(.secondary)
+                Text(MDMI18n.t("最近任务")).font(.caption).foregroundStyle(.secondary)
                 ForEach(recent) { task in
                     PopupTaskRow(task: task, isFocused: task.id == focusTask?.id) {
                         focus.taskID = task.id
@@ -249,9 +249,9 @@ struct DownloadPopupView: View {
             Image(systemName: "tray.and.arrow.down")
                 .font(theme.font(size: 34))
                 .foregroundStyle(.tertiary)
-            Text("还没有下载任务")
+            Text(MDMI18n.t("还没有下载任务"))
                 .font(.headline)
-            Text("浏览器接管、剪贴板链接或手动新建下载后，这里会立即显示速度、总进度和分段进度。")
+            Text(MDMI18n.t("浏览器接管、剪贴板链接或手动新建下载后，这里会立即显示速度、总进度和分段进度。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

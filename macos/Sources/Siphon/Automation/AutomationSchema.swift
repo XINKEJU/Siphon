@@ -52,16 +52,6 @@ public enum AutomationSchema {
                 "required": ["id", "indexes"],
                 "additionalProperties": false,
             ],
-            "torrentRename": [
-                "type": "object",
-                "properties": [
-                    "id": ["type": "string", "format": "uuid"],
-                    "index": ["type": "integer", "minimum": 1],
-                    "newPath": ["type": "string", "minLength": 1],
-                ],
-                "required": ["id", "index", "newPath"],
-                "additionalProperties": false,
-            ],
             "speedLimit": [
                 "type": "object",
                 "properties": [

@@ -258,20 +258,6 @@ final class RESTRouter {
             }
             let applied = await store.applyBTFileSelection(id, indexes: indexes)
             return applied ? reply(["ok": true]) : fail("conflict", "selection rejected")
-        case ("POST", "/torrent/rename"):
-            guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                  let idString = json["id"] as? String, let id = UUID(uuidString: idString),
-                  let index = json["index"] as? Int,
-                  let newPath = json["newPath"] as? String, !newPath.isEmpty else {
-                return fail("invalid_params", "missing id, index or newPath")
-            }
-            guard let backend = store.torrentBackend else { return fail("upstream_failure", "torrent backend unavailable") }
-            do {
-                try await backend.renameFile(taskID: id, index: index, newPath: newPath)
-                return reply(["ok": true])
-            } catch {
-                return fail("upstream_failure", error.localizedDescription)
-            }
         case ("POST", "/torrent/recheck"):
             guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                   let idString = json["id"] as? String, let id = UUID(uuidString: idString) else {

@@ -53,7 +53,7 @@ open build/Siphon.app
 - 提交前：`./scripts/verify.sh`（34 步，含真实 aria2 RPC 与协议矩阵端到端）。必须直接运行，不要接 `tail`——退出码会被管道覆盖。
 - 新增能力要同时补一条机械断言，见 [TESTING.md](docs/TESTING.md#给改动补一条断言)。
 
-**Rust 独立构建链**：`rust/` 是独立 Cargo workspace，根级 `scripts/verify.sh` 不扫描它。改动 Rust 代码时按 [rust/README.md](rust/README.md) 与 [rust/docs/DEVELOPMENT.md](rust/docs/DEVELOPMENT.md) 单独运行 `cargo test --manifest-path rust/Cargo.toml`；不要把它算进「零第三方 Swift 包」的约束。
+**三端独立构建链**：根级 `scripts/verify.sh` / `build-app.sh` 只覆盖 macOS 端。`rust/` 是独立 Cargo workspace，改动时按 [rust/README.md](rust/README.md) 与 [rust/docs/DEVELOPMENT.md](rust/docs/DEVELOPMENT.md) 单独运行 `cargo test --manifest-path rust/Cargo.toml`；`windows/` 是独立的 .NET 解决方案，按 [windows/README.md](windows/README.md) 用 `dotnet build windows\Siphon.sln -p:Platform=x64` 构建、`windows/scripts/regression.ps1` 跑回归。不要把这两端算进「零第三方 Swift 包」或 macOS 的验证步骤。
 
 ## 代码组织规范
 
@@ -71,7 +71,7 @@ open build/Siphon.app
 
 每次改动后先跑 `./scripts/typecheck.sh`（约 40 秒，全 target 类型检查），提交前跑 `./scripts/verify.sh`（完整回归）。
 
-**当前状态**：`macos/Sources/` 下共 255 个 Swift 源文件（另 38 个测试文件）；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 为 496 行），3 份由 `tools/i18n/write_ui_catalogs.py` 生成的语言目录各 566 行。
+**当前状态**：`macos/Sources/` 下共 257 个 Swift 源文件（另 39 个测试文件）；业务源码单文件 ≤ 500 行（最大 `AppDelegate.swift` 为 496 行），3 份由 `tools/i18n/write_ui_catalogs.py` 生成的语言目录各 692 行。
 
 **拆分后的两项硬性约束**：
 

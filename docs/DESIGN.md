@@ -45,7 +45,7 @@
 | 扩展捕获判定 | 按 App 的 `rules` 判断类型、站点、地址、最小体积、种子与 `opened`；自动捕获先暂停浏览器副本，App 接受后才取消，失败则恢复 |
 | 扩展 51 个 locale | `macos/Resources/BrowserExtension/_locales/`（当前）：51 个 Chrome WebExtension `_locales` 语言目录，简繁英人工文案、其余回退英文；生成器 `tools/i18n/extension_locales.py` |
 
-**边界**：MDM 的 87 种语言选择器与 RTL 已迁入（92 个语言 TSV + manifest；选择器 87 语言）；仍未移植的是 gallery-dl 图库对话框、Safari 扩展包装（需 Apple 开发者账号）、签名/公证凭据与官网/基准营销站。这些属于 MDM 生态层，不影响本机的下载核心。
+**边界**：MDM 的 87 种语言选择器与 RTL 已迁入（92 个语言 TSV + manifest；选择器 87 语言）；仍未移植的是 gallery-dl 图库对话框与官网/基准营销站；Safari 扩展包装（需 Apple 开发者账号与完整 Xcode）与签名/公证（需 Developer ID）已明确不做。这些属于 MDM 生态层，不影响本机的下载核心。
 
 ---
 

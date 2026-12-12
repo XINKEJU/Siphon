@@ -59,7 +59,7 @@ extension NativeMessagingServer {
         if method == "GET" && path == "/torrents" { return true }
         if method == "GET" && path.hasPrefix("/torrents/") { return true }
         if method == "POST"
-            && ["/torrent/select", "/torrent/rename", "/torrent/recheck"].contains(path) {
+            && ["/torrent/select", "/torrent/recheck"].contains(path) {
             return true
         }
         return false

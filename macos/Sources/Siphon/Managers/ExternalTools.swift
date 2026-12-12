@@ -68,6 +68,15 @@ public enum ExternalTool: String, CaseIterable, Identifiable, Sendable {
     /// publishes a stable, checksummed macOS standalone build.
     public var supportsDirectInstall: Bool { self == .ytdlp }
 
+    /// Homebrew path, if installed. Used offer a real one-tap install for the
+    /// other three tools instead of a bare copy-this-command hint.
+    public static func homebrewPath() -> String? {
+        for candidate in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+
     private var overrideKey: String {
         switch self {
         case .ytdlp: return YtDlpResolver.customPathKey
@@ -233,6 +242,33 @@ public enum ToolInstaller {
         var installedTool = ExternalTool.ytdlp
         installedTool.customPath = target.path
         return InstallResult(path: target.path, asset: asset)
+    }
+
+    /// Opens Terminal with a ready-to-run Homebrew command for `tool`.
+    /// The command is a fixed per-case literal (never user input), and the user
+    /// reviews and presses Return themselves — no unverified binary is installed
+    /// silently. Returns false when Homebrew is not installed.
+    @discardableResult
+    public static func openHomebrewInstall(for tool: ExternalTool) -> Bool {
+        guard let brew = ExternalTool.homebrewPath() else { return false }
+        let command: String
+        switch tool {
+        case .ytdlp: command = "\(brew) install yt-dlp"
+        case .ffmpeg: command = "\(brew) install ffmpeg"
+        case .gallerydl: command = "\(brew) install gallery-dl"
+        case .sevenzip: command = "\(brew) install p7zip"
+        }
+        let script = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("siphon-install-\(tool.rawValue).command")
+        let body = "#!/bin/sh\nclear\nprintf '%s\\n' \"$ \(command)\"\n\(command)\nprintf '\\nPress Return to close this window...\\n'\nread _\n"
+        try? body.write(to: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                               ofItemAtPath: script.path)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-a", "Terminal", script.path]
+        try? proc.run()
+        return true
     }
 
     private static func isAppleSilicon() -> Bool {

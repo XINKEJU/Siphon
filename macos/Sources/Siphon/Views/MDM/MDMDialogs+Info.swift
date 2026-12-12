@@ -30,14 +30,14 @@ struct MDMRecentDialog: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("最近下载").font(.headline)
+                Text(MDMI18n.t("最近下载")).font(.headline)
                 Spacer()
-                Text("\(recent.count) 项").font(.caption).foregroundStyle(.secondary)
+                Text(MDMI18n.t("%@ 项", recent.count)).font(.caption).foregroundStyle(.secondary)
             }
 
             if recent.isEmpty {
                 ContentUnavailableView("还没有完成的下载", systemImage: "clock",
-                                       description: Text("任务完成后会按完成时间出现在这里。"))
+                                       description: Text(MDMI18n.t("任务完成后会按完成时间出现在这里。")))
                     .frame(height: 260)
             } else {
                 ScrollView {
@@ -87,9 +87,9 @@ struct MDMRecentDialog: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
-            Button("打开") { store.openWithDefaultApp(task) }
+            Button(MDMI18n.t("打开")) { store.openWithDefaultApp(task) }
                 .disabled(!FileManager.default.fileExists(atPath: task.destination.path))
-            Button("显示") {
+            Button(MDMI18n.t("显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([task.destination])
             }
             .disabled(!FileManager.default.fileExists(atPath: task.destination.path))
@@ -165,7 +165,7 @@ struct MDMShortcutsDialog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("键盘快捷键").font(.headline)
+            Text(MDMI18n.t("键盘快捷键")).font(.headline)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -195,7 +195,7 @@ struct MDMShortcutsDialog: View {
             .frame(height: 360)
 
             HStack {
-                Text("MDM 文档中的 Ctrl 在 macOS 上对应 ⌘。")
+                Text(MDMI18n.t("MDM 文档中的 Ctrl 在 macOS 上对应 ⌘。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(MDMI18n.t("action.close")) { isPresented = false }

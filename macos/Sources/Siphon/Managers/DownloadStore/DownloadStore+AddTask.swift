@@ -27,12 +27,14 @@ extension DownloadStore {
     public func add(urlString: String, name: String? = nil, queueName: String = "Default",
                     options: [String: String] = [:], checksum: String? = nil,
                     mirrors: [String] = [], priority: Int = 0,
+                    exactDirectory: URL? = nil,
                     ytdlpQuality: YtDlpResolver.Quality = .auto) {
         DiagnosticLog.shared.log("submit \(urlString)")
         Task {
             await addNormalized(urlString: urlString, name: name,
                                 queueName: queueName, options: options, checksum: checksum,
                                 mirrors: mirrors, priority: priority,
+                                exactDirectory: exactDirectory,
                                 ytdlpQuality: ytdlpQuality)
         }
     }
@@ -48,6 +50,7 @@ extension DownloadStore {
                               category: String? = nil,
                               note: String? = nil,
                               directory: URL? = nil,
+                              exactDirectory: URL? = nil,
                               ytdlpQuality: YtDlpResolver.Quality = .auto) async {
         let mirrorURLs = mirrors.compactMap { URL(string: $0) }
         // gopeed-style GitHub acceleration: mirror candidates are appended to
@@ -88,7 +91,8 @@ extension DownloadStore {
             let fileName = SiteRuleStore.shared.adjustedFileName(baseName, for: resolved.url)
             guard let destination = uniqueDestination(
                 for: fileName,
-                in: destinationDirectory(for: fileName, base: directory, category: category)) else {
+                in: taskDirectory(for: fileName, base: directory,
+                                 category: category, exact: exactDirectory)) else {
                 lastError = "文件已存在，已按冲突策略跳过：\(fileName)"
                 return
             }
@@ -123,7 +127,8 @@ extension DownloadStore {
                 enqueueMedias(medias, queueName: queueName, options: options,
                               checksum: checksum, customName: name,
                               priority: priority, category: category,
-                              note: note, directory: directory, quality: ytdlpQuality)
+                              note: note, directory: directory,
+                              exactDirectory: exactDirectory, quality: ytdlpQuality)
                 lastError = nil
                 return
             } catch {
@@ -138,7 +143,8 @@ extension DownloadStore {
             let rawName = (name?.isEmpty == false ? name! : nil)
                 ?? (u.lastPathComponent.isEmpty ? (u.host ?? "gallery") : u.lastPathComponent)
             let folder = ContentDisposition.safeName(rawName) ?? "gallery"
-            let parent = destinationDirectory(for: folder, base: directory, category: category)
+            let parent = taskDirectory(for: folder, base: directory,
+                             category: category, exact: exactDirectory)
             if let destination = uniqueDestination(for: folder, in: parent) {
                 add(DownloadTask(name: destination.lastPathComponent, source: u,
                                  destination: destination, queueName: queueName,
@@ -176,7 +182,8 @@ extension DownloadStore {
                 let fileName = SiteRuleStore.shared.adjustedFileName(baseName, for: req.url)
                 guard let destination = uniqueDestination(
                     for: fileName,
-                    in: destinationDirectory(for: fileName, base: directory, category: category)) else {
+                    in: taskDirectory(for: fileName, base: directory,
+                                 category: category, exact: exactDirectory)) else {
                     skipped = fileName
                     continue
                 }
@@ -214,7 +221,7 @@ extension DownloadStore {
                                options: [String: String], checksum: String?,
                                customName: String?, priority: Int = 0,
                                category: String? = nil, note: String? = nil,
-                               directory: URL? = nil,
+                               directory: URL? = nil, exactDirectory: URL? = nil,
                                quality: YtDlpResolver.Quality = .auto) {
         for (index, media) in medias.enumerated() {
             let sanitizedTitle = media.title
@@ -250,7 +257,8 @@ extension DownloadStore {
             fileName = SiteRuleStore.shared.adjustedFileName(fileName, for: src)
             guard let destination = uniqueDestination(
                 for: fileName,
-                in: destinationDirectory(for: fileName, base: directory, category: category)) else { continue }
+                in: taskDirectory(for: fileName, base: directory,
+                                 category: category, exact: exactDirectory)) else { continue }
             let task = DownloadTask(name: destination.lastPathComponent,
                                     source: src,
                                     destination: destination,

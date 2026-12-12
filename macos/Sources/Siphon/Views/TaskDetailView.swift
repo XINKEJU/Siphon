@@ -12,6 +12,7 @@ struct TaskDetailView: View {
     @State private var plannedStart = Date().addingTimeInterval(3600)
     @State private var proxyMode = ProxyMode.global
     @State private var proxyText = ""
+    @State private var archiveVerifyResult: ArchiveManager.VerifyResult?
 
     /// Mirrors the three states `Siphon.Proxy` can express. `nil` (absent) is
     /// distinct from `direct`, so they cannot share a case.
@@ -45,18 +46,18 @@ struct TaskDetailView: View {
 
             Form {
                 Section(MDMI18n.t("进度")) {
-                    LabeledContent("状态", value: task.state.displayName)
+                    LabeledContent(MDMI18n.t("状态"), value: task.state.displayName)
                     ProgressView(value: task.progress.percent)
-                        .accessibilityLabel("进度")
+                        .accessibilityLabel(MDMI18n.t("进度"))
                         .accessibilityValue(Formatting.percent(task.progress.percent))
-                    LabeledContent("已完成", value: Formatting.percent(task.progress.percent))
-                    LabeledContent("大小", value: "\(Formatting.bytes(task.progress.downloadedBytes)) / \(Formatting.bytes(task.progress.totalBytes))")
-                    LabeledContent("速度", value: Formatting.speed(task.progress.speedBytesPerSec))
-                    LabeledContent("剩余时间", value: Formatting.eta(downloaded: task.progress.downloadedBytes,
+                    LabeledContent(MDMI18n.t("已完成"), value: Formatting.percent(task.progress.percent))
+                    LabeledContent(MDMI18n.t("大小"), value: "\(Formatting.bytes(task.progress.downloadedBytes)) / \(Formatting.bytes(task.progress.totalBytes))")
+                    LabeledContent(MDMI18n.t("速度"), value: Formatting.speed(task.progress.speedBytesPerSec))
+                    LabeledContent(MDMI18n.t("剩余时间"), value: Formatting.eta(downloaded: task.progress.downloadedBytes,
                                                                  total: task.progress.totalBytes,
                                                                  speed: task.progress.speedBytesPerSec))
                     if task.progress.connectedPeers > 0 {
-                        LabeledContent("连接数", value: "\(task.progress.connectedPeers)")
+                        LabeledContent(MDMI18n.t("连接数"), value: "\(task.progress.connectedPeers)")
                     }
                     if task.state == .completed {
                         Button {
@@ -96,7 +97,7 @@ struct TaskDetailView: View {
                     Stepper(value: Binding(
                         get: { task.connections },
                         set: { store.setTaskConnections(task.id, $0) }), in: 1...32) {
-                        Text("并发连接：\(task.connections)")
+                        Text(MDMI18n.t("并发连接：%@", task.connections))
                     }
                     if task.connections > 16 {
                         Text(MDMI18n.t("并发超过 16 可能被服务器限流或拒绝（403 / 429），建议保持在 8 左右。"))
@@ -117,7 +118,7 @@ struct TaskDetailView: View {
                         }
                     }
                     if let startAt = task.startAt {
-                        LabeledContent("当前定时",
+                        LabeledContent(MDMI18n.t("当前定时"),
                                        value: startAt.formatted(date: .abbreviated, time: .shortened))
                         Button(MDMI18n.t("取消定时")) { store.setTaskStartAt(task.id, nil) }
                     }
@@ -126,7 +127,7 @@ struct TaskDetailView: View {
                 }
 
                 Section(MDMI18n.t("代理")) {
-                    Picker("使用", selection: $proxyMode) {
+                    Picker(MDMI18n.t("使用"), selection: $proxyMode) {
                         Text(MDMI18n.t("跟随全局代理")).tag(ProxyMode.global)
                         Text(MDMI18n.t("直连（绕过代理）")).tag(ProxyMode.direct)
                         Text(MDMI18n.t("自定义")).tag(ProxyMode.custom)
@@ -142,7 +143,7 @@ struct TaskDetailView: View {
                     }
                     if proxyMode == .custom {
                         HStack {
-                            TextField("http://host:port 或 socks5://host:port",
+                            TextField(MDMI18n.t("http://host:port 或 socks5://host:port"),
                                       text: $proxyText)
                                 .textFieldStyle(.roundedBorder)
                             Button(MDMI18n.t("应用")) { store.setTaskProxy(task.id, proxyText) }
@@ -158,19 +159,19 @@ struct TaskDetailView: View {
                 }
 
                 Section(MDMI18n.t("任务信息")) {
-                    LabeledContent("队列", value: task.queueName)
-                    Picker("优先级", selection: Binding(
+                    LabeledContent(MDMI18n.t("队列"), value: task.queueName)
+                    Picker(MDMI18n.t("优先级"), selection: Binding(
                         get: { task.priority },
                         set: { store.setTaskPriority(task.id, $0) })) {
                         Text(MDMI18n.t("低")).tag(-1)
                         Text(MDMI18n.t("普通")).tag(0)
                         Text(MDMI18n.t("高")).tag(1)
                     }
-                    LabeledContent("引擎", value: task.ytdlp ? "yt-dlp" : task.protocol.transport.displayName)
+                    LabeledContent(MDMI18n.t("引擎"), value: task.ytdlp ? "yt-dlp" : task.protocol.transport.displayName)
                     if task.ytdlp {
-                        LabeledContent("下载画质", value: task.ytdlpFormat ?? "自动")
+                        LabeledContent(MDMI18n.t("下载画质"), value: task.ytdlpFormat ?? "自动")
                     }
-                    LabeledContent("创建时间", value: task.createdAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent(MDMI18n.t("创建时间"), value: task.createdAt.formatted(date: .abbreviated, time: .shortened))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(MDMI18n.t("来源（规范化后）")).font(.caption).foregroundStyle(.secondary)
                         Text(task.source.absoluteString)
@@ -196,6 +197,10 @@ struct TaskDetailView: View {
                             .textSelection(.enabled)
                             .lineLimit(2)
                             .truncationMode(.middle)
+                    }
+                    if task.state == .completed,
+                       ArchiveManager.shared.kind(of: task.destination) != .unknown {
+                        ArchiveVerifySection(task: task, result: $archiveVerifyResult)
                     }
                     if store.checksumUnverified.contains(task.id) {
                         Text(MDMI18n.t("校验和未验证：目标为目录、多文件产物或文件缺失，没有单一文件可校验。"))
@@ -331,7 +336,7 @@ private struct HLSQualitySection: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button(MDMI18n.t("读取画质列表")) { Task { await load() } }
             } else {
-                Picker("画质", selection: Binding(
+                Picker(MDMI18n.t("画质"), selection: Binding(
                     get: { task.hlsBandwidth },
                     set: { store.setHLSBandwidth(task.id, $0) })) {
                     Text(MDMI18n.t("最高（自动）")).tag(Int?.none)
@@ -384,7 +389,7 @@ private struct SegmentBars: View {
                     }
                 }
                 .frame(height: 10)
-                LabeledContent("活动分段", value: "\(segments.count)")
+                LabeledContent(MDMI18n.t("活动分段"), value: "\(segments.count)")
             }
         }
     }

@@ -106,5 +106,20 @@ if args.count >= 4 {
     check("fixture paths supplied", false, "expected 3 zip paths")
 }
 
+// MARK: - integrity verification command mapping (pure)
+
+check("zip verifier uses unzip -t",
+      ArchiveManager.verifyCommand(for: .zip, sevenZip: nil)?.0 == "/usr/bin/unzip")
+check("tar verifier uses tar -tf",
+      ArchiveManager.verifyCommand(for: .tar, sevenZip: nil)?.1.contains("-tf") == true)
+check("7z verifier needs an external binary",
+      ArchiveManager.verifyCommand(for: .sevenZip, sevenZip: nil) == nil)
+check("7z verifier uses the resolved binary",
+      ArchiveManager.verifyCommand(for: .rar, sevenZip: "/opt/homebrew/bin/7z")?.0 == "/opt/homebrew/bin/7z")
+check("gzip has no structural verifier",
+      ArchiveManager.verifyCommand(for: .gzip, sevenZip: "/7z") == nil)
+check("unknown format has no verifier",
+      ArchiveManager.verifyCommand(for: .unknown, sevenZip: "/7z") == nil)
+
 if failures == 0 { print("ARCHIVE SAFETY TESTS PASSED") }
 else { print("ARCHIVE SAFETY TESTS FAILED: \(failures)"); exit(1) }
