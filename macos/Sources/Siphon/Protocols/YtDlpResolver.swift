@@ -108,6 +108,21 @@ public enum YtDlpResolver {
             case .both: return "zh-Hans,zh-CN,zh,en"
             }
         }
+
+        /// Persisted default for tasks that carry no explicit choice (browser
+        /// video button, CLI, REST). Defined here so `enqueueMedias` and the
+        /// resolver stay compilable on their own in `verify.sh`.
+        public static let defaultKey = "Siphon.defaultSubtitles"
+
+        public static var savedDefault: SubtitleChoice {
+            guard let raw = UserDefaults.standard.string(forKey: defaultKey),
+                  let choice = SubtitleChoice(rawValue: raw) else { return .none }
+            return choice
+        }
+
+        public static func saveDefault(_ choice: SubtitleChoice) {
+            UserDefaults.standard.set(choice.rawValue, forKey: defaultKey)
+        }
     }
 
     public enum ResolverError: Error, LocalizedError {

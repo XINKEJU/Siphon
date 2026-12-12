@@ -543,3 +543,5 @@ progress.events	Events
 中英双语字幕	Chinese and English subtitles
 字幕	Subtitles
 字幕会写成独立文件；本机有 ffmpeg 时同时嵌入视频。音视频合流也需要 ffmpeg。	Subtitles are written as separate files and embedded when ffmpeg is present. Audio/video merging also needs ffmpeg.
+新任务默认字幕	Default subtitles for new tasks
+浏览器视频按钮、命令行与本地接口提交的视频任务会继承此默认档位；新建下载对话框中的选择仅作用于当前任务。	Video tasks submitted from the browser button, CLI, or local API inherit this default; the choice in the Add Task dialog applies only to the current task.

@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈87、⚠️≈40、❌≈37，另有 2 项标注「不做」、1 项平台不适用。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 542；2026-12-01 审计确认的 N7/E18/F3/F4/F9/I1/I2/D8/K15 等仍按原状态保留。用户已明确签名公证不做，远程 HTTPS 与 Safari 扩展降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
+3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈87、⚠️≈40、❌≈37，另有 2 项标注「不做」、1 项平台不适用。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 544；2026-12-01 审计确认的 N7/E18/F3/F4/F9/I1/I2/D8/K15 等仍按原状态保留。用户已明确签名公证不做，远程 HTTPS 与 Safari 扩展降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -31,7 +31,7 @@
 | 协议广度 | HTTP/FTP/FTPS/Torrent/视频(yt-dlp)/图库(gallery-dl)/CnL | MDM 全部 + HLS/DASH/eD2K/WebDAV/S3/IPFS/SCP/rsync/NFS/SMB/Metalink | **Siphon 更广** |
 | UI 形态 | IDM 式单窗 + 每任务进度窗 + 12 页 Options | 原生三栏 + 单进度面板 + 12 页壳（半成品） | 结构需大改 |
 | 自动化 | CLI + Automation API(JSON Schema) + MCP(7) + 远程 HTTPS + headless | CLI(29) + REST(/schema/幂等) + SSE + MDXP + MCP(7) + server card + siphon:// | 缺远程 HTTPS/页面与 headless |
-| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 542 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 1110 条，见 `tools/i18n/audit.py` |
+| 国际化 | 87 语言 + RTL + CLDR 数字 | 92 语言 TSV（+ manifest）× 544 key + 三语人工审校 + RTL + audit 棘轮（状态见 N 组，2026-12-12 刷新） | 键已齐；未覆盖字面量 1110 条，见 `tools/i18n/audit.py` |
 | 扩展 | 3 平台 manifest + 51 locale + 视频浮钮 + 页面脚本 | Chromium/Firefox + 三页 popup + 视频浮钮 + 页面早期脚本 | 中等差距 |
 | 测试/发布 | CI + labserver 基准 + 安装器矩阵 + 崩溃报告 | verify.sh 34 步 + DMG + 未签名 | 发布链路弱 |
 
@@ -140,7 +140,7 @@
 | # | 能力 | MDM 事实 | Siphon 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
 | G1 | yt-dlp 基础下载 | 全链路（多连接/HLS/DASH/AES/直播） | 有（并发分片、合并、续传） | ✅ | — | — |
-| G2 | 质量/字幕/章节/片段选择 | 视频对话框 | 无 | ❌ | P1 | Swift 原生 + yt-dlp |
+| G2 | 质量/字幕/章节/片段选择 | 视频对话框 | 画质档位与字幕档位均已实现（字幕可设全局默认，浏览器/CLI 入口继承）；章节与片段选择仍缺 | ⚠️ | P2 | 余下章节/片段为 Swift 原生 + yt-dlp |
 | G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | ❌ | P1 | Swift 原生 |
 | G4 | 直播录制 | 有 | HLS live 有；yt-dlp live 未接 | ⚠️ | P2 | Swift 原生 |
 | G5 | helper 安装/更新 | yt-dlp/ffmpeg/gallery-dl/JS 运行时 | 查找二进制，无安装更新 UI | ⚠️ | P1 | Swift 原生 |
@@ -255,7 +255,7 @@
 | N3 | 自定义主题文件 | TOML/JSON + inherits | JSON/TOML role 映射导入与移除，`MDMCustomThemeParser` | ✅ | — | Swift 原生 |
 | N4 | Base16/pywal 实时 | 有 | base00–base0F 与 pywal colors/special 映射到全部角色 | ✅ | — | 可选 |
 | N5 | 界面缩放 100–200% 生效 | 全界面 | 表格、对话框、弹窗按 scale 缩放字号/行高；系统文本样式经 dynamicTypeSize 同步 | ✅ | — | — |
-| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 542 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 1110 条 |
+| N6 | 87 语言 | 88 个 TSV（87 语言） | 92 个语言 TSV + 1 个 manifest.tsv（选择器 87 语言），每个 544 key；zh-Hans/zh-Hant/en 三语人工审校，其余英文回退并在 manifest 标 `machine` | ⚠️ | P1 | 键覆盖已齐；未覆盖字面量 1110 条 |
 | N7 | RTL | ar/he/fa/ur/ug | `MDMI18n.rtlLanguages` 含 ar/he/fa/ur/ug/ps/sd/yi，`isRTL` 驱动布局 | ✅ | — | — |
 | N8 | CLDR 数字/日期 | 有 | Foundation `Locale` 系统默认 | ⚠️ | P2 | 可细化 |
 | N9 | i18n 工具链 | extract/translate/glossary/style | `tools/i18n/{extract,audit}.py` + `macos/i18n/literal-baseline.txt` 棘轮，防硬编码中文增长 | ⚠️ | P1 | 补 glossary/style 校验 |

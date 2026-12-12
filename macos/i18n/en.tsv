@@ -352,6 +352,7 @@ torrent.uploaded	Uploaded
 断网时自动暂停	Auto-pause when the network drops
 新任务出现时弹出	Popup when a new task appears
 新任务出现时弹出进度面板	Show the progress panel when a new task appears
+新任务默认字幕	Default subtitles for new tasks
 新任务默认校验完整性	Verify integrity for new tasks
 新任务默认顺序下载	Sequential download for new tasks
 新增队列	Add queue
@@ -397,6 +398,7 @@ torrent.uploaded	Uploaded
 浏览器与脚本	Browser & scripts
 浏览器式 TLS 指纹	Browser-like TLS fingerprint
 浏览器接管（原生消息）	Browser takeover (native messaging)
+浏览器视频按钮、命令行与本地接口提交的视频任务会继承此默认档位；新建下载对话框中的选择仅作用于当前任务。	Video tasks submitted from the browser button, CLI, or local API inherit this default; the choice in the Add Task dialog applies only to the current task.
 深色	Dark
 添加	Add
 清空	Clear

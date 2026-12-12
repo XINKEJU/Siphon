@@ -786,10 +786,27 @@ grep -q '新任务默认顺序下载' \
 # Subtitles travel as a Siphon hand-off key and must never leak into headers.
 grep -q 'Siphon.Subtitles' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
     echo "yt-dlp subtitle hand-off is missing" >&2; exit 1; }
-grep -q '"siphon.subtitles"' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
-    echo "subtitle key would be sent as an HTTP header" >&2; exit 1; }
+grep -q 'hasPrefix("siphon.")' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "Siphon hand-off keys would be sent as HTTP headers" >&2; exit 1; }
+grep -q 'Self.isHTTPHeaderOption(k)' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "yt-dlp header filter is not applied" >&2; exit 1; }
+grep -q 'static func proxyValue' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "yt-dlp proxy hand-off parser is missing" >&2; exit 1; }
+grep -q '\["--proxy", proxy\]' macos/Sources/Siphon/Engines/YtDlp/YtDlpEngine.swift || {
+    echo "yt-dlp proxy is not passed as a CLI option" >&2; exit 1; }
 grep -q 'subtitleChoice' macos/Sources/Siphon/Views/AddTaskView.swift || {
     echo "subtitle picker missing from Add Task" >&2; exit 1; }
+# Default subtitles must be injected at the shared enqueue point so the browser
+# button / CLI / REST inherit them, while an explicit empty string from Add Task
+# still means "no subtitles" and is not overwritten by the global default.
+grep -q 'static let defaultKey = "Siphon.defaultSubtitles"' macos/Sources/Siphon/Protocols/YtDlpResolver.swift || {
+    echo "default subtitle preference key is missing" >&2; exit 1; }
+grep -q 'SubtitleChoice.savedDefault.languages' macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+AddTask.swift || {
+    echo "default subtitles are not injected at enqueueMedias" >&2; exit 1; }
+grep -q 'options\["Siphon.Subtitles"\] = subtitleChoice.languages ?? ""' macos/Sources/Siphon/Views/AddTaskView.swift || {
+    echo "explicit no-subtitle choice would be overridden by the default" >&2; exit 1; }
+grep -q 'SubtitleChoice.saveDefault' macos/Sources/Siphon/Views/SettingsIntegrationView+Basics.swift || {
+    echo "default subtitle picker missing from settings" >&2; exit 1; }
 # Hard-coded UI strings never reach the 90+ shipping catalogs. The ratchet lets
 # the number fall but not grow: new user-visible text must go through MDMI18n.t.
 python3 tools/i18n/audit.py --check

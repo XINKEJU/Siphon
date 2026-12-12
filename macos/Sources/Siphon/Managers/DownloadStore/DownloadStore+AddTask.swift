@@ -235,6 +235,14 @@ extension DownloadStore {
             // yt-dlp 必须拿到页面地址，而不是解析出来的直链。
             guard let src = URL(string: media.pageURL ?? media.url) else { continue }
             var opts = SiteRuleStore.shared.enrichedOptions(options, for: src)
+            // A missing key means the caller made no choice (browser video
+            // button, CLI, REST); an explicit empty string means "no subtitles"
+            // from the Add Task dialog and must be preserved. Injecting here
+            // covers every yt-dlp entry point without touching each caller.
+            if opts["Siphon.Subtitles"] == nil,
+               let languages = YtDlpResolver.SubtitleChoice.savedDefault.languages {
+                opts["Siphon.Subtitles"] = languages
+            }
             if !Self.hasHeader(opts, "cookie"),
                let cookie = CookieJar.shared.cookieHeader(for: src) {
                 opts["Cookie"] = cookie

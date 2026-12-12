@@ -45,6 +45,15 @@ extension IntegrationSettingsView {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Picker(MDMI18n.t("新任务默认字幕"), selection: Binding(
+                get: { YtDlpResolver.SubtitleChoice.savedDefault },
+                set: { YtDlpResolver.SubtitleChoice.saveDefault($0) })) {
+                ForEach(YtDlpResolver.SubtitleChoice.allCases) { choice in
+                    Text(choice.label).tag(choice)
+                }
+            }
+            Text(MDMI18n.t("浏览器视频按钮、命令行与本地接口提交的视频任务会继承此默认档位；新建下载对话框中的选择仅作用于当前任务。"))
+                .font(.caption).foregroundStyle(.tertiary)
             Text(MDMI18n.t("开启后 YouTube / B 站 / Twitter 等链接经 yt-dlp 解析为最高画质直链（音视频合一），交由原生 HTTP 引擎下载。未安装或解析失败时按普通链接处理。"))
                 .font(.caption).foregroundStyle(.tertiary)
         }

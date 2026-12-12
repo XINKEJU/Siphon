@@ -199,8 +199,10 @@ struct AddTaskView: View {
         // in the native engine and in aria2.
         let trimmedProxy = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedProxy.isEmpty { options["Siphon.Proxy"] = trimmedProxy }
-        if videoSite, let languages = subtitleChoice.languages {
-            options["Siphon.Subtitles"] = languages
+        if videoSite {
+            // Empty string is an explicit "no subtitles" and blocks the global
+            // default injected in enqueueMedias; nil (key absent) means inherit.
+            options["Siphon.Subtitles"] = subtitleChoice.languages ?? ""
         }
         let trimmedChecksum = checksumText.trimmingCharacters(in: .whitespacesAndNewlines)
         store.add(urlString: urlString,

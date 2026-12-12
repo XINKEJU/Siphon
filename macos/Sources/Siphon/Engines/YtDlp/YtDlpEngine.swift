@@ -114,6 +114,12 @@ public final class YtDlpEngine: DownloadEngine {
         if impersonated.contains(task.id), let target = YtDlpResolver.impersonationTarget() {
             args += ["--impersonate", target]
         }
+        // The browser's proxy hand-off must reach yt-dlp as a CLI option, not
+        // as a request header. `nil` keeps yt-dlp's own default; "" means an
+        // explicit direct connection (yt-dlp ignores system proxy settings).
+        if let proxy = Self.proxyValue(for: task) {
+            args += ["--proxy", proxy]
+        }
         let hasFFmpeg = Self.ffmpegPath() != nil
         if let ffmpeg = Self.ffmpegPath() {
             args += ["--ffmpeg-location", ffmpeg]
@@ -125,8 +131,10 @@ public final class YtDlpEngine: DownloadEngine {
             args += ["--write-subs", "--write-auto-subs", "--sub-langs", subs]
             if hasFFmpeg { args += ["--embed-subs"] }
         }
-        for (k, v) in task.options
-            where !["dir", "out", "siphon.subtitles"].contains(k.lowercased()) {
+        // Only real HTTP headers may be forwarded. Every `Siphon.*` key is an
+        // app-level hand-off (proxy, private mode, subtitles, …); sending one
+        // as a header leaks configuration to the video site and is useless.
+        for (k, v) in task.options where !Self.isHTTPHeaderOption(k) {
             args += ["--add-header", "\(k): \(v)"]
         }
         args.append(task.source.absoluteString)
@@ -208,6 +216,65 @@ public final class YtDlpEngine: DownloadEngine {
         delegate?.engineDidChangeState(taskID: task.id, state: .completed, error: nil)
         // 完成后不再持有任务：之后“移除任务”不会误删已完成文件。
         tasks.removeValue(forKey: task.id)
+    }
+
+    // MARK: - option mapping
+
+    /// Whether an option key is a real HTTP header for the video site.
+    /// `dir`/`out` are legacy engine hints; every `Siphon.*` key is an
+    /// app-level hand-off and must never be forwarded as a header.
+    static func isHTTPHeaderOption(_ key: String) -> Bool {
+        let lower = key.lowercased()
+        if lower == "dir" || lower == "out" { return false }
+        return !lower.hasPrefix("siphon.")
+    }
+
+    /// Translate the browser's proxy hand-off into yt-dlp's `--proxy` value.
+    /// `nil` = no override, `""` = explicit direct connection. PAC falls back
+    /// to direct when the script errors, matching the native HTTP engine.
+    static func proxyValue(for task: DownloadTask) -> String? {
+        proxyValue(from: task.options, source: task.source)
+    }
+
+    /// Pure form used by the regression suite (no network, no process).
+    static func proxyValue(from options: [String: String], source: URL) -> String? {
+        func value(_ name: String) -> String? {
+            options.first { $0.key.lowercased() == name.lowercased() }?.value
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func clean(_ raw: String) -> String {
+            String(String.UnicodeScalarView(raw.unicodeScalars.filter {
+                $0.value >= 32 && $0.value != 127
+            }))
+        }
+        if let pac = value("Siphon.ProxyPac"), !pac.isEmpty {
+            for directive in PACResolver(script: pac).resolve(source) {
+                switch directive {
+                case let .proxy(host, port), let .http(host, port):
+                    return "http://\(host):\(port)"
+                case let .https(host, port):
+                    return "https://\(host):\(port)"
+                case let .socks(host, port, _):
+                    return "socks5://\(host):\(port)"
+                case .direct:
+                    return ""
+                }
+            }
+            return ""
+        }
+        guard let raw = value("Siphon.Proxy"), !raw.isEmpty else { return nil }
+        if ["direct", "system", "auto_detect"].contains(raw.lowercased()) { return "" }
+        if let parsed = URL(string: raw), let scheme = parsed.scheme?.lowercased(),
+           ["http", "https", "socks", "socks4", "socks5"].contains(scheme),
+           parsed.host != nil {
+            return clean(raw)
+        }
+        // Bare `host:port` is the form the native engine accepts too.
+        let parts = raw.split(separator: ":")
+        if parts.count == 2, !parts[0].isEmpty, Int(parts[1]) != nil {
+            return "http://\(clean(raw))"
+        }
+        return nil
     }
 
     // MARK: - progress
