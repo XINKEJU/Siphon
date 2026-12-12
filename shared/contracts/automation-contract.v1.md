@@ -24,7 +24,8 @@
 - `configKeys` / `conflictPolicies`：配置键与冲突策略枚举。
 - `definitions`：请求体形状。至少要有
   `add` / `taskID` / `listQuery` / `priority` / `queueAction` / `config` /
-  `torrentSelect` / `torrentRename` / `videoInfo` / `speedLimit`。
+  `torrentSelect` / `videoInfo` / `speedLimit`。不再提供 `torrentRename`：
+  aria2 无单文件重命名 RPC，该动作已从 CLI、REST 与两端 schema 一并移除。
 
 **防漂移硬性要求**：`acts` / `mcpTools` / `configKeys` 必须由代码实现引用生成，
 不得手抄常量表；定义里的枚举必须与解析逻辑一致。任一侧漂移，绑定测试必须失败。

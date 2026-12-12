@@ -52,7 +52,16 @@ extension DownloadStore {
     func load() {
         let result = taskRepository.load()
         if let notice = result.notices.last { startupError = notice }
-        guard let records = result.records else { return }
+        var records = result.records
+        // Last resort when the snapshot and all three backups are unreadable:
+        // the SQLite index is written from the same records on every save, so it
+        // can hand back the newest known list. This is the only production
+        // reader of the index — without it the index was pure write cost.
+        if records == nil, let recovered = taskIndex.loadAll(), !recovered.isEmpty {
+            records = recovered
+            startupError = "任务列表与三代备份都无法读取，已从本地索引恢复 \(recovered.count) 条任务"
+        }
+        guard let records else { return }
         hasLoadedSnapshot = true
 
         tasks = records.map { $0.task }

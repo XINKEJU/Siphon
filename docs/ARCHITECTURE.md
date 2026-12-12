@@ -122,7 +122,7 @@ macos/Sources/Siphon/
     PreviewServer.swift          边下边播回环 HTTP（Range 206/416、令牌、Host 校验）
     PreviewServer+*.swift        Request 请求解析路由 / Streaming 水位感知字节泵
     PreviewRegistry.swift        预览字节水位（引擎上报 → 服务端门控）
-    TaskIndexDatabase.swift      SQLite 派生任务索引（WAL，按状态计数；JSON 快照仍为权威）
+    TaskIndexDatabase.swift      SQLite 派生任务索引（WAL，按状态计数；JSON 快照仍为权威，索引仅在一次快照与三代备份都不可读时兜底恢复）
     UpdateChecker.swift          自更新（Atom/资产页零配额发现、REST 补充、6 小时启动检查）
     UpdateChecker+*.swift        VersionRules 纯策略（含资产页解析）/ BundleTrust 签名与身份 / Install 下载→解包→交接助手
   BrowserExtension/

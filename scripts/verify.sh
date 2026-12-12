@@ -164,6 +164,9 @@ swiftc -o "$TMP/taskindex" macos/Tests/TaskIndexTests/main.swift \
     macos/Sources/Siphon/Managers/DownloadStore/Services/TaskRecord.swift \
     "${MODELS[@]}" -lsqlite3
 "$TMP/taskindex"
+# An index nobody reads is pure write cost: keep the corruption fallback wired.
+grep -q 'taskIndex.loadAll()' macos/Sources/Siphon/Managers/DownloadStore/DownloadStore+Persistence.swift || {
+    echo "task index has no production reader (loadAll is never called)" >&2; exit 1; }
 
 echo "== [2/34] MD4 / eD2K / link vectors =="
 swiftc -o "$TMP/vectors" macos/Tests/VectorTests/main.swift "${MODELS[@]}" "${ED2K[@]}"
@@ -1189,14 +1192,15 @@ grep -q "struct TorrentSnapshot" macos/Sources/Siphon/Engines/Torrent/TorrentBac
 grep -q "class Aria2TorrentBackend" macos/Sources/Siphon/Engines/Torrent/Aria2TorrentBackend.swift
 grep -q "case files, peers, trackers, pieces, general" macos/Sources/Siphon/Views/MDM/MDMProgress*.swift macos/Sources/Siphon/Views/MDM/MDMProgressView*.swift
 grep -q "func torrentSnapshot" macos/Sources/Siphon/Managers/DownloadStore/*.swift macos/Sources/Siphon/Managers/DownloadStore/Control/*.swift macos/Sources/Siphon/Managers/DownloadStore/Services/*.swift
-# Stage 4: automation service, CLI, MCP 7 tools and server card, remote server.
+# Stage 4: automation service, CLI, MCP 7 tools and server card. (The remote
+# HTTPS console stub was deleted: it could not mint a certificate and its /api
+# endpoints had no token check.)
 grep -q "class AutomationService" macos/Sources/Siphon/Automation/AutomationService.swift
 grep -q "enum AutomationSchema" macos/Sources/Siphon/Automation/AutomationSchema.swift
 grep -q "start_queue" macos/Sources/Siphon/BrowserExtension/MCPServer.swift
 grep -q "stop_queue" macos/Sources/Siphon/BrowserExtension/MCPServer.swift
 grep -q "processServerCard" macos/Sources/Siphon/BrowserExtension/MCPServer.swift
 grep -q "struct SiphonCLI" macos/Sources/SiphonCLI/SiphonCLI.swift
-grep -q "class RemoteControlServer" macos/Sources/Siphon/Remote/RemoteControlServer.swift
 grep -q "SiphonCLI" macos/Package.swift
 # Stage 5: 87 languages, RTL, real scaling.
 grep -q "availableLanguages" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift

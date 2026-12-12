@@ -381,7 +381,6 @@ torrent.uploaded	Uploaded
 当前定时	Current schedule
 当前引擎不提供逐连接速度。	This engine does not report per-connection speed.
 当前状态	Current status
-往返 %@ ms	RTT %@ ms
 待确认的链接（%@）	Pending links (%@)
 忽略	Ignore
 总进度	Overall progress
@@ -448,7 +447,6 @@ torrent.uploaded	Uploaded
 有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。	On a new download, a small panel shows speed and progress in the lower right without interrupting your work.
 服务器例外	Server exceptions
 服务器（example.com 或 *.example.com）	Server (example.com or *.example.com)
-服务器：%@	Server: %@
 未加载任何插件。插件目录：~/Library/Application Support/Siphon/plugins/	No plugins loaded. Plugins folder: ~/Library/Application Support/Siphon/plugins/
 未安装 yt-dlp，请在下方「外部工具」中安装	yt-dlp is not installed; install it under External tools below
 未检测到 Chrome / Edge / Firefox 等受支持的浏览器。	No supported browser (Chrome / Edge / Firefox) detected.

@@ -217,18 +217,14 @@ public struct MDMEngineSnapshot: Sendable {
     public let segments: [SegmentSnapshot]
     public let connections: [Connection]
     public let events: [Event]
-    public let serverCountry: String?
-    public let serverRTT: TimeInterval?
     public let finishing: Bool
 
     public init(phase: Phase, size: Int64, downloaded: Int64, resumable: Bool,
                 segments: [SegmentSnapshot], connections: [Connection],
-                events: [Event], serverCountry: String?, serverRTT: TimeInterval?,
-                finishing: Bool) {
+                events: [Event], finishing: Bool) {
         self.phase = phase; self.size = size; self.downloaded = downloaded
         self.resumable = resumable; self.segments = segments
         self.connections = connections; self.events = events
-        self.serverCountry = serverCountry; self.serverRTT = serverRTT
         self.finishing = finishing
     }
 
@@ -250,14 +246,13 @@ public struct MDMEngineSnapshot: Sendable {
                        end: $0.element.end, cursor: $0.element.cursor,
                        speed: $0.element.speed)
         }
-        // Lifecycle events are now recorded at real state transitions. Engines
-        // that do not expose geo/RTT leave those fields nil; the progress view
-        // says so explicitly instead of showing a bogus zero.
+        // Lifecycle events are recorded at real state transitions. There is no
+        // geo/RTT field: neither aria2's getPeers nor the HTTP segment engine
+        // reports a peer country or round-trip time, so an always-nil field only
+        // invited a permanently empty row.
         events = TaskEventLog.shared.recent(for: task.id, limit: 30).map {
             Event(at: $0.at, text: $0.text)
         }
-        serverCountry = task.options["Siphon.ServerCountry"]
-        serverRTT = task.options["Siphon.ServerRTT"].flatMap(TimeInterval.init)
         finishing = false
     }
 }

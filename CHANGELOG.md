@@ -14,18 +14,21 @@
 
 ### Removed（接线清理）
 
+- **删除 `RemoteControlServer` 存根**：357 行、含自签 TLS 监听与内嵌页面，但全仓零调用；`loadOrCreateIdentity()` 只查钥匙串、不会生成证书（无身份即抛错），且 `/api/tasks`、`/api/add`、`/api/pause|resume|remove` 没有任何令牌校验。接一个开关只会得到一个「启不来、起来了也不安全」的后门，故整体删除；配对状态机与设备列表（MDXP）保留，远程页面仍按既定决策暂缓。
+- **连接表移除恒空的「国家 / RTT」**：`MDMEngineSnapshot` 从 `Siphon.ServerCountry` / `Siphon.ServerRTT` 读取，而全仓没有任何写入点（aria2 `getPeers` 与 HTTP 分段引擎都不上报国家或往返时延），界面因此永远不显示这两项。删除字段、构造参数与渲染分支；需要时按「离线 IP 表 + 实测 RTT」重做，而不是留一个空壳字段。
 - **`torrent-rename` 从所有对外承诺中移除**：`aria2` 不提供 torrent 内单文件重命名的 RPC，后端一直恒抛 `unsupported`，但同一条命令仍出现在 CLI 用法、`POST /torrent/rename`、OpenAPI 文档和 `AutomationSchema` 的 `torrentRename` 定义里——调用必然失败。本轮从 CLI 命令与用法、REST 路由、OpenAPI 路径与 `TorrentRename` schema、自动化 schema、原生消息白名单以及 `TorrentBackend.renameFile` / `supportsFileRename` 一并删除；OpenAPI 现在声明 25 条路径、CLI 27 条命令分支。
 - **删除零调用的 `ArchiveTestRepairService`**：163 行的 ZIP 逐条目 CRC 校验与成员恢复只在测试里被调用，生产入口为零；归档「修复」的实际路径是「校验归档 → 损坏则重新下载」。同时移除其专属单测与 `verify.sh` 的编译/存在断言，`RemoteZIPReader` 的解析测试保留。
 
 ### Fixed（接线清理）
 
+- **SQLite 任务索引第一次有了读路径**：索引在每次保存时按行 upsert，但 `loadAll()` 只有测试调用——纯写入开销，还多了一个会漂移的真相源。现在当 `tasks.json` 连同三代备份都无法解码时，启动会从索引恢复任务并给出明确提示；JSON 仍是权威，索引只做最后兜底。
 - **归档「重新下载」落回原目录**：此前只复用链接、选项与校验和，不传目录，重新下载的文件会落到默认下载目录（开启自动分类时还会再嵌一层同名类型文件夹）。`add` / `addNormalized` / `enqueueMedias` 新增 `exactDirectory`，重新下载传入原任务的父目录，由 `taskDirectory` 跳过分类推断。
 - **归档页错误提示归位**：`ArchiveManager.lastError` 同时服务自动解压与后处理命令，原先只渲染在「完成后处理命令」区块内，解压失败看起来像命令有问题；现改为页面级状态行，显示在两个区块之上。
 
 ### Added
 
 - **外部工具检测与一键安装**：设置 → 系统集成新增「外部工具」区，集中显示 yt-dlp、ffmpeg、gallery-dl、7z 的安装状态、版本与路径；yt-dlp 可从 GitHub 官方发布下载并按 `SHA2-256SUMS` 校验后安装到 `~/Library/Application Support/Siphon/Tools/`，其余工具提供可复制的安装命令与官网入口。四款工具都支持自定义路径覆盖，解析器与 ffmpeg 探测均读取该覆盖；工具放在应用包之外，自更新不会删除。
-- **进度窗口事件流与逐连接速度**：`TaskEventLog` 记录真实状态跃迁，进度窗口新增「事件」标签按时间倒序展示最近 30 条；原生 HTTP 引擎的 EWMA 分段速度接入连接表，国家/RTT 仅在引擎上报时显示，缺失时给出明确提示而非写死空值。
+- **进度窗口事件流与逐连接速度**：`TaskEventLog` 记录真实状态跃迁，进度窗口新增「事件」标签按时间倒序展示最近 30 条；原生 HTTP 引擎的 EWMA 分段速度接入连接表。逐连接的「国家 / RTT」已随本轮清理移除（无引擎上报，见 Removed）。
 - **BT 默认值可由新任务继承**：设置页新增「新任务默认顺序下载」与「新任务默认校验完整性」，在任务提交时写入 aria2 的 `stream-piece-selector` / `check-integrity`；已存在任务仍可在 BT 进度面板单独调整。
 - **视频字幕选择**：新建下载对话框在视频站点链接下提供字幕档位（不下载 / 跟随界面语言 / 中文 / 英文 / 中英双语）。选择经 `Siphon.Subtitles` hand-off 键传入 yt-dlp，生成外挂字幕文件，本机有 ffmpeg 时同时嵌入；该键不会被误当作 HTTP 头发给站点。
 - **默认字幕档位覆盖所有视频入口**：设置 → 系统集成的 yt-dlp 区新增「新任务默认字幕」，浏览器视频按钮、CLI 与本地接口提交的视频任务在共同入队点 `enqueueMedias` 继承该默认值；新建下载对话框中的单次选择（含「不下载字幕」的空值信号）优先，不会被全局默认覆盖。

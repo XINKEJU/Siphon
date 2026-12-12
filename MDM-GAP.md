@@ -11,7 +11,7 @@
 
 1. **不建议推倒重来。** Siphon 与 MDM 的技术栈（SwiftUI vs egui 自绘）没有任何可复用代码，但 Siphon 的下载核心、macOS 集成、浏览器网关、自动化接口已有大量 MDM 没有的资产（HLS/DASH 原生、eD2K、WebDAV/S3/IPFS、SCP/rsync/NFS、Metalink、边下边播、Webhook、JS 插件、RSS、Quick Look、Dock 进度、通知动作……）。
 2. **「完全遵照」的正确形态 = 产品契约级对齐 + 能力补齐**：MDM 的窗口/菜单/对话框/选项/状态机/文件布局/自动化协议全部对齐，底层保留 Siphon 原生实现，并保留 Siphon 超出 MDM 的能力。
-3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈87、⚠️≈40、❌≈36，另有 4 项标注「不做」、1 项平台不适用。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 670；2026-12-01 审计确认的 N7/E18/F3/F4/F9/I1/I2/D8/K15 等仍按原状态保留。用户已明确签名公证与 Safari 扩展不做，远程 HTTPS 降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
+3. **体量估算**：矩阵共 167 个对比项，已回填行统计为 ✅≈89、⚠️≈39、❌≈34，另有 5 项标注「不做」、1 项平台不适用。2026-12-13 刷新：D8 账户（钥匙串 + 逐家实测）、D9 音效（逐事件播放）经核对为已实现，H12 多文件重命名改记为「不做」；D12/L6 的远程 HTTPS 存根已删除。2026-12-12 刷新：B4 事件流、B7/H4 BT 五标签页、D4 失败重试、H5/H10/H11 BT 做种/顺序/校验、K16/O5/O10 版本与更新器均已落地，N6 键集扩至 670。2026-12-01 审计项中 N7/E18/F3/F4/F9/I1/I2/K15 仍按原状态保留；用户已明确签名公证与 Safari 扩展不做，远程 HTTPS 降为 P2。全部对齐剩余项约 **30–50 人日**（单人 + AI 辅助）。
 4. **三个硬约束需要先定**：
    - **许可证**：MDM 是 GPL-3.0。抄代码 → Siphon 必须 GPL；按行为 clean-room 重写 → 可保留 MIT。推荐后者。
    - **零依赖**：torrent 完整对齐、browser-like TLS 指纹这类能力，Swift 系统框架做不到 MDM 的程度；要么接受「aria2 上限内的对齐」，要么捆绑 Rust/C 辅助二进制（引入第三方与许可问题）。
@@ -63,7 +63,7 @@
 |---|---|---|---|---|---|---|
 | B1 | 每任务独立窗口 | 每个下载各自一个进度窗（`progress.rs`） | 单例面板复用（`MDMProgressPanel.swift:11-30`） | ⚠️ | P0 | Swift 原生 |
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | ✅ | — | — |
-| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 由引擎经 `Siphon.ServerCountry` / `Siphon.ServerRTT` 上报才显示，当前引擎通常不提供并显示提示 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需引擎上报或离线 IP 表 |
+| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需离线 IP 表 + 实测 RTT 重做 |
 | B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘，重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
 | B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | ⚠️ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | ✅ | — | Swift 原生 |
@@ -90,11 +90,11 @@
 | D5 | Connection | 1–32/128 连接、服务器例外、Site rules、超时、browser-like | Connection 页：1–32/128 默认连接、服务器例外表（含引擎学习行）、每小时限额、超时（探测/分段共用）、站点规则入口；browser-like 标注不支持 | ✅ | — | browser-like 按既定取舍不做 |
 | D6 | Proxy / Socks | 手动/PAC/SOCKS/DNS(系统/DoH/DoT)/适配器绑定/例外 | 手动 HTTP/SOCKS5 + PAC；无 DoH/DoT、无 kill-switch | ⚠️ | P1 | Swift 原生 |
 | D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | ⚠️ | P1 | Swift 原生 |
-| D8 | Accounts | 5 家 debrid 登录 | 文案占位（`MDMOptionsView.swift:191-199`） | ❌ | P1 | 见 J 组 |
-| D9 | Sounds | 事件音效开关 + 文件 | 开关存在但无消费者（grep `soundsEnabled` 仅 1 处） | ⚠️ | P2 | Swift 原生 |
+| D8 | Accounts | 5 家 debrid 登录 | 5 家 provider（Real-Debrid / AllDebrid / Premiumize / TorBox / MegaDebrid）令牌存系统钥匙串、逐家 `testAccount` 实测；Click'n'Load 2 本地接收与自动入队。主机状态缓存 `refreshHostStatus` 仍无调用点 | ✅ | — | 见 J 组 |
+| D9 | Sounds | 事件音效开关 + 文件 | 逐事件音效开关（`SoundEvent` 六类）由 `TaskPolicy` 在状态跃迁时 `NSSound` 播放，兼容旧的全开关 `Siphon.soundsEnabled`；可指定自定义音效文件 | ✅ | — | Swift 原生 |
 | D10 | Regional | 语言、数字/日期、界面大小 | 87 语言 Picker（标注人工/机器翻译）+ 界面缩放；数字/日期走系统 Locale | ⚠️ | P1 | 见 N 组 |
 | D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z）、详情页「校验归档」（`unzip -t` / `tar -tf` / `7z t`）与损坏后一键重下；无密码列表；逐条目 CRC 的 `ArchiveTestRepairService` 已删除（生产零调用，「修复」= 重下） | ⚠️ | P1 | Swift + 7z 外挂 |
-| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓） | ⚠️ | P2 | 见 M 组 |
+| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓）。曾有 `RemoteControlServer` 存根（357 行），因证书生成是空实现且 `/api/*` 端点无令牌校验，2026-12-13 已删除，避免留一个不可用且不安全的监听器 | ⚠️ | P2 | 见 M 组 |
 
 ### E. 下载核心（18 项）
 
@@ -163,7 +163,7 @@
 | H9 | 公共 tracker 注入 | 有 | 有（TrackerManager） | ✅ | — | — |
 | H10 | 顺序下载 | 有 | BT 进度面板有每任务开关（`stream-piece-selector` = `inorder`/`geom`）；设置页新增「新任务默认顺序下载」，在提交时写入 aria2 选项 | ✅ | — | aria2 无 `bt-sequential` 选项，等价实现为 `stream-piece-selector` |
 | H11 | Recheck | 有 | BT 进度面板有 Recheck 按钮（aria2 `check-integrity=true` + resume）；设置页新增「新任务默认校验完整性」 | ✅ | — | `Aria2TorrentBackend.recheck` |
-| H12 | 多文件重命名 | 插件实现 | 不支持；CLI/REST/OpenAPI/自动化 schema 里曾有一条恒失败的 `torrent-rename`，2026-12-12 已从四处一并移除 | ❌ | P2 | aria2 不支持，需新内核/放弃 |
+| H12 | 多文件重命名 | 插件实现 | 不支持；CLI/REST/OpenAPI/自动化 schema 里曾有一条恒失败的 `torrent-rename`，2026-12-12 已从四处一并移除 | 不做 | — | aria2 无单文件重命名 RPC，需换内核；已决策不做 |
 | H13 | 安全开关（DHT/LSD/UPnP/uTP/SOCKS-only） | 有 | 部分（UPnP/NAT-PMP） | ⚠️ | P1 | aria2 选项 |
 | H14 | RSS 规则 | 剧集语法 | 有（正则/上限/队列/子目录） | ⚠️ | P2 | Swift 原生 |
 | H15 | 监视文件夹 | **MDM 也没有** | 无 | — | — | 不做 |
@@ -224,7 +224,7 @@
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | ✅ | — | `MCPServer.swift` |
 | L5 | MCP server card | `/.well-known/mcp/server-card.json` | 已有（17802，免鉴权静态元数据） | ✅ | — | `MCPServer.processServerCard` |
-| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码 | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
+| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码（存根已删：无证书生成、端点无鉴权） | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
 | L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | ❌ | P2 | 可选做（macOS 场景弱） |
 | L8 | 服务器环境变量 | `MDM_DATA_DIR` 等 | `SIPHON_DATA_DIR` 已有 | ✅ | — | — |
 | L9 | 手机/远程页面 | 自带 Web app | 无 | ❌ | P1 | 见 L6 |

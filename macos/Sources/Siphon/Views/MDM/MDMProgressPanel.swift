@@ -308,15 +308,6 @@ struct MDMProgressView: View {
             GroupBox(MDMI18n.t("progress.connections")) {
                 let snapshot = MDMEngineSnapshot(task: task,
                                                  segments: store.segmentSnapshot(for: task.id))
-                if let country = snapshot.serverCountry {
-                    HStack(spacing: 8) {
-                        Text(MDMI18n.t("服务器：%@", country))
-                        if let rtt = snapshot.serverRTT {
-                            Text(MDMI18n.t("往返 %@ ms", String(Int(rtt * 1000))))
-                        }
-                    }
-                    .font(.caption2).foregroundStyle(.secondary)
-                }
                 if snapshot.connections.isEmpty {
                     Text(MDMI18n.t("该引擎不提供逐连接视图。"))
                         .font(.caption).foregroundStyle(.secondary)
