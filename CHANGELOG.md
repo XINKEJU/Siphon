@@ -20,6 +20,7 @@
 - **aria2 无法实现的 Blocklist 接口**：`TorrentBackend.reloadBlocklist` / `supportsBlocklist` 全仓零调用且恒抛「需要 librqbit helper」，与 `torrent-rename` 同类，从协议与 aria2 实现一并删除（`MDM-GAP` H8 记为「不做」）。
 - **Debrid 主机在线状态**：`HostStatus`、`hostStatus`、`refreshHostStatus`、`status(for:)` 只在内部写入、没有任何界面读取，整块删除；`unrestrict` 仍记录 `lastError`。
 - **无调用者的便利 API**：`SiteAdapterRegistry.isKnownSite`、`PlaylistImporter.extractURLs`、`ED2KEngine.hashOfFile`、`DownloadStore.taskProxy`。代理设置的读取逻辑下沉为 `DownloadTask.proxySetting`（详情页初始化改用该属性，大小写不敏感的处理只保留一处）。
+- **第二轮零调用清理**：`ProxyRouter.applyProxy`（引擎各自调用 `proxyDictionary(for:)`）、`NativeMessagingHostInstaller.chromiumHostDirectories` / `firefoxHostDirectories`（`hostDirectories()` 已覆盖）、`I18n.localize`（与 `I18n.t` 逐行重复）、`DownloadStore.mdmListAnswer`（`AutomationService.list` 自己组装应答）、`BrowserCaptureRules.resetSeen`、`ProductIdentity.stateURL` / `stateSuffix`。`MDM-GAP` E6 与 `docs/ARCHITECTURE` 同步改为只承诺 `.mdm.part` 侧车。
 
 ### Added（接线审计第三批）
 

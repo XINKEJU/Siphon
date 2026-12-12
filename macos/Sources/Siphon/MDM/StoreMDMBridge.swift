@@ -5,23 +5,6 @@ import Foundation
 /// converge on the same behaviour for `later`, `silent`, `category` and the
 /// no-paths规则 used by the remote page.
 extension DownloadStore {
-    public func mdmListAnswer() -> MDMListAnswer {
-        let speed = tasks.reduce(Int64(0)) { $0 + $1.progress.speedBytesPerSec }
-        var free: Int64?
-        if let attrs = try? FileManager.default.attributesOfFileSystem(
-            forPath: downloadDirectory.path),
-           let value = attrs[.systemFreeSize] as? NSNumber {
-            free = value.int64Value
-        }
-        return MDMListAnswer(
-            downloads: tasks.map { MDMDownloadInfo($0) },
-            speed: speed,
-            queues: queues.queues.map(\.name),
-            categories: MDMCategory.allCases.filter(\.isRoot).map(\.rawValue),
-            free: free
-        )
-    }
-
     /// Remote/popup view: strips local paths and credentials by construction.
     public func mdmRecentAnswer(limit: Int = 60) -> MDMRecentAnswer {
         let recent = tasks

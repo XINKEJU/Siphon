@@ -205,8 +205,4 @@ public enum BrowserCaptureRules {
             return "\(name)：扩展 v\(version)\(at.isEmpty ? "" : "，最近 \(at)")"
         }.joined(separator: "\n")
     }
-
-    public static func resetSeen() {
-        UserDefaults.standard.removeObject(forKey: seenKey)
-    }
 }

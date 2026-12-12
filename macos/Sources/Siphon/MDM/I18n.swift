@@ -153,12 +153,6 @@ public final class MDMI18n {
         return String(format: value, arguments: args)
     }
 
-    public func localize(_ key: String, _ args: CVarArg...) -> String {
-        let value = catalogs[language]?[key] ?? catalogs["en"]?[key] ?? key
-        guard !args.isEmpty else { return value }
-        return String(format: value, arguments: args)
-    }
-
     /// Every key in the English catalog, sorted — used by the extractor and
     /// by the options page that reports translation completeness.
     public static var allKeys: [String] { Array(English.keys).sorted() }

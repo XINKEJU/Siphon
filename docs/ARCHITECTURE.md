@@ -138,7 +138,7 @@ macos/Sources/Siphon/
     PluginHost.swift             JavaScript 插件宿主（类型声明 + 加载/管理）
     PluginHost+*.swift           扩展：Resolution 匹配 / Capabilities 权限能力 / Example 示例 / URL 辅助
   MDM/                            MDM 对齐的产品层（状态机 / 分类 / Command 契约 / 主题 / i18n）
-    ProductIdentity.swift          应用身份、.mdm.part/.mdm.json 命名契约、数据目录
+    ProductIdentity.swift          应用身份、`.mdm.part`（含 `.part` 兼容）命名契约、数据目录
     ProductStatus.swift            MDMStatus 五态 + MDMCategory 分类树
     ProductContract.swift          MDMCommand / ListAnswer / RecentAnswer / Snapshot
     StoreMDMBridge.swift           统一命令到 DownloadStore 的适配器

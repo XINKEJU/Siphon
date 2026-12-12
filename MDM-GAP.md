@@ -105,7 +105,7 @@
 | E3 | 探测 + 单连接起步 | 第一条连接持续流式读，其余并行 | 有 Range/HEAD 探测；首连接策略不同 | ⚠️ | P2 | 行为对齐 |
 | E4 | 动态分段 | 纯逻辑 Planner、preempt、最大段对半 | work-stealing + 慢段抢占 | ✅ | — | — |
 | E5 | 稀疏 part 文件 | 位置写入稀疏盘（`sparse.rs`） | `F_PREALLOCATE` 预分配 | ⚠️ | P2 | 可选对齐 |
-| E6 | 续传安全 | `.mdm.json` + If-Range + 重叠校验 + 摘要 | sidecar + 指纹，变化即重下；无重叠校验证据 | ⚠️ | P1 | Swift 原生 |
+| E6 | 续传安全 | `.mdm.json` + If-Range + 重叠校验 + 摘要 | 续传靠 `.mdm.part` 侧车 + 远端指纹（`partURL` / `existingPartURLs`），变化即重下；`.mdm.json` 状态侧车未实现，其常量与访问器已删除 | ⚠️ | P1 | Swift 原生 |
 | E7 | 校验算法 | CRC32/MD5/SHA-1/256/512 + 服务器 `Digest`/`Content-MD5` | MD5/SHA-1/256/384/512；缺 CRC32 与服务器摘要头 | ⚠️ | P0 | Swift 原生 |
 | E8 | 限速 | 每下载 + 全局 + “仅使用时” | 全局/单任务/乌龟；无“仅使用时” | ⚠️ | P2 | Swift 原生 |
 | E9 | 每主机学习上限 | 观察 2 次后限流，10 分钟衰减（`hosts.rs`） | 有每主机静态规则 + HostHealth，无学习上限 | ⚠️ | P1 | Swift 原生 |

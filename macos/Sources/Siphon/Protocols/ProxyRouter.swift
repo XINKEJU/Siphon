@@ -259,15 +259,6 @@ public final class ProxyRouter: @unchecked Sendable {
         return nil
     }
 
-    /// Configure a `URLSessionConfiguration` with the resolved proxy for `url`.
-    /// Returns true when a proxy was applied.
-    @discardableResult
-    public func applyProxy(to config: URLSessionConfiguration, for url: URL) -> Bool {
-        guard let dict = proxyDictionary(for: url) else { return false }
-        config.connectionProxyDictionary = dict
-        return true
-    }
-
     /// (Re)load the PAC script. Reads the system PAC URL unless a custom URL is
     /// supplied (for testing / manual override). Remote (http/https) PAC URLs
     /// are fetched off-thread and cached — a synchronous `Data(contentsOf:)`

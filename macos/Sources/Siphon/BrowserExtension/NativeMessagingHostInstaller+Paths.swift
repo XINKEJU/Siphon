@@ -128,18 +128,6 @@ extension NativeMessagingHostInstaller {
         }
     }
 
-    public static func chromiumHostDirectories() -> [URL] {
-        browsers().filter { $0.family == .chromium }.map {
-            homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
-        }
-    }
-
-    public static func firefoxHostDirectories() -> [URL] {
-        browsers().filter { $0.family == .firefox }.map {
-            homeDirectory().appendingPathComponent($0.hostFolder, isDirectory: true)
-        }
-    }
-
     /// Absolute path of the gateway binary. A shipped app carries it in
     /// `Contents/Resources`; a `swift build` checkout uses `.build/release`.
     public static func gatewayPath() -> URL? {

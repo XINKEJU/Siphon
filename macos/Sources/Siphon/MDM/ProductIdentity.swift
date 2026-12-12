@@ -25,8 +25,11 @@ public enum MDMProduct {
     /// `.part` plus an internal sidecar, so the resolver below accepts both:
     /// new tasks use the MDM spelling, old tasks stay readable. No data is
     /// silently renamed — migration is an explicit operation.
+    ///
+    /// Only the `.mdm.part` half is implemented: resume state lives in the
+    /// engine's own sidecars, so a `.mdm.json` writer never existed and its
+    /// unused constant was removed with the accessor that referenced it.
     public static let partSuffix = "mdm.part"
-    public static let stateSuffix = "mdm.json"
     public static let legacyPartSuffix = "part"
 
     public static func dataDirectory() -> URL {
@@ -39,10 +42,6 @@ public enum MDMProduct {
 
     public static func partURL(for destination: URL) -> URL {
         destination.deletingPathExtension().appendingPathExtension(partSuffix)
-    }
-
-    public static func stateURL(for destination: URL) -> URL {
-        destination.deletingPathExtension().appendingPathExtension(stateSuffix)
     }
 
     /// Sidecar candidates for an existing download, MDM spelling first.
