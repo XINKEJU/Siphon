@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+### Fixed（设置页崩溃：`%@` 占位符被喂了数字）
+
+打开「语言与外观」页会让整个应用崩掉：`EXC_BAD_ACCESS` at `0x64`，栈顶是
+`MDMI18n.t` → `String(format:locale:arguments:)` → `objc_opt_respondsToSelector`。原因是
+`MDMI18n.t("界面缩放：%@%%", Int(theme.scale * 100))`——`%@` 要的是对象指针，`String(format:)`
+把 `100` 当指针解引用，`0x64` 正是 100。这类调用不止一处（下载页、地区页、任务详情、下载弹窗
+的计数都是同一个写法），只是没人点到过。
+
+- `MDMI18n.t` 先把每个参数 `String(describing:)` 成文本，再做 `%@` 的顺序替换（`%%` 仍是 `%`，
+  其它 `%x` 原样保留），不再把数值交给 CoreFoundation 当指针。全部目录键只有 `%@`，无 `%d`/`%f`。
+- 新增 `macos/Tests/I18nTests`（11 条断言，含数字/浮点/布尔/缺参/`%%`/未知占位符），
+  `verify.sh` 加 `[26b/34]` 步骤与「不得再 `String(format: value, arguments: args)`」守卫。
+
 ### Fixed（更新检查：分支归档 tag 不再被当成新版本）
 
 `releases.atom` 按 **ref 创建时间**排序，而且除正式发布外还带**裸 tag**。`archive/windows-native`（2026-12-11，老结构 Windows 分支的 annotated tag）因此排到 feed 最前，而旧实现抓到第一个 `/releases/tag/` 命中就当版本——macOS「关于 → 软件更新」显示 **新版本 `archive%2Fwindows-native`**、「该版本未提供校验值，点安装会打开发布页」，真正的 0.6.4 反而看不到。两个缺陷叠加才发作：tag 的 `/` 在路径段里编码成 `%2F`，而 `isNewer` 遇到非数字段退回字典序，`"archive…" > "0"` 恒真。

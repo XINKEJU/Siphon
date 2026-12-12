@@ -144,13 +144,46 @@ public final class MDMI18n {
     }
 
     /// Lookup with deterministic fallback: requested language → English → key.
-    /// Format arguments use the standard `%@` style via String(format:).
+    ///
+    /// Placeholders are positional `%@`; every argument is stringified first.
+    /// Handing a numeric `CVarArg` to `String(format:)` under `%@` makes it treat
+    /// the number as an object pointer — `t("界面缩放：%@%%", 100)` dereferenced
+    /// address `0x64` and the settings page died with EXC_BAD_ACCESS
+    /// (`objc_opt_respondsToSelector`) while SwiftUI was evaluating its body.
+    /// No catalog key uses `%d` / `%f`, so stringifying costs nothing and makes
+    /// the whole call-site family safe, including ones nobody has spotted.
     public static func t(_ key: String, _ args: CVarArg...) -> String {
         let value = shared.catalogs[shared.language]?[key]
             ?? shared.catalogs["en"]?[key]
             ?? key
         guard !args.isEmpty else { return value }
-        return String(format: value, arguments: args)
+        return fill(value, with: args.map { String(describing: $0) })
+    }
+
+    /// Substitute `%@` in order, turn `%%` into `%`, and leave any other `%x`
+    /// untouched — a stray specifier then renders as text instead of crashing.
+    static func fill(_ format: String, with args: [String]) -> String {
+        var out = ""
+        var arguments = args.makeIterator()
+        var index = format.startIndex
+        while index < format.endIndex {
+            let character = format[index]
+            let next = format.index(after: index)
+            guard character == "%", next < format.endIndex else {
+                out.append(character)
+                index = next
+                continue
+            }
+            switch format[next] {
+            case "%": out.append("%")
+            case "@": out.append(arguments.next() ?? "%@")
+            default:
+                out.append("%")
+                out.append(format[next])
+            }
+            index = format.index(after: next)
+        }
+        return out
     }
 
     public var isRTL: Bool { Self.rtlLanguages.contains(language) }

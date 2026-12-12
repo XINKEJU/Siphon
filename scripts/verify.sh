@@ -612,6 +612,17 @@ grep -Fq 'nonisolated static func stagingDirectory' macos/Sources/Siphon/Manager
 grep -Fq 'nonisolated static func unpack(_ package: URL, into dir: URL)' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
 grep -Fq 'hdiutil' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
 ! grep -Fq 'try FileManager.default.moveItem(at: current, to: backup)' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
+
+echo "== [26b/34] i18n placeholder substitution (crash regression) =="
+# `t("… %@ …", someInt)` used to hand the number to String(format:) as an object
+# pointer; CoreFoundation dereferenced it (0x64 for 100) and the 语言与外观 page
+# died with EXC_BAD_ACCESS inside SwiftUI's body evaluation. Arguments are
+# stringified before substitution now, and no catalog key uses %d / %f.
+swiftc -o "$TMP/i18n" macos/Tests/I18nTests/main.swift \
+    macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift
+"$TMP/i18n"
+grep -Fq 'static func fill(_ format: String, with args: [String]) -> String' macos/Sources/Siphon/MDM/I18n.swift
+! grep -Fq 'return String(format: value, arguments: args)' macos/Sources/Siphon/MDM/I18n.swift
 # rar used to be listed as unsupported. macOS ships no decoder, but p7zip's
 # `7z` reads both 7z and rar, so the two share one listing/extraction path and a
 # missing decoder is reported as an install hint instead of a silent nil.
