@@ -1,7 +1,4 @@
 import Foundation
-import OSLog
-
-private let torrentLog = Logger(subsystem: "com.xinkeju.siphon.macos", category: "torrent")
 
 /// BitTorrent backend backed by aria2's JSON-RPC. Implements the `TorrentBackend`
 /// contract to the extent aria2 supports it; unsupported operations throw a

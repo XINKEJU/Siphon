@@ -25,8 +25,14 @@ public final class AutomationIdempotency: @unchecked Sendable {
     private var cache: [String: Record] = [:]
     private let limit = 256
     private let lock = NSLock()
+    /// Where replays are persisted so a restarted app still answers a retried
+    /// key instead of re-running the write. `nil` in tests.
+    private let persistURL: URL?
+    private let saveQueue = DispatchQueue(label: "siphon.idempotency.persist", qos: .utility)
 
-    public init() {}
+    public init(persistURL: URL? = nil) {
+        self.persistURL = persistURL
+    }
 
     /// Stable fingerprint for a request body.
     public static func requestHash(_ text: String) -> String {
@@ -44,7 +50,6 @@ public final class AutomationIdempotency: @unchecked Sendable {
 
     public func record(principal: String, key: String, requestHash: String, response: Data) {
         lock.lock()
-        defer { lock.unlock() }
         cache["\(principal):\(key)"] = Record(principal: principal, key: key,
                                               requestHash: requestHash,
                                               response: response, createdAt: Date())
@@ -53,6 +58,18 @@ public final class AutomationIdempotency: @unchecked Sendable {
             for item in sorted.prefix(cache.count - limit) {
                 cache.removeValue(forKey: item.key)
             }
+        }
+        lock.unlock()
+        schedulePersist()
+    }
+
+    /// Snapshot and write off the caller's queue: `record` runs on the transport
+    /// queue, and a synchronous write there would stall the HTTP reply.
+    private func schedulePersist() {
+        guard let persistURL else { return }
+        saveQueue.async { [weak self] in
+            guard let self, let data = self.encoded() else { return }
+            try? data.write(to: persistURL, options: .atomic)
         }
     }
 

@@ -55,13 +55,6 @@ public enum MDMCategory: String, CaseIterable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
-    public var isRoot: Bool {
-        switch self {
-        case .all, .unfinished, .finished, .queues: return true
-        default: return false
-        }
-    }
-
     public var symbolName: String {
         switch self {
         case .all: return "tray.full"
@@ -116,21 +109,6 @@ public enum MDMCategory: String, CaseIterable, Sendable, Identifiable {
             return .programs
         }
         return .general
-    }
-
-    /// On-disk subfolder for the auto-categorize preference. Reuses the names
-    /// `AutoCategorizer` already writes, so explicit and derived categories
-    /// land in the same directories. Roots and General have no folder.
-    public var folderName: String? {
-        switch self {
-        case .compressed: return "压缩包"
-        case .documents: return "文档"
-        case .music: return "音乐"
-        case .programs: return "软件"
-        case .video: return "视频"
-        case .torrents: return "种子"
-        default: return nil
-        }
     }
 
     public func contains(_ task: DownloadTask) -> Bool {

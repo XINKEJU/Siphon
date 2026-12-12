@@ -153,10 +153,6 @@ public final class MDMI18n {
         return String(format: value, arguments: args)
     }
 
-    /// Every key in the English catalog, sorted — used by the extractor and
-    /// by the options page that reports translation completeness.
-    public static var allKeys: [String] { Array(English.keys).sorted() }
-
     public var isRTL: Bool { Self.rtlLanguages.contains(language) }
 }
 

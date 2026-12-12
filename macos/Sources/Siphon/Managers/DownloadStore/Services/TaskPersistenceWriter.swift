@@ -48,13 +48,6 @@ final class TaskPersistenceWriter: @unchecked Sendable {
         self.index = index
     }
 
-    /// Number of writes actually performed — surfaced for tests/diagnostics.
-    private var writeCount = 0
-    var performedWrites: Int {
-        lock.lock(); defer { lock.unlock() }
-        return writeCount
-    }
-
     func enqueue(_ snapshot: Snapshot) {
         lock.lock()
         if var merged = pending {
@@ -88,7 +81,6 @@ final class TaskPersistenceWriter: @unchecked Sendable {
                 return
             }
             pending = nil
-            writeCount += 1
             lock.unlock()
 
             let data: Data

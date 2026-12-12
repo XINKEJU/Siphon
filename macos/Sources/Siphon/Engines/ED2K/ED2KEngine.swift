@@ -17,14 +17,11 @@ import Foundation
 // `noSources` rather than pretending to download.
 
 public enum ED2KError: Error, LocalizedError {
-    case backendUnavailable
     case invalidLink(String)
     case hashMismatch(expected: String, actual: String)
 
     public var errorDescription: String? {
         switch self {
-        case .backendUnavailable:
-            return "eD2K 传输后端未启用。"
         case .invalidLink(let s): return "无效的 ed2k 链接：\(s)"
         case .hashMismatch(let e, let a): return "校验失败：期望 \(e)，实际 \(a)"
         }
@@ -42,19 +39,6 @@ public protocol ED2KBackend: AnyObject {
     func cancel(fileHashHex: String) async
     /// Clear a previously-requested cancellation so the transfer can restart.
     func resumeTransfer(fileHashHex: String) async
-}
-
-/// Opt-out backend: explicitly refuses every transfer. Only used when a caller
-/// wants to disable eD2K entirely; the app's default is `NativeED2KBackend`.
-public final class UnavailableED2KBackend: ED2KBackend {
-    public init() {}
-    public func connect() async throws { throw ED2KError.backendUnavailable }
-    public func download(_ link: ED2KLink, destination: URL,
-                         onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
-        throw ED2KError.backendUnavailable
-    }
-    public func cancel(fileHashHex: String) async {}
-    public func resumeTransfer(fileHashHex: String) async {}
 }
 
 /// UI-facing eD2K engine. Parses links, tracks GIDs, and delegates the actual transfer.

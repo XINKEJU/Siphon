@@ -2,53 +2,6 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// MDM's Keys dialog: which links/keys the browser hands over, and which files
-/// it keeps. Backed by the same `BrowserCaptureRules` the extension downloads.
-struct MDMCaptureKeysSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var types = BrowserCaptureRules.types
-    @State private var excludedSites = BrowserCaptureRules.excludedSites
-    @State private var takesOpened = BrowserCaptureRules.takesOpenedFiles
-    @State private var takesTorrents = BrowserCaptureRules.takesTorrents
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(MDMI18n.t("哪些链接交给 Siphon")).font(.headline)
-            Text(MDMI18n.t("按住 Option（Alt）再点击的链接始终由浏览器自己下载；其余链接按下面的规则交给 Siphon。"))
-                .font(.caption).foregroundStyle(.secondary)
-
-            Text(MDMI18n.t("自动接管的文件类型")).font(.subheadline.weight(.semibold))
-            TextEditor(text: $types)
-                .font(.caption.monospaced())
-                .frame(height: 84)
-                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary).allowsHitTesting(false) }
-                .onChange(of: types) { _, new in BrowserCaptureRules.types = new }
-            Button(MDMI18n.t("恢复默认类型")) {
-                types = BrowserCaptureRules.defaultTypes
-                BrowserCaptureRules.types = types
-            }
-
-            TextField("不自动接管的站点（空格分隔）", text: $excludedSites)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: excludedSites) { _, new in BrowserCaptureRules.excludedSites = new }
-
-            Toggle(MDMI18n.t("也接管浏览器会直接打开的文件（PDF、音视频等）"), isOn: $takesOpened)
-                .onChange(of: takesOpened) { _, new in BrowserCaptureRules.takesOpenedFiles = new }
-            Toggle(MDMI18n.t("接管种子文件（关闭后由浏览器自己的工具处理）"), isOn: $takesTorrents)
-                .onChange(of: takesTorrents) { _, new in BrowserCaptureRules.takesTorrents = new }
-
-            HStack {
-                Spacer()
-                Button(MDMI18n.t("完成")) { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(18)
-        .frame(width: 540)
-    }
-}
-
-
 struct MDMSitesLoginsPage: View {
     @Environment(DownloadStore.self) private var store
     let onOpenExtension: () -> Void

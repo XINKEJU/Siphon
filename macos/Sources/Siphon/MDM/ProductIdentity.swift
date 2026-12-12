@@ -3,15 +3,13 @@ import Foundation
 /// MDM-aligned product identity.
 ///
 /// Mister Download Manager keeps a small, stable set of public identifiers:
-/// an application id (dock/grouping), a self-reported user agent, and a
-/// reserved pair of sidecar suffixes for part data and resume state. Siphon
-/// keeps its own bundle id and user-facing name on macOS but adopts the same
-/// contract shape so command lines, IPC clients and on-disk layouts can be
-/// reasoned about with one vocabulary.
+/// a self-reported user agent and a reserved pair of sidecar suffixes for part
+/// data and resume state. Siphon keeps its own bundle id, user-facing name and
+/// dock identity in the bundle payload, so those live in `Info.plist` rather
+/// than as duplicate Swift constants; what remains here is the shape command
+/// lines, IPC clients and on-disk layouts need.
 public enum MDMProduct {
     public static let name = "Siphon"
-    public static let longName = "Siphon Download Manager"
-    public static let appID = "com.xinkeju.siphon.macos"
 
     public static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -52,20 +50,3 @@ public enum MDMProduct {
     }
 }
 
-/// The two queues MDM ships with. User-created queues are identified by their
-/// name; these two are resolved by semantics, not by a localised label.
-public enum MDMQueue: String, Sendable, CaseIterable {
-    case main
-    case synchronization
-
-    public var title: String {
-        switch self {
-        case .main: return MDMI18n.t("queue.main")
-        case .synchronization: return MDMI18n.t("queue.synchronization")
-        }
-    }
-
-    /// Synchronisation keeps completed entries in the list, main removes them
-    /// once a job is done. This is the behavioural difference, not a UI hint.
-    public var keepsCompleted: Bool { self == .synchronization }
-}

@@ -111,7 +111,7 @@ HTTP/HTTPS、FTP、SFTP、BitTorrent、Magnet、Metalink、HLS、DASH、eD2K、F
 | C4 | 令牌桶限速：全局 / 单任务 / 乌龟三档；aria2 全局限速转发 | `SpeedLimitController.swift` | 直接平移 | 🟢 |
 | C5 | 「仅在我使用电脑时限速」：键鼠空闲 60 秒解除 | `CGEventSource` 空闲检测 | `GetLastInputInfo` | 🔴 |
 | C6 | 每小时 N MB 限额，整点恢复被限额暂停的任务 | 纯逻辑 | 直接平移 | 🟢 |
-| C7 | 自动归类到视频/音乐/图片/文档/压缩包/软件/种子 | `TaskPolicy.AutoCategorizer` | 直接平移 | 🟢 |
+| C7 | 自动归类到压缩包/文档/音乐/软件/视频/种子（图片与其他落在 General，macOS 侧无「图片」目录） | `CategoryStore.defaultBuiltins`、`MDMCategory.categorize` | 直接平移 | 🟢 |
 | C8 | 完成动作：打开 / 睡眠 / 关机 / 退出 | `/usr/bin/osascript` 调 System Events | `SetSuspendState`、`ExitWindowsEx`（P/Invoke，需权限/策略） | 🔴 |
 | C9 | 下载完成事件音效（四事件、系统声或自定义文件） | `NSSound` | `PlaySound`/MediaPlayer；系统声音用 `SystemSounds` | 🔴 |
 | C10 | Scheduler：一次性/每日/启动时启动、停止时间、重试、系统唤醒后恢复 | 时段判断为纯逻辑；RTC 唤醒需 root 未做 | 纯逻辑 + `Task Scheduler`/`SetWaitableTimer`；无需 root | 🟡 |
@@ -192,7 +192,7 @@ HTTP/HTTPS、FTP、SFTP、BitTorrent、Magnet、Metalink、HLS、DASH、eD2K、F
 | E2 | 10 套内置主题：Classic / Native / High contrast / Metro / Adwaita / Breeze / Luna / Aero / Aqua / Emerald + Custom | `ThemeSystem.swift:19-28, 178-253` | 同名主题映射到 ResourceDictionary 变量；骨架先做 Classic 明暗两套 | 🟡 |
 | E3 | 自定义主题导入：role map、Base16、pywal（JSON/TOML） | `MDMCustomThemeParser`；`ThemeSystem.swift:293-398` | 纯 C# 平移 JSON/TOML 解析 | 🟢 |
 | E4 | 明暗模式跟随系统 / 强制明暗 | `NSApp.appearance` | `ElementTheme` + `Application.RequestedTheme`；骨架已实现标题栏切换 | 🟡 |
-| E5 | 界面缩放 100–200%，字体与行高真实放大 | `MDMThemeStore.scale`、`MDMMetrics` | 资源字典字号/尺寸按比例切换，或 `Viewbox`（不推荐位图缩放） | 🟡 |
+| E5 | 界面缩放 100–200%，字体与行高真实放大 | `MDMThemeStore.scale`、`MDMThemeStore.scaled(_:)` | 资源字典字号/尺寸按比例切换，或 `Viewbox`（不推荐位图缩放） | 🟡 |
 | E6 | 87 种语言、TSV 目录、英文回退、RTL（8 种） | `MDM/I18n.swift:21-49, 93-127` | 直接复用 TSV；`FlowDirection.RightToLeft`；资源加载改为嵌入文件 | 🟢 |
 | E7 | 浏览器扩展 51 个 `_locales` | `macos/Resources/BrowserExtension/_locales` | 原样复用 | 🟢 |
 | E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | Segoe Fluent Icons / 自绘 SVG；骨架已用 Fluent 图标 | 🟡 |

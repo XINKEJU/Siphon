@@ -163,7 +163,7 @@
 | C4 | 令牌桶限速（全局/单任务/乌龟）+ aria2 转发 | `SpeedLimitController.swift` | 🟢 | 已对齐 | P0 已让原生引擎节流、aria2 传 `--max-overall-download-limit`/`changeGlobalOption`；实测 8 MB @1 MB/s。 |
 | C5 | 「仅在使用电脑时限速」 | `CGEventSource` 空闲检测 | 🔴 | 已实现 | `IdleMonitor` 使用 `GetLastInputInfo`；空闲达阈值切到空闲限速，输入恢复后还原；Options 与 `/automation` 可观测。 |
 | C6 | 每小时 N MB 限额、整点恢复 | 纯逻辑 | 🟢 | 已实现 | 按任务 Downloaded 增量累计；超限暂停活动任务，整点恢复仅限配额暂停集合；实测 1M 配额触发并恢复。 |
-| C7 | 自动归类到 7 类目录 | `TaskPolicy.AutoCategorizer` | 🟢 | 已对齐 | 完成后真实移动到 `Documents/Music/Video/Programs/Compressed/Torrents/General` 并更新 `destination/category`；实测 `report.pdf → Documents`。 |
+| C7 | 自动归类到 6 类目录（图片落 General） | `CategoryStore.defaultBuiltins`、`MDMCategory.categorize` | 🟢 | 已对齐 | 完成后真实移动到 `Documents/Music/Video/Programs/Compressed/Torrents/General` 并更新 `destination/category`；实测 `report.pdf → Documents`。macOS 侧无「图片」目录，Windows 若要保留 7 类属自有扩展。 |
 | C8 | 完成动作：打开/睡眠/关机/退出 | `osascript` | 🔴 | 已对齐 | 打开文件、打开文件夹、退出，以及 `SetSuspendState` 睡眠、`shutdown /s /t 30` 关机（可 `shutdown /a` 取消）均已实现。 |
 | C9 | 完成事件音效（四事件） | `NSSound` | 🔴 | 已对齐 | `EventSoundPlayer` 四类事件（complete/error/queueDone/appStart）各可配 .wav；缺省回退为可区分的四种 `MessageBeep`。 |
 | C10 | Scheduler（一次性/每日/启动、停止时间、重试、唤醒恢复） | 时段判断 + RTC | 🟡 | 已实现 | 每日窗口（可跨午夜）、一次性、启动时启动；休眠通过 tick 间隔检测补判定；Options 调度器页与 `/automation` 状态真实可用。 |
@@ -213,7 +213,7 @@
 | E2 | 10 套内置主题 + Custom | `ThemeSystem.swift:19-28,178-253` | 🟡 | 已实现 | `ThemeManager` 提供 Siphon/Classic/Native/Metro/Adwaita/Breeze/Luna/Aero/Aqua/Emerald + Custom，明暗模式独立，写入 config；Custom 由 E3 导入后生效。 |
 | E3 | 自定义主题导入（role map、Base16、pywal） | `MDMCustomThemeParser` | 🟢 | 已实现 | `CustomThemeStore` 解析 role map JSON、Base16 JSON/YAML 与 pywal colors.json，归一化为角色色板写入 `custom-theme.json`；Options 外观页可文件导入/移除，`siphon theme-import <file>` 可 CLI 导入。 |
 | E4 | 明暗跟随系统 / 强制明暗 | `NSApp.appearance` | 🟡 | 已对齐 | 默认跟随系统，标题栏三档切换（作用在 `RootLayout.RequestedTheme`）。 |
-| E5 | 界面缩放 100–200%（字体与行高同步） | `MDMThemeStore.scale`、`MDMMetrics` | 🟡 | 已对齐 | 100–200% 缩放；`ThemeManager.ApplyMetrics` 独立建模正文/标题行高、控件/行/导航项高度（`SiphonMetric*`），随 UiScale 同步；字号按基准值缩放，重启保持。 |
+| E5 | 界面缩放 100–200%（字体与行高同步） | `MDMThemeStore.scale`、`MDMThemeStore.scaled(_:)` | 🟡 | 已对齐 | 100–200% 缩放；`ThemeManager.ApplyMetrics` 独立建模正文/标题行高、控件/行/导航项高度（`SiphonMetric*`），随 UiScale 同步；字号按基准值缩放，重启保持。 |
 | E6 | 87 种语言、TSV 目录、英文回退、RTL | `I18n.swift:21-49,93-127` | 🟢 | 已实现 | `Localization.cs` + `windows/Resources/i18n`（全部 TSV 已随包）：多目录查找、BCP47 回退、缺键英文兜底、RTL 检测（`locale-set ar` 实测 rtl=true）；主窗口导航与选项外观页已接入，RootGrid FlowDirection 随语言切换。 |
 | E7 | 扩展 51 个 locale | `macos/Resources/BrowserExtension/_locales` | 🟢 | 已实现 | 见 D8；`.xpi` 内实测 51 个 `_locales/*/messages.json`。 |
 | E8 | 21 个角色图标 / 菜单栏图标 | SF Symbols | 🟡 | 已对齐 | `GlyphMap` 统一分类/角色→Fluent 字形映射（对应 macOS 11 个 MDMCategory symbolName + 扩展名映射），主导航/任务行/详情页共用；`TrayIcon` 明暗双版托盘图标 + 状态文字。SF Symbols 无 Windows 等价物，用 Fluent 字形替代。 |

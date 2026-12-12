@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+### Removed（死代码清仓第四轮）
+
+扫描口径换成「词法级零引用」：先剥注释/字符串（保留 `\(…)` 插值内的真实调用），再统计每个声明在全仓的出现次数，因此框架回调、`@main`、`Info.plist` 里声明的 selector 都能排除掉。
+
+- **两套与既有实现重复的表**：`MDMMetrics`（行高/内边距常量表，实际缩放一直走 `MDMThemeStore.scaled(_:)`）与 `AutoCategorizer`（7 类扩展名表，实际归类走 `CategoryStore` 内置分类）。`MDMCategory.folderName` 是第三份同义目录名，同样零读取。三处一并删除——重复表正是最容易与真实行为分叉的地方（`AutoCategorizer` 有「图片」目录，`CategoryStore` 没有）。
+- **零引用类型**：`MDMQueue`（连同 `keepsCompleted`）、`UnavailableED2KBackend`（连同只有它抛出的 `ED2KError.backendUnavailable`）、`MDMCaptureKeysSheet`（已由 `MDMOptionsView+FileTypes` 的同名面板覆盖）。
+- **零引用视图修饰器**：`glassPill` / `glassCircle` / `glassMorphID` / `glassMorphTransition` / `softScrollTopEdge`。真正在用的只有 `glassCard` / `glassButton` / `GlassGroup`，文件头注释同步收窄。
+- **零引用成员**：`EngineCapabilities.supports`、`SiphonProtocol.isP2P` / `isFrontEnd`、`MDMCategory.isRoot`、`MDMProduct.appID` / `longName`、`CookieJar.cookieCount`、`I18n.allKeys`（注释声称「extractor 与完整度页面在用」，实际都没用）、`TaskPersistenceWriter.performedWrites`、`TrackerManager.sourcesKey`、`DownloadStore.conflictPrompter` 访问器（`_conflictPrompter` 本身在用）、`HTTPDownloadEngine.rampInterval`（慢启动的 2 s 由 `SegmentCoordinator` 自己硬编码）、`Aria2TorrentBackend.torrentLog`、`ArchiveManager.VerifyResult.isHealthy`、`SettingsSection.usesCardLayout`、`ED2KOpcode` 中 8 个从未收发过的操作码 + `dwordTag`。
+- **服务层重复的幂等执行器**：`AutomationService.executeIdempotent` 与 `persistIdempotency`——`Idempotency-Key` 的重放/409 一直由 `NativeMessagingServer` 的传输层做，这条路没有调用者。同时把落盘补上：`AutomationIdempotency` 现在在 `record` 后把缓存异步写进 `automation-idempotency.json`（utility 队列，不在传输队列上做 I/O），`loadIdempotency` 因此不再读一个从不存在的文件。
+- **8 个孤立文案键**（`queue.main` / `queue.synchronization` 与已删面板的 6 条）从 macOS + Windows 92 个 TSV、三份内嵌字典与 `shared/i18n/keys.txt` 一并移除，键集 671 → 663。
+
+### Changed（同上）
+
+- `verify.sh` 新增两组守卫：已删的死类型/修饰器不得无调用者复活；表格度量必须来自 `MDMThemeStore.scaled`。原先锁 `struct MDMMetrics` 的「真实缩放」断言改为锁 `func scaled`。
+- `windows/FEATURE-INVENTORY.md`、`windows/PORTING-AUDIT.md` 的 C7/E5 行改指 `CategoryStore.defaultBuiltins` / `MDMThemeStore.scaled(_:)`，并注明 macOS 侧没有「图片」目录（图片落 General），Windows 若保留 7 类属自有扩展。
+
 ### Changed（接线审计第三批）
 
 - **事件日志写盘移出主线程**：`DownloadStore` 是 `@MainActor`，而 `TaskEventLog.record` 每条事件都做 `FileHandle.synchronize()`——一批任务同时完成时（队列结束是最常见的一次多条事件）主线程被逐个 `fsync` 拖住。现在内存环形缓冲仍在调用线程同步更新（进度窗口读同一份数据），JSONL 追加与压缩改到串行 utility 队列，新增 `flush()` 供测试与 `applicationWillTerminate` 排空；新增「文件不会无限增长」的单测。

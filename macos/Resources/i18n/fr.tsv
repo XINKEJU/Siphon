@@ -36,8 +36,6 @@ category.music	Musique
 category.programs	Programmes
 category.video	Vidéo
 category.torrents	Torrents
-queue.main	Main download queue
-queue.synchronization	Synchronization queue
 status.queued	En file
 status.downloading	Téléchargement
 status.stopped	Arrêté
@@ -202,7 +200,6 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 为 BitTorrent 入站连接做 UPnP / NAT-PMP 端口映射（TCP 与 UDP/DHT），提升做种与连接数。无可用网关或沙盒阻止组播时自动跳过并报告原因，不影响下载。	Map ports via UPnP / NAT-PMP for BT inbound connections (TCP and UDP/DHT) to improve seeding and peer count. Skipped automatically with a reported reason if no gateway is available or the sandbox blocks multicast; downloads are unaffected.
 为 macOS 打造，支持网页下载、在线视频、种子和常见网盘。	Built for macOS: web downloads, online video, torrents and common cloud drives.
 主机	Host
-也接管浏览器会直接打开的文件（PDF、音视频等）	Also take over files the browser would open directly (PDF, audio/video, etc.)
 仅在我使用电脑时应用全局限速	Apply the global limit only while I am using the computer
 仅显示菜单栏（隐藏 Dock 图标）	Menu bar only (hide the Dock icon)
 从列表清除已完成任务	Clear completed tasks from the list
@@ -278,7 +275,6 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 启用手动代理	Enable manual proxy
 启用本地控制接口	Enable local control API
 启用网盘加速解析	Enable cloud-drive accelerated resolution
-哪些链接交给 Siphon	Which links go to Siphon
 在 Dock 图标底部画真实进度条；关闭后改为在图标角上显示百分比。	Draw a real progress bar at the bottom of the Dock icon; when off, show a percentage badge instead.
 在其他应用前台时也能用；再次按下收起主窗口。	Works while another app is in front; press again to hide the main window.
 在文件「简介」中记录下载来源	Record the download source in the file's Get Info
@@ -288,7 +284,6 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 如果速度连续 10 秒低于这个值，普通网页下载会自动重连或换一个来源重试。	If the speed stays below this value for 10 seconds, ordinary web downloads reconnect or retry from another source.
 安装、连接状态与接管规则已移到独立的「浏览器扩展」页。	Installation, connection status and takeover rules have moved to the separate "Browser extension" page.
 安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。	Before installation, asset digest, bundle ID and code-signing identity are verified and confirmed by you; a failed check cancels and a failed replacement is rolled back. Releases without a GitHub-provided digest only open the release page, with no automatic replacement.
-完成	Done
 完成后执行后处理命令	Run post-processing command after completion
 定时下载时段	Scheduled download window
 定时开始	Scheduled start
@@ -325,7 +320,6 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 恢复	Resume
 恢复内置分类	Restore built-in categories
 恢复默认	Restore defaults
-恢复默认类型	Restore default types
 所有下载结束后执行一次；选「无」则不执行任何操作。	Run once after all downloads finish; select "None" to do nothing.
 所有任务进入完成 / 失败状态后停留约 4 秒再收起，留出查看结果的时间。	After all tasks reach complete / failed, stay visible about 4 seconds before auto-hiding so results can be reviewed.
 所有请求（除 /ping）需带 Authorization: Bearer <令牌>，防止任意网页跨站调用本机接口。	All requests except /ping require Authorization: Bearer <token> to prevent arbitrary web pages from calling the local API cross-site.
@@ -338,13 +332,11 @@ s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Clou
 打开浏览器扩展设置	Open browser extension settings
 把每个下载都保存到「通用」分类的文件夹	Save every download into the "General" category folder
 按主机覆盖连接数，优先于全局默认；自动行由引擎学习，一天后淡出。	Override connection count per host, taking precedence over the global default; automatic rows are learned by the engine and fade after a day.
-按住 Option（Alt）再点击的链接始终由浏览器自己下载；其余链接按下面的规则交给 Siphon。	Links clicked with Option (Alt) held are always downloaded by the browser; other links go to Siphon per the rules below.
 按域名覆盖连接数、限速与 User-Agent，不影响全局设置。匹配顺序：精确主机名 → *.域名 通配。	Override connections, speed limit and User-Agent per domain without affecting global settings. Match order: exact host, then *.domain wildcard.
 按天累计并持久化在本地，保留最近 90 天。	Accumulated per day and persisted locally, keeping the last 90 days.
 按服务器提供的日期设置文件创建时间	Set file creation date from the server-provided date
 按站点设置 User-Agent、请求头与文件名	Set User-Agent, headers and filename per site
 按类型自动归类子文件夹	Auto-group into subfolders by type
-接管种子文件（关闭后由浏览器自己的工具处理）	Take over torrent files (when off, the browser's own tool handles them)
 插件在 JSContext 中运行，已移除常见触网/触盘 API。manifest 的 permissions 只能申请的文字	Plugins run in a JSContext with common network/disk APIs removed; the text that manifest permissions may request is
 插件沙箱（JavaScript 解析器 · API v2）	Plugin sandbox (JavaScript parser · API v2)
 支持 zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar。解压到同名文件夹，原文件保留；7z 与 rar 需要 p7zip（brew install p7zip），未安装时会提示而不是静默失败。	Supports zip / tar(.gz/.bz2/.xz/.tgz) / .gz / 7z / rar. Extracts into a same-named folder and keeps the original; 7z and rar need p7zip (brew install p7zip), with a prompt rather than a silent failure when missing.

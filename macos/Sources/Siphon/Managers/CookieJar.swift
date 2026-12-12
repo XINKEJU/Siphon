@@ -64,11 +64,6 @@ public final class CookieJar: @unchecked Sendable {
         return Set(cookies.map(\.host)).count
     }
 
-    public var cookieCount: Int {
-        lock.lock(); defer { lock.unlock() }
-        return cookies.count
-    }
-
     /// Parse a `Cookie` request header (`a=1; b=2`) and merge it into the jar for
     /// `host`. Empty/invalid pairs are ignored; values are sanitised so the jar can
     /// never hand a CRLF-injected header to an engine.
@@ -109,7 +104,7 @@ public final class CookieJar: @unchecked Sendable {
 
         lock.lock()
         let now = Date()
-        // Drop expired cookies while we are here (cheap, bounded by cookieCount).
+        // Drop expired cookies while we are here (cheap, bounded by the jar size).
         cookies.removeAll { cookie in
             guard let expiry = cookie.expiresAt else { return false }
             return expiry <= now

@@ -3,13 +3,6 @@ import Foundation
 // MARK: - 目标路径与冲突策略（决策在 DestinationResolver）
 
 extension DownloadStore {
-    /// 冲突 / 重下询问的实现。默认是 AppKit 弹窗；换成别的呈现方式只需替换它。
-    /// 自动化入口（REST / MCP）走各自的显式策略，不会走到这里。
-    var conflictPrompter: (any ConflictPrompting)? {
-        get { _conflictPrompter }
-        set { _conflictPrompter = newValue }
-    }
-
     /// 用“配置快照 + 当前任务占用”处理本次落点决策。
     /// 每次新建：分类开关与冲突策略都可能在会话中被改。
     var destinationResolver: DestinationResolver {

@@ -68,7 +68,6 @@ public final class HTTPDownloadEngine: DownloadEngine {
     // (`DownloadDefaults.maxTries`) and is injected into SegmentCoordinator.
     static let maxResumeAttempts = 3              // circuit breaker (aria2)
     static let maxPieceRepairRounds = 2           // ChunkChecksum re-fetch budget
-    static let rampInterval: UInt64 = 2_000_000_000 // slow start doubles every 2 s
     /// Mirrors are only worth probing (HEAD) for multi-source distribution above
     /// this size; below it the sequential failover chain is cheaper.
     static let mirrorProbeMinSize: Int64 = 16 << 20

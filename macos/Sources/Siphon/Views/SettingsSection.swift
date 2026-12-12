@@ -105,16 +105,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
-    /// MDM pages draw their own cards and need an outer ScrollView. The
-    /// macOS-native pages are `Form`s, which scroll themselves.
-    var usesCardLayout: Bool {
-        !Self.nativePages.contains(self)
-    }
-
-    private static let nativePages: Set<SettingsSection> = [
-        .general, .browserExtension, .speed, .queues, .integration, .gateway, .about,
-    ]
-
     static func sections(in group: SettingsGroup, everydayOnly: Bool) -> [SettingsSection] {
         allCases.filter { $0.group == group && (!everydayOnly || $0.isEveryday) }
     }

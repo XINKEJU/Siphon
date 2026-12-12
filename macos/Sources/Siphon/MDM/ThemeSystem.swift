@@ -181,9 +181,6 @@ public final class MDMThemeStore: ObservableObject {
         }
     }
 
-    /// Scaled metrics for controls, rows and spacing.
-    public var metrics: MDMMetrics { MDMMetrics(scale: CGFloat(scale)) }
-
     // MARK: - Palettes
 
     private func classic(_ role: MDMRole, dark: Bool) -> Color {
@@ -408,23 +405,3 @@ enum MDMCustomThemeParser {
     }
 }
 
-/// Scaled layout metrics consumed by SwiftUI and AppKit table cells.
-public struct MDMMetrics: Sendable {
-    public let scale: CGFloat
-
-    public init(scale: CGFloat = 1.0) { self.scale = scale }
-
-    public var rowHeight: CGFloat { 22 * scale }
-    public var headerHeight: CGFloat { 24 * scale }
-    public var cellPadding: CGFloat { 4 * scale }
-    public var controlMinHeight: CGFloat { 20 * scale }
-    public var buttonPadding: CGFloat { 6 * scale }
-    public var sectionSpacing: CGFloat { 14 * scale }
-    public var captionSize: CGFloat { 11 * scale }
-    public var bodySize: CGFloat { 13 * scale }
-    public var titleSize: CGFloat { 15 * scale }
-
-    public func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size * scale, weight: weight)
-    }
-}

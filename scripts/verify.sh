@@ -699,6 +699,18 @@ grep -q 'setGlobalUploadLimit(upload == 0 ? nil : upload)' \
 ! grep -rq 'isKnownSite\|extractURLs(from\|refreshHostStatus\|func hashOfFile\|HostStatus' \
     macos/Sources macos/Tests || {
     echo "a dead convenience API came back without a caller" >&2; exit 1; }
+# 9) Dead-code sweep (fourth pass): whole types and view modifiers that nothing
+#    referenced. Keep the list to names unique enough that a hit is a real
+#    regression rather than an unrelated identifier. Two of them were duplicate
+#    tables for facts that already had one owner (MDMMetrics vs theme.scaled,
+#    AutoCategorizer vs CategoryStore builtins), which is how they drifted.
+! grep -rqE 'MDMMetrics|MDMQueue|AutoCategorizer|UnavailableED2KBackend|MDMCaptureKeysSheet|glassPill|glassCircle|glassMorphID|glassMorphTransition|softScrollTopEdge|executeIdempotent|TaskIDCommand|usesCardLayout|performedWrites|rampInterval|func dwordTag' \
+    macos/Sources macos/Tests || {
+    echo "a type or helper deleted for having no caller came back" >&2; exit 1; }
+# 10) Settings scaling must stay the single scaled() path (the removed metrics
+#     table returned constants nobody read).
+grep -q 'theme.scaled(' macos/Sources/Siphon/Views/TaskTableView+Coordinator+Appearance.swift || {
+    echo "table metrics no longer come from MDMThemeStore.scaled" >&2; exit 1; }
 
 # Translation coverage is per-language state, not a global claim: each TSV
 # carries `# status=`, and the picker tags the unchecked ones.
@@ -1253,7 +1265,7 @@ grep -q "SiphonCLI" macos/Package.swift
 grep -q "availableLanguages" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift
 grep -q "rtlLanguages" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift
 grep -q "languageCode" macos/Sources/Siphon/MDM/I18n.swift macos/Sources/Siphon/MDM/MDMI18n+*.swift
-grep -q "struct MDMMetrics" macos/Sources/Siphon/MDM/ThemeSystem.swift
+grep -q "func scaled" macos/Sources/Siphon/MDM/ThemeSystem.swift
 [[ -f macos/Resources/i18n/zh-Hans.tsv ]] || { echo "i18n catalog missing" >&2; exit 1; }
 [[ $(ls macos/Resources/i18n/*.tsv | wc -l) -ge 87 ]] || { echo "fewer than 87 language files" >&2; exit 1; }
 # Every shipped TSV must carry the same key set as en.tsv. New keys used by

@@ -31,18 +31,12 @@ public enum ED2KOpcode {
     public static let requestParts: UInt8 = 0x47
     public static let noSuchFile: UInt8 = 0x48
     public static let endOfDownload: UInt8 = 0x49
-    public static let viewFiles: UInt8 = 0x4A
     public static let helloAnswer: UInt8 = 0x4C
-    public static let fileStatusRequest: UInt8 = 0x4F
     public static let fileStatus: UInt8 = 0x50
-    public static let hashsetRequest: UInt8 = 0x51
     public static let hashsetAnswer: UInt8 = 0x52
     public static let startUploadReq: UInt8 = 0x54
     public static let acceptUploadReq: UInt8 = 0x55
-    public static let cancelTransfer: UInt8 = 0x56
     public static let outOfPartReqs: UInt8 = 0x57
-    public static let requestFileName: UInt8 = 0x58
-    public static let requestFileNameAnswer: UInt8 = 0x59
     public static let queueRank: UInt8 = 0x5C
 
     // Client <-> server
@@ -50,8 +44,6 @@ public enum ED2KOpcode {
     public static let getSources: UInt8 = 0x19
     public static let foundSources: UInt8 = 0x42
     public static let idChange: UInt8 = 0x40
-    public static let serverMessage: UInt8 = 0x38
-    public static let serverStatus: UInt8 = 0x34
     public static let serverIdent: UInt8 = 0x41
 
     /// eMule transfers data in 180 KiB blocks; a REQUESTPARTS frame carries up to 3.
@@ -109,13 +101,6 @@ public struct ED2KWriter {
         let n = Data(name.utf8)
         u16(UInt16(n.count)); bytes(n)
         string(value)
-    }
-
-    public mutating func dwordTag(name: String, value: UInt32) {
-        u8(0x03)                       // EDONKEY_MTAG_DWORD
-        let n = Data(name.utf8)
-        u16(UInt16(n.count)); bytes(n)
-        u32(value)
     }
 }
 

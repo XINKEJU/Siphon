@@ -11,8 +11,6 @@ extension ArchiveManager {
         case missingTool(String)
         case unsupported
         case missingFile
-
-        public var isHealthy: Bool { if case .ok = self { return true }; return false }
     }
 
     /// Integrity command for a kind. `nil` means the format has no system

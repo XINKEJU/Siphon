@@ -68,10 +68,6 @@ public enum EngineCapabilities {
         .lowSpeedCutoff: ["http"]
     ]
 
-    public static func supports(_ capability: EngineCapability, engine: String) -> Bool {
-        support[capability]?.contains(engine) ?? false
-    }
-
     /// One-sentence UI copy derived from the matrix instead of hand-maintained
     /// prose that drifts away from what the engines actually do.
     public static func summary(_ capability: EngineCapability) -> String {

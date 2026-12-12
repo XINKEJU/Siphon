@@ -14,10 +14,13 @@ import SwiftUI
 //     above content. Content (list rows, body text, progress bars, inspector
 //     forms) stays opaque and crisp.
 //  2. Neighbouring glass elements share one `GlassEffectContainer` so their
-//     lenses merge and morph, instead of stacking independent blurred layers.
+//     lenses merge, instead of stacking independent blurred layers.
 //  3. Interactive elements opt into `.interactive()` for press/hover refraction.
 //  4. `tint()` is reserved for the primary action; neutral surfaces stay `.regular`.
-//  5. Scroll content softens under translucent bars via `.scrollEdgeEffectStyle`.
+//
+// Only the surfaces the app actually draws live here: `glassCard` (the Add
+// panel), `glassButton` (toolbar-adjacent actions) and `GlassGroup`. Morphing /
+// pill / circle variants were written but never used and have been removed.
 //
 // Every macOS 26 API below is gated behind `if #available(macOS 26.0, *)`.
 // The package keeps its macOS 14 deployment target: 14/15 render equivalent
@@ -42,27 +45,6 @@ extension View {
         }
     }
 
-    /// Capsule lens — status pills and compact actions.
-    @ViewBuilder
-    func glassPill(tint: Color? = nil, interactive: Bool = false) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular.tint(tint).interactive(interactive), in: Capsule())
-        } else {
-            self.background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().stroke(.separator.opacity(0.45), lineWidth: 0.5) }
-        }
-    }
-
-    /// Circular lens — icon-only row controls. `.clear` keeps rows readable.
-    @ViewBuilder
-    func glassCircle(tint: Color? = nil) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.clear.tint(tint).interactive(), in: Circle())
-        } else {
-            self.background(.quaternary, in: Circle())
-        }
-    }
-
     /// Glass button on 26+, bordered button on earlier systems.
     /// A prominent action gets a restrained accent tint (26.1+ API).
     @ViewBuilder
@@ -79,36 +61,6 @@ extension View {
             self.buttonStyle(.borderedProminent)
         } else {
             self.buttonStyle(.bordered)
-        }
-    }
-
-    /// Tag a glass element so it can morph between container layouts.
-    @ViewBuilder
-    func glassMorphID(_ id: String, in namespace: Namespace.ID) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffectID(id, in: namespace)
-        } else {
-            self
-        }
-    }
-
-    /// Conditional glass elements morph in/out instead of popping.
-    @ViewBuilder
-    func glassMorphTransition() -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffectTransition(.matchedGeometry)
-        } else {
-            self
-        }
-    }
-
-    /// Soften scrolling content under the translucent toolbar / floating bar.
-    @ViewBuilder
-    func softScrollTopEdge() -> some View {
-        if #available(macOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            self
         }
     }
 }

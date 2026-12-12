@@ -33,7 +33,6 @@ public final class TrackerManager: @unchecked Sendable {
     private let lock = NSLock()
     private var timer: AnyCancellable?
     private let refreshInterval: TimeInterval = 6 * 3600
-    private static let sourcesKey = "Siphon.trackerSources"
     private static let blacklistKey = "Siphon.trackerBlacklist"
     private static let autoKey = "Siphon.trackerAutoUpdate"
 

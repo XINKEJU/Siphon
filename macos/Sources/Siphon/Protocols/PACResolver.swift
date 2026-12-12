@@ -24,9 +24,6 @@ public final class PACResolver {
         case https(host: String, port: Int)
         /// `DIRECT` — no proxy.
         case direct
-
-        /// Whether the directive is `DIRECT` (the terminal "no proxy" fallback).
-        public var isDirect: Bool { self == .direct }
     }
 
     private let context: JSContext

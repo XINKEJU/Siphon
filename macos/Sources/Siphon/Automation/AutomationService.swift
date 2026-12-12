@@ -9,7 +9,9 @@ public final class AutomationService {
     public weak var store: DownloadStore?
 
     /// Shared with `NativeMessagingServer` so transport retries are idempotent.
-    public let idempotency = AutomationIdempotency()
+    /// The store is pointed at this same directory, so replay survives a restart.
+    public let idempotency = AutomationIdempotency(
+        persistURL: MDMProduct.dataDirectory().appendingPathComponent("automation-idempotency.json"))
 
     private init() {}
 
@@ -68,43 +70,13 @@ public final class AutomationService {
 
     private let idempotencyFile = "automation-idempotency.json"
 
-    /// Execute `work` idempotently. Same `(principal, key, requestHash)` returns the
-    /// cached response; same key with a different hash yields 409; concurrent calls
-    /// with the same key are coalesced into one execution.
-    public func executeIdempotent<T: Codable>(
-        principal: String,
-        key: String?,
-        requestHash: String,
-        work: () async throws -> T
-    ) async throws -> T {
-        guard let key, !key.isEmpty else { return try await work() }
-        switch idempotency.lookup(principal: principal, key: key, requestHash: requestHash) {
-        case .hit(let data):
-            return try JSONDecoder().decode(T.self, from: data)
-        case .conflict:
-            throw AutomationError.idempotencyConflict
-        case .miss:
-            break
-        }
-        let result = try await work()
-        let data = try JSONEncoder().encode(result)
-        idempotency.record(principal: principal, key: key,
-                           requestHash: requestHash, response: data)
-        persistIdempotency()
-        return result
-    }
-
-    private func persistIdempotency() {
+    /// Reload replays saved by a previous run. Lookup/record happen in the HTTP
+    /// transport (`NativeMessagingServer`) that owns the `Idempotency-Key`
+    /// header; this only rehydrates the shared cache at launch.
+    public func loadIdempotency() {
         let dir = MDMProduct.dataDirectory()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(idempotencyFile)
-        if let data = idempotency.encoded() {
-            try? data.write(to: url, options: .atomic)
-        }
-    }
-
-    public func loadIdempotency() {
-        let url = MDMProduct.dataDirectory().appendingPathComponent(idempotencyFile)
         guard let data = try? Data(contentsOf: url) else { return }
         idempotency.load(data)
     }
@@ -127,11 +99,6 @@ public final class AutomationService {
             self.category = category; self.queue = queue
             self.checksum = checksum; self.later = later
         }
-    }
-
-    public struct TaskIDCommand: Codable, Sendable {
-        public var id: String
-        public init(id: String) { self.id = id }
     }
 
     public struct ListQuery: Codable, Sendable {

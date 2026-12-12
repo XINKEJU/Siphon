@@ -92,22 +92,6 @@ public enum DownloadProtocol: String, CaseIterable, Identifiable, Sendable {
     /// Protocols whose bytes are moved by the aria2 subprocess after normalization.
     public var requiresAria2: Bool { transport == .aria2 }
 
-    public var isP2P: Bool {
-        switch self {
-        case .bittorrent, .ed2k, .magnet, .ipfs, .ipns: return true
-        default: return false
-        }
-    }
-
-    /// True for schemes that are wrappers/gateways rather than wire protocols.
-    public var isFrontEnd: Bool {
-        switch self {
-        case .thunder, .flashget, .qqdl, .webdav, .webdavs, .s3, .ipfs, .ipns, .playlist:
-            return true
-        default: return false
-        }
-    }
-
     /// Best-effort detection from a URL / string.
     public static func detect(from url: URL) -> DownloadProtocol {
         let scheme = url.scheme?.lowercased() ?? ""

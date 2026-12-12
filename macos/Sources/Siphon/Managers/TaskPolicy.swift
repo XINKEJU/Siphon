@@ -3,35 +3,14 @@ import AppKit
 import Darwin
 
 /// Policy helpers around task lifecycle that are not engine-specific:
-/// auto-categorization, schedule windows, completion actions, keep-awake.
-/// Borrowed from HyperDM (categorizer + within_window), ABD (OnDownloadCompletion
+/// schedule windows, completion actions, keep-awake.
+/// Borrowed from HyperDM (within_window), ABD (OnDownloadCompletion
 /// actions + KeepAwakeManager) and persepolis (shutdown latch).
-
-// MARK: - auto categorization (HyperDM categorizer model)
-
-public enum AutoCategorizer {
-    public static let categories: [(name: String, extensions: [String])] = [
-        ("视频", ["mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "ts", "m2ts"]),
-        ("音乐", ["mp3", "flac", "aac", "ogg", "wav", "m4a", "opus", "wma"]),
-        ("图片", ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tiff", "svg"]),
-        ("文档", ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "epub"]),
-        ("压缩包", ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tar.gz"]),
-        ("软件", ["dmg", "pkg", "app", "ipa", "exe", "msi", "deb", "rpm", "apk"]),
-        ("种子", ["torrent", "metalink", "meta4"]),
-    ]
-
-    /// Subfolder for a filename, or `nil` when it matches no known category.
-    public static func subdirectory(for fileName: String) -> String? {
-        // Handle compound extensions like tar.gz by comparing the tail.
-        let lower = fileName.lowercased()
-        for (name, exts) in categories {
-            for ext in exts where lower.hasSuffix("." + ext) {
-                return name
-            }
-        }
-        return nil
-    }
-}
+///
+/// Auto-categorization lives in `CategoryStore` (built-in categories own the
+/// folder names and extension lists) plus `MDMCategory.categorize` for the
+/// sidebar filter; older duplicate tables here and on `MDMCategory` disagreed
+/// with them and were removed.
 
 // MARK: - schedule window (cross-midnight, HyperDM within_window)
 
