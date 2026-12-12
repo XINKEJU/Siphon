@@ -6,7 +6,8 @@ macOS 版 Siphon（Swift + SwiftUI/AppKit）的 Windows 原生移植工程。
 当前阶段：**P0 最小可用链路已跑通**——原生 HTTP 下载、aria2 引擎、浏览器本地网关、CLI
 四者共用同一份任务状态；UI 已接真实任务，不再使用示例数据。
 
-完整功能清单与 macOS 依赖映射见 [FEATURE-INVENTORY.md](FEATURE-INVENTORY.md)。
+完整功能清单与 macOS 依赖映射见 [FEATURE-INVENTORY.md](FEATURE-INVENTORY.md)；
+macOS 侧最近一轮改动中需要 Windows 跟进的事项见 [HANDOFF.md](HANDOFF.md)。
 
 ## 环境要求
 

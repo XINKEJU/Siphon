@@ -94,7 +94,7 @@ cargo build --manifest-path rust/Cargo.toml
 cargo test --manifest-path rust/Cargo.toml
 ```
 
-Windows 端必须指定 `-p:Platform=x64`（WinUI 3 不支持 AnyCPU），MSI 打包、浏览器宿主注册与安装选项见 [windows/README.md](windows/README.md)；Rust 端的 crate 划分、体积预算与验证方式见 [rust/README.md](rust/README.md)。根级 `./scripts/verify.sh` 只覆盖 macOS 端，另两端的验证各自独立。
+Windows 端必须指定 `-p:Platform=x64`（WinUI 3 不支持 AnyCPU），MSI 打包、浏览器宿主注册与安装选项见 [windows/README.md](windows/README.md)；Rust 端的 crate 划分、体积预算与验证方式见 [rust/README.md](rust/README.md)。根级 `./scripts/verify.sh` 只覆盖 macOS 端，另两端的验证各自独立。macOS 侧改动需要 Windows 跟进的事项（含精确文件与行号、验收命令）记在 [windows/HANDOFF.md](windows/HANDOFF.md)。
 
 ---
 
@@ -113,7 +113,7 @@ Windows 端必须指定 `-p:Platform=x64`（WinUI 3 不支持 AnyCPU），MSI �
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 环境、构建打包、验证循环、单一职责与可见性规范、签名公证、提交与发布约定 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [MDM-GAP.md](MDM-GAP.md) | 与 Mister Download Manager 的功能差距清单 |
-| [windows/](windows/) | WinUI 3 客户端（C#/.NET 8）：构建与运行、工程结构、MSI 打包、macOS→Windows 映射；剩余差距见 [windows/GAPS.md](windows/GAPS.md) |
+| [windows/](windows/) | WinUI 3 客户端（C#/.NET 8）：构建与运行、工程结构、MSI 打包、macOS→Windows 映射；剩余差距见 [windows/GAPS.md](windows/GAPS.md)，待跟进事项见 [windows/HANDOFF.md](windows/HANDOFF.md) |
 | [rust/](rust/) | Rust 客户端：15 crate Cargo workspace（egui UI、引擎抽象、REST/MCP、CLI、自更新），独立构建链 |
 | [shared/](shared/) | 跨平台共享的文案键集、规则用例与契约 |
 | [third_party/](third_party/) | 借鉴来源登记、可控同步机制与归属清单 |
