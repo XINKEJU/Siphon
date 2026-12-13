@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+### Fixed（设置开关点了不动 / 同一窗口混用勾选框与滑动开关）
+
+「站点与登录」里的「智能识别（仅下载类链接）」「解析视频站链接为直链」点下去毫无反应：
+值其实写进了 `UserDefaults`，但绑定是 `Binding(get:set:)` 直接读盘，SwiftUI 收不到变更通知，
+控件就一直画着旧值。同类写法还散落在通用页、下载页、保存与分类页、关于页。
+
+- 需要副作用的项改为可观察存储：`DownloadStore.clipboardSmartDetection`（`@Observable`）。
+- 其余全部换成 `@AppStorage`（唯一会主动通知 SwiftUI 的持久化绑定）；`ProxyRouter`、
+  `UpdateChecker`、`GalleryDlResolver` 这类静态访问器改用 `@State` 镜像 + 写穿。
+- 原先藏在 binding `set` 里的副作用（Dock 进度、菜单栏样式、仅菜单栏模式）改挂 `.onChange`。
+- 设置窗口统一 `.toggleStyle(.switch)`：macOS 把裸 `Toggle` 画成勾选框，之前有的页加了
+  `.switch`、有的没加，同一个窗口因此混着两种控件。
+- `verify.sh` 新增 `[26c/34]`：设置视图不得再出现 `get: { UserDefaults`，并守住统一开关样式。
+
 ### Fixed（设置页崩溃：`%@` 占位符被喂了数字）
 
 打开「语言与外观」页会让整个应用崩掉：`EXC_BAD_ACCESS` at `0x64`，栈顶是

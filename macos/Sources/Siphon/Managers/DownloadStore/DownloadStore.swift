@@ -123,6 +123,12 @@ public final class DownloadStore: EngineDelegate {
     }
     var lastActiveState = true
     public var clipboardEnabled = false
+    /// Smart detection must live on the store, not only in `UserDefaults` and on
+    /// the monitor: the settings switch reads this property, so writing it is
+    /// what makes the switch actually move. "Never set" keeps meaning on.
+    public var clipboardSmartDetection: Bool =
+        UserDefaults.standard.object(forKey: PreferenceKey.clipboardSmartDetection) == nil
+        || UserDefaults.standard.bool(forKey: PreferenceKey.clipboardSmartDetection)
     public var browserCaptureEnabled = false
     public var mcpEnabled = false
     /// MDXP bridge (paired remote devices) shares the loopback control port.

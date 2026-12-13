@@ -10,16 +10,9 @@ extension IntegrationSettingsView {
                 get: { store.clipboardEnabled },
                 set: { store.setClipboardEnabled($0) }))
             Toggle(MDMI18n.t("智能识别（仅下载类链接）"), isOn: Binding(
-                get: {
-                    let key = "Siphon.clipboardSmartDetection"
-                    return UserDefaults.standard.object(forKey: key) == nil
-                        || UserDefaults.standard.bool(forKey: key)
-                },
+                get: { store.clipboardSmartDetection },
                 set: { store.setClipboardSmartDetection($0) }))
-            Picker("捕获后行为", selection: Binding(
-                get: { UserDefaults.standard.string(forKey: "Siphon.clipboardMode") ?? "notify" },
-                set: { UserDefaults.standard.set($0, forKey: "Siphon.clipboardMode") }
-            )) {
+            Picker("捕获后行为", selection: $clipboardMode) {
                 Text(MDMI18n.t("弹出通知，点击后下载")).tag("notify")
                 Text(MDMI18n.t("自动添加为暂停任务")).tag("auto")
             }
@@ -32,9 +25,7 @@ extension IntegrationSettingsView {
     @ViewBuilder
     var ytdlpSection: some View {
         Section(MDMI18n.t("视频站解析（yt-dlp）")) {
-            Toggle(MDMI18n.t("解析视频站链接为直链"), isOn: Binding(
-                get: { UserDefaults.standard.bool(forKey: "Siphon.ytdlp") },
-                set: { UserDefaults.standard.set($0, forKey: "Siphon.ytdlp") }))
+            Toggle(MDMI18n.t("解析视频站链接为直链"), isOn: $ytdlpEnabled)
             HStack(spacing: 8) {
                 Circle()
                     .fill(YtDlpResolver.available() ? Color.green : Color.orange)
@@ -45,9 +36,7 @@ extension IntegrationSettingsView {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Picker(MDMI18n.t("新任务默认字幕"), selection: Binding(
-                get: { YtDlpResolver.SubtitleChoice.savedDefault },
-                set: { YtDlpResolver.SubtitleChoice.saveDefault($0) })) {
+            Picker(MDMI18n.t("新任务默认字幕"), selection: $subtitleChoice) {
                 ForEach(YtDlpResolver.SubtitleChoice.allCases) { choice in
                     Text(choice.label).tag(choice)
                 }

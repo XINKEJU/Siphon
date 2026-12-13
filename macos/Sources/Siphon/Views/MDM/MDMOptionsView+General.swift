@@ -9,6 +9,8 @@ struct MDMSaveToPage: View {
     @State private var editor: CategoryDraft?
     @State private var oneFolder = UserDefaults.standard.bool(forKey: "Siphon.oneDownloadFolder")
     @State private var restoreAsk = false
+    @AppStorage(DownloadDefaults.setServerDateKey) private var setServerCreationDate = false
+    @AppStorage(PreferenceKey.quarantineDownloads) private var quarantineDownloads = true
 
     private var categories: [UserCategory] { CategoryStore.shared.categories }
     private var selected: UserCategory? { CategoryStore.shared.category(forKey: selectedKey) }
@@ -78,14 +80,8 @@ struct MDMSaveToPage: View {
             }
 
             MDMSection("下载文件的安全标记") {
-                Toggle(MDMI18n.t("按服务器提供的日期设置文件创建时间"), isOn: Binding(
-                    get: { DownloadDefaults.setServerCreationDate },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.setServerDateKey) }))
-                Toggle(MDMI18n.t("打开下载的文件时提示安全警告"), isOn: Binding(
-                    get: {
-                        UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true
-                    },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.quarantineDownloads") }))
+                Toggle(MDMI18n.t("按服务器提供的日期设置文件创建时间"), isOn: $setServerCreationDate)
+                Toggle(MDMI18n.t("打开下载的文件时提示安全警告"), isOn: $quarantineDownloads)
                 Text(MDMI18n.t("开启后首次打开被下载的文件时，系统会像对待 Safari / Chrome 下载一样提示安全警告。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }

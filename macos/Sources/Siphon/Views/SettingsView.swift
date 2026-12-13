@@ -28,6 +28,10 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 860, height: 720)
+        // One switch style for the whole window. macOS renders a bare `Toggle`
+        // as a checkbox, so panes that added an explicit `.switch` used to sit
+        // next to panes that did not and the same window mixed both.
+        .toggleStyle(.switch)
         .dynamicTypeSize(theme.dynamicTypeSize)
         .environment(\.settingsAdvanced, experience.advanced)
         .onChange(of: experience.advanced) { _, advanced in

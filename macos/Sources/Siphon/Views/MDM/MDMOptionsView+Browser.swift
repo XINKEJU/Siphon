@@ -9,6 +9,10 @@ struct MDMSitesLoginsPage: View {
     @State private var newSiteHost = ""
     @State private var cookieHostCount = 0
     @State private var apiToken = ""
+    /// `@AppStorage` rather than a `Binding` over `UserDefaults`: only the former
+    /// is observable, and a switch whose binding cannot notify never moves.
+    @AppStorage(PreferenceKey.clipboardMode) private var clipboardMode = "notify"
+    @AppStorage(PreferenceKey.ytdlp) private var ytdlpEnabled = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -19,23 +23,16 @@ struct MDMSitesLoginsPage: View {
                     get: { store.clipboardEnabled },
                     set: { store.setClipboardEnabled($0) }))
                 Toggle(MDMI18n.t("智能识别（仅下载类链接）"), isOn: Binding(
-                    get: { let k = "Siphon.clipboardSmartDetection"
-                           return UserDefaults.standard.object(forKey: k) == nil
-                               || UserDefaults.standard.bool(forKey: k) },
+                    get: { store.clipboardSmartDetection },
                     set: { store.setClipboardSmartDetection($0) }))
-                Picker("捕获后行为", selection: Binding(
-                    get: { UserDefaults.standard.string(forKey: "Siphon.clipboardMode") ?? "notify" },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.clipboardMode") }
-                )) {
+                Picker("捕获后行为", selection: $clipboardMode) {
                     Text(MDMI18n.t("弹出通知，点击后下载")).tag("notify")
                     Text(MDMI18n.t("自动添加为暂停任务")).tag("auto")
                 }
                 .pickerStyle(.menu)
             }
             MDMSection(MDMI18n.t("视频站解析（yt-dlp）")) {
-                Toggle(MDMI18n.t("解析视频站链接为直链"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "Siphon.ytdlp") },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.ytdlp") }))
+                Toggle(MDMI18n.t("解析视频站链接为直链"), isOn: $ytdlpEnabled)
                 HStack(spacing: 8) {
                     Circle().fill(YtDlpResolver.available() ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)

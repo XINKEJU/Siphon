@@ -7,6 +7,14 @@ import AppKit
 struct MDMDownloadsPage: View {
     @Environment(DownloadStore.self) private var store
     @AppStorage("Siphon.notificationsEnabled") private var notifications = true
+    @AppStorage(DownloadPopupController.PrefKey.onDownload) private var popupOnDownload = true
+    @AppStorage(DownloadPopupController.PrefKey.activate) private var popupActivate = false
+    @AppStorage(DownloadPopupController.PrefKey.autoHide) private var popupAutoHide = true
+    @AppStorage(DuplicatePolicy.defaultsKey) private var duplicatePolicy: DuplicatePolicy = .ask
+    @AppStorage(DownloadDefaults.addPausedKey) private var addToQueueOnly = false
+    /// `GalleryDlResolver.enabled` is a plain static over `UserDefaults`; mirror
+    /// it in `@State` so flipping the switch repaints.
+    @State private var galleryEnabled = GalleryDlResolver.enabled
     @State private var userAgentAuto = DownloadDefaults.userAgentAutomatic
     @State private var userAgentText = DownloadDefaults.userAgent
 
@@ -16,8 +24,11 @@ struct MDMDownloadsPage: View {
 
             MDMSection(MDMI18n.t("图库批量下载")) {
                 Toggle(MDMI18n.t("自动批量下载图库网站的图片"), isOn: Binding(
-                    get: { GalleryDlResolver.enabled },
-                    set: { GalleryDlResolver.enabled = $0 }))
+                    get: { galleryEnabled },
+                    set: { on in
+                        GalleryDlResolver.enabled = on
+                        galleryEnabled = GalleryDlResolver.enabled
+                    }))
                 if let path = GalleryDlResolver.binaryPath() {
                     AdvancedDetails("高级：组件路径") {
                         Text(path)
@@ -33,15 +44,9 @@ struct MDMDownloadsPage: View {
             }
 
             MDMSection(MDMI18n.t("「下载进度」窗口")) {
-                Toggle(MDMI18n.t("新任务出现时弹出进度面板"), isOn: Binding(
-                    get: { DownloadPopupController.showsOnNewDownload },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
-                Toggle(MDMI18n.t("弹出时切到 Siphon 前台"), isOn: Binding(
-                    get: { DownloadPopupController.activatesOnShow },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.activate) }))
-                Toggle(MDMI18n.t("全部完成后自动收起"), isOn: Binding(
-                    get: { DownloadPopupController.autoHidesWhenIdle },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.autoHide) }))
+                Toggle(MDMI18n.t("新任务出现时弹出进度面板"), isOn: $popupOnDownload)
+                Toggle(MDMI18n.t("弹出时切到 Siphon 前台"), isOn: $popupActivate)
+                Toggle(MDMI18n.t("全部完成后自动收起"), isOn: $popupAutoHide)
                 Button(MDMI18n.t("预览进度面板")) { DownloadPopupController.shared.show(store: store) }
             }
 
@@ -65,9 +70,7 @@ struct MDMDownloadsPage: View {
             }
 
             MDMSection(MDMI18n.t("重复链接")) {
-                Picker(MDMI18n.t("若加入的下载链接已存在"), selection: Binding(
-                    get: { DuplicatePolicy.current },
-                    set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
+                Picker(MDMI18n.t("若加入的下载链接已存在"), selection: $duplicatePolicy) {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
                 }
                 Text(MDMI18n.t("选「询问」时，只有 Siphon 在前台才会弹窗询问。"))
@@ -96,9 +99,7 @@ struct MDMDownloadsPage: View {
             }
 
             MDMSection(MDMI18n.t("队列")) {
-                Toggle(MDMI18n.t("只加入队列，不自动开始下载"), isOn: Binding(
-                    get: { DownloadDefaults.addToQueueOnly },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.addPausedKey) }))
+                Toggle(MDMI18n.t("只加入队列，不自动开始下载"), isOn: $addToQueueOnly)
                 Text(MDMI18n.t("开启后新任务以暂停状态加入，手动「继续」或启动队列才开始。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }

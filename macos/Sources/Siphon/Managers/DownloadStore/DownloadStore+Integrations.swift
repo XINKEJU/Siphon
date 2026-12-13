@@ -15,6 +15,7 @@ extension DownloadStore {
         // Smart detection defaults to on; only turn off if explicitly disabled.
         let smartKey = PreferenceKey.clipboardSmartDetection
         let smart = d.object(forKey: smartKey) == nil || d.bool(forKey: smartKey)
+        clipboardSmartDetection = smart
         clipboard.smartDetection = smart
         // MDM registers its helper for the browsers installed at every start.
         // Do the same so a moved gateway or a browser added later heals itself.
@@ -29,6 +30,7 @@ extension DownloadStore {
     }
 
     public func setClipboardSmartDetection(_ on: Bool) {
+        clipboardSmartDetection = on
         clipboard.smartDetection = on
         UserDefaults.standard.set(on, forKey: PreferenceKey.clipboardSmartDetection)
     }

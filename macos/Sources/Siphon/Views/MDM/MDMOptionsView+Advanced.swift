@@ -330,6 +330,11 @@ struct MDMProxySocksPage: View {
     @State private var port = ""
     @State private var username = ""
     @State private var password = ""
+    /// `ProxyRouter` is a plain class over `UserDefaults`, so the switches need
+    /// a local mirror to repaint; without it they froze right after a click.
+    @State private var pacEnabled = ProxyRouter.shared.enabled
+    @State private var manualProxyEnabled = ProxyRouter.shared.manualEnabled
+    @State private var statusRevision = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -337,8 +342,12 @@ struct MDMProxySocksPage: View {
 
             MDMSection(MDMI18n.t("系统代理 / PAC")) {
                 Toggle(MDMI18n.t("自动使用系统代理 / PAC 脚本"), isOn: Binding(
-                    get: { ProxyRouter.shared.enabled },
-                    set: { ProxyRouter.shared.enabled = $0 }))
+                    get: { pacEnabled },
+                    set: { on in
+                        pacEnabled = on
+                        ProxyRouter.shared.enabled = on
+                        statusRevision += 1
+                    }))
                 Text(MDMI18n.t("开启后下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(EngineCapabilities.summary(.pacProxy))
@@ -346,9 +355,13 @@ struct MDMProxySocksPage: View {
             }
             MDMSection(MDMI18n.t("手动代理")) {
                 Toggle(MDMI18n.t("启用手动代理"), isOn: Binding(
-                    get: { ProxyRouter.shared.manualEnabled },
-                    set: { ProxyRouter.shared.manualEnabled = $0 }))
-                if ProxyRouter.shared.manualEnabled {
+                    get: { manualProxyEnabled },
+                    set: { on in
+                        manualProxyEnabled = on
+                        ProxyRouter.shared.manualEnabled = on
+                        statusRevision += 1
+                    }))
+                if manualProxyEnabled {
                     Picker(MDMI18n.t("类型"), selection: $proxyType) {
                         Text("HTTP").tag(ManualProxy.ProxyType.http)
                         Text("SOCKS5").tag(ManualProxy.ProxyType.socks5)
@@ -376,22 +389,23 @@ struct MDMProxySocksPage: View {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(statusText).font(.caption).foregroundStyle(.secondary)
                 }
+                .id(statusRevision)
             }
         }
         .onAppear { load() }
     }
 
     private var statusColor: Color {
-        if ProxyRouter.shared.manualEnabled, ProxyRouter.shared.manualProxy.isValid { return .green }
-        if ProxyRouter.shared.enabled { return .blue }
+        if manualProxyEnabled, ProxyRouter.shared.manualProxy.isValid { return .green }
+        if pacEnabled { return .blue }
         return .secondary
     }
     private var statusText: String {
-        if ProxyRouter.shared.manualEnabled, ProxyRouter.shared.manualProxy.isValid {
+        if manualProxyEnabled, ProxyRouter.shared.manualProxy.isValid {
             let m = ProxyRouter.shared.manualProxy
             return "手动 \(m.type.rawValue.uppercased()) \(m.host):\(m.port)"
         }
-        if ProxyRouter.shared.enabled {
+        if pacEnabled {
             if let pac = ProxyRouter.shared.systemPACURL { return "系统 PAC：\(pac.host ?? pac.absoluteString)" }
             if let sp = ProxyRouter.shared.systemProxy { return "系统代理 \(sp.host):\(sp.port)" }
             return "系统代理（未配置）"
@@ -414,6 +428,7 @@ struct MDMProxySocksPage: View {
         m.username = username
         m.password = password
         ProxyRouter.shared.manualProxy = m
+        statusRevision += 1
     }
 }
 

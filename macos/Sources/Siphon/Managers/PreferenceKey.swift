@@ -53,4 +53,10 @@ enum PreferenceKey {
     // MARK: 其它
     static let ytdlp = "Siphon.ytdlp"
     static let autoResumeInterrupted = "Siphon.autoResumeInterrupted"
+    /// 关窗后继续运行 / 仅菜单栏 / 下载后隔离标记 / 多网卡聚合。
+    /// 这几个键原本只以字面量出现在设置页，散落在 `Form` 的 Binding 里。
+    static let backgroundRun = "Siphon.backgroundRun"
+    static let menuBarOnly = "Siphon.menuBarOnly"
+    static let quarantineDownloads = "Siphon.quarantineDownloads"
+    static let multiNic = "Siphon.multiNic"
 }

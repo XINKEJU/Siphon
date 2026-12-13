@@ -573,7 +573,7 @@ grep -Fq 'nonisolated public static func parseGitHubRelease' macos/Sources/Sipho
 # checks; only a custom feed additionally needs the Ed25519 signature.
 grep -Fq 'if info.origin == .github { break }' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
 grep -Fq '此版本未提供校验值，已打开 GitHub 下载页面' macos/Sources/Siphon/Managers/UpdateChecker+Install.swift
-grep -Fq 'if updater.sourceChoice == .feed {' macos/Sources/Siphon/Views/SettingsAboutView.swift
+grep -Fq 'if sourceChoice == .feed {' macos/Sources/Siphon/Views/SettingsAboutView.swift
 # A rate-limited API must still report a version: the Atom feed has no quota.
 grep -Fq 'https://github.com/\(githubRepo)/releases.atom' macos/Sources/Siphon/Managers/UpdateChecker.swift
 grep -Fq 'nonisolated public static func parseGitHubAtom' macos/Sources/Siphon/Managers/UpdateChecker+VersionRules.swift
@@ -623,6 +623,24 @@ swiftc -o "$TMP/i18n" macos/Tests/I18nTests/main.swift \
 "$TMP/i18n"
 grep -Fq 'static func fill(_ format: String, with args: [String]) -> String' macos/Sources/Siphon/MDM/I18n.swift
 ! grep -Fq 'return String(format: value, arguments: args)' macos/Sources/Siphon/MDM/I18n.swift
+
+echo "== [26c/34] settings switches are observable, one switch style =="
+# A `Binding(get:set:)` that only reads/writes `UserDefaults` cannot notify
+# SwiftUI, so the control keeps its old picture after a click — exactly how
+# 「智能识别（仅下载类链接）」and「解析视频站链接为直链」ended up looking dead.
+# Settings views must go through @AppStorage / @State / an @Observable store.
+! grep -rFq 'get: { UserDefaults' macos/Sources/Siphon/Views
+grep -Fq 'public var clipboardSmartDetection' \
+    macos/Sources/Siphon/Managers/DownloadStore/DownloadStore.swift
+grep -Fq 'store.setClipboardSmartDetection($0)' \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
+grep -Fq '@AppStorage(PreferenceKey.ytdlp)' \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
+grep -Fq 'Picker("捕获后行为", selection: $clipboardMode)' \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
+# macOS draws a bare `Toggle` as a checkbox; panes that added an explicit
+# `.switch` therefore sat next to panes that did not inside one window.
+grep -Fq '.toggleStyle(.switch)' macos/Sources/Siphon/Views/SettingsView.swift
 # rar used to be listed as unsupported. macOS ships no decoder, but p7zip's
 # `7z` reads both 7z and rar, so the two share one listing/extraction path and a
 # missing decoder is reported as an install hint instead of a silent nil.
@@ -979,7 +997,7 @@ grep -q 'SubtitleChoice.savedDefault.languages' macos/Sources/Siphon/Managers/Do
     echo "default subtitles are not injected at enqueueMedias" >&2; exit 1; }
 grep -q 'options\["Siphon.Subtitles"\] = subtitleChoice.languages ?? ""' macos/Sources/Siphon/Views/AddTaskView.swift || {
     echo "explicit no-subtitle choice would be overridden by the default" >&2; exit 1; }
-grep -q 'SubtitleChoice.saveDefault' macos/Sources/Siphon/Views/SettingsIntegrationView+Basics.swift || {
+grep -q 'Picker(MDMI18n.t("新任务默认字幕"), selection: $subtitleChoice)' macos/Sources/Siphon/Views/SettingsIntegrationView+Basics.swift || {
     echo "default subtitle picker missing from settings" >&2; exit 1; }
 # Hard-coded UI strings never reach the 90+ shipping catalogs. The ratchet lets
 # the number fall but not grow: new user-visible text must go through MDMI18n.t.

@@ -9,6 +9,31 @@ struct GeneralSettingsPage: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchError: String?
     @State private var stats = TransferStats.shared
+    /// The hot key lives in a manager, not in `UserDefaults`; mirror it so the
+    /// switch repaints when the manager rejects (or fixes) the value.
+    @State private var hotKeyEnabled = GlobalHotKeyManager.isEnabled
+
+    // Every preference below is `@AppStorage`, not a `Binding` over
+    // `UserDefaults`: only `@AppStorage` is observable, and a switch whose
+    // binding cannot notify keeps its old picture after you flip it.
+    @AppStorage(PreferenceKey.backgroundRun) private var backgroundRun = false
+    @AppStorage(PreferenceKey.menuBarOnly) private var menuBarOnly = false
+    @AppStorage(DownloadDefaults.trayPanelKey) private var trayShowsPanel = true
+    @AppStorage(DownloadDefaults.confirmDeleteKey) private var confirmBeforeDeleting = true
+    @AppStorage(ConflictPolicy.defaultsKey) private var conflictPolicy: ConflictPolicy = .rename
+    @AppStorage(DuplicatePolicy.defaultsKey) private var duplicatePolicy: DuplicatePolicy = .ask
+    @AppStorage(DownloadPopupController.PrefKey.onDownload) private var popupOnDownload = true
+    @AppStorage(DownloadPopupController.PrefKey.activate) private var popupActivate = false
+    @AppStorage(DownloadPopupController.PrefKey.autoHide) private var popupAutoHide = true
+    @AppStorage(PresenceDefaults.dockProgressKey) private var dockProgress = true
+    @AppStorage(PresenceDefaults.menuBarStyleKey) private var menuBarStyle: MenuBarStyle = .speed
+    @AppStorage(PresenceDefaults.recordWhereFromsKey) private var recordWhereFroms = true
+    @AppStorage(PresenceDefaults.pauseWhenOfflineKey) private var pauseWhenOffline = true
+    @AppStorage(PresenceDefaults.pauseWhenMeteredKey) private var pauseWhenMetered = false
+    @AppStorage(PreferenceKey.autoResumeInterrupted) private var autoResumeInterrupted = false
+    @AppStorage(PreferenceKey.autoCategorize) private var autoCategorize = false
+    @AppStorage(PreferenceKey.quarantineDownloads) private var quarantineDownloads = true
+    @AppStorage(PreferenceKey.multiNic) private var multiNic = true
 
     var body: some View {
         Form {
@@ -26,33 +51,24 @@ struct GeneralSettingsPage: View {
                 }
             }
             Section(MDMI18n.t("后台运行")) {
-                Toggle(MDMI18n.t("关闭窗口后继续运行"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "Siphon.backgroundRun") },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.backgroundRun") }))
+                Toggle(MDMI18n.t("关闭窗口后继续运行"), isOn: $backgroundRun)
                 Text(MDMI18n.t("开启后关闭主窗口不会退出下载，可从菜单栏图标重新打开。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("仅显示菜单栏（隐藏 Dock 图标）"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "Siphon.menuBarOnly") },
-                    set: { on in
-                        UserDefaults.standard.set(on, forKey: "Siphon.menuBarOnly")
-                        if on {
-                            UserDefaults.standard.set(true, forKey: "Siphon.backgroundRun")
-                        }
-                        NSApp.setActivationPolicy(on ? .accessory : .regular)
-                    }))
+                Toggle(MDMI18n.t("仅显示菜单栏（隐藏 Dock 图标）"), isOn: $menuBarOnly)
                 Text(MDMI18n.t("菜单栏图标始终可用：显示主窗口、全部暂停/恢复、打开下载目录、设置与退出。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("点击菜单栏图标显示下载面板"), isOn: Binding(
-                    get: { DownloadDefaults.trayShowsDownloadsPanel },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.trayPanelKey) }))
+                Toggle(MDMI18n.t("点击菜单栏图标显示下载面板"), isOn: $trayShowsPanel)
                 Text(MDMI18n.t("关闭后，点击图标改为显示 / 隐藏主窗口。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Toggle("全局热键 \(GlobalHotKeyManager.displayText) 显示/隐藏窗口", isOn: Binding(
-                    get: { GlobalHotKeyManager.isEnabled },
-                    set: { GlobalHotKeyManager.shared.setEnabled($0) }))
+                    get: { hotKeyEnabled },
+                    set: { on in
+                        GlobalHotKeyManager.shared.setEnabled(on)
+                        hotKeyEnabled = GlobalHotKeyManager.isEnabled
+                    }))
                 Text(MDMI18n.t("在其他应用前台时也能用；再次按下收起主窗口。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
@@ -87,25 +103,19 @@ struct GeneralSettingsPage: View {
                 }
             }
             Section(MDMI18n.t("文件处理")) {
-                Picker("同名文件", selection: Binding(
-                    get: { ConflictPolicy.current },
-                    set: { UserDefaults.standard.set($0.rawValue, forKey: ConflictPolicy.defaultsKey) })) {
+                Picker("同名文件", selection: $conflictPolicy) {
                     ForEach(ConflictPolicy.allCases) { Text($0.label).tag($0) }
                 }
                 Text(MDMI18n.t("自动重命名：保留两份文件；跳过：不新建任务；覆盖：先删除同名文件再下载。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Picker("同一链接", selection: Binding(
-                    get: { DuplicatePolicy.current },
-                    set: { UserDefaults.standard.set($0.rawValue, forKey: DuplicatePolicy.defaultsKey) })) {
+                Picker("同一链接", selection: $duplicatePolicy) {
                     ForEach(DuplicatePolicy.allCases) { Text($0.label).tag($0) }
                 }
                 Text(MDMI18n.t("该链接已有下载完成的任务时：跳过会选中原任务，重新下载会按冲突策略生成新文件。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("删除下载前确认"), isOn: Binding(
-                    get: { DownloadDefaults.confirmBeforeDeleting },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadDefaults.confirmDeleteKey) }))
+                Toggle(MDMI18n.t("删除下载前确认"), isOn: $confirmBeforeDeleting)
                 Text(MDMI18n.t("关闭后「删除任务及文件」直接移到废纸篓，不再弹出确认框。"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
@@ -122,63 +132,37 @@ struct GeneralSettingsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section(MDMI18n.t("下载弹窗")) {
-                Toggle(MDMI18n.t("新任务出现时弹出"), isOn: Binding(
-                    get: { DownloadPopupController.showsOnNewDownload },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.onDownload) }))
+                Toggle(MDMI18n.t("新任务出现时弹出"), isOn: $popupOnDownload)
                 Text(MDMI18n.t("有新下载时，右下角会浮出小面板显示速度和进度，不会打断你正在用的软件。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("弹出时切到 Siphon 前台"), isOn: Binding(
-                    get: { DownloadPopupController.activatesOnShow },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.activate) }))
+                Toggle(MDMI18n.t("弹出时切到 Siphon 前台"), isOn: $popupActivate)
                 Text(MDMI18n.t("关闭时弹窗只浮在当前应用之上，不抢键盘焦点，也不会把主窗口一起带到前面。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("全部完成后自动收起"), isOn: Binding(
-                    get: { DownloadPopupController.autoHidesWhenIdle },
-                    set: { UserDefaults.standard.set($0, forKey: DownloadPopupController.PrefKey.autoHide) }))
+                Toggle(MDMI18n.t("全部完成后自动收起"), isOn: $popupAutoHide)
                 Text(MDMI18n.t("所有任务进入完成 / 失败状态后停留约 4 秒再收起，留出查看结果的时间。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
                 Button(MDMI18n.t("预览弹窗")) { DownloadPopupController.shared.show(store: store) }
             }
             Section(MDMI18n.t("系统集成")) {
-                Toggle(MDMI18n.t("Dock 图标显示下载进度"), isOn: Binding(
-                    get: { PresenceDefaults.bool(PresenceDefaults.dockProgressKey, default: true) },
-                    set: { on in
-                        UserDefaults.standard.set(on, forKey: PresenceDefaults.dockProgressKey)
-                        SystemPresence.shared.refresh(tasks: store.tasks)
-                    }))
+                Toggle(MDMI18n.t("Dock 图标显示下载进度"), isOn: $dockProgress)
                 Text(MDMI18n.t("在 Dock 图标底部画真实进度条；关闭后改为在图标角上显示百分比。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Picker("菜单栏显示", selection: Binding(
-                    get: {
-                        MenuBarStyle(rawValue: UserDefaults.standard.string(
-                            forKey: PresenceDefaults.menuBarStyleKey) ?? "") ?? .speed
-                    },
-                    set: { style in
-                        UserDefaults.standard.set(style.rawValue,
-                                                  forKey: PresenceDefaults.menuBarStyleKey)
-                        SystemPresence.shared.refresh(tasks: store.tasks)
-                    })) {
+                Picker("菜单栏显示", selection: $menuBarStyle) {
                     ForEach(MenuBarStyle.allCases) { Text($0.label).tag($0) }
                 }
                 Text(MDMI18n.t("有任务时图标变为实心；点按可查看实时速度、全部暂停/恢复与新建下载。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("在文件「简介」中记录下载来源"), isOn: Binding(
-                    get: { PresenceDefaults.bool(PresenceDefaults.recordWhereFromsKey, default: true) },
-                    set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.recordWhereFromsKey) }))
+                Toggle(MDMI18n.t("在文件「简介」中记录下载来源"), isOn: $recordWhereFroms)
                 Text(MDMI18n.t("在访达「简介 › 更多信息 › 来自何处」里可以看到原始下载地址。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("断网时自动暂停"), isOn: Binding(
-                    get: { PresenceDefaults.bool(PresenceDefaults.pauseWhenOfflineKey, default: true) },
-                    set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.pauseWhenOfflineKey) }))
-                Toggle(MDMI18n.t("计费网络时暂停（手机热点等）"), isOn: Binding(
-                    get: { PresenceDefaults.bool(PresenceDefaults.pauseWhenMeteredKey, default: false) },
-                    set: { UserDefaults.standard.set($0, forKey: PresenceDefaults.pauseWhenMeteredKey) }))
+                Toggle(MDMI18n.t("断网时自动暂停"), isOn: $pauseWhenOffline)
+                Toggle(MDMI18n.t("计费网络时暂停（手机热点等）"), isOn: $pauseWhenMetered)
                 Text(MDMI18n.t("网络恢复后只继续「被网络暂停」的任务；你手动暂停的任务不会被自动开始。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
@@ -193,27 +177,19 @@ struct GeneralSettingsPage: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Section(MDMI18n.t("自动化")) {
-                Toggle(MDMI18n.t("启动时自动恢复未完成任务"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "Siphon.autoResumeInterrupted") },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.autoResumeInterrupted") }))
+                Toggle(MDMI18n.t("启动时自动恢复未完成任务"), isOn: $autoResumeInterrupted)
                 Text(MDMI18n.t("默认关闭：应用启动时不会自己开始下载。开启后，退出时没下完的任务会从已下载的进度继续。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("按类型自动归类子文件夹"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "Siphon.autoCategorize") },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.autoCategorize") }))
+                Toggle(MDMI18n.t("按类型自动归类子文件夹"), isOn: $autoCategorize)
                 Text(MDMI18n.t("开启后新任务按视频 / 音频 / 文档 / 压缩包 / 镜像等自动放入子目录。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("第一次打开下载的文件时提示安全警告"), isOn: Binding(
-                    get: { UserDefaults.standard.object(forKey: "Siphon.quarantineDownloads") as? Bool ?? true },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.quarantineDownloads") }))
+                Toggle(MDMI18n.t("第一次打开下载的文件时提示安全警告"), isOn: $quarantineDownloads)
                 Text(MDMI18n.t("开启后，第一次打开下载的文件时系统会提示安全警告（和 Safari / Chrome 下载的文件一样）。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
-                Toggle(MDMI18n.t("多网卡聚合下载"), isOn: Binding(
-                    get: { UserDefaults.standard.object(forKey: "Siphon.multiNic") as? Bool ?? true },
-                    set: { UserDefaults.standard.set($0, forKey: "Siphon.multiNic") }))
+                Toggle(MDMI18n.t("多网卡聚合下载"), isOn: $multiNic)
                 Text(MDMI18n.t("电脑同时连了有线和 Wi-Fi 时，大文件会尝试用两个网络一起下载；不成功会自动退回普通方式。"))
                     .font(.caption).foregroundStyle(.tertiary)
 
@@ -267,5 +243,17 @@ struct GeneralSettingsPage: View {
             }
         }
         .formStyle(.grouped)
+        // Side effects that used to sit inside the binding's `set` now follow
+        // the stored value, so they also fire when it changes from elsewhere.
+        .onChange(of: menuBarOnly) { _, on in
+            if on { backgroundRun = true }
+            NSApp.setActivationPolicy(on ? .accessory : .regular)
+        }
+        .onChange(of: dockProgress) { _, _ in
+            SystemPresence.shared.refresh(tasks: store.tasks)
+        }
+        .onChange(of: menuBarStyle) { _, _ in
+            SystemPresence.shared.refresh(tasks: store.tasks)
+        }
     }
 }

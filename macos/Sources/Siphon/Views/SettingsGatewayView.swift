@@ -10,13 +10,17 @@ struct GatewaySettingsView: View {
     @State private var s3UseHTTPS = true
     @State private var curlPath = ""
     @State private var settingsSaved = false
+    @State private var proxyPACEnabled = ProxyRouter.shared.enabled
 
     var body: some View {
         Form {
             Section(MDMI18n.t("系统代理（PAC）")) {
                 Toggle(MDMI18n.t("自动使用系统代理 / PAC 脚本"), isOn: Binding(
-                    get: { ProxyRouter.shared.enabled },
-                    set: { ProxyRouter.shared.enabled = $0 }))
+                    get: { proxyPACEnabled },
+                    set: { on in
+                        proxyPACEnabled = on
+                        ProxyRouter.shared.enabled = on
+                    }))
                 Text(MDMI18n.t("开启后，下载按系统代理设置（含 PAC 自动配置）走代理；本地回环地址始终直连。默认关闭以避免阻塞。"))
                     .font(.caption).foregroundStyle(.secondary)
             }

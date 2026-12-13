@@ -9,6 +9,11 @@ import AppKit
 struct AboutSettingsView: View {
     private let updater = UpdateChecker.shared
     @State private var updateFeedText = ""
+    /// `UpdateChecker` stores these two as plain `UserDefaults`-backed computed
+    /// properties, so a switch bound straight to them cannot repaint. Mirror
+    /// them here and write through on change.
+    @State private var autoCheckEnabled = UpdateChecker.shared.autoCheckEnabled
+    @State private var sourceChoice = UpdateChecker.shared.sourceChoice
 
     var body: some View {
         Form {
@@ -90,20 +95,26 @@ struct AboutSettingsView: View {
                     }
                 }
                 Toggle(MDMI18n.t("启动时自动检查更新"), isOn: Binding(
-                    get: { updater.autoCheckEnabled },
-                    set: { updater.autoCheckEnabled = $0 }
+                    get: { autoCheckEnabled },
+                    set: { on in
+                        autoCheckEnabled = on
+                        updater.autoCheckEnabled = on
+                    }
                 ))
                 AdvancedDetails("高级：更新来源与校验规则") {
                     Picker("更新来源", selection: Binding(
-                        get: { updater.sourceChoice },
-                        set: { updater.sourceChoice = $0 })) {
+                        get: { sourceChoice },
+                        set: { choice in
+                            sourceChoice = choice
+                            updater.sourceChoice = choice
+                        })) {
                         ForEach(UpdateChecker.SourceChoice.allCases, id: \.self) { choice in
                             Text(choice.title).tag(choice)
                         }
                     }
                     Text("默认从 \(UpdateChecker.githubRepo) 的 Releases 取最新版本。")
                         .font(.caption2).foregroundStyle(.tertiary)
-                    if updater.sourceChoice == .feed {
+                    if sourceChoice == .feed {
                         HStack {
                             TextField("HTTPS 更新源 JSON", text: $updateFeedText)
                                 .textFieldStyle(.roundedBorder)

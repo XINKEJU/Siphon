@@ -66,6 +66,14 @@ struct IntegrationSettingsView: View {
 
     // Notifications
     @AppStorage("Siphon.notificationsEnabled") var notificationsEnabled = true
+    /// Observable defaults: a `Binding` that only writes `UserDefaults` never
+    /// asks SwiftUI to redraw, so these two switches used to look dead.
+    @AppStorage(PreferenceKey.clipboardMode) var clipboardMode = "notify"
+    @AppStorage(PreferenceKey.ytdlp) var ytdlpEnabled = false
+    @AppStorage(YtDlpResolver.SubtitleChoice.defaultKey)
+    var subtitleChoice: YtDlpResolver.SubtitleChoice = .none
+    @AppStorage(DownloadDefaults.btSequentialDefaultKey) var btSequentialByDefault = false
+    @AppStorage(DownloadDefaults.btCheckIntegrityDefaultKey) var btCheckIntegrityByDefault = false
 
     var body: some View {
         Form {
