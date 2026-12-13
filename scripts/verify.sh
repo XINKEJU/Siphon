@@ -1560,6 +1560,13 @@ grep -Fq 'LabeledContent(MDMI18n.t("访问密钥"))' macos/Sources/Siphon/Views/
 # 自定义提示音按钮的标题曾因 `files[event].map` 对空字符串取值而变成空白灰块。
 ! grep -Fq 'files[event].map {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 grep -Fq 'fileButtonTitle(for: event)' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+# 声音页曾让每个事件占三行（开关 / 提示音下拉 / 按钮行），4 个事件就撑满整窗。
+# 现在每事件默认一行，提示音控件收进按需展开的一行。
+! grep -Fq 'Picker(MDMI18n.t("提示音"), selection:' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+! grep -Fq '可为下载完成、失败、队列开始 / 结束分别设置提示音' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'LabeledContent(MDMI18n.t("提示音"))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'Text(soundLabel(for: event))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'toggleExpansion(event)' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 # 分组表单的每一行自带分隔线，行间再插 `Divider()` 会画出双线。
 ! grep -q 'Divider()' \
     macos/Sources/Siphon/Views/SettingsQueuesView.swift \

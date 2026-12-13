@@ -162,6 +162,7 @@ struct MDMSoundsPage: View {
     @State private var enabled: [SoundEvent: Bool] = [:]
     @State private var names: [SoundEvent: String] = [:]
     @State private var files: [SoundEvent: String] = [:]
+    @State private var expanded: Set<SoundEvent> = []
 
     var body: some View {
         Form {
@@ -172,37 +173,54 @@ struct MDMSoundsPage: View {
             }
 
             Section(MDMI18n.t("事件提示音")) {
-                // One switch per row, the switch pushed to the trailing edge like
-                // every other pane; the sound controls appear underneath only
-                // while the event is on. A toggle squeezed into an HStack next to
-                // the picker was the row that looked different from all others.
+                // Four events used to take three rows each (switch, picker,
+                // buttons) and fill the whole pane. Now each event is one row:
+                // name, current sound, disclosure chevron, switch at the trailing
+                // edge. The sound controls live in a single row revealed on demand.
                 ForEach(SoundEvent.allCases) { event in
-                    Toggle(event.title, isOn: enabledBinding(event))
-                    if enabled[event] ?? false {
-                        Picker(MDMI18n.t("提示音"), selection: nameBinding(event)) {
-                            ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+                    HStack(spacing: 8) {
+                        Text(event.title)
+                        Spacer(minLength: 8)
+                        Text(soundLabel(for: event))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Button { toggleExpansion(event) } label: {
+                            Image(systemName: expanded.contains(event)
+                                  ? "chevron.down" : "chevron.right")
+                                .foregroundStyle(.secondary)
                         }
-                        .disabled(!(files[event] ?? "").isEmpty)
-                        HStack(spacing: 10) {
-                            Button(MDMI18n.t("试听")) { event.play() }
-                            // `files[event]` is "" (not nil) when no custom sound
-                            // is set, so `Optional.map` used to return an empty
-                            // title — a button rendered as a blank gray pill.
-                            Button(fileButtonTitle(for: event)) {
-                                chooseFile(for: event)
-                            }
-                            if !(files[event] ?? "").isEmpty {
-                                Button(MDMI18n.t("用系统声音")) {
-                                    event.customFile = nil
-                                    files[event] = ""
+                        .buttonStyle(.borderless)
+                        .frame(width: 20)
+                        Toggle("", isOn: enabledBinding(event)).labelsHidden()
+                    }
+                    if expanded.contains(event) {
+                        LabeledContent(MDMI18n.t("提示音")) {
+                            HStack(spacing: 8) {
+                                Picker("", selection: nameBinding(event)) {
+                                    ForEach(SoundEvent.systemSounds, id: \.self) { Text($0).tag($0) }
+                                }
+                                .labelsHidden()
+                                .frame(width: 140)
+                                .disabled(!(files[event] ?? "").isEmpty)
+                                Button(MDMI18n.t("试听")) { event.play() }
+                                // `files[event]` is "" (not nil) when no custom
+                                // sound is set; `fileButtonTitle` keeps the button
+                                // from rendering as a blank gray pill.
+                                Button(fileButtonTitle(for: event)) {
+                                    chooseFile(for: event)
+                                }
+                                .frame(maxWidth: 150)
+                                if !(files[event] ?? "").isEmpty {
+                                    Button(MDMI18n.t("用系统声音")) {
+                                        event.customFile = nil
+                                        files[event] = ""
+                                    }
                                 }
                             }
-                            Spacer(minLength: 0)
                         }
                     }
                 }
-                Text(MDMI18n.t("可为下载完成、失败、队列开始 / 结束分别设置提示音，不需要通知权限。"))
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -223,6 +241,19 @@ struct MDMSoundsPage: View {
     private func nameBinding(_ event: SoundEvent) -> Binding<String> {
         Binding(get: { names[event] ?? event.defaultSound },
                 set: { names[event] = $0; event.soundName = $0 })
+    }
+
+    /// The compact row shows which sound is active so the controls can stay
+    /// collapsed until the user actually wants to change one.
+    private func soundLabel(for event: SoundEvent) -> String {
+        let path = files[event] ?? ""
+        if !path.isEmpty { return (path as NSString).lastPathComponent }
+        return names[event] ?? event.defaultSound
+    }
+
+    private func toggleExpansion(_ event: SoundEvent) {
+        if expanded.contains(event) { expanded.remove(event) }
+        else { expanded.insert(event) }
     }
 
     private func fileButtonTitle(for event: SoundEvent) -> String {
