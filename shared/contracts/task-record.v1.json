@@ -28,6 +28,7 @@
     "error": { "type": ["string", "null"], "description": "Human-readable failure description." },
     "lastAttemptAt": { "type": ["string", "null"], "format": "date-time", "description": "Most recent actual engine start/resume attempt; null until first attempted." },
     "completedAt": { "type": ["string", "null"], "format": "date-time", "description": "When the task last reached `completed`. Null for unfinished tasks. Drives the Recent view across restarts." },
+    "createdAt": { "type": ["string", "null"], "format": "date-time", "description": "When the task entered the task list. Optional: writers that only keep it in memory MUST omit it rather than invent a value, and readers MUST treat a missing/null value as unknown (Recent ordering then falls back to lastAttemptAt/completedAt). Rust persists it so Recent keeps working across restarts." },
     "origin": { "type": ["string", "null"], "description": "The exact string the user supplied, before URINormalizer rewrote it. Kept so a vendor link / gateway URI can be re-opened or retried verbatim." },
     "options": {
       "type": ["object", "null"],

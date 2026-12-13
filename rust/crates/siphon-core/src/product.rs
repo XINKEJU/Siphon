@@ -844,6 +844,7 @@ mod tests {
             note: None,
             start_at: None,
             was_active: None,
+            created_at: None,
             extra: Default::default(),
         };
         assert!(TaskFacts::from_record(&record).is_some());

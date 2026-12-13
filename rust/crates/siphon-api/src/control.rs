@@ -239,6 +239,12 @@ pub struct TaskView {
     /// 完成时间（ISO 8601，来自 `TaskRecord.completedAt`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    /// 进入任务库的时间（ISO 8601，来自 `TaskRecord.createdAt`）。
+    ///
+    /// 第 2 轮之前创建时间只在内存里，重启后 `/recent` 的 `added` 会退化成 0；
+    /// 现在它跟着记录落盘，重启后仍在。旧记录没有该字段，读到 `null`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<String>,
 }
 
 /// `/queues` 里的一行队列。
@@ -358,6 +364,11 @@ pub struct TorrentDetail {
     pub is_sequential: bool,
     pub files: Vec<TorrentFileView>,
     pub live: bool,
+    /// 必须告诉客户端的已知限制（如实说明，不是错误）。
+    ///
+    /// 空数组不进应答：没有要说明的事就别让客户端多一条分支。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// `/video/info` 的一条媒体变体。
@@ -1184,6 +1195,81 @@ mod tests {
         let reply = dispatch("GET", "/nope", b"", &fake);
         assert_eq!(reply.status, 404);
         assert_eq!(reply.body["code"], json!("not_found"));
+    }
+
+    /// 错误语义契约：任何失败应答都必须是 `{"ok":false,"code":…,"error":…}`，
+    /// 且状态码由 `code` 决定 —— `not_found` 走 404，业务失败走 200（浏览器
+    /// 扩展按 JSON 判错，不是按状态码）。
+    ///
+    /// 这条契约靠**表驱动**守住：以后新增路由时，只要它的失败分支没走
+    /// `Reply::fail`，把用例加进来就会红。
+    #[test]
+    fn every_failure_uses_the_documented_error_shape() {
+        let fake = Fake::new();
+        let cases: Vec<(&str, &str, &[u8], u16, &str)> = vec![
+            ("GET", "/nope", b"", 404, "not_found"),
+            ("GET", "/tasks/zzz", b"", 404, "not_found"),
+            ("GET", "/torrents/zzz", b"", 404, "not_found"),
+            ("POST", "/add", b"{ not json", 200, "invalid_params"),
+            ("POST", "/add", b"{}", 200, "invalid_params"),
+            ("POST", "/browser/add", b"{}", 200, "invalid_params"),
+            ("POST", "/browser/video", b"{}", 200, "invalid_params"),
+            ("POST", "/pause", b"{", 200, "invalid_params"),
+            ("POST", "/pause", b"{}", 200, "invalid_params"),
+            ("POST", "/resume", b"{}", 200, "invalid_params"),
+            ("POST", "/remove", b"{}", 200, "invalid_params"),
+            ("POST", "/config", b"{", 200, "invalid_params"),
+            ("POST", "/queue", b"{", 200, "invalid_params"),
+            (
+                "POST",
+                "/queue",
+                br#"{"action":"nope"}"#,
+                200,
+                "invalid_params",
+            ),
+            ("POST", "/priority", b"{", 200, "invalid_params"),
+            ("POST", "/priority", b"{}", 200, "invalid_params"),
+            (
+                "POST",
+                "/priority",
+                br#"{"id":"a","priority":99999999999}"#,
+                200,
+                "invalid_params",
+            ),
+            ("POST", "/torrent/select", b"{", 200, "invalid_params"),
+            ("POST", "/torrent/select", b"{}", 200, "invalid_params"),
+            ("POST", "/torrent/rename", b"{}", 200, "invalid_params"),
+            ("POST", "/torrent/recheck", b"{}", 200, "invalid_params"),
+            ("POST", "/video/info", b"{}", 200, "invalid_params"),
+        ];
+
+        for (method, path, body, status, code) in cases {
+            let reply = dispatch(method, path, body, &fake);
+            assert_eq!(reply.status, status, "{method} {path}");
+            let object = reply
+                .body
+                .as_object()
+                .unwrap_or_else(|| panic!("{method} {path} 的失败应答必须是对象"));
+            assert_eq!(object.get("ok"), Some(&json!(false)), "{method} {path}");
+            assert_eq!(
+                object.get("code").and_then(Value::as_str),
+                Some(code),
+                "{method} {path}"
+            );
+            let message = object.get("error").and_then(Value::as_str).unwrap_or("");
+            assert!(
+                !message.is_empty(),
+                "{method} {path} 必须给出可读的错误说明"
+            );
+            // 失败应答里不得夹带业务负载：出错时还顺手回一份数据，客户端
+            // 很容易把半截数据当成有效结果。
+            for leaked in ["task", "tasks", "config", "torrent", "recent", "media"] {
+                assert!(
+                    !object.contains_key(leaked),
+                    "{method} {path} 的失败应答夹带了 {leaked}"
+                );
+            }
+        }
     }
 
     // ------------------------------------------------ 配置 / 队列 / 优先级

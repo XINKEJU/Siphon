@@ -294,6 +294,13 @@ pub struct TaskRecord {
     pub start_at: Option<String>,
     #[serde(default, rename = "wasActive", skip_serializing_if = "Option::is_none")]
     pub was_active: Option<bool>,
+    /// 任务进入任务库的时间（ISO-8601，秒级）。
+    ///
+    /// **必须落盘**：此前创建时间只存在管理器的内存映射里，重启后 `/recent`
+    /// 只能给 0，客户端再也排不出「最近下载」。旧记录没有这个字段，读盘为
+    /// `None`，调用方按「不知道」处理而不是编一个时间。
+    #[serde(default, rename = "createdAt", skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
     /// 未来版本新增、本版本尚不认识的字段。
     ///
     /// 契约 `task-record.v1.json` 声明 `additionalProperties: true` 并要求
@@ -350,6 +357,7 @@ impl TaskRecord {
             note: None,
             start_at: None,
             was_active: None,
+            created_at: None,
             extra: BTreeMap::new(),
         }
     }
@@ -446,6 +454,7 @@ mod tests {
             note: None,
             start_at: None,
             was_active: None,
+            created_at: None,
             extra: BTreeMap::new(),
         }
     }

@@ -53,7 +53,10 @@ fn required_keys(schema: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// 所有可选字段都置 `Some` 的记录：序列化后应恰好产出契约的全部 31 个键。
+/// 所有可选字段都置 `Some` 的记录：序列化后应恰好产出契约声明的全部键。
+///
+/// 少填一个可选字段（`skip_serializing_if` 会把它省略），字段集比对就会红 ——
+/// 这正是这个夹具的用途：契约加了字段而实现没跟上，或反过来，都要立刻暴露。
 fn fully_populated_record() -> TaskRecord {
     TaskRecord {
         id: "gid-1".into(),
@@ -90,6 +93,7 @@ fn fully_populated_record() -> TaskRecord {
         note: Some("note".into()),
         start_at: Some("2026-12-11T00:00:00Z".into()),
         was_active: Some(true),
+        created_at: Some("2026-12-10T02:00:00Z".into()),
         extra: BTreeMap::new(),
     }
 }

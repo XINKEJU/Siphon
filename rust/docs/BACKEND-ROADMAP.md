@@ -9,10 +9,10 @@
 
 | 线 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| 1. 契约字段扩展 | `TaskView` / `ConfigView` / `TorrentDetail` 补齐原生前端需要的数据 | 无（最底层） | 进行中：TaskView、ConfigView 已完成；TorrentDetail 未动 |
-| 2. 引擎能力补齐 | HTTP 远端文件名探测、全局限速引擎级令牌桶、上传限速热改、BT 加密 swarm 提示 | 部分依赖契约暴露 | 未开始 |
-| 3. 远程控制 HTTPS 配对 | README 明确未实现的大块，需 TLS + 配对协议 | 依赖鉴权/契约稳定 | 未开始 |
-| 4. 稳定性与可观测性 | 三平台 CI 矩阵、BT 真机 swarm、错误语义契约测试、安装包 | 独立 | 未开始 |
+| 1. 契约字段扩展 | `TaskView` / `ConfigView` / `TorrentDetail` 补齐原生前端需要的数据 | 无（最底层） | **基本完成**：TaskView（含 addedAt）、ConfigView（8 字段 + 落盘）、TorrentDetail（notes）都已补 |
+| 2. 引擎能力补齐 | HTTP 远端文件名探测、全局限速引擎级令牌桶、上传限速热改、BT 加密 swarm 提示 | 部分依赖契约暴露 | **核实后收敛**：文件名探测早已接线、令牌桶已存在、MSE 已按症状提示；剩余是 librqbit / 子进程引擎的硬边界（不做） |
+| 3. 远程控制 HTTPS 配对 | README 明确未实现的大块，需 TLS + 配对协议 | 依赖鉴权/契约稳定 + 各端前端配合 | **决策暂不实施**（先决条件不成立，见下） |
+| 4. 稳定性与可观测性 | 三平台 CI 矩阵、BT 真机 swarm、错误语义契约测试、安装包 | 独立 | 部分完成：CI 矩阵与错误契约测试已补；BT 真机 swarm 与 Windows/Linux 安装包本机做不了 |
 
 按依赖排序：线 1 → 线 2 → 线 3，线 4 并行可插。
 
@@ -29,33 +29,63 @@
 - `TaskView` 原 12 字段；`TaskRecord` 已持久化 proto / origin / speedLimit / note / completedAt
   等丰富字段，此前未投影出来。
 - `TorrentDetail` 重启后 `live:false` + 空文件列表（BT 会话不过夜），是如实答复，非缺陷。
-- `addedAt` 来自 `manager.creation_times()`（内存映射，重启丢失），与 `/recent` 同源。
-  **刻意不暴露到 TaskView**：重启后变 null 会误导客户端，除非先做持久化。
+  **第 3 轮**加了 `notes`：把「为什么改不了文件选择」「没连上对端可能是 MSE 加密 swarm」
+  直接写进应答，客户端不用猜。
+- `addedAt` 曾来自 `manager.creation_times()`（内存映射，重启丢失）。**第 3 轮已落盘**：
+  `TaskRecord.createdAt`（可选、ISO-8601）入表即写，`TaskView.addedAt` 与 `/recent` 的
+  `added` 都优先读它；旧记录没有该字段时如实报 `null` / `0`，不编时间。
+  `shared/contracts/task-record.v1.json` 已同步声明该可选字段。
 
 ### 引擎层
-- HTTP 引擎远端文件名探测未接（`remote_filename::suggested_name` 需要 `RangeProbe` 实现，
-  接上后可从 `Content-Disposition` 拿真名）。
-- 全局限速仍是"上层折叠"而非引擎级令牌桶。
+- ~~HTTP 引擎远端文件名探测未接~~ —— **已核实为过时记录**：`add_url` → `fill_server_names`
+  → `remote_filename::suggested_name` → `HttpProbe`（`DownloadManager::open` 会装）已完整接线，
+  只在 `needs_probe` 为真（路径点不出文件名）时才发一次 HEAD / 1 字节 Range。
+- 限速现状（**第 3 轮核实**）：引擎级令牌桶**已存在**（`siphon_core::throttle::TokenBucket`，
+  HTTP / stream / local 走它且可热改）；全局限速由上层折叠成每任务 cap
+  （`Scheduler::effective_task_cap`）。边界在别处：BT 的单任务限速只在**添加种子时**生效
+  （librqbit 桶建好不可改，热改返回 NotSupported），子进程引擎（curl / yt-dlp / rsync / scp）
+  的限速是启动参数。**决策：不做跨引擎共享的全局桶** —— 它覆盖不了 librqbit 与子进程引擎，
+  做了也只会让「全局限速」名不副实；这三类边界已由 `set_config` 的 `notes`（deferred）如实上报。
 - 上传限速运行中修改：librqbit 只有会话级可热改，按任务只在添加时生效（Swift `setUploadLimit`
   降级为会话级）；按任务上传上限热改不支持。
 - `add_trackers`：librqbit 无追加 tracker 入口，`SharedOptions.trackers` 只读。
 - eD2K 引擎已声明 PerTaskLimit 但热改仍返回 NotSupported（与 HTTP 同一边界）。
-- BT 加密 swarm（MSE）退化：librqbit 已知缺口，需在详情提示"该 swarm 可能要求协议加密"。
+- BT 加密 swarm（MSE）退化：librqbit 已知缺口。**第 3 轮**在详情 `notes` 里按症状提示
+  （未完成且一个对端都没连上时才提，避免无差别噪音）。
 - DNS 四位（PAC / CustomDns / DoH / DoT）：**已决策不做**（体积优先，PAC 求值需 JS 引擎，
   DoT 需另开 TLS 通道）；`/rules` 的 `proxy.pacUnevaluated` 如实上报退化。
 
 ### 平台 / 生态
-- 远程控制 HTTPS 配对未实现（阶段 4–5 欠账）。
+- 远程控制 HTTPS 配对未实现（阶段 4–5 欠账）。**第 3 轮决策：暂不实施**，理由与设计要点见下。
 - 扩展生态未实现。
-- 三平台 CI 编译矩阵尚未建立（CI 只有 macos 作业）。
-- Windows / Linux 安装包未做。
-- BT 真机 swarm 下载验证未做（需真实磁力 + 对端）。
+- 三平台 CI 编译矩阵：**第 3 轮补上**（`.github/workflows/rust.yml`：ubuntu / macos / windows
+  各跑 fmt --check、clippy、test）。⚠️ 本机只能验证 macOS；Linux / Windows 首次运行可能暴露
+  平台特定缺口（原生消息宿主安装路径、文件权限、BT 会话目录），那正是矩阵要暴露的东西。
+- Windows / Linux 安装包未做（本机无 dotnet / 无 Linux 工具链，需在对应平台做）。
+- BT 真机 swarm 下载验证未做（需真实磁力 + 对端，本机无法自证）。
+
+#### 远程 HTTPS 配对：为什么暂不实施
+
+不是「忘了做」，是**先决条件不成立**：
+
+1. 需要服务端 TLS（rustls server + 运行时自签证书生成，`rcgen` 之类新依赖）与配对协议
+   （短码 / 二维码 → 一次性交换 → 长期凭据）。当前控制面是裸 TCP + Bearer 令牌。
+2. 配对的信任根是「客户端要不要信这张自签证书」——TOFU 指纹校验必须由**各端原生前端**
+   各自实现，而本轮口径是只做后端、不动其他端。
+3. 这是把「本机下载器」暴露到网络的安全边界，证书轮换、令牌吊销、暴力破解防护都要先过
+   安全评审。仓促上线比不做危险。
+
+实施前需要先定：证书策略（自签 + 指纹固定 / 走用户自有证书）、配对码有效期与尝试次数、
+令牌吊销与轮换、监听地址与防火墙提示。设计定下来再动手。
 
 ## 安全契约（必须保持）
 
 - `/tasks` 列表**不得**返回 `destination`（本地路径不进列表，浏览器扩展可读到）。
   该约束已在路由出口主动剥离 `destination` 字段兜底，不依赖上游 `ControlBackend` 实现自觉。
-- 所有失败响应 `{"ok":false,"code":…,"error":…}`；`code` 与 HTTP 状态同源顶层 `AutomationError`。
+- 所有失败响应 `{"ok":false,"code":…,"error":…}`；`code` 决定状态码（`not_found` → 404，
+  业务失败 → 200，浏览器扩展按 JSON 判错）。**第 3 轮加了表驱动契约测试**
+  （`every_failure_uses_the_documented_error_shape`）：22 条失败用例逐条断言形状、状态码、
+  错误说明非空、且不夹带业务负载。
 - `notes` 通道：用户要求的配置项没照做时必须如实说明，不静默忽略。
 
 ## 执行记录
@@ -109,3 +139,32 @@
 - 41 个偏好键对应的协议网关 / 站点登录 / 保存与分类等设置仍无存储与读写通路。
 - CLI `config-set` 未加 `--turtle-limit` 等新选项（REST 已可写，CLI 留后续）。
 - `addedAt` 仍需把 `creation_times` 改为持久化才敢暴露。
+
+### 第 3 轮：契约线收尾 + 错误契约 + CI 矩阵（2026-12-13）
+
+**交付**
+- **创建时间落盘**：`TaskRecord.createdAt`（可选 ISO-8601）入表即写，导入的旧值不覆盖；
+  `TaskView.addedAt` 与 `/recent` 的 `added` 优先读它，内存映射退化为兜底。旧记录没有该
+  字段时如实报 `null` / `0`。`shared/contracts/task-record.v1.json` 同步声明该可选字段。
+- **`TorrentDetail.notes`**：会话不在线时说明「为什么改不了文件选择」；引擎错误原样带出；
+  未完成且一个对端都没连上时提示「可能是要求协议加密（MSE）的 swarm」——按症状给，不无差别警告。
+- **CLI `config-set` 补三项**：`--turtle-limit` / `--only-when-active` / `--user-active`；
+  开关只认 `true`/`false`，含糊取值在命令行就报错。
+- **错误语义契约测试**：`every_failure_uses_the_documented_error_shape`，22 条失败用例表驱动
+  断言 `{ok:false, code, error}` 形状、状态码映射、错误说明非空、不夹带业务负载。
+- **Rust 三平台 CI**：`.github/workflows/rust.yml`（ubuntu / macos / windows × fmt / clippy / test）。
+- **修正两条过时欠账**：HTTP 远端文件名探测早已接线；引擎级令牌桶早已存在（真正边界在
+  librqbit 与子进程引擎，已决策不做跨引擎共享桶）。
+
+**验证**
+- 新增测试：创建时间集成 3 项（写 → 换新管理器 → 读回、导入值不覆盖、旧记录如实报未知）、
+  `torrent_notes` 单测 3 项、CLI 2 项、错误契约 1 项。
+- `cargo test --workspace` 全绿；`cargo clippy --workspace --all-targets` 无警告；
+  `cargo fmt --all -- --check` 干净（顺带规整了 `siphon-update` 两处既有格式差异）。
+- 真机 curl：`/tasks` 返回 `addedAt`，`/torrents/<id>` 在无会话时带 `notes`。
+
+**未做（本机做不了 / 先决条件不成立）**
+- BT 真机 swarm 下载验证（需真实磁力 + 对端）。
+- Windows / Linux 安装包（本机无 dotnet / Linux 工具链）。
+- 远程 HTTPS 配对（见上方决策说明）。
+- 41 个偏好键对应的协议网关 / 站点登录 / 保存与分类等设置存储。

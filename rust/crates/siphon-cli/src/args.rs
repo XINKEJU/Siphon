@@ -35,7 +35,8 @@ pub enum Command {
     Priority { id: String, priority: i32 },
     /// 不需要参数的动作：`pause-all` / `resume-all` / `remove-completed`。
     Simple { path: &'static str },
-    /// `config-set [--global-concurrent N] [--speed-limit TEXT] [--dir PATH] [--conflict-policy P]`
+    /// `config-set [--global-concurrent N] [--speed-limit TEXT] [--dir PATH] [--conflict-policy P]
+    /// [--turtle-limit TEXT] [--only-when-active true|false] [--user-active true|false]`
     ConfigSet(ConfigPatch),
     /// `start-queue [name]` / `stop-queue [name]`（含 `queue-start`/`queue-stop` 别名）。
     Queue {
@@ -114,6 +115,12 @@ pub struct ConfigPatch {
     pub speed_limit: Option<String>,
     pub dir: Option<String>,
     pub conflict_policy: Option<String>,
+    /// 乌龟模式限速（文本，语义同 `--speed-limit`）。
+    pub turtle_limit: Option<String>,
+    /// 「只在用电脑时限速」。
+    pub only_when_active: Option<bool>,
+    /// 用户此刻是否在电脑前。
+    pub user_active: Option<bool>,
 }
 
 impl ConfigPatch {
@@ -122,6 +129,19 @@ impl ConfigPatch {
             && self.speed_limit.is_none()
             && self.dir.is_none()
             && self.conflict_policy.is_none()
+            && self.turtle_limit.is_none()
+            && self.only_when_active.is_none()
+            && self.user_active.is_none()
+    }
+}
+
+/// 解析开关型取值。只认 `true` / `false`（不分大小写）：含糊的 `1` / `yes`
+/// 交给服务端只会得到一个 400，不如在命令行就把话说清楚。
+fn parse_bool(flag: &str, raw: &str) -> Result<bool, ParseError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(ParseError(format!("{flag} 只接受 true 或 false：{raw}"))),
     }
 }
 
@@ -159,6 +179,7 @@ Commands:
   queues
   config
   config-set [--global-concurrent N] [--speed-limit BYTES|\"\"] [--dir PATH] [--conflict-policy POLICY]
+             [--turtle-limit BYTES|\"\"] [--only-when-active true|false] [--user-active true|false]
   torrents
   torrent-info <id>
   torrent-select <id> <index...>
@@ -367,6 +388,13 @@ fn parse_config_set(cursor: &mut Cursor<'_>) -> Result<Command, ParseError> {
             "--speed-limit" => patch.speed_limit = Some(cursor.value(flag)?),
             "--dir" => patch.dir = Some(cursor.value(flag)?),
             "--conflict-policy" => patch.conflict_policy = Some(cursor.value(flag)?),
+            "--turtle-limit" => patch.turtle_limit = Some(cursor.value(flag)?),
+            "--only-when-active" => {
+                patch.only_when_active = Some(parse_bool(flag, &cursor.value(flag)?)?);
+            }
+            "--user-active" => {
+                patch.user_active = Some(parse_bool(flag, &cursor.value(flag)?)?);
+            }
             other => return Err(ParseError(format!("config-set 不认识选项 {other}"))),
         }
     }
@@ -586,6 +614,28 @@ mod tests {
 
         let error = parse(&args("config-set --global-concurrent 0")).unwrap_err();
         assert!(error.0.contains(">= 1"), "{error}");
+    }
+
+    #[test]
+    fn config_set_parses_the_limit_folding_switches() {
+        assert_eq!(
+            parse(&args(
+                "config-set --turtle-limit 512 --only-when-active true --user-active FALSE"
+            ))
+            .unwrap(),
+            Command::ConfigSet(ConfigPatch {
+                turtle_limit: Some("512".into()),
+                only_when_active: Some(true),
+                user_active: Some(false),
+                ..Default::default()
+            })
+        );
+
+        // 开关只认 true/false：含糊的取值在命令行就说清楚，别丢给服务端报 400。
+        let error = parse(&args("config-set --only-when-active yes")).unwrap_err();
+        assert!(error.0.contains("true 或 false"), "{error}");
+        let error = parse(&args("config-set --user-active 1")).unwrap_err();
+        assert!(error.0.contains("true 或 false"), "{error}");
     }
 
     #[test]

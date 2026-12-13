@@ -301,7 +301,9 @@ pub fn parse_github_release(body: &str) -> Option<UpdateInfo> {
 pub fn parse_github_atom(body: &str, repo: &str) -> Option<UpdateInfo> {
     for entry in atom_entries(body) {
         let Some(tag) = atom_tag(entry) else { continue };
-        let Some(version) = version_from_tag(&tag) else { continue };
+        let Some(version) = version_from_tag(&tag) else {
+            continue;
+        };
         let page = format!("https://github.com/{repo}/releases/tag/{tag}");
         return Some(UpdateInfo {
             version,

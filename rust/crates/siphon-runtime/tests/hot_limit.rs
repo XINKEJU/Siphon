@@ -79,6 +79,7 @@ fn task(id: &str, limit: Option<i64>) -> EngineTask {
         note: None,
         start_at: None,
         was_active: None,
+        created_at: None,
         extra: Default::default(),
     });
     task.speed_limit = limit;

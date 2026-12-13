@@ -283,6 +283,15 @@ fn config_payload(patch: &ConfigPatch) -> Value {
     if let Some(policy) = &patch.conflict_policy {
         payload.insert("conflictPolicy".into(), json!(policy));
     }
+    if let Some(limit) = &patch.turtle_limit {
+        payload.insert("turtleLimit".into(), json!(limit));
+    }
+    if let Some(only) = patch.only_when_active {
+        payload.insert("onlyWhenActive".into(), json!(only));
+    }
+    if let Some(active) = patch.user_active {
+        payload.insert("userActive".into(), json!(active));
+    }
     Value::Object(payload)
 }
 
@@ -494,6 +503,25 @@ mod tests {
         );
         assert_eq!(output.notes.len(), 1);
         assert!(output.notes[0].contains("skip"), "{:?}", output.notes);
+    }
+
+    #[test]
+    fn config_set_sends_the_limit_folding_keys() {
+        let fake = Fake::new().answer("/config", json!({"ok": true, "config": {}}));
+        let command = parse_cmd(&[
+            "config-set",
+            "--turtle-limit",
+            "512",
+            "--only-when-active",
+            "true",
+            "--user-active",
+            "false",
+        ]);
+        execute(&command, &fake).unwrap();
+        assert_eq!(
+            fake.posts.borrow()[0].1,
+            json!({"turtleLimit": "512", "onlyWhenActive": true, "userActive": false})
+        );
     }
 
     #[test]

@@ -137,7 +137,10 @@ mod tests {
         assert_eq!(version_from_tag("0.6.4").as_deref(), Some("0.6.4"));
         assert_eq!(version_from_tag("1.2").as_deref(), Some("1.2"));
         // 后缀原样保留：同一核心的两个预发布仍要能按字典序排。
-        assert_eq!(version_from_tag("v1.0.0-beta.2").as_deref(), Some("1.0.0-beta.2"));
+        assert_eq!(
+            version_from_tag("v1.0.0-beta.2").as_deref(),
+            Some("1.0.0-beta.2")
+        );
         assert_eq!(version_from_tag("1.0.0+7").as_deref(), Some("1.0.0+7"));
     }
 

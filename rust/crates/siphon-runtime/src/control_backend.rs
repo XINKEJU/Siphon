@@ -228,7 +228,14 @@ impl ControlBackend for ControlFace {
             .tasks()
             .iter()
             .filter_map(|record| {
-                let added = created.get(&record.id);
+                let added = record
+                    .created_at
+                    .as_deref()
+                    .and_then(crate::manager::parse_iso_epoch)
+                    .map(|seconds| seconds * 1000)
+                    // 落盘的创建时间优先：内存映射重启即空，只靠它会让
+                    // 「最近下载」在重启后全部退化成 0。
+                    .unwrap_or_else(|| created.get(&record.id));
                 Info::from_record(record, &categories, added, None, now)
             })
             .collect();
@@ -600,6 +607,7 @@ impl ControlBackend for ControlFace {
                 total_size: record.total,
                 downloaded: record.downloaded,
                 live: false,
+                notes: torrent_notes(false, None, 0, false),
                 ..Default::default()
             });
         };
@@ -633,6 +641,12 @@ impl ControlBackend for ControlFace {
                 })
                 .collect(),
             live: true,
+            notes: torrent_notes(
+                true,
+                snapshot.error.as_deref(),
+                snapshot.peers.len(),
+                snapshot.finished,
+            ),
         })
     }
 
@@ -700,6 +714,33 @@ fn is_torrent(record: &siphon_core::model::TaskRecord) -> bool {
     matches!(record.proto.as_str(), "bittorrent" | "magnet")
 }
 
+/// 详情里必须说明的已知限制。
+///
+/// 抽成纯函数是为了能单测：这些文案决定客户端「下一步该怎么办」，写错了不会崩，
+/// 只会让用户对着一个改不了的文件列表发呆。
+fn torrent_notes(live: bool, error: Option<&str>, peers: usize, finished: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !live {
+        notes.push(
+            "BT 会话不在线：引擎句柄不过夜，重启后只剩 tasks.json 里的那一行。\
+             文件列表与文件选择要重新开始任务后才可用。"
+                .to_string(),
+        );
+        return notes;
+    }
+    if let Some(error) = error.filter(|text| !text.trim().is_empty()) {
+        notes.push(format!("引擎报告：{error}"));
+    }
+    if !finished && peers == 0 {
+        notes.push(
+            "当前没有连上任何对端。若这个 swarm 要求协议加密（MSE），librqbit 尚不支持，\
+             可能一直连不上 —— 这是已知边界，不是任务卡死。"
+                .to_string(),
+        );
+    }
+    notes
+}
+
 /// `~/x` 展开成 `$HOME/x`。
 ///
 /// 不做 `~user` 展开：那需要查 passwd，而 CLI 传进来的几乎没有这种写法；
@@ -758,6 +799,7 @@ fn view_of(
         speed_limit: record.speed_limit,
         note: record.note.clone(),
         completed_at: record.completed_at.clone(),
+        added_at: record.created_at.clone(),
     }
 }
 
@@ -827,6 +869,37 @@ pub(crate) fn video_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn torrent_notes_explain_why_file_selection_is_unavailable() {
+        let notes = torrent_notes(false, None, 0, false);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("会话不在线"), "{notes:?}");
+        // 会话不在时不该再补「没有对端」：那属于会话在线时的症状。
+        assert!(!notes[0].contains("对端"), "{notes:?}");
+    }
+
+    #[test]
+    fn torrent_notes_flag_an_encrypted_swarm_only_when_there_is_a_symptom() {
+        // 症状：没下完、且一个对端都没连上。
+        let notes = torrent_notes(true, None, 0, false);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("协议加密"), "{notes:?}");
+
+        // 有对端时不提这条 —— 无差别地警告等于制造噪音。
+        assert!(torrent_notes(true, None, 3, false).is_empty());
+        // 已下完（做种中）也不提：没连上对端是做种的常态。
+        assert!(torrent_notes(true, None, 0, true).is_empty());
+    }
+
+    #[test]
+    fn torrent_notes_surface_engine_errors_verbatim() {
+        let notes = torrent_notes(true, Some("tracker unreachable"), 2, false);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("tracker unreachable"), "{notes:?}");
+        // 空白错误不当成一条说明。
+        assert!(torrent_notes(true, Some("   "), 2, false).is_empty());
+    }
 
     /// TaskView 的五个新字段必须来自 TaskRecord 的真实持久化值，且列表视图
     /// 仍不带本地路径（destination 只在单条查询里给）。

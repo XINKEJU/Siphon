@@ -111,6 +111,7 @@ fn record(id: &str, state: &str) -> TaskRecord {
         note: None,
         start_at: None,
         was_active: None,
+        created_at: None,
         extra: Default::default(),
     }
 }

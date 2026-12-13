@@ -1,0 +1,48 @@
+name: rust
+
+# `verify.yml` 只跑 macOS 的 Swift 端；Rust 端此前完全没有 CI，三平台编译矩阵
+# 是路线图「稳定性」线里的欠账。这里补上：格式、clippy、测试三步，三平台各跑一遍。
+#
+# 说明：`fail-fast: false` 是有意的 —— 某一平台红掉时仍然要看清另外两个平台的
+# 结果。首次接入时 Linux / Windows 可能暴露平台特定缺口（原生消息宿主安装路径、
+# 文件权限、BT 会话持久化目录），那正是这个矩阵要暴露的东西，不该被一个平台
+# 的失败掩盖。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Tests
+        run: cargo test --workspace

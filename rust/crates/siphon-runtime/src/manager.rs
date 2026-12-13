@@ -446,6 +446,10 @@ impl DownloadManager {
     pub fn add(self: &Arc<Self>, record: TaskRecord) -> Result<TaskId, ManagerError> {
         let id = record.id.clone();
         let protocol = DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
+        let mut record = record;
+        // 创建时间跟着记录落盘：只在内存里记的话，重启后 `/recent` 只能给 0。
+        // 调用方已填的（迁移导入的任务）不覆盖。
+        record.created_at.get_or_insert_with(iso_now);
         {
             let mut inner = self.lock();
             if !inner.registry.can_accept(protocol) {
@@ -630,6 +634,7 @@ impl DownloadManager {
                     record.total = size;
                 }
                 self.created.note(&id, now_ms());
+                record.created_at.get_or_insert_with(iso_now);
                 inner.store.upsert(record);
                 created.push(id);
             }
@@ -1488,6 +1493,7 @@ mod tests {
             note: None,
             start_at: None,
             was_active: None,
+            created_at: None,
             extra: Default::default(),
         };
         assert!(start_reached(&record, 100));
