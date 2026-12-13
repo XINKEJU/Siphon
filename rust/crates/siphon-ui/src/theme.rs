@@ -15,7 +15,11 @@ pub const TOOLBAR_H: f32 = 52.0;
 /// 菜单栏高度。
 pub const MENUBAR_H: f32 = 30.0;
 /// 状态栏高度。
-pub const STATUS_H: f32 = 28.0;
+///
+/// 28 会被底边裁掉半行字：`Panel::bottom` 的 `exact_size` 是**含内边距**的，
+/// 减去上下各 4 的内边距只剩 20，而 11.5px 的小字行高约 22 —— 文字正好被
+/// 切掉下半截。给到 32 留出余量。
+pub const STATUS_H: f32 = 32.0;
 /// 侧栏宽度。
 pub const SIDEBAR_W: f32 = 218.0;
 /// 常规圆角。

@@ -849,6 +849,7 @@ impl eframe::App for SiphonApp {
                     actions.push(match status {
                         status_bar::StatusAction::OpenSettings => Action::OpenSettings,
                         status_bar::StatusAction::OpenQueues => Action::OpenQueues,
+                        status_bar::StatusAction::ToggleTheme => Action::ToggleTheme,
                     });
                 }
             });
@@ -1034,7 +1035,8 @@ pub fn launch(options: siphon_app::Options) -> Result<(), Box<dyn std::error::Er
         viewport: egui::ViewportBuilder::default()
             .with_title("Siphon")
             .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([860.0, 540.0]),
+            .with_min_inner_size([860.0, 540.0])
+            .with_icon(app_icon()),
         ..Default::default()
     };
     native_options.renderer = eframe::Renderer::Glow;
@@ -1047,6 +1049,17 @@ pub fn launch(options: siphon_app::Options) -> Result<(), Box<dyn std::error::Er
         }),
     )?;
     Ok(())
+}
+
+/// 应用图标（内嵌 PNG）。
+///
+/// **必须显式给**：eframe 在 `viewport.icon` 为 `None` 时会拿 **egui 的默认图标**
+/// 调 `NSApp.setApplicationIconImage()`，运行时把 bundle 里的 `AppIcon.icns`
+/// 覆盖掉 —— 于是 Dock 上显示成 egui 的黑色六边形而不是 Siphon 的图标。
+/// 这不是图标缓存问题，重置 LaunchServices 也不会恢复。
+fn app_icon() -> std::sync::Arc<egui::IconData> {
+    let png = include_bytes!("../assets/icon.png");
+    std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).expect("内嵌图标必须是合法 PNG"))
 }
 
 #[cfg(test)]

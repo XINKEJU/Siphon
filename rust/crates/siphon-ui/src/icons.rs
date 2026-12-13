@@ -40,6 +40,13 @@ pub enum Icon {
     Doc,
     Code,
     File,
+    /// 视频：外框 + 播放三角。
+    Video,
+    /// 停止：实心方块。与 `Pause`（两道竖杠）必须一眼可分 ——
+    /// 工具栏上「暂停所选」与「停止全部」曾用同一枚图标，用户无从分辨。
+    Stop,
+    /// 清扫：扫帚。与 `Trash` 区分开，表示「扫掉已完成的任务」而不是「删除所选」。
+    Sweep,
 }
 
 impl Icon {
@@ -299,6 +306,42 @@ impl Icon {
                 line(p(0.60, 0.14), p(0.60, 0.30));
                 line(p(0.60, 0.30), p(0.74, 0.30));
             }
+            Icon::Video => {
+                // 屏幕外框 + 中间播放三角，和 `Play`（裸三角）区分开。
+                poly(vec![
+                    p(0.14, 0.24),
+                    p(0.86, 0.24),
+                    p(0.86, 0.76),
+                    p(0.14, 0.76),
+                    p(0.14, 0.24),
+                ]);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![p(0.42, 0.38), p(0.64, 0.50), p(0.42, 0.62)],
+                    color,
+                    Stroke::NONE,
+                ));
+            }
+            Icon::Stop => {
+                painter.rect_filled(
+                    Rect::from_min_max(p(0.24, 0.24), p(0.76, 0.76)),
+                    CornerRadius::same(2),
+                    color,
+                );
+            }
+            Icon::Sweep => {
+                // 扫帚：斜柄 + 梯形刷头 + 两道刷毛。
+                line(p(0.80, 0.14), p(0.46, 0.52));
+                poly(vec![
+                    p(0.46, 0.52),
+                    p(0.58, 0.62),
+                    p(0.36, 0.86),
+                    p(0.14, 0.66),
+                    p(0.34, 0.54),
+                    p(0.46, 0.52),
+                ]);
+                line(p(0.30, 0.62), p(0.44, 0.74));
+                line(p(0.24, 0.70), p(0.38, 0.82));
+            }
         }
     }
 }
@@ -308,13 +351,18 @@ impl Icon {
 /// `enabled == false` 时不接受点击，图标降为淡色 —— 界面里「没有选中任务
 /// 就不能点暂停」必须看得出来，而不是点了没反应。
 pub fn button(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool) -> Response {
+    button_sized(ui, icon, tooltip, enabled, 30.0)
+}
+
+/// 图标按钮，命中区尺寸可指定。状态栏只有 24px 可用高，放不下 30×30。
+pub fn button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool, size: f32) -> Response {
     let p = theme::pal(ui);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
     let hovered = enabled && response.hovered();
     if hovered {
         ui.painter()
@@ -327,7 +375,7 @@ pub fn button(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool) -> Response
     } else {
         p.text
     };
-    icon.paint(ui.painter(), rect.shrink(7.5), color);
+    icon.paint(ui.painter(), rect.shrink(size * 0.25), color);
     if tooltip.is_empty() {
         response
     } else {

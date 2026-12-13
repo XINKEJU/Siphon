@@ -78,7 +78,7 @@ pub fn show(
                         .count();
                     if nav(
                         ui,
-                        Icon::File,
+                        category_icon(&node.key),
                         &node.label,
                         count,
                         state.category == node.key,
@@ -213,6 +213,23 @@ fn footer(ui: &mut Ui, state: &UiState) {
             );
         });
     });
+}
+
+/// 分类键 → 图标。
+///
+/// 每一类都要有**自己的**图标：此前全部分类共用 `Icon::File`，七个入口长得
+/// 一模一样，用户只能靠读字区分 —— 而分类名恰恰是最不需要读的那一列。
+/// 自定义分类没有对应图标，退回通用文件图标。
+pub fn category_icon(key: &str) -> Icon {
+    match key {
+        "compressed" => Icon::Archive,
+        "documents" => Icon::Doc,
+        "music" => Icon::Music,
+        "programs" => Icon::Code,
+        "video" => Icon::Video,
+        "torrents" => Icon::Magnet,
+        _ => Icon::File,
+    }
 }
 
 /// 一个导航行。返回点击响应，调用方决定切到哪个分类。

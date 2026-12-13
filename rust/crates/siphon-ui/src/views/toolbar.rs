@@ -4,7 +4,7 @@
 //! 调用。这样「哪些按钮存在」与「按钮真能干什么」分开可测，也避免绘制层
 //! 悄悄持有后端句柄。
 
-use egui::{Align, CornerRadius, Layout, Margin, Sense, Stroke, Ui, vec2};
+use egui::{Align, CornerRadius, Layout, Margin, Rect, Sense, Stroke, Ui, vec2};
 
 use crate::icons::{self, Icon};
 use crate::model::{PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, UiState};
@@ -245,17 +245,21 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
 
         // 批量动作直达：与「更多」菜单同源，但无需展开菜单。启用态由全局
         // 计数决定（与菜单项一致），空列表时不给可点的按钮。
+        //
+        // 图标**必须**与上面那组单任务动作区分开：早先这里用 `Pause` + `Trash`，
+        // 与「暂停所选 / 移除所选」逐个重名，工具栏上并排出现两枚一模一样的
+        // 图标，没人看得出哪个作用在所选、哪个作用在全部。
         let counts = state.counts();
         let batch = icons::segment(
             ui,
             "toolbar-batch",
             &[
                 (
-                    Icon::Pause,
+                    Icon::Stop,
                     "停止全部进行中任务",
                     counts.active > 0 || counts.waiting > 0,
                 ),
-                (Icon::Trash, "清除已完成任务", counts.done > 0),
+                (Icon::Sweep, "清除已完成任务", counts.done > 0),
             ],
         );
         if batch[0].clicked() {
@@ -274,14 +278,9 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let theme_tip = if state.dark_mode {
-                "切换到浅色外观"
-            } else {
-                "切换到深色外观"
-            };
-            if icons::button(ui, Icon::Contrast, theme_tip, true).clicked() {
-                actions.push(Action::ToggleTheme);
-            }
+            // 这里只留「设置」一个全局入口。外观切换挪到状态栏：它和设置是
+            // 两件不同的事（一个改外观、一个改行为），并排放会让用户以为
+            // 齿轮里也能改主题，或以为半圆图标是设置的子项。
             if icons::button(ui, Icon::Gear, "设置（⌘,）", true).clicked() {
                 actions.push(Action::OpenSettings);
             }
@@ -292,30 +291,46 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
 }
 
 /// 搜索框：图标 + 无边框输入 + 清空按钮，整体像一个输入框。
+///
+/// 布局**必须显式写死从左到右**：调用方在 `Layout::right_to_left` 里，
+/// 而 egui 的 `Ui::horizontal` 会继承父级的方向 —— 继承下来放大镜就跑到
+/// 右边去了，和 macOS 搜索框「图标在左」的惯例相反。
 fn search(ui: &mut Ui, state: &mut UiState) {
     let p = theme::pal(ui);
     egui::Frame::new()
         .fill(p.input)
         .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-        .inner_margin(Margin::symmetric(8, 5))
+        .inner_margin(Margin::symmetric(8, 0))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
-                Icon::Search.paint(ui.painter(), rect, p.faint);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut state.query)
-                        .hint_text("搜索文件名或链接")
-                        .frame(egui::Frame::NONE)
-                        .desired_width(150.0)
-                        .text_color(p.text),
-                );
-                if !state.query.is_empty()
-                    && icons::button(ui, Icon::Close, "清空搜索", true).clicked()
-                {
-                    state.query.clear();
-                    response.request_focus();
-                }
-            });
+            // 固定行高 + 垂直居中：输入框自身高度随字号变，不钉住的话
+            // 提示文字会贴着框顶，看起来像没对齐。
+            const ROW_H: f32 = 28.0;
+            ui.allocate_ui_with_layout(
+                vec2(190.0, ROW_H),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(14.0, ROW_H), Sense::hover());
+                    Icon::Search.paint(
+                        ui.painter(),
+                        Rect::from_center_size(rect.center(), vec2(13.0, 13.0)),
+                        p.faint,
+                    );
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut state.query)
+                            .hint_text("搜索文件名或链接")
+                            .frame(egui::Frame::NONE)
+                            .desired_width(150.0)
+                            .align(egui::Align2::LEFT_CENTER)
+                            .text_color(p.text),
+                    );
+                    if !state.query.is_empty()
+                        && icons::button(ui, Icon::Close, "清空搜索", true).clicked()
+                    {
+                        state.query.clear();
+                        response.request_focus();
+                    }
+                },
+            );
         });
 }
 

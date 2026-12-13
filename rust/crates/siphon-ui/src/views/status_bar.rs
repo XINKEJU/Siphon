@@ -6,7 +6,7 @@
 
 use egui::{Align, Layout, RichText, Sense, Stroke, Ui, vec2};
 
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::model::UiState;
 use crate::theme;
 
@@ -15,6 +15,7 @@ use crate::theme;
 pub enum StatusAction {
     OpenSettings,
     OpenQueues,
+    ToggleTheme,
 }
 
 pub fn show(ui: &mut Ui, state: &UiState, rest: &str, mcp: Option<&str>) -> Option<StatusAction> {
@@ -22,7 +23,9 @@ pub fn show(ui: &mut Ui, state: &UiState, rest: &str, mcp: Option<&str>) -> Opti
     let mut action = None;
     let counts = state.counts();
     ui.horizontal(|ui| {
-        ui.set_height(20.0);
+        // 面板高 32、上下内边距各 4，剩 24 可用。原先写死 20 会让文字贴顶，
+        // 而行高本身约 22 —— 小于行高正是被裁掉下半截的原因。
+        ui.set_height(24.0);
         // 左：三类计数。颜色只在非零时着色 —— 一整排彩色数字会互相抢注意力。
         count(
             ui,
@@ -64,6 +67,19 @@ pub fn show(ui: &mut Ui, state: &UiState, rest: &str, mcp: Option<&str>) -> Opti
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // 外观切换放在状态栏而不是工具栏：它和「设置」是两件事（一个改
+            // 外观、一个改行为），并排放在齿轮旁边会让人以为半圆图标是设置
+            // 的子项。视图菜单里仍有一份文字入口。
+            let theme_tip = if state.dark_mode {
+                "切换到浅色外观"
+            } else {
+                "切换到深色外观"
+            };
+            if icons::button_sized(ui, Icon::Contrast, theme_tip, true, 20.0).clicked() {
+                action = Some(StatusAction::ToggleTheme);
+            }
+            separator(ui, &p);
+
             if let Some(info) = &state.update.available {
                 let label = RichText::new(format!("可更新到 {}", info.version))
                     .font(theme::small())
