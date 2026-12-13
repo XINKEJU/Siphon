@@ -229,6 +229,12 @@ struct Inner {
     handles: BTreeMap<TaskId, EngineHandle>,
     /// 已经 submit 过的任务。区分「首次提交」与「续接已有句柄」。
     submitted: BTreeSet<TaskId>,
+    /// 正在被某一轮 [`DownloadManager::start_pending`] 认领、尚未回写的任务。
+    ///
+    /// `tick` 与 `/add` 会并发调度；没有这层认领，同一个 pending 任务会被
+    /// submit 两次（真机 BT 因此起了两个轮询线程，后一轮还会把活着的传输拆掉）。
+    /// 认领在锁内建立、在每条出口上释放 —— 漏释放等于任务永久卡在 pending。
+    claiming: BTreeSet<TaskId>,
     global_limit: Option<i64>,
     turtle_limit: Option<i64>,
     only_when_active: bool,
@@ -340,6 +346,7 @@ impl DownloadManager {
             registry,
             handles: BTreeMap::new(),
             submitted: BTreeSet::new(),
+            claiming: BTreeSet::new(),
             global_limit: config.global_limit,
             turtle_limit: config.turtle_limit,
             only_when_active: config.only_when_active,
@@ -708,9 +715,9 @@ impl DownloadManager {
 
     /// 调度一轮：把能启动的 pending 任务交出去。
     pub fn start_pending(self: &Arc<Self>) -> Vec<TaskId> {
-        // 第一段：锁内决策。
+        // 第一段：锁内决策 + **认领**。
         let plan: Vec<(TaskId, EngineTask, Arc<dyn DownloadEngine>)> = {
-            let inner = self.lock();
+            let mut inner = self.lock();
             let records = inner.store.records().to_vec();
             let startable = |record: &TaskRecord| start_reached(record, now_epoch());
             let ids = inner.scheduler.next_to_start(
@@ -718,7 +725,13 @@ impl DownloadManager {
                 inner.scheduler.global_concurrent(),
                 &startable,
             );
-            ids.into_iter()
+            let plan: Vec<_> = ids
+                .into_iter()
+                // 已被别的一轮认领的跳过：`tick`（主线程）与 `/add`（REST 线程）
+                // 会并发走到这里，两边同时看到同一个 pending 任务就会 submit 两次
+                // —— 真机实测 BT 因此起了两个轮询线程，后到的那一轮还会在
+                // 「归还句柄」里把正在跑的传输拆掉。
+                .filter(|id| !inner.claiming.contains(id))
                 .filter_map(|id| {
                     let record = inner.store.get(&id)?;
                     let mut task = EngineTask::from_record(record);
@@ -728,7 +741,11 @@ impl DownloadManager {
                     apply_proxy(&mut task, record, inner.proxy.as_ref());
                     Some((id, task, engine))
                 })
-                .collect()
+                .collect();
+            for (id, _, _) in &plan {
+                inner.claiming.insert(id.clone());
+            }
+            plan
         };
 
         // 第二段：锁外提交 —— 回调可能在此刻进来，必须能拿到锁。
@@ -737,30 +754,45 @@ impl DownloadManager {
         for (id, task, engine) in plan {
             match engine.submit(task, Arc::clone(&sink)) {
                 Ok(handle) => {
-                    let mut inner = self.lock();
                     // 第三段：只在该任务仍是 pending 时回写。
-                    let still_pending = inner
-                        .store
-                        .get(&id)
-                        .and_then(|r| DownloadState::parse(&r.state))
-                        == Some(DownloadState::Pending);
-                    if still_pending {
-                        inner.handles.insert(id.clone(), handle);
-                        inner.submitted.insert(id.clone());
-                        let stamp = iso_now();
-                        if let Some(record) = inner.store.get_mut(&id) {
-                            record.state = DownloadState::Active.as_str().to_owned();
-                            record.last_attempt_at = Some(stamp);
+                    let leftover = {
+                        let mut inner = self.lock();
+                        // 认领必须在**每一**条出口上释放：漏一条，这个任务就再也
+                        // 调度不动了（表现为「一直 pending，怎么点都没反应」）。
+                        inner.claiming.remove(&id);
+                        let still_pending = inner
+                            .store
+                            .get(&id)
+                            .and_then(|r| DownloadState::parse(&r.state))
+                            == Some(DownloadState::Pending);
+                        if still_pending {
+                            inner.handles.insert(id.clone(), handle);
+                            inner.submitted.insert(id.clone());
+                            let stamp = iso_now();
+                            if let Some(record) = inner.store.get_mut(&id) {
+                                record.state = DownloadState::Active.as_str().to_owned();
+                                record.last_attempt_at = Some(stamp);
+                            }
+                            inner.dirty = true;
+                            started.push(id);
+                            None
+                        } else {
+                            Some(handle)
                         }
-                        inner.dirty = true;
-                        started.push(id);
-                    } else {
+                    };
+                    if let Some(handle) = leftover {
                         // 被暂停/删除抢先了：把刚建好的引擎句柄还回去。
+                        //
+                        // **必须在锁外还**：BT 的 `remove` 会 `join` 自己的轮询线程，
+                        // 而那个线程此刻正堵在 `sink.progress` 上等这把锁 —— 持锁
+                        // 归还等于自己等自己。真机实测：主线程永久卡在
+                        // `pthread_join`，`/tasks` 全部超时，下载停在 758 MB。
                         let _ = engine.remove(&handle, false);
                     }
                 }
                 Err(error) => {
                     let mut inner = self.lock();
+                    inner.claiming.remove(&id);
                     let still_pending = inner
                         .store
                         .get(&id)
@@ -1185,6 +1217,30 @@ impl EngineSink for DownloadManager {
     fn stopped(&self, task: &TaskId) {
         let mut inner = self.lock();
         inner.stop(task);
+    }
+
+    /// BT 元数据解析完成后回填真实名字与落点。
+    ///
+    /// 引擎写的是「下载目录 + 种子名」，与建记录时猜的落点不一致；不回填的话
+    /// 详情页落点、「删除并清理」都会指向一个不存在的文件。空串表示「还不知道」，
+    /// 保留原值 —— 宁可让界面继续显示占位名，也不能把已知信息清成空。
+    fn resolved(&self, task: &TaskId, name: &str, destination: &str) {
+        let mut inner = self.lock();
+        let Some(record) = inner.store.get_mut(task) else {
+            return;
+        };
+        let mut changed = false;
+        if !name.is_empty() && record.name != name {
+            record.name = name.to_string();
+            changed = true;
+        }
+        if !destination.is_empty() && record.destination != destination {
+            record.destination = destination.to_string();
+            changed = true;
+        }
+        if changed {
+            inner.dirty = true;
+        }
     }
 }
 

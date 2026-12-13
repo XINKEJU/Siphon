@@ -377,8 +377,24 @@ fn normalize_at(
             Ok(vec![req])
         }
 
+        DownloadProtocol::Magnet => {
+            // magnet 的 `dn`（display name）就是种子名。BT 引擎要等元数据解析完
+            // 才知道真名，但 `dn` 通常已经在链接里 —— 先拿它当任务名，界面才
+            // 不会在解析完成前一直显示 `download-<id>` 这种无意义的名字。
+            let display_name = url
+                .query_pairs()
+                .into_iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("dn"))
+                .map(|(_, value)| value)
+                .filter(|value| !value.trim().is_empty());
+            let mut req = NormalizedRequest::new(url, proto, input);
+            req.suggested_name = display_name;
+            req.options = options.clone();
+            Ok(vec![req])
+        }
+
         _ => {
-            // http/https 之外的 sftp/bittorrent/magnet/ed2k/hls/dash/ftps/smb/smbs/
+            // http/https 之外的 sftp/bittorrent/ed2k/hls/dash/ftps/smb/smbs/
             // nfs/scp/rsync/file/data/curl：直接透传（这些 scheme 没有「主机页面」
             // 这一说，站点适配器不适用）。
             let mut req = NormalizedRequest::new(url, proto, input);
@@ -731,6 +747,32 @@ mod tests {
             norm("ipns://name.eth")[0].url.to_string(),
             "https://gw.example/ipns/name.eth"
         );
+    }
+
+    #[test]
+    fn magnet_display_name_becomes_the_task_name() {
+        // BT 引擎要等元数据解析完才知道真名，但 `dn` 往往已在链接里：
+        // 先拿它当任务名，界面才不会一直显示 `download-<id>`。
+        let r = norm("magnet:?xt=urn:btih:ABCD&dn=debian-13.8.0-amd64-netinst.iso");
+        assert_eq!(r[0].proto, DownloadProtocol::Magnet);
+        assert_eq!(
+            r[0].suggested_name.as_deref(),
+            Some("debian-13.8.0-amd64-netinst.iso")
+        );
+    }
+
+    #[test]
+    fn magnet_display_name_is_percent_decoded_and_blank_is_ignored() {
+        let r = norm("magnet:?xt=urn:btih:ABCD&dn=My%20Movie%20%282024%29.mkv");
+        assert_eq!(r[0].suggested_name.as_deref(), Some("My Movie (2024).mkv"));
+
+        // 空的 `dn` 不算名字：留空让上层退回占位名，而不是把任务叫成空串。
+        let r = norm("magnet:?xt=urn:btih:ABCD&dn=%20%20");
+        assert_eq!(r[0].suggested_name, None);
+
+        // 完全没有 `dn` 时同样不编一个名字出来。
+        let r = norm("magnet:?xt=urn:btih:ABCD");
+        assert_eq!(r[0].suggested_name, None);
     }
 
     #[test]

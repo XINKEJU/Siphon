@@ -73,11 +73,23 @@ impl BtDriver {
         thread::Builder::new()
             .name("siphon-bt-poll".into())
             .spawn(move || {
+                // 元数据解析完成后回填一次真实名字与落点（只报一次：之后每帧
+                // 都报等于让管理器反复写同一份记录）。
+                let mut reported = false;
                 loop {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
                     let snapshot = engine.snapshot(&handle);
+                    if !reported && !snapshot.name.is_empty() {
+                        // 单文件种子落点是「目录 + 文件名」，多种子落点是「目录 + 种子名」。
+                        let destination = match snapshot.files.as_slice() {
+                            [only] => snapshot.output_folder.join(&only.path),
+                            _ => snapshot.output_folder.join(&snapshot.name),
+                        };
+                        sink.resolved(&id, &snapshot.name, &destination.to_string_lossy());
+                        reported = true;
+                    }
                     if snapshot.state == TorrentState::Error {
                         let message = snapshot
                             .error

@@ -604,3 +604,272 @@ fn limit_change_ignores_finished_tasks() {
     let change = manager.set_global_limit(Some(123));
     assert!(change.applied.is_empty(), "已完成的任务没有传输可限速");
 }
+
+// ---------------------------------------------------------------- 死锁与重复提交
+
+/// `submit` 期间就把任务判错，逼 `start_pending` 走「归还句柄」那条路；
+/// `remove` 里再回调一次管理器 —— 真机上 BT 就是在这里 `join` 轮询线程，
+/// 而那个线程正堵在 `sink.progress` 上等管理器锁。
+///
+/// 持锁归还 = 自己等自己。这条用例是那次真机死锁（主线程永久卡在
+/// `pthread_join`、`/tasks` 全部超时）的回归门。
+struct GiveBack {
+    sink: Mutex<Option<Arc<dyn EngineSink>>>,
+    id: Mutex<String>,
+    removed: AtomicU64,
+}
+
+impl DownloadEngine for GiveBack {
+    fn name(&self) -> &'static str {
+        "give-back"
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        protocol == DownloadProtocol::Https
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        // submit 在锁外，此刻回调是合法的：任务因此变成 error，
+        // 回到第三段时它已不是 pending，必然要归还句柄。
+        sink.failed(&task.id, EngineError::Failed("抢跑".into()));
+        *self.sink.lock().unwrap() = Some(sink);
+        *self.id.lock().unwrap() = task.id.clone();
+        Ok(EngineHandle::new("give-back", 1))
+    }
+
+    fn pause(&self, _handle: &EngineHandle) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn resume(
+        &self,
+        _handle: &EngineHandle,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn remove(&self, _handle: &EngineHandle, _delete_partial: bool) -> Result<(), EngineError> {
+        let sink = self
+            .sink
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("submit 已经存下 sink");
+        let id = self.id.lock().unwrap().clone();
+        sink.progress(
+            &id,
+            EngineProgress {
+                downloaded: 1,
+                total: 2,
+                uploaded: 0,
+                speed: 0,
+            },
+        );
+        self.removed.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn giving_the_handle_back_must_not_hold_the_manager_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(GiveBack {
+        sink: Mutex::new(None),
+        id: Mutex::new(String::new()),
+        removed: AtomicU64::new(0),
+    });
+    let manager = open(
+        dir.path(),
+        vec![Arc::clone(&engine) as Arc<dyn DownloadEngine>],
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = Arc::clone(&manager);
+    thread::spawn(move || {
+        let _ = worker.add(record("t1", "https"));
+        let _ = tx.send(());
+    });
+
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("归还句柄时不得持有管理器锁（否则引擎回调会自死锁）");
+    assert_eq!(engine.removed.load(Ordering::SeqCst), 1, "句柄必须还回去");
+}
+
+/// `submit` 里睡一觉，把「锁内决策 → 锁外提交 → 锁内回写」的窗口撑开，
+/// 让并发的调度轮有机会看到同一个 pending 任务。
+struct SlowSubmit {
+    submitted: Mutex<Vec<String>>,
+    delay: Duration,
+    next_token: AtomicU64,
+}
+
+impl DownloadEngine for SlowSubmit {
+    fn name(&self) -> &'static str {
+        "slow"
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        protocol == DownloadProtocol::Https
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        self.submitted.lock().unwrap().push(task.id.clone());
+        thread::sleep(self.delay);
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        Ok(EngineHandle::new("slow", token))
+    }
+
+    fn pause(&self, _handle: &EngineHandle) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn resume(
+        &self,
+        _handle: &EngineHandle,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn remove(&self, _handle: &EngineHandle, _delete_partial: bool) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn concurrent_scheduling_submits_a_pending_task_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(SlowSubmit {
+        submitted: Mutex::new(Vec::new()),
+        delay: Duration::from_millis(300),
+        next_token: AtomicU64::new(1),
+    });
+    let manager = open(
+        dir.path(),
+        vec![Arc::clone(&engine) as Arc<dyn DownloadEngine>],
+    );
+
+    // 主调度轮（`add` 内部）先卡在 submit 的睡眠里；此时任务仍是 pending，
+    // 并发的调度轮若没有认领就会再提交一次。
+    let adder = {
+        let worker = Arc::clone(&manager);
+        thread::spawn(move || worker.add(record("t1", "https")).unwrap())
+    };
+    thread::sleep(Duration::from_millis(50));
+    let racers: Vec<_> = (0..4)
+        .map(|_| {
+            let worker = Arc::clone(&manager);
+            thread::spawn(move || {
+                worker.start_pending();
+            })
+        })
+        .collect();
+
+    adder.join().unwrap();
+    for racer in racers {
+        racer.join().unwrap();
+    }
+
+    let submitted = engine.submitted.lock().unwrap().clone();
+    assert_eq!(
+        submitted,
+        vec!["t1".to_string()],
+        "同一个 pending 任务只能提交一次（BT 真机曾因此起两个轮询线程）"
+    );
+    assert!(wait_for(|| manager
+        .get("t1")
+        .is_some_and(|r| r.state == "active")));
+}
+
+// ---------------------------------------------------------------- 元数据回填
+
+/// 模拟元数据晚到的引擎（BT 磁力链接）：submit 之后才知道真名与落点。
+struct Resolves {
+    name: String,
+    destination: String,
+}
+
+impl DownloadEngine for Resolves {
+    fn name(&self) -> &'static str {
+        "resolves"
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        protocol == DownloadProtocol::Https
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        sink.resolved(&task.id, &self.name, &self.destination);
+        Ok(EngineHandle::new("resolves", 1))
+    }
+
+    fn pause(&self, _handle: &EngineHandle) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn resume(
+        &self,
+        _handle: &EngineHandle,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn remove(&self, _handle: &EngineHandle, _delete_partial: bool) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn engine_resolved_name_and_destination_replace_the_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(Resolves {
+        name: "debian-13.8.0-amd64-netinst.iso".into(),
+        destination: "/tmp/dl/debian-13.8.0-amd64-netinst.iso".into(),
+    });
+    let manager = open(
+        dir.path(),
+        vec![Arc::clone(&engine) as Arc<dyn DownloadEngine>],
+    );
+
+    manager.add(record("t1", "https")).unwrap();
+
+    let row = manager.get("t1").unwrap();
+    assert_eq!(row.name, "debian-13.8.0-amd64-netinst.iso");
+    assert_eq!(
+        row.destination, "/tmp/dl/debian-13.8.0-amd64-netinst.iso",
+        "落点必须跟着引擎的真实落盘路径走，否则「删除并清理」会指向不存在的文件"
+    );
+}
+
+#[test]
+fn empty_resolved_values_never_clear_what_is_already_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(Resolves {
+        name: String::new(),
+        destination: String::new(),
+    });
+    let manager = open(
+        dir.path(),
+        vec![Arc::clone(&engine) as Arc<dyn DownloadEngine>],
+    );
+
+    manager.add(record("t1", "https")).unwrap();
+
+    let row = manager.get("t1").unwrap();
+    assert_eq!(row.name, "t1.bin", "空名字不得把已有名字清掉");
+    assert_eq!(row.destination, "/tmp/t1.bin", "空落点不得把已有落点清掉");
+}

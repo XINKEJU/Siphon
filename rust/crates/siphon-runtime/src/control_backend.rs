@@ -599,15 +599,17 @@ impl ControlBackend for ControlFace {
             return None;
         }
         let Some(snapshot) = self.live_snapshot(id) else {
-            // 会话没了（重启后被恢复成 paused）：只报 `tasks.json` 里的事实，
-            // `live:false` + 空文件列表，让客户端知道「改不了文件选择」的原因。
+            // 拿不到活快照：只报 `tasks.json` 里的事实，`live:false` + 空文件列表，
+            // 让客户端知道「改不了文件选择」的原因。**原因按任务状态分**——
+            // 完成与出错的任务是管理器主动回收了句柄，进程里的 BT 会话其实还在，
+            // 一律说「会话不在线」是在给客户端一个假的解释。
             return Some(TorrentDetail {
                 id: record.id.clone(),
                 name: record.name.clone(),
                 total_size: record.total,
                 downloaded: record.downloaded,
                 live: false,
-                notes: torrent_notes(false, None, 0, false),
+                notes: offline_notes(&record.state, record.error.as_deref()),
                 ..Default::default()
             });
         };
@@ -718,6 +720,29 @@ fn is_torrent(record: &siphon_core::model::TaskRecord) -> bool {
 ///
 /// 抽成纯函数是为了能单测：这些文案决定客户端「下一步该怎么办」，写错了不会崩，
 /// 只会让用户对着一个改不了的文件列表发呆。
+/// 拿不到活快照时的说明，按**任务状态**分。
+///
+/// 完成与出错的任务是管理器主动回收了引擎句柄（`finish` / `failed` 都会摘掉
+/// `handles`），进程里的 BT 会话其实还活着 —— 对它们说「会话不在线」是假解释。
+/// 只有重启后被恢复成 paused 的任务才真的是「句柄不过夜」。
+fn offline_notes(state: &str, error: Option<&str>) -> Vec<String> {
+    const RECOVER: &str = "文件列表与文件选择要重新开始任务后才可用。";
+    let mut notes = Vec::new();
+    match state {
+        "completed" => notes.push(format!("任务已完成，引擎句柄已回收；{RECOVER}")),
+        "error" => {
+            notes.push(format!("任务已出错停止，引擎句柄已回收；{RECOVER}"));
+            if let Some(error) = error.filter(|text| !text.trim().is_empty()) {
+                notes.push(format!("失败原因：{error}"));
+            }
+        }
+        _ => notes.push(format!(
+            "BT 会话不在线：引擎句柄不过夜，重启后只剩 tasks.json 里的那一行。{RECOVER}"
+        )),
+    }
+    notes
+}
+
 fn torrent_notes(live: bool, error: Option<&str>, peers: usize, finished: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if !live {
@@ -877,6 +902,29 @@ mod tests {
         assert!(notes[0].contains("会话不在线"), "{notes:?}");
         // 会话不在时不该再补「没有对端」：那属于会话在线时的症状。
         assert!(!notes[0].contains("对端"), "{notes:?}");
+    }
+
+    #[test]
+    fn offline_notes_tell_apart_a_finished_task_from_a_dead_session() {
+        // 完成的任务是句柄被回收，进程里的会话还活着 —— 不能说成「会话不在线」。
+        let notes = offline_notes("completed", None);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("已完成"), "{notes:?}");
+        assert!(!notes[0].contains("会话不在线"), "{notes:?}");
+
+        // 出错的任务要把失败原因一并给出来，否则用户只看到「不可用」。
+        let notes = offline_notes("error", Some("tracker unreachable"));
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].contains("出错"), "{notes:?}");
+        assert!(notes[1].contains("tracker unreachable"), "{notes:?}");
+
+        // 空白错误不当成一条说明。
+        assert_eq!(offline_notes("error", Some("  ")).len(), 1);
+
+        // 重启后恢复出来的任务才真的是会话不在。
+        let notes = offline_notes("paused", None);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("会话不在线"), "{notes:?}");
     }
 
     #[test]

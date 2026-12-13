@@ -168,3 +168,61 @@
 - Windows / Linux 安装包（本机无 dotnet / Linux 工具链）。
 - 远程 HTTPS 配对（见上方决策说明）。
 - 41 个偏好键对应的协议网关 / 站点登录 / 保存与分类等设置存储。
+
+### 第 4 轮：BT 真机验证暴露的三处缺陷（2026-12-13）
+
+第 3 轮留下的「BT 真机 swarm 验证」在本轮做完了：Debian 官方种子（794,820,608 字节）
+真机下载完成，`state=completed`、`completedAt` 写入、`/recent` 的 `added` / `finished`
+都对。验证过程暴露并修掉三处**离线测试全绿、真机才发作**的缺陷。
+
+**1. 自死锁：`start_pending` 持锁归还引擎句柄（严重）**
+- 现象：下载停在 758 MB，`/tasks` 全部超时（`curl --max-time 8` 无响应），
+  `/health` 却正常 —— 说明进程没死、只有任务面卡住。
+- 取证：`sample` 采样调用栈，主线程卡在
+  `tick → start_pending → BtDriver::remove → pause → JoinHandle::join`，
+  而两个 `siphon-bt-poll` 线程都卡在 `EngineSink::progress → DownloadManager::lock()`。
+  **主线程持锁去 join 一个正在等同一把锁的线程**。
+- 根因：`start_pending` 第三段在 `else`（任务已不是 pending）分支里**持锁**调
+  `engine.remove(&handle, false)`，而 BT 的 `remove → pause` 会 `join` 轮询线程。
+- 修法：归还句柄移到**锁外**（`leftover` 把手柄带出临界区再还）。
+
+**2. 并发调度把同一个 pending 任务提交两次**
+- 现象：同一个种子起了**两个**轮询线程；后一轮在「归还句柄」里还会把正在跑的传输拆掉。
+- 根因：`tick`（主线程）与 `/add`（REST 线程）会并发进入 `start_pending`，两边同时
+  看到同一个 pending 任务就各 submit 一次。
+- 修法：`Inner.claiming` 认领表 —— 锁内决策时跳过已被认领的任务，每条出口（成功 /
+  失败 / 归还）都释放认领。漏释放等于任务永久卡在 pending，所以三条出口都写了。
+
+**3. BT 的名字与落点不跟磁盘一致**
+- 现象：磁力任务名为 `download-<id>`、落点记成 `download-<id>`，磁盘上却是
+  `debian-13.8.0-amd64-netinst.iso` —— 详情页落点与「删除并清理」都指向不存在的文件。
+- 修法两条：
+  - 磁力 `dn`（display name）解析成 `suggested_name`（百分号解码、空值忽略），
+    任务一进表就有真名。
+  - `EngineSink::resolved(task, name, destination)`（默认空实现，只给元数据晚到的引擎用）：
+    BT 轮询在元数据解析完成后回填一次真实名字与落点（单文件 = 目录 + 文件名，
+    多种子 = 目录 + 种子名）。空串表示「还不知道」，不得清空已有记录。
+
+**顺带修正一处不实说明**
+- 任务刚完成、进程还活着时，`/torrents/<id>` 却报「BT 会话不在线…重启后只剩 tasks.json」。
+  真实原因是完成 / 出错时管理器主动回收了句柄。`notes` 通道改为按任务状态分：
+  已完成 / 已出错（并带失败原因）/ 才是真的会话不在线。
+
+**验证**
+- 回归门两条，**先在回退版上确认会失败**再恢复修复：
+  - `giving_the_handle_back_must_not_hold_the_manager_lock` —— 引擎在 `remove` 里回调
+    管理器；无修复时 5 秒超时（复现真机死锁），有修复时通过。
+  - `concurrent_scheduling_submits_a_pending_task_only_once` —— 无修复时提交 5 次
+    （真机是两个轮询线程），有修复时恰好 1 次。
+- 新增：`resolved` 回填 2 项（替换占位名 / 空值不清空）、磁力 `dn` 2 项（解码与空值）、
+  `offline_notes` 1 项。
+- `cargo test --workspace` 1216 项全绿；clippy 无警告；fmt 干净。
+- 真机：完整下载 794,820,608 字节（约 7.5 MB/s），`/tasks`、`/tasks/<id>`、`/recent`、
+  `/torrents/<id>`、`/pause`、`/resume`、`/remove-completed` 全部秒回，服务存活。
+
+**未做（已知边界）**
+- BT 引擎忽略任务级落点：写的是「下载目录 + 种子名」，`out` 选项对 BT 无效
+  （记录会按引擎真实落点回填，但不会按用户指定的名字落盘）。
+- 已完成 / 已出错的种子拿不到文件列表（句柄已回收），要重新开始任务后才有。
+- `.torrent` 文件导入仍缺字节路由（UI 侧也没有文件对话框依赖）。
+- Windows / Linux 安装包、远程 HTTPS 配对、41 个偏好键设置存储：同前。
