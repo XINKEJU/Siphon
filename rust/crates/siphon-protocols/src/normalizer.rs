@@ -185,6 +185,31 @@ pub fn normalize(
     normalize_at(raw, options, settings, fetcher, 0)
 }
 
+/// 把 Windows 的 `file://C:\Users\x` 归一成 `file:///C:/Users/x`。
+///
+/// 反斜杠路径里没有 `/`，`Uri::parse` 会把 `//` 之后的**整段**当成 authority，
+/// 接着按 `:` 切端口时失败 —— 于是 Windows 上的本地导入一律 `MalformedUrl`
+/// （真机 CI 抓到）。引擎侧 `file_path_from_url` 已经会去掉盘符前多出的斜杠，
+/// 所以这里只需要把分隔符换成 `/` 并补齐三斜杠。
+///
+/// 只改写**盘符开头**的路径：UNC（`\\server\share`）等形态不在这里猜，
+/// 保持原样交给上层如实报错 —— 猜错会把文件写到别处。
+fn windows_file_url(input: &str) -> Option<String> {
+    if !input
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("file:"))
+        || !input.contains('\\')
+    {
+        return None;
+    }
+    let rest = input[5..].trim_start_matches(['/', '\\']);
+    let bytes = rest.as_bytes();
+    if !(bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':') {
+        return None;
+    }
+    Some(format!("file:///{rest}").replace('\\', "/"))
+}
+
 fn normalize_at(
     raw: &str,
     options: &BTreeMap<String, String>,
@@ -192,10 +217,13 @@ fn normalize_at(
     fetcher: &dyn Fetcher,
     depth: u32,
 ) -> Result<Vec<NormalizedRequest>, NormalizeError> {
-    let input = raw.trim();
-    if input.is_empty() {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return Err(NormalizeError::EmptyInput);
     }
+    // Windows 本地路径先归一成 `file:///C:/…` 再解析（见 `windows_file_url`）。
+    let rewritten = windows_file_url(trimmed);
+    let input: &str = rewritten.as_deref().unwrap_or(trimmed);
     if depth >= MAX_DEPTH {
         return Err(NormalizeError::PlaylistEmpty("嵌套层数过多".into()));
     }
@@ -747,6 +775,22 @@ mod tests {
             norm("ipns://name.eth")[0].url.to_string(),
             "https://gw.example/ipns/name.eth"
         );
+    }
+
+    #[test]
+    fn windows_file_urls_are_normalised_before_parsing() {
+        // 反斜杠路径里没有 `/`，整段会被当成 authority → 端口解析失败。
+        let r = norm("file://C:\\Users\\runner\\payload.bin");
+        assert_eq!(r[0].proto, DownloadProtocol::File);
+        assert_eq!(r[0].url.scheme(), "file");
+        assert_eq!(r[0].url.last_path_component(), "payload.bin");
+
+        // 已经是正斜杠的形态不动。
+        assert_eq!(windows_file_url("file:///C:/Users/x"), None);
+        // 非 file: 不碰。
+        assert_eq!(windows_file_url("https://e.com/a\\b"), None);
+        // UNC 不猜：保持原样，让上层如实报错而不是把文件写到别处。
+        assert_eq!(windows_file_url("file://\\\\server\\share\\x"), None);
     }
 
     #[test]
