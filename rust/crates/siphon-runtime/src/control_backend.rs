@@ -766,17 +766,28 @@ fn torrent_notes(live: bool, error: Option<&str>, peers: usize, finished: bool) 
     notes
 }
 
-/// `~/x` 展开成 `$HOME/x`。
+/// 用户主目录：`HOME` 优先，退回 `USERPROFILE`。
+///
+/// Windows 上常常只有后者 —— 只认 `HOME` 的话，命令行里的 `~/Downloads` 在
+/// Windows 上会原样留下一个名字叫 `~` 的目录（真机 CI 抓到过）。
+/// 与 `manager::default_download_dir`、`siphon_core::product` 的取法一致。
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
+/// `~/x` 展开成 `<主目录>/x`。
 ///
 /// 不做 `~user` 展开：那需要查 passwd，而 CLI 传进来的几乎没有这种写法；
 /// 猜错的代价是把文件写到 `./~someone/x`。
 fn expand_tilde(raw: &str) -> std::path::PathBuf {
     let trimmed = raw.trim();
     if (trimmed == "~" || trimmed.starts_with("~/"))
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = home_dir()
     {
         let rest = trimmed.strip_prefix("~/").unwrap_or("");
-        return std::path::PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     std::path::PathBuf::from(trimmed)
 }
@@ -1024,12 +1035,13 @@ mod tests {
             std::path::PathBuf::from("~other/x")
         );
         assert_eq!(expand_tilde("/abs/x"), std::path::PathBuf::from("/abs/x"));
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        assert_eq!(
-            expand_tilde("~/Downloads"),
-            std::path::PathBuf::from(&home).join("Downloads")
-        );
-        assert_eq!(expand_tilde("~"), std::path::PathBuf::from(&home));
+        // 用与实现同一个来源取主目录：Windows 上只有 `USERPROFILE`，
+        // 断言里写死 `HOME` 会在那边必然失败。
+        let Some(home) = home_dir() else {
+            return; // 两个环境变量都没有时无从断言展开结果
+        };
+        assert_eq!(expand_tilde("~/Downloads"), home.join("Downloads"));
+        assert_eq!(expand_tilde("~"), home);
     }
 
     #[test]
