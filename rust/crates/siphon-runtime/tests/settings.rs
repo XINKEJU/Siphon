@@ -11,13 +11,18 @@ use siphon_runtime::{ControlFace, DownloadManager, ManagerConfig, NoFetcher, Per
 use tempfile::TempDir;
 
 /// 离线管理器：不装探测器、不装代理、不注册任何引擎。
+///
+/// 落点**显式钉到临时目录里真实存在的子目录**：默认落点是 `$HOME/Downloads`，
+/// 而 CI 机器上这个目录经常不存在 —— `apply` 会因此多出一条「已不可用」的
+/// notice，把「重启后应当没有 notice」那条断言打乱（Linux runner 上就是这么挂的）。
 fn manager(dir: &TempDir) -> Arc<DownloadManager> {
-    let (manager, _report) = DownloadManager::open_with(
-        ManagerConfig::new(dir.path()),
-        EngineRegistry::new(Vec::new()),
-        Arc::new(NoFetcher),
-    )
-    .expect("应能打开任务库");
+    let downloads = dir.path().join("dl");
+    std::fs::create_dir_all(&downloads).expect("应能建出下载目录");
+    let mut config = ManagerConfig::new(dir.path());
+    config.download_dir = downloads;
+    let (manager, _report) =
+        DownloadManager::open_with(config, EngineRegistry::new(Vec::new()), Arc::new(NoFetcher))
+            .expect("应能打开任务库");
     manager
 }
 

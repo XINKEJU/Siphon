@@ -39,6 +39,9 @@ fn harness(with_ytdlp: bool) -> Harness {
     let mut engines: Vec<Arc<dyn siphon_core::engine::DownloadEngine>> =
         vec![Arc::new(http_driver()), Arc::new(local_driver())];
     let mut tool_dir = None;
+    // 假 yt-dlp 靠 shebang + chmod，只有 unix 能造；用到它的两条用例在 Windows
+    // 上整体跳过（`harness(false)` 那一半控制面用例仍然全平台跑）。
+    #[cfg(unix)]
     if with_ytdlp {
         // 假的 yt-dlp：从 `-o` 取落点写文件。
         let tool = TempDir::new().unwrap();
@@ -56,6 +59,8 @@ fn harness(with_ytdlp: bool) -> Harness {
         )));
         tool_dir = Some(tool);
     }
+    #[cfg(not(unix))]
+    let _ = with_ytdlp;
     let registry = EngineRegistry::new(engines);
     let (manager, _report) =
         DownloadManager::open_with(config, registry, Arc::new(siphon_protocols::NoFetcher))
@@ -88,8 +93,10 @@ fn call(
     token: Option<&str>,
 ) -> (String, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
+    // 20 秒而不是 5 秒：全工作区并行跑测试时机器负载很高，5 秒读超时会在
+    // `read_to_string().unwrap()` 上偶发 panic（响应其实已经写回来了）。
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
     if let Some(token) = token {
@@ -219,6 +226,7 @@ fn unsupported_act_is_a_normal_answer_not_an_error() {
 }
 
 #[test]
+#[cfg(unix)]
 fn rules_reports_video_intent_only_when_yt_dlp_is_registered() {
     let without = harness(false);
     let (_, reply) = call(
@@ -271,6 +279,7 @@ fn only_announced_extensions_are_recorded_as_seen() {
 }
 
 #[test]
+#[cfg(unix)]
 fn browser_video_enqueues_a_ytdlp_task() {
     let h = harness(true);
     let (_, reply) = call(

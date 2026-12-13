@@ -7,6 +7,8 @@
 //! 用 `/bin/sh` 脚本冒充工具，脚本从 `-o` / `-d` / `-D` 参数推出落点，
 //! 因此不需要给子进程注入环境变量。
 
+#![cfg(unix)]
+
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

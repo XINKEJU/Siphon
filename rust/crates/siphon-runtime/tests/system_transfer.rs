@@ -12,6 +12,8 @@
 //! 4. `system` 必须排在 `curl` 之前 —— curl 也认 `scp://` / `sftp://`，
 //!    但它是子进程实现、没有进度回调，只能杀进程取消。
 
+#![cfg(unix)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;

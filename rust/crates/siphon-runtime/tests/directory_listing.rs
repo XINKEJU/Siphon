@@ -4,6 +4,8 @@
 //! 这里验证的是编排：**目录判定 → 列表 → 拼子链接 → 建任务**，以及两条反面
 //! 语义（子目录不递归、列表失败要如实报错而不是假装下了目录）。
 
+#![cfg(unix)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
