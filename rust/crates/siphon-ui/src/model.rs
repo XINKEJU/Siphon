@@ -164,6 +164,61 @@ impl AddDialog {
     }
 }
 
+/// 查找对话框。查询串直接驱动主列表过滤（`query_matches`），「下一个」在
+/// 当前可见结果里轮转选中，不新造一套匹配逻辑，避免两处判定漂移。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FindDialog {
+    pub open: bool,
+    pub query: String,
+    /// 「找到 N 项 / 没有匹配」这类即时反馈。
+    pub message: String,
+}
+
+impl FindDialog {
+    pub fn open(&mut self) {
+        self.open = true;
+        self.message.clear();
+    }
+}
+
+/// 批量添加对话框：一次粘贴多行链接，逐条走与单个添加相同的后端入口。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatchDialog {
+    pub open: bool,
+    /// 每行一个链接；空行与 `#` 注释行会被忽略。
+    pub text: String,
+    pub category: String,
+    pub queue: String,
+    pub start_paused: bool,
+    pub error: String,
+}
+
+impl BatchDialog {
+    /// 解析出有效链接：去空白、丢空行与 `#` 注释；重复项保留首次。
+    pub fn links(&self) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for line in self.text.lines() {
+            if out.len() >= 1000 {
+                break;
+            }
+            let url = line.trim();
+            if url.is_empty() || url.starts_with('#') {
+                continue;
+            }
+            if seen.insert(url.to_string()) {
+                out.push(url.to_string());
+            }
+        }
+        out
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+        self.error.clear();
+    }
+}
+
 /// 设置窗口的编辑草稿。字段与后端 `ConfigView` 一一对应，但用 `String` 存数字，
 /// 这样用户输入到一半（`""` / `"abc"`）也能留在框里，点保存时才校验。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -431,6 +486,12 @@ pub struct UiState {
     pub anchor: Option<String>,
     /// 「关于」窗口。
     pub about_open: bool,
+    /// 「快捷键」窗口（帮助菜单）。
+    pub shortcuts_open: bool,
+    /// 「查找」对话框：输入关键字并逐个定位匹配任务。
+    pub find: FindDialog,
+    /// 「批量添加」对话框：一次粘贴多行链接。
+    pub batch: BatchDialog,
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,
@@ -506,6 +567,36 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_links_skip_blanks_comments_and_duplicates() {
+        let dialog = BatchDialog {
+            text: "  https://a/1.zip  \n\n# 注释行\n https://a/2.iso \nhttps://example.com/a.zip\n  # 另一个注释\n".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            dialog.links(),
+            vec![
+                "https://a/1.zip".to_string(),
+                "https://a/2.iso".to_string(),
+                "https://example.com/a.zip".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn batch_links_cap_at_one_thousand() {
+        let text = (0..1200)
+            .map(|i| format!("https://example.com/{i}.zip"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let dialog = BatchDialog {
+            text,
+            ..Default::default()
+        };
+        // 上限 1000，防止一次误粘贴几千行把添加线程与后端打爆。
+        assert_eq!(dialog.links().len(), 1000);
+    }
 
     fn task(id: &str, name: &str, state: &str, queue: &str, total: i64, speed: i64) -> TaskView {
         TaskView {

@@ -30,6 +30,10 @@ pub enum Action {
     OpenDataDir,
     OpenHomepage,
     About,
+    OpenShortcuts,
+    OpenFind,
+    FindNext,
+    OpenBatch,
     CheckUpdate,
     ToggleTheme,
     ZoomIn,
@@ -51,6 +55,9 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
             if item(ui, "添加任务", "⌘N", true) {
                 actions.push(Action::Add);
             }
+            if item(ui, "批量添加…", "", true) {
+                actions.push(Action::OpenBatch);
+            }
             if item(ui, "检查更新", "", true) {
                 actions.push(Action::CheckUpdate);
             }
@@ -70,6 +77,10 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
         ui.menu_button("任务", |ui| {
             let has = !state.selected.is_empty();
             let single = state.selected.len() == 1;
+            if item(ui, "查找…", "⌘F", true) {
+                actions.push(Action::OpenFind);
+            }
+            ui.separator();
             if item(ui, "开始所选", "", has) {
                 actions.push(Action::Start);
             }
@@ -133,6 +144,9 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
         });
 
         ui.menu_button("帮助", |ui| {
+            if item(ui, "键盘快捷键", "", true) {
+                actions.push(Action::OpenShortcuts);
+            }
             if item(ui, "关于 Siphon", "", true) {
                 actions.push(Action::About);
             }
@@ -163,35 +177,49 @@ fn summary(ui: &mut Ui, p: &theme::Palette, counts: &crate::model::Counts) {
     ui.label(egui::RichText::new(text).font(theme::small()).color(color));
 }
 
-/// 工具栏一行。左侧主按钮 + 常用动作，右侧搜索与全局入口。
+/// 工具栏一行。左侧新建与分组动作，右侧搜索与全局入口。
+///
+/// 视觉口径向 macOS 版靠拢：唯一主动作用圆形蓝色「+」，播放/暂停/移除/详情
+/// 收进同一条浅灰胶囊（分段控件），而不是一排散开的方形按钮。这样在一眼
+/// 扫过时，「能新建」和「对选中项操作」是两组不同的意图。
 pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
     let p = theme::pal(ui);
     ui.horizontal(|ui| {
-        ui.set_height(32.0);
-        if icons::primary(ui, Icon::Add, "添加任务", true)
-            .on_hover_text("添加链接、磁力或本地路径（⌘N）")
-            .clicked()
+        ui.set_height(36.0);
+        if icons::round_primary(ui, Icon::Add, "添加链接、磁力或本地路径（⌘N）", true).clicked()
         {
             actions.push(Action::Add);
         }
+        ui.add_space(4.0);
         separator(ui, &p);
 
         let has = !state.selected.is_empty();
         let single = state.selected.len() == 1;
-        if icons::button(ui, Icon::Play, "开始所选（⌘R）", has).clicked() {
+        let controls = icons::segment(
+            ui,
+            "toolbar-controls",
+            &[
+                (Icon::Play, "开始所选（⌘R）", has),
+                (Icon::Pause, "暂停所选（⌘P）", has),
+                (Icon::Trash, "移除所选（⌫）", has),
+                (Icon::Info, "任务详情（双击行）", single),
+            ],
+        );
+        if controls[0].clicked() {
             actions.push(Action::Start);
         }
-        if icons::button(ui, Icon::Pause, "暂停所选（⌘P）", has).clicked() {
+        if controls[1].clicked() {
             actions.push(Action::Pause);
         }
-        if icons::button(ui, Icon::Trash, "移除所选（⌫）", has).clicked() {
+        if controls[2].clicked() {
             state.confirm_remove = true;
         }
-        if icons::button(ui, Icon::Info, "任务详情（双击行）", single).clicked() {
+        if controls[3].clicked() {
             actions.push(Action::Detail);
         }
+        ui.add_space(4.0);
         separator(ui, &p);
-        if icons::ghost(ui, Icon::List, "队列", true)
+        if icons::button(ui, Icon::List, "队列…", true)
             .on_hover_text("查看队列并发与启停")
             .clicked()
         {

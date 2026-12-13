@@ -436,6 +436,91 @@ pub fn pill(
     width
 }
 
+/// 分组胶囊：一组同处浅灰圆角容器里的图标按钮，模仿 macOS 工具栏的
+/// 分段控件。组内按钮共享容器底色，靠 hover 底色区分当前指向哪一个；
+/// 返回值顺序与 `items` 一致，调用方按序翻译成动作。
+///
+/// 之所以自绘而不是并排 `Button::frame(false)`：后者没有"同组"的视觉
+/// 暗示，用户看不出这几个按钮是一组互斥操作。
+pub fn segment(ui: &mut Ui, id_salt: &str, items: &[(Icon, &str, bool)]) -> Vec<Response> {
+    let p = theme::pal(ui);
+    let height = 30.0;
+    let cell = 32.0;
+    let width = cell * items.len() as f32;
+    let (outer, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter()
+        .rect_filled(outer, CornerRadius::same(theme::RADIUS), p.input);
+    let mut responses = Vec::with_capacity(items.len());
+    for (index, (icon, tip, enabled)) in items.iter().enumerate() {
+        let cell_rect = Rect::from_min_size(
+            pos2(outer.left() + index as f32 * cell, outer.top()),
+            vec2(cell, height),
+        );
+        let sense = if *enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui.interact(cell_rect, ui.make_persistent_id((id_salt, index)), sense);
+        if *enabled && response.hovered() {
+            ui.painter().rect_filled(
+                cell_rect.shrink(1.0),
+                CornerRadius::same(theme::RADIUS_SM),
+                if response.is_pointer_button_down_on() {
+                    p.selected
+                } else {
+                    p.hover
+                },
+            );
+        }
+        let color = if !*enabled {
+            p.faint
+        } else if response.is_pointer_button_down_on() {
+            p.accent
+        } else {
+            p.text
+        };
+        icon.paint(ui.painter(), cell_rect.shrink(8.0), color);
+        responses.push(if tip.is_empty() {
+            response
+        } else {
+            response.on_hover_text(*tip)
+        });
+    }
+    responses
+}
+
+/// 圆形主按钮：强调色实心圆 + 图标，模仿 macOS 工具栏的蓝色「+」。
+/// 一屏只应出现一个，用来强调「新建」这个唯一主动作。
+pub fn round_primary(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool) -> Response {
+    let p = theme::pal(ui);
+    let size = 34.0;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
+    let bg = if !enabled {
+        p.track
+    } else if response.hovered() {
+        p.accent_hover
+    } else {
+        p.accent
+    };
+    ui.painter().circle_filled(rect.center(), size * 0.5, bg);
+    icon.paint(
+        ui.painter(),
+        rect.shrink(9.0),
+        if enabled { p.on_accent } else { p.faint },
+    );
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

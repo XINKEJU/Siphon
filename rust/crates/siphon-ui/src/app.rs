@@ -549,6 +549,62 @@ impl SiphonApp {
         self.state.notice = "正在添加任务…".to_string();
     }
 
+    /// 批量提交：逐条走与单个添加完全相同的 `add_request` 与后台通道，
+    /// 只是把对话框的公共字段（队列 / 保持暂停）套到每一行上。
+    /// 后端契约无需改动；哪条失败由各自的回执通知，不在这里假装原子成功。
+    fn submit_batch(&mut self, links: Vec<String>) {
+        let queue = self.state.batch.queue.trim().to_string();
+        let paused = self.state.batch.start_paused;
+        let mut sent = 0usize;
+        for url in links {
+            let dialog = crate::model::AddDialog {
+                url: url.clone(),
+                queue: queue.clone(),
+                start_paused: paused,
+                ..Default::default()
+            };
+            match add_request(&dialog) {
+                Ok(request) => {
+                    if self.add_tx.send(request).is_ok() {
+                        sent += 1;
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        self.state.batch.text.clear();
+        self.state.notice = if sent > 0 {
+            format!("正在添加 {sent} 个任务…")
+        } else {
+            "没有可添加的有效链接".to_string()
+        };
+    }
+
+    /// 查找下一个：在当前可见任务里，从上一次选中的下一条开始轮转。
+    /// 复用 `state.visible()` 的过滤顺序，保证「下一个」与眼睛看到的列表一致。
+    fn find_next(&mut self) {
+        let visible = self.state.visible();
+        if visible.is_empty() {
+            self.state.find.message = "没有匹配的任务".to_string();
+            return;
+        }
+        let current = self
+            .state
+            .selected
+            .iter()
+            .next()
+            .and_then(|id| visible.iter().position(|task| &task.id == id));
+        let next = match current {
+            Some(index) => (index + 1) % visible.len(),
+            None => 0,
+        };
+        let target = visible[next].id.clone();
+        self.state.selected.clear();
+        self.state.selected.insert(target.clone());
+        self.state.anchor = Some(target);
+        self.state.find.message = format!("第 {} / {} 项", next + 1, visible.len());
+    }
+
     /// 键盘快捷键。文本输入获得焦点时一律不接管，否则在搜索框里按退格
     /// 会变成「移除任务」。
     fn shortcuts(&self, ctx: &egui::Context) -> Vec<Action> {
@@ -567,6 +623,12 @@ impl SiphonApp {
                 }
                 if input.key_pressed(egui::Key::Q) {
                     out.push(Action::Quit);
+                }
+                if input.key_pressed(egui::Key::F) {
+                    out.push(Action::OpenFind);
+                }
+                if input.key_pressed(egui::Key::B) {
+                    out.push(Action::OpenBatch);
                 }
                 if input.key_pressed(egui::Key::R) {
                     out.push(Action::Start);
@@ -636,6 +698,13 @@ impl SiphonApp {
                 }
             }
             Action::About => self.state.about_open = true,
+            Action::OpenShortcuts => self.state.shortcuts_open = true,
+            Action::OpenFind => {
+                self.state.find.open();
+                self.state.find.query = self.state.query.clone();
+            }
+            Action::OpenBatch => self.state.batch.open(),
+            Action::FindNext => self.find_next(),
             Action::CheckUpdate => {
                 self.state.settings.open = true;
                 self.request_check();
@@ -799,12 +868,28 @@ impl eframe::App for SiphonApp {
         if dialogs::show_add(ui, &mut self.state).is_some() {
             self.submit_add();
         }
+        let queue_names: Vec<String> = self
+            .state
+            .queues
+            .iter()
+            .map(|queue| queue.name.clone())
+            .collect();
+        if let Some(links) = dialogs::show_batch(ui, &mut self.state, &queue_names) {
+            self.submit_batch(links);
+        }
+        let find = dialogs::show_find(ui, &mut self.state);
+        if find.next {
+            // 查询串即时生效：用户边输入边按「下一个」，不必先回车。
+            self.state.query = self.state.find.query.clone();
+            self.find_next();
+        }
         if let Some(confirm) = dialogs::confirm_remove(ui, &mut self.state)
             && confirm
         {
             self.act("remove");
         }
         dialogs::about(ui, &mut self.state);
+        dialogs::show_shortcuts(ui, &mut self.state);
 
         // 设置窗口：动作由绘制层返回，app 层翻译成后端读写。
         if let Some(action) = settings::show(ui, &mut self.state) {
@@ -878,6 +963,32 @@ impl eframe::App for SiphonApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 拖放：文件走 file:// 链接交给已有的添加链路（单文件填添加框、
+        // 多文件填批量框），不在这里直接下载 —— 分类/落点要让用户确认。
+        let dropped: Vec<String> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path())
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(|path| {
+                    let absolute =
+                        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                    format!("file://{}", absolute.display())
+                })
+                .collect()
+        });
+        if dropped.len() == 1 {
+            self.state.add.url = dropped.into_iter().next().unwrap();
+            self.state.add.open();
+            ctx.request_repaint();
+        } else if dropped.len() > 1 {
+            self.state.batch.text = dropped.join("\n");
+            self.state.batch.open();
+            ctx.request_repaint();
+        }
+
         let now = std::time::Instant::now();
         if self.next_refresh.is_none_or(|deadline| now >= deadline) {
             self.refresh();

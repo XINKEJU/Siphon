@@ -1,9 +1,17 @@
-//! 弹窗：添加任务、移除确认。所有输入直接写入 `UiState::add`，提交由 app 层执行。
+//! 弹窗：添加任务、批量添加、查找、快捷键表、移除确认、关于。
+//! 所有输入写入对应的 `UiState` 子结构，提交由 app 层执行 —— 绘制层不碰后端。
 
-use egui::{RichText, Ui};
+use egui::{CornerRadius, Layout, Margin, RichText, Ui, vec2};
 
 use crate::model::UiState;
 use crate::theme;
+
+/// 查找对话框一帧的产出：`next` 表示要选中下一个匹配行，`closed` 表示刚关闭。
+#[derive(Debug, Default)]
+pub struct FindOutcome {
+    pub next: bool,
+    pub closed: bool,
+}
 
 /// 内置分类：顺序与侧栏一致，值是后端认的 key。
 const CATEGORIES: [(&str, &str); 7] = [
@@ -260,5 +268,230 @@ pub fn about(ui: &mut Ui, state: &mut UiState) {
         });
     if !open {
         state.about_open = false;
+    }
+}
+
+/// 批量添加对话框。返回本帧解析出的链接（`Some` 表示用户点了添加）。
+/// 与单个添加共用「自动识别分类 / 队列 / 保持暂停」语义，逐条交给 app 层提交。
+pub fn show_batch(ui: &mut Ui, state: &mut UiState, queue_names: &[String]) -> Option<Vec<String>> {
+    if !state.batch.open {
+        return None;
+    }
+    let p = theme::pal(ui);
+    let mut submitted = None;
+    let mut cancel = false;
+    let mut open = state.batch.open;
+    egui::Window::new("批量添加任务")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ui.ctx(), |ui| {
+            ui.set_width(482.0);
+            ui.label(
+                RichText::new("每行一个链接，空行与 # 开头的行会被忽略。")
+                    .font(theme::small())
+                    .color(p.muted),
+            );
+            ui.add_space(6.0);
+            ui.add(
+                egui::TextEdit::multiline(&mut state.batch.text)
+                    .hint_text("https://example.com/a.zip\nhttps://example.com/b.iso\n# 这是注释")
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                field(ui, "队列", &p);
+                if queue_names.is_empty() {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.batch.queue)
+                            .hint_text("main")
+                            .desired_width(120.0),
+                    );
+                } else {
+                    egui::ComboBox::from_id_salt("batch-queue")
+                        .selected_text(if state.batch.queue.is_empty() {
+                            "默认".to_string()
+                        } else {
+                            state.batch.queue.clone()
+                        })
+                        .width(120.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut state.batch.queue, String::new(), "默认");
+                            for name in queue_names {
+                                ui.selectable_value(&mut state.batch.queue, name.clone(), name);
+                            }
+                        });
+                }
+                ui.add_space(16.0);
+                ui.checkbox(&mut state.batch.start_paused, "添加后保持暂停");
+            });
+            let links = state.batch.links();
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("已识别 {} 个链接", links.len()))
+                    .font(theme::small())
+                    .color(if links.is_empty() { p.faint } else { p.success }),
+            );
+            if !state.batch.error.is_empty() {
+                ui.add_space(4.0);
+                ui.colored_label(p.danger, &state.batch.error);
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let enabled = !links.is_empty();
+                let add = ui.add(
+                    egui::Button::new(
+                        RichText::new(format!("添加 {} 个任务", links.len()))
+                            .font(theme::strong())
+                            .color(p.on_accent),
+                    )
+                    .fill(if enabled { p.accent } else { p.track })
+                    .min_size(vec2(132.0, 30.0)),
+                );
+                if add.clicked() && enabled {
+                    submitted = Some(links);
+                }
+                if ui.button("取消").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if cancel || !open {
+        state.batch.open = false;
+        state.batch.error.clear();
+    }
+    if submitted.is_some() {
+        state.batch.open = false;
+    }
+    submitted
+}
+
+/// 查找对话框。查询串直接写入 `state.query` 驱动主列表过滤；「下一个」返回
+/// 一个游标动作，由 app 层把选中项移到下一个可见任务（绘制层不持有任务表）。
+pub fn show_find(ui: &mut Ui, state: &mut UiState) -> FindOutcome {
+    if !state.find.open {
+        return FindOutcome::default();
+    }
+    let p = theme::pal(ui);
+    let mut outcome = FindOutcome::default();
+    let mut open = state.find.open;
+    let mut changed = false;
+    egui::Window::new("查找任务")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 90.0])
+        .show(ui.ctx(), |ui| {
+            ui.set_width(388.0);
+            ui.horizontal(|ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut state.find.query)
+                        .hint_text("文件名、链接或错误信息")
+                        .desired_width(240.0),
+                );
+                if response.changed() {
+                    changed = true;
+                    response.request_focus();
+                }
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    outcome.next = true;
+                }
+                if ui.button("下一个").clicked() {
+                    outcome.next = true;
+                }
+            });
+            let count = state
+                .tasks
+                .iter()
+                .filter(|task| crate::model::query_matches(&state.find.query, task))
+                .count();
+            let text = if state.find.query.trim().is_empty() {
+                "输入关键字开始查找".to_string()
+            } else if count == 0 {
+                "没有匹配的任务".to_string()
+            } else {
+                format!("找到 {count} 项匹配")
+            };
+            ui.label(
+                RichText::new(text)
+                    .font(theme::small())
+                    .color(if count > 0 { p.success } else { p.muted }),
+            );
+            let _ = &changed;
+        });
+    if !open {
+        state.find.open = false;
+        // 关闭查找保留过滤结果：用户往往要继续看筛选后的列表，
+        // 主工具栏的搜索框也显示同一关键字，再点清空即可恢复。
+        state.query = state.find.query.clone();
+        outcome.closed = true;
+    }
+    outcome
+}
+
+/// 快捷键表：列出所有已实现的快捷键，避免用户去猜unenforced的菜单提示。
+pub fn show_shortcuts(ui: &mut Ui, state: &mut UiState) {
+    if !state.shortcuts_open {
+        return;
+    }
+    let p = theme::pal(ui);
+    let mut open = state.shortcuts_open;
+    const GROUPS: [(&str, &[(&str, &str)]); 2] = [
+        (
+            "任务",
+            &[
+                ("新建任务", "⌘N"),
+                ("开始所选", "⌘R"),
+                ("暂停 / 继续所选", "⌘P / 空格"),
+                ("移除所选", "⌫ / Delete"),
+                ("查找", "⌘F"),
+            ],
+        ),
+        (
+            "窗口",
+            &[
+                ("打开设置", "⌘,"),
+                ("放大 / 缩小", "⌘+ / ⌘-"),
+                ("实际大小", "⌘0"),
+                ("退出", "⌘Q"),
+            ],
+        ),
+    ];
+    egui::Window::new("键盘快捷键")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .default_width(440.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ui.ctx(), |ui| {
+            ui.set_width(404.0);
+            for (title, rows) in GROUPS {
+                ui.label(RichText::new(title).font(theme::strong()).color(p.text));
+                ui.add_space(3.0);
+                for (label, key) in rows {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(*label).font(theme::body()).color(p.text));
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::Frame::new()
+                                .fill(p.input)
+                                .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+                                .inner_margin(Margin::symmetric(7, 3))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(*key).font(theme::number()).color(p.muted),
+                                    );
+                                });
+                        });
+                    });
+                }
+                ui.add_space(8.0);
+            }
+        });
+    if !open {
+        state.shortcuts_open = false;
     }
 }
