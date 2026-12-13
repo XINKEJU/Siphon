@@ -147,11 +147,14 @@ pub fn run(
 mod tests {
     use super::*;
 
+    /// 用 `/bin/sh -c` 起子进程 —— 只有 unix 有。
+    #[cfg(unix)]
     fn shell(script: &str) -> (&'static str, Vec<String>) {
         ("/bin/sh", vec!["-c".to_string(), script.to_string()])
     }
 
     #[test]
+    #[cfg(unix)]
     fn lines_are_streamed_to_the_callback() {
         let (program, args) = shell("printf 'a\\nb\\n'");
         let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
@@ -171,6 +174,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn stderr_is_kept_as_a_tail_and_exit_code_is_reported() {
         let (program, args) = shell("printf 'no such page' >&2; exit 3");
         let outcome = run(
@@ -189,6 +193,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn cancel_kills_a_long_running_child() {
         let (program, args) = shell("sleep 30");
         let cancel = Cancel::default();

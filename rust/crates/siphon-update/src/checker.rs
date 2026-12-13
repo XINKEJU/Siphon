@@ -694,7 +694,10 @@ mod tests {
         );
     }
 
+    /// `install()` 在非 macOS 上直接回 `Unsupported`（自动替换应用包只实现了 macOS），
+    /// 这条用例验证的是 macOS 上的「下载前就拒绝」。
     #[test]
+    #[cfg(target_os = "macos")]
     fn install_refuses_feed_without_key_before_downloading() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config {
