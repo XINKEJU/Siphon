@@ -18,8 +18,9 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     ui.vertical(|ui| {
-        brand(ui);
-        ui.add_space(6.0);
+        // 顶部不再放品牌徽标与版本号：应用名在菜单栏最左侧（与菜单项同处
+        // 一条，符合 macOS 原生菜单的读法），版本与链接在设置 → 关于。
+        // 侧栏只承载导航。
 
         // 底部吞吐固定在最下方，导航区自己滚动 —— 任务多的时候滚动条不该
         // 把「当前速度」也卷走。
@@ -31,41 +32,54 @@ pub fn show(
             .show(ui, |ui| {
                 theme::section_title(ui, "下载");
                 let counts = state.counts();
+                // 任一分类入口都要退出「最近下载」视图：两个视图共用内容区，
+                // 点了分类却还停在历史页会让人以为点击没生效。
                 if nav(
                     ui,
                     Icon::List,
                     "全部任务",
                     counts.total,
-                    state.category == "all",
+                    !state.recent_view && state.category == "all",
                 )
                 .clicked()
                 {
                     state.category = "all".to_string();
+                    state.recent_view = false;
                 }
                 if nav(
                     ui,
                     Icon::Download,
                     "未完成",
                     counts.running() + counts.paused + counts.failed,
-                    state.category == "unfinished",
+                    !state.recent_view && state.category == "unfinished",
                 )
                 .clicked()
                 {
                     state.category = "unfinished".to_string();
+                    state.recent_view = false;
                 }
                 if nav(
                     ui,
                     Icon::Check,
                     "已完成",
                     counts.done,
-                    state.category == "finished",
+                    !state.recent_view && state.category == "finished",
                 )
                 .clicked()
                 {
                     state.category = "finished".to_string();
+                    state.recent_view = false;
                 }
-                if nav(ui, Icon::Clock, "最近下载", state.recent.len(), false).clicked() {
-                    actions.push(Action::OpenRecent);
+                if nav(
+                    ui,
+                    Icon::Clock,
+                    "最近下载",
+                    state.recent.len(),
+                    state.recent_view,
+                )
+                .clicked()
+                {
+                    state.recent_view = true;
                 }
 
                 ui.add_space(10.0);
@@ -81,11 +95,12 @@ pub fn show(
                         category_icon(&node.key),
                         &node.label,
                         count,
-                        state.category == node.key,
+                        !state.recent_view && state.category == node.key,
                     )
                     .clicked()
                     {
                         state.category = node.key.clone();
+                        state.recent_view = false;
                     }
                 }
 
@@ -101,32 +116,6 @@ pub fn show(
             ui.add_space(slack);
         }
         footer(ui, state);
-    });
-}
-
-/// 品牌区：小徽标 + 名称 + 版本。不做花哨的渐变，只保证一眼看出这是哪个应用。
-fn brand(ui: &mut Ui) {
-    let p = theme::pal(ui);
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(7), p.accent);
-        Icon::Download.paint(ui.painter(), rect.shrink(6.0), p.on_accent);
-        ui.add_space(2.0);
-        ui.vertical(|ui| {
-            ui.add_space(1.0);
-            ui.label(
-                egui::RichText::new("Siphon")
-                    .font(egui::FontId::proportional(14.0))
-                    .strong()
-                    .color(p.text),
-            );
-            ui.label(
-                egui::RichText::new(format!("Rust · v{}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::small())
-                    .color(p.faint),
-            );
-        });
     });
 }
 

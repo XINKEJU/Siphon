@@ -269,6 +269,14 @@ pub struct SettingsDialog {
     pub global_concurrent: String,
     /// 限速文本：空串 = 不限速，其余是字节/秒的十进制文本（与后端同形）。
     pub speed_limit: String,
+    /// 乌龟模式限速，文本语义同 `speed_limit`。
+    pub turtle_limit: String,
+    /// 「只在用电脑时限速」：用户离开电脑时放开全速。
+    pub only_when_active: bool,
+    /// 后端算出的实际生效限速（只读展示）：手动 + 乌龟 + 只在用电脑时折叠。
+    pub effective_speed_limit: String,
+    /// 用户此刻是否在电脑前（只读展示，用于解释上面的生效值）。
+    pub user_active: bool,
     /// 冲突策略只读展示；Rust 侧固定 `rename`，不提供编辑。
     pub conflict_policy: String,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
@@ -282,6 +290,10 @@ impl SettingsDialog {
         self.download_directory = config.download_directory.clone();
         self.global_concurrent = config.global_concurrent.to_string();
         self.speed_limit = config.speed_limit.clone();
+        self.turtle_limit = config.turtle_limit.clone();
+        self.only_when_active = config.only_when_active;
+        self.effective_speed_limit = config.effective_speed_limit.clone();
+        self.user_active = config.user_active;
         self.conflict_policy = config.conflict_policy.clone();
         self.notes.clear();
         self.error.clear();
@@ -296,6 +308,10 @@ pub struct ConfigPatch {
     pub global_concurrent: Option<usize>,
     /// `Some("")` 表示显式解除限速；`None` 表示本次不碰限速。
     pub speed_limit: Option<String>,
+    /// 乌龟限速，语义同 `speed_limit`。
+    pub turtle_limit: Option<String>,
+    /// `Some` 表示用户翻转了这个开关。
+    pub only_when_active: Option<bool>,
 }
 
 /// 校验草稿并生成增量 patch。
@@ -324,6 +340,12 @@ pub fn build_config_patch(
     }
     if draft.speed_limit != current.speed_limit {
         patch.speed_limit = Some(draft.speed_limit.clone());
+    }
+    if draft.turtle_limit != current.turtle_limit {
+        patch.turtle_limit = Some(draft.turtle_limit.clone());
+    }
+    if draft.only_when_active != current.only_when_active {
+        patch.only_when_active = Some(draft.only_when_active);
     }
     Ok(patch)
 }
@@ -540,8 +562,11 @@ pub struct UiState {
     pub columns_open: bool,
     /// 最近下载快照（`/recent`，按完成时间倒序，后端已排好）。
     pub recent: Vec<DownloadInfo>,
-    /// 「最近下载」窗口是否打开。
-    pub recent_open: bool,
+    /// 内容区是否切到「最近下载」视图。
+    ///
+    /// 早先这是一个独立弹窗，用户反馈「为什么要单独开一个窗口」——历史记录
+    /// 是主列表的另一种读法，嵌在内容区里才符合直觉（切回任一分类即退出）。
+    pub recent_view: bool,
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,

@@ -35,7 +35,11 @@ MIN_MACOS="13.0"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 CONTENTS="$APP/Contents"
-ICON="$REPO/macos/Resources/AppIcon.icns"
+# 图标用 Rust 版自己的 `rust/assets/AppIcon.icns`，**不要**用
+# `macos/Resources/AppIcon.icns`：后者是满铺方形（四角不透明、无留白），
+# macOS 不会替应用图标自动加圆角，放进 Dock 会比邻居大一圈且四角是尖的。
+# `rust/assets/` 里的图标由 `scripts/make-icon.swift` 按 HIG 网格裁成圆角矩形。
+ICON="$ROOT/assets/AppIcon.icns"
 
 # 更新源：仓库可在打包时覆盖（fork 后不必改代码）。
 UPDATE_REPO="${SIPHON_UPDATE_REPO:-XINKEJU/Siphon}"

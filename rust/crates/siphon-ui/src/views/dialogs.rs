@@ -523,124 +523,13 @@ pub fn show_columns(ui: &mut Ui, state: &mut UiState) {
     state.columns_open = open;
 }
 
-/// Unix 毫秒 → `YYYY-MM-DD`（UTC）。只用于「最近下载」的时间列，避免为一个
-/// 日期显示引入 chrono。days→Y/M/D 用 Howard Hinnant 的 civil_from_days 算法。
-fn format_day(millis: i64) -> String {
-    if millis <= 0 {
-        return "—".to_string();
-    }
-    let days = millis.div_euclid(86_400_000);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    if month <= 2 {
-        year += 1;
-    }
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-/// 「最近下载」窗口：读 `/recent` 快照（按完成时间倒序），只读展示。
-/// `DownloadInfo` 与 `TaskView` 是两套契约（前者刻意不含本地路径），所以
-/// 这里单独绘制，不复用任务表；点行不做动作，避免误导用户以为能操作历史项。
-pub fn show_recent(ui: &mut Ui, state: &mut UiState) {
-    if !state.recent_open {
-        return;
-    }
-    let p = theme::pal(ui);
-    let mut open = state.recent_open;
-    egui::Window::new("最近下载")
-        .open(&mut open)
-        .resizable(true)
-        .collapsible(false)
-        .default_size([560.0, 380.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui.ctx(), |ui| {
-            if state.recent.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(48.0);
-                    ui.label(RichText::new("还没有下载记录").color(p.muted));
-                    ui.label(
-                        RichText::new("完成的任务会出现在这里")
-                            .small()
-                            .color(p.faint),
-                    );
-                });
-                return;
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for info in &state.recent {
-                    ui.horizontal(|ui| {
-                        ui.set_width(ui.available_width());
-                        let name = elide_name(ui, &info.file_name, 300.0);
-                        ui.label(RichText::new(name).strong());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format_day(info.finished.unwrap_or(info.added)))
-                                    .small()
-                                    .color(p.muted),
-                            );
-                            ui.label(
-                                RichText::new(crate::format::bytes(info.size))
-                                    .small()
-                                    .color(p.muted),
-                            );
-                            let state_color = if info.status == "complete" {
-                                p.success
-                            } else {
-                                p.muted
-                            };
-                            ui.label(
-                                RichText::new(crate::format::state_label(&info.status))
-                                    .small()
-                                    .color(state_color),
-                            );
-                        });
-                    });
-                    ui.add_space(2.0);
-                }
-            });
-        });
-    state.recent_open = open;
-}
-
-fn elide_name(ui: &mut Ui, name: &str, max_width: f32) -> String {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(name.to_string(), theme::body(), theme::pal(ui).text);
-    if galley.size().x <= max_width {
-        return name.to_string();
-    }
-    let mut trimmed = name.to_string();
-    while trimmed.len() > 4
-        && ui
-            .painter()
-            .layout_no_wrap(format!("{trimmed}…"), theme::body(), theme::pal(ui).text)
-            .size()
-            .x
-            > max_width
-    {
-        trimmed.pop();
-    }
-    format!("{trimmed}…")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    /// 「添加后保持暂停」这类用户可见文案不能夹带英文命令名。
     #[test]
-    fn format_day_handles_epoch_and_known_dates() {
-        assert_eq!(format_day(0), "—");
-        assert_eq!(format_day(-1), "—");
-        // 2026-01-01 00:00:00 UTC
-        assert_eq!(format_day(1_767_225_600_000), "2026-01-01");
-        // 2000-02-29（闰日）
-        assert_eq!(format_day(951_782_400_000), "2000-02-29");
+    fn add_dialog_hints_stay_chinese() {
+        for text in ["回车提交", "添加", "取消"] {
+            assert!(!text.chars().any(|ch| ch.is_ascii_alphabetic()), "{text}");
+        }
     }
 }

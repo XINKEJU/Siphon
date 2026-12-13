@@ -11,7 +11,9 @@ pub const ROW_H: f32 = 38.0;
 /// 表头高度。
 pub const HEADER_H: f32 = 32.0;
 /// 工具栏高度。
-pub const TOOLBAR_H: f32 = 52.0;
+///
+/// 按钮是 36px 的圆钮（`icons::TOOLBAR_BTN`），上下各 9 的内边距 —— 52 放不下。
+pub const TOOLBAR_H: f32 = 58.0;
 /// 菜单栏高度。
 pub const MENUBAR_H: f32 = 30.0;
 /// 状态栏高度。
@@ -30,6 +32,8 @@ pub const RADIUS_SM: u8 = 6;
 /// 一套完整的语义配色。字段名描述**用途**而不是颜色本身：换主题时只换值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
+    /// 这套配色是不是深色。彩色按钮的色调要按它分支（深色下要更亮才看得清）。
+    pub dark: bool,
     /// 窗口底色（内容区之外的边缘）。
     pub bg: Color32,
     /// 主内容面（任务表所在）。
@@ -82,6 +86,7 @@ impl Palette {
     /// 浅色主题。
     pub fn light() -> Self {
         Self {
+            dark: false,
             bg: Color32::from_rgb(0xF6, 0xF7, 0xF9),
             panel: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             sidebar: Color32::from_rgb(0xF2, 0xF4, 0xF7),
@@ -112,6 +117,7 @@ impl Palette {
     /// 否则在弱光环境里「面板边界」和「选中态」都会糊成一片。
     pub fn dark() -> Self {
         Self {
+            dark: true,
             bg: Color32::from_rgb(0x0E, 0x10, 0x14),
             panel: Color32::from_rgb(0x16, 0x18, 0x1D),
             sidebar: Color32::from_rgb(0x11, 0x13, 0x18),
@@ -164,6 +170,53 @@ impl Palette {
             _ => self.faint,
         }
     }
+
+    /// 工具栏彩色圆钮的底色。
+    ///
+    /// 按钮上的图标恒为白色，所以底色必须压得够暗才有反差：浅色主题用饱和
+    /// 的中调，深色主题略提亮（深色底上太暗的色块会糊进背景），但都不越过
+    /// 「白字可读」这条线。每个动作一个色，扫一眼就知道哪个是危险操作。
+    pub fn tone(&self, tone: Tone) -> Color32 {
+        match (tone, self.dark) {
+            (Tone::Start, false) => Color32::from_rgb(0x17, 0x91, 0x5A),
+            (Tone::Start, true) => Color32::from_rgb(0x1F, 0xA8, 0x69),
+            (Tone::Pause, false) => Color32::from_rgb(0xD9, 0x78, 0x0B),
+            (Tone::Pause, true) => Color32::from_rgb(0xE8, 0x8A, 0x1E),
+            (Tone::Remove, false) => Color32::from_rgb(0xD1, 0x3B, 0x38),
+            (Tone::Remove, true) => Color32::from_rgb(0xE0, 0x52, 0x4E),
+            (Tone::Info, false) => Color32::from_rgb(0x2E, 0x6B, 0xE6),
+            (Tone::Info, true) => Color32::from_rgb(0x4A, 0x7D, 0xF0),
+            (Tone::StopAll, false) => Color32::from_rgb(0x6B, 0x4E, 0xD0),
+            (Tone::StopAll, true) => Color32::from_rgb(0x7F, 0x62, 0xE4),
+            (Tone::Sweep, false) => Color32::from_rgb(0x0B, 0x7F, 0x8C),
+            (Tone::Sweep, true) => Color32::from_rgb(0x14, 0x96, 0xA4),
+            (Tone::Torrent, false) => Color32::from_rgb(0xC0, 0x3A, 0x8E),
+            (Tone::Torrent, true) => Color32::from_rgb(0xD2, 0x4F, 0xA0),
+            (Tone::Queue, false) => Color32::from_rgb(0x55, 0x61, 0x76),
+            (Tone::Queue, true) => Color32::from_rgb(0x69, 0x77, 0x8E),
+        }
+    }
+}
+
+/// 工具栏圆钮的语义色调。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// 开始 / 继续。
+    Start,
+    /// 暂停。
+    Pause,
+    /// 移除（危险）。
+    Remove,
+    /// 详情 / 信息。
+    Info,
+    /// 停止全部。
+    StopAll,
+    /// 清扫已完成。
+    Sweep,
+    /// 添加种子。
+    Torrent,
+    /// 队列。
+    Queue,
 }
 
 /// 把语义色压成浅底（状态胶囊、徽标背景）。`alpha` 是叠加透明度：
@@ -409,5 +462,56 @@ mod tests {
 
     fn luminance(color: Color32) -> f32 {
         0.2126 * color.r() as f32 + 0.7152 * color.g() as f32 + 0.0722 * color.b() as f32
+    }
+
+    /// 彩色圆钮上的图标恒为白色，所以每种色调的亮度都必须低于阈值，
+    /// 否则白图标会糊在浅色块上（深色主题下这个坑最容易踩）。
+    #[test]
+    fn every_tone_keeps_white_icons_readable() {
+        for p in [Palette::light(), Palette::dark()] {
+            for tone in [
+                Tone::Start,
+                Tone::Pause,
+                Tone::Remove,
+                Tone::Info,
+                Tone::StopAll,
+                Tone::Sweep,
+                Tone::Torrent,
+                Tone::Queue,
+            ] {
+                let bg = p.tone(tone);
+                let contrast = (255.0 + 12.75) / (luminance(bg) + 12.75);
+                // 1.6 是「饱和色底 + 白色粗线条图标」的下限：iOS 的绿色
+                // (#34C759) 配白图标只有约 1.9，一样清楚。真正要拦住的是
+                // 「色调被调成接近白色」，那样图标会整块消失。
+                assert!(
+                    contrast >= 1.6,
+                    "{tone:?}（dark={}）与白图标反差不足：{contrast:.2}",
+                    p.dark
+                );
+            }
+        }
+    }
+
+    /// 八种色调必须互不相同 —— 两枚同色按钮并排等于没做区分。
+    #[test]
+    fn tones_are_distinct_within_a_theme() {
+        for p in [Palette::light(), Palette::dark()] {
+            let mut seen: Vec<Color32> = Vec::new();
+            for tone in [
+                Tone::Start,
+                Tone::Pause,
+                Tone::Remove,
+                Tone::Info,
+                Tone::StopAll,
+                Tone::Sweep,
+                Tone::Torrent,
+                Tone::Queue,
+            ] {
+                let color = p.tone(tone);
+                assert!(!seen.contains(&color), "{tone:?} 与已有色调同色");
+                seen.push(color);
+            }
+        }
     }
 }

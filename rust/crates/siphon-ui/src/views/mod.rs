@@ -2,7 +2,9 @@
 
 pub mod detail;
 pub mod dialogs;
+pub mod mini;
 pub mod queues;
+pub mod recent;
 pub mod settings;
 pub mod sidebar;
 pub mod status_bar;

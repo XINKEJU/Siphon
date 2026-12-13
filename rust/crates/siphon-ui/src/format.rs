@@ -86,12 +86,19 @@ pub fn progress(downloaded: i64, total: i64) -> f32 {
 /// 后端六态 → 界面中文。未知取值原样显示，便于发现契约漂移而不是静默吞掉。
 pub fn state_label(state: &str) -> &'static str {
     match state {
+        // 内部七态（任务表、`/tasks`）。
         "pending" => "等待中",
         "active" => "下载中",
         "paused" => "已暂停",
-        "completed" | "complete" => "已完成",
-        "error" => "出错",
+        "completed" => "已完成",
         "removed" => "已移除",
+        // MDM 五态（`/recent` 的 `DownloadInfo.status`）。两套词汇必须都认：
+        // 早先只认 `complete`，于是最近下载里除完成项外全显示「未知状态」。
+        "queued" => "等待中",
+        "downloading" => "下载中",
+        "stopped" => "已暂停",
+        "complete" => "已完成",
+        "error" => "出错",
         _ => "未知状态",
     }
 }
@@ -128,6 +135,16 @@ mod tests {
         assert_eq!(state_label("completed"), "已完成");
         assert_eq!(state_label("complete"), "已完成");
         assert_eq!(state_label("active"), "下载中");
+        // `/recent` 的五态（queued/downloading/stopped/complete/error）必须
+        // 全都有中文标签 —— 早先只认 `complete`，其余四项全是「未知状态」。
+        for (raw, label) in [
+            ("queued", "等待中"),
+            ("downloading", "下载中"),
+            ("stopped", "已暂停"),
+            ("error", "出错"),
+        ] {
+            assert_eq!(state_label(raw), label, "{raw} 没有中文标签");
+        }
     }
 
     #[test]

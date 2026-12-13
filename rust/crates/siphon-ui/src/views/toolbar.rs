@@ -39,6 +39,8 @@ pub enum Action {
     OpenBatch,
     OpenColumns,
     OpenRecent,
+    /// 打开 / 关闭下载小窗。
+    ToggleMini,
     CheckUpdate,
     ToggleTheme,
     ZoomIn,
@@ -51,14 +53,21 @@ pub enum Action {
     Quit,
 }
 
-/// 菜单栏：把能力按「文件 / 任务 / 视图 / 帮助」摊开。
+/// 菜单栏：最左侧是应用名，紧跟「文件 / 任务 / 视图 / 帮助」。
 ///
-/// egui 没有原生菜单栏，这条 30px 的横条是 macOS 菜单的等价物。它同时解决
-/// 一个实际问题：工具栏只能放最常用的动作，其余功能（清除已完成、缩放、
-/// 关于）此前根本没有入口。
+/// egui 没有原生菜单栏，这条 30px 的横条是 macOS 菜单的等价物。应用名放在
+/// 这里而不是侧栏顶部：它和菜单项同处一条、构成「Siphon · 文件 · 任务 …」的
+/// 读法，和 macOS 原生菜单一致；侧栏只放导航，不该再挂一层品牌信息。
 pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
     let p = theme::pal(ui);
     egui::MenuBar::new().ui(ui, |ui| {
+        ui.label(
+            egui::RichText::new("Siphon")
+                .font(theme::strong())
+                .strong()
+                .color(p.text),
+        );
+        ui.add_space(2.0);
         ui.menu_button("文件", |ui| {
             if item(ui, "添加任务", "⌘N", true) {
                 actions.push(Action::Add);
@@ -152,10 +161,13 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
             if item(ui, "队列…", "", true) {
                 actions.push(Action::OpenQueues);
             }
+            if item(ui, "下载小窗", "", true) {
+                actions.push(Action::ToggleMini);
+            }
             if item(ui, "显示的列…", "", true) {
                 actions.push(Action::OpenColumns);
             }
-            if item(ui, "最近下载…", "", true) {
+            if item(ui, "最近下载", "", true) {
                 actions.push(Action::OpenRecent);
             }
         });
@@ -196,20 +208,33 @@ fn summary(ui: &mut Ui, p: &theme::Palette, counts: &crate::model::Counts) {
 
 /// 工具栏一行。左侧新建与分组动作，右侧搜索与全局入口。
 ///
-/// 视觉口径向 macOS 版靠拢：唯一主动作用圆形蓝色「+」，播放/暂停/移除/详情
-/// 收进同一条浅灰胶囊（分段控件），而不是一排散开的方形按钮。这样在一眼
-/// 扫过时，「能新建」和「对选中项操作」是两组不同的意图。
+/// 所有动作按钮都是**彩色实心圆钮**（与首个蓝色「+」同规格、同尺寸）：色相
+/// 承担区分作用 —— 绿色开始、橙色暂停、红色移除、紫色停止全部、青色清除已
+/// 完成。早期版本把它们画成浅灰胶囊里的灰色线条图标，一排灰图标扫过去分
+/// 不出哪个危险、哪个是新建，用户明确反馈过看不懂。
 pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
     let p = theme::pal(ui);
     ui.horizontal(|ui| {
-        ui.set_height(36.0);
-        if icons::round_primary(ui, Icon::Add, "添加链接、磁力或本地路径（⌘N）", true).clicked()
+        ui.set_height(icons::TOOLBAR_BTN);
+        if icons::round_toned(
+            ui,
+            Icon::Add,
+            "添加链接、磁力或本地路径（⌘N）",
+            true,
+            theme::Tone::Info,
+        )
+        .clicked()
         {
             actions.push(Action::Add);
         }
-        if icons::button(ui, Icon::Magnet, "添加种子：粘贴磁力链接（magnet:）", true)
-            .on_hover_text("打开添加框并定位到链接栏，粘贴 magnet: 链接")
-            .clicked()
+        if icons::round_toned(
+            ui,
+            Icon::Magnet,
+            "添加种子：粘贴磁力链接（magnet:）",
+            true,
+            theme::Tone::Torrent,
+        )
+        .clicked()
         {
             actions.push(Action::AddTorrent);
         }
@@ -218,26 +243,27 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
 
         let has = !state.selected.is_empty();
         let single = state.selected.len() == 1;
-        let controls = icons::segment(
-            ui,
-            "toolbar-controls",
-            &[
-                (Icon::Play, "开始所选（⌘R）", has),
-                (Icon::Pause, "暂停所选（⌘P）", has),
-                (Icon::Trash, "移除所选（⌫）", has),
-                (Icon::Info, "任务详情（双击行）", single),
-            ],
-        );
-        if controls[0].clicked() {
+        if icons::round_toned(ui, Icon::Play, "开始所选（⌘R）", has, theme::Tone::Start).clicked()
+        {
             actions.push(Action::Start);
         }
-        if controls[1].clicked() {
+        if icons::round_toned(ui, Icon::Pause, "暂停所选（⌘P）", has, theme::Tone::Pause).clicked()
+        {
             actions.push(Action::Pause);
         }
-        if controls[2].clicked() {
+        if icons::round_toned(ui, Icon::Trash, "移除所选（⌫）", has, theme::Tone::Remove).clicked()
+        {
             state.confirm_remove = true;
         }
-        if controls[3].clicked() {
+        if icons::round_toned(
+            ui,
+            Icon::Info,
+            "任务详情（双击行）",
+            single,
+            theme::Tone::Info,
+        )
+        .clicked()
+        {
             actions.push(Action::Detail);
         }
         ui.add_space(4.0);
@@ -250,38 +276,46 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
         // 与「暂停所选 / 移除所选」逐个重名，工具栏上并排出现两枚一模一样的
         // 图标，没人看得出哪个作用在所选、哪个作用在全部。
         let counts = state.counts();
-        let batch = icons::segment(
+        let busy = counts.active > 0 || counts.waiting > 0;
+        if icons::round_toned(
             ui,
-            "toolbar-batch",
-            &[
-                (
-                    Icon::Stop,
-                    "停止全部进行中任务",
-                    counts.active > 0 || counts.waiting > 0,
-                ),
-                (Icon::Sweep, "清除已完成任务", counts.done > 0),
-            ],
-        );
-        if batch[0].clicked() {
+            Icon::Stop,
+            "停止全部进行中任务",
+            busy,
+            theme::Tone::StopAll,
+        )
+        .clicked()
+        {
             actions.push(Action::PauseAll);
         }
-        if batch[1].clicked() {
+        if icons::round_toned(
+            ui,
+            Icon::Sweep,
+            "清除已完成任务",
+            counts.done > 0,
+            theme::Tone::Sweep,
+        )
+        .clicked()
+        {
             actions.push(Action::RemoveCompleted);
         }
         ui.add_space(4.0);
         separator(ui, &p);
-        if icons::button(ui, Icon::List, "队列…", true)
-            .on_hover_text("查看队列并发与启停")
+        if icons::round_toned(ui, Icon::List, "队列：并发与启停", true, theme::Tone::Queue)
             .clicked()
         {
             actions.push(Action::OpenQueues);
         }
+        if icons::round_toned(ui, Icon::Contrast, "下载小窗", true, theme::Tone::Queue).clicked()
+        {
+            actions.push(Action::ToggleMini);
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // 这里只留「设置」一个全局入口。外观切换挪到状态栏：它和设置是
-            // 两件不同的事（一个改外观、一个改行为），并排放会让用户以为
-            // 齿轮里也能改主题，或以为半圆图标是设置的子项。
-            if icons::button(ui, Icon::Gear, "设置（⌘,）", true).clicked() {
+            // 外观切换在状态栏：它和「设置」是两件不同的事（一个改外观、一个
+            // 改行为），并排放会让用户以为齿轮里也能改主题。
+            if icons::round_toned(ui, Icon::Gear, "设置（⌘,）", true, theme::Tone::Queue).clicked()
+            {
                 actions.push(Action::OpenSettings);
             }
             ui.add_space(2.0);

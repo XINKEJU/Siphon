@@ -47,6 +47,9 @@ pub enum Icon {
     Stop,
     /// 清扫：扫帚。与 `Trash` 区分开，表示「扫掉已完成的任务」而不是「删除所选」。
     Sweep,
+    /// 小窗：一个窗口里套一个小窗口。工具栏上它与「外观切换」共用过
+    /// `Contrast`，两个入口长得一样等于没有入口。
+    Mini,
 }
 
 impl Icon {
@@ -328,6 +331,23 @@ impl Icon {
                     color,
                 );
             }
+            Icon::Mini => {
+                // 大窗口外框 + 右下角一个小窗口。
+                poly(vec![
+                    p(0.12, 0.18),
+                    p(0.88, 0.18),
+                    p(0.88, 0.56),
+                    p(0.12, 0.56),
+                    p(0.12, 0.18),
+                ]);
+                poly(vec![
+                    p(0.42, 0.50),
+                    p(0.88, 0.50),
+                    p(0.88, 0.86),
+                    p(0.42, 0.86),
+                    p(0.42, 0.50),
+                ]);
+            }
             Icon::Sweep => {
                 // 扫帚：斜柄 + 梯形刷头 + 两道刷毛。
                 line(p(0.80, 0.14), p(0.46, 0.52));
@@ -381,48 +401,6 @@ pub fn button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool, size:
     } else {
         response.on_hover_text(tooltip)
     }
-}
-
-/// 主按钮：强调色实心 + 图标 + 文字。界面里同一屏只应出现一个。
-pub fn primary(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> Response {
-    let p = theme::pal(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::strong(), p.on_accent);
-    let width = galley.size().x + 16.0 + 7.0 + 26.0;
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), sense);
-    let bg = if !enabled {
-        p.track
-    } else if response.hovered() {
-        p.accent_hover
-    } else {
-        p.accent
-    };
-    let fg = if enabled { p.on_accent } else { p.faint };
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(theme::RADIUS_SM + 1), bg);
-    icon.paint(
-        ui.painter(),
-        Rect::from_min_size(
-            pos2(rect.left() + 13.0, rect.center().y - 8.0),
-            Vec2::splat(16.0),
-        ),
-        fg,
-    );
-    ui.painter().galley(
-        pos2(
-            rect.left() + 13.0 + 16.0 + 7.0,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        fg,
-    );
-    response
 }
 
 /// 次级按钮：图标 + 文字，无底色，悬停浮出浅底。
@@ -484,83 +462,49 @@ pub fn pill(
     width
 }
 
-/// 分组胶囊：一组同处浅灰圆角容器里的图标按钮，模仿 macOS 工具栏的
-/// 分段控件。组内按钮共享容器底色，靠 hover 底色区分当前指向哪一个；
-/// 返回值顺序与 `items` 一致，调用方按序翻译成动作。
+/// 彩色圆形按钮：与主按钮同一规格（实心圆 + 白色图标），只是底色按语义换。
 ///
-/// 之所以自绘而不是并排 `Button::frame(false)`：后者没有"同组"的视觉
-/// 暗示，用户看不出这几个按钮是一组互斥操作。
-pub fn segment(ui: &mut Ui, id_salt: &str, items: &[(Icon, &str, bool)]) -> Vec<Response> {
+/// 工具栏上所有动作都用它，而不是「浅灰胶囊里的灰色线条图标」：灰色线性图标
+/// 在一排里彼此难分，彩色圆钮靠色相就能扫读 —— 绿色是开始、橙色是暂停、
+/// 红色是移除。用户反馈过「按钮长得一样看不懂」，色相是最省成本的区分手段。
+pub fn round_toned(
+    ui: &mut Ui,
+    icon: Icon,
+    tooltip: &str,
+    enabled: bool,
+    tone: theme::Tone,
+) -> Response {
     let p = theme::pal(ui);
-    let height = 30.0;
-    let cell = 32.0;
-    let width = cell * items.len() as f32;
-    let (outer, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    ui.painter()
-        .rect_filled(outer, CornerRadius::same(theme::RADIUS), p.input);
-    let mut responses = Vec::with_capacity(items.len());
-    for (index, (icon, tip, enabled)) in items.iter().enumerate() {
-        let cell_rect = Rect::from_min_size(
-            pos2(outer.left() + index as f32 * cell, outer.top()),
-            vec2(cell, height),
-        );
-        let sense = if *enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let response = ui.interact(cell_rect, ui.make_persistent_id((id_salt, index)), sense);
-        if *enabled && response.hovered() {
-            ui.painter().rect_filled(
-                cell_rect.shrink(1.0),
-                CornerRadius::same(theme::RADIUS_SM),
-                if response.is_pointer_button_down_on() {
-                    p.selected
-                } else {
-                    p.hover
-                },
-            );
-        }
-        let color = if !*enabled {
-            p.faint
-        } else if response.is_pointer_button_down_on() {
-            p.accent
-        } else {
-            p.text
-        };
-        icon.paint(ui.painter(), cell_rect.shrink(8.0), color);
-        responses.push(if tip.is_empty() {
-            response
-        } else {
-            response.on_hover_text(*tip)
-        });
-    }
-    responses
-}
-
-/// 圆形主按钮：强调色实心圆 + 图标，模仿 macOS 工具栏的蓝色「+」。
-/// 一屏只应出现一个，用来强调「新建」这个唯一主动作。
-pub fn round_primary(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool) -> Response {
-    let p = theme::pal(ui);
-    let size = 34.0;
+    let size = TOOLBAR_BTN;
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
-    let bg = if !enabled {
-        p.track
-    } else if response.hovered() {
-        p.accent_hover
-    } else {
-        p.accent
-    };
+    let bg = if !enabled { p.track } else { p.tone(tone) };
     ui.painter().circle_filled(rect.center(), size * 0.5, bg);
+    if enabled && response.hovered() {
+        // 悬停叠一层半透明白：不用为每种色调各备一份 hover 色。
+        ui.painter().circle_filled(
+            rect.center(),
+            size * 0.5,
+            Color32::from_rgba_unmultiplied(
+                255,
+                255,
+                255,
+                if response.is_pointer_button_down_on() {
+                    56
+                } else {
+                    30
+                },
+            ),
+        );
+    }
     icon.paint(
         ui.painter(),
-        rect.shrink(9.0),
-        if enabled { p.on_accent } else { p.faint },
+        rect.shrink(size * 0.26),
+        if enabled { Color32::WHITE } else { p.faint },
     );
     if tooltip.is_empty() {
         response
@@ -568,6 +512,10 @@ pub fn round_primary(ui: &mut Ui, icon: Icon, tooltip: &str, enabled: bool) -> R
         response.on_hover_text(tooltip)
     }
 }
+
+/// 工具栏圆钮直径。比早先的 30px 命中区大一号：彩色实心圆本身有视觉重量，
+/// 太小的圆会被底色吃掉、只剩一个点。
+pub const TOOLBAR_BTN: f32 = 36.0;
 
 #[cfg(test)]
 mod tests {

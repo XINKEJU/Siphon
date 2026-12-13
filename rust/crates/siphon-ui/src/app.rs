@@ -24,7 +24,9 @@ use siphon_core::mdm_contract::AddAnswer;
 use crate::model::{CategoryNode, UiState, build_config_patch};
 use crate::theme;
 use crate::views::toolbar::Action;
-use crate::views::{detail, dialogs, queues, settings, sidebar, status_bar, task_table, toolbar};
+use crate::views::{
+    detail, dialogs, mini, queues, recent, settings, sidebar, status_bar, task_table, toolbar,
+};
 
 pub const USAGE: &str = "\
 Siphon — 跨平台桌面下载器（egui / glow）
@@ -105,6 +107,11 @@ pub struct SiphonApp {
     preferences_path: std::path::PathBuf,
     /// 上次写盘的偏好，避免每次缩放都落盘。
     saved_preferences: crate::preferences::Preferences,
+    /// 下载小窗：是否打开、给延迟视口读的快照、回传命令的通道。
+    mini_open: bool,
+    mini_state: std::sync::Arc<mini::MiniState>,
+    mini_tx: mpsc::Sender<mini::MiniCommand>,
+    mini_rx: mpsc::Receiver<mini::MiniCommand>,
 }
 
 impl SiphonApp {
@@ -112,6 +119,7 @@ impl SiphonApp {
         let (add_tx, request_rx) = mpsc::channel::<AddRequest>();
         let (result_tx, result_rx) = mpsc::channel::<AddResult>();
         let backend = Arc::clone(&runtime.face);
+        let mini_backend = Arc::clone(&runtime.face);
         let ctx_for_worker = ctx.clone();
         std::thread::Builder::new()
             .name("siphon-add".into())
@@ -213,6 +221,8 @@ impl SiphonApp {
             state.settings.open = true;
         }
 
+        let (mini_tx, mini_rx) = mpsc::channel::<mini::MiniCommand>();
+
         Self {
             runtime,
             state,
@@ -229,6 +239,10 @@ impl SiphonApp {
             data_dir,
             preferences_path,
             saved_preferences,
+            mini_open: false,
+            mini_state: std::sync::Arc::new(mini::MiniState::new(mini_backend)),
+            mini_tx,
+            mini_rx,
         }
     }
 
@@ -263,6 +277,12 @@ impl SiphonApp {
         }
         if let Some(limit) = patch.speed_limit {
             raw["speedLimit"] = json!(limit);
+        }
+        if let Some(limit) = patch.turtle_limit {
+            raw["turtleLimit"] = json!(limit);
+        }
+        if let Some(only) = patch.only_when_active {
+            raw["onlyWhenActive"] = json!(only);
         }
         match self.runtime.face.set_config(&raw) {
             Ok(outcome) => {
@@ -417,7 +437,7 @@ impl SiphonApp {
             self.state.columns_open = true;
         }
         if std::env::var_os("SIPHON_UI_OPEN_RECENT").is_some() {
-            self.state.recent_open = true;
+            self.state.recent_view = true;
         }
         // 详情窗口要显示保存位置，而 `/tasks` 列表刻意不返回它。这里按 id
         // 取一次完整体，跟着 500 ms 的刷新走；逐帧取会把速度采样打乱。
@@ -426,6 +446,68 @@ impl SiphonApp {
             .detail
             .as_ref()
             .and_then(|id| self.runtime.face.task(id));
+    }
+
+    /// 小窗视口 id。固定哈希：延迟视口必须每帧用同一个 id 才会复用同一扇窗。
+    fn mini_viewport_id() -> egui::ViewportId {
+        egui::ViewportId::from_hash_of("siphon-mini-window")
+    }
+
+    /// 消费小窗发回的命令。小窗只表达意图，后端调用仍在这里做。
+    fn apply_mini_commands(&mut self, ctx: &egui::Context) {
+        while let Ok(command) = self.mini_rx.try_recv() {
+            match command {
+                mini::MiniCommand::Pause(id) => self.act_on(&[id], "pause"),
+                mini::MiniCommand::Resume(id) => self.act_on(&[id], "start"),
+                mini::MiniCommand::PauseAll => {
+                    self.act_all("pause", |state| matches!(state, "active" | "pending"))
+                }
+                mini::MiniCommand::ResumeAll => self.act_all("start", |state| state == "paused"),
+                mini::MiniCommand::Reveal(id) => {
+                    // `/tasks` 列表刻意不带落点，这里按 id 取一次完整体。
+                    match self
+                        .runtime
+                        .face
+                        .task(&id)
+                        .and_then(|task| task.destination)
+                    {
+                        Some(path) => {
+                            if let Err(error) = crate::shell::reveal(std::path::Path::new(&path)) {
+                                self.state.notice = error;
+                            }
+                        }
+                        None => self.state.notice = "这个任务还没有落点".to_string(),
+                    }
+                }
+                mini::MiniCommand::CopyLink(id) => {
+                    if let Some(task) = self.runtime.face.task(&id) {
+                        ctx.copy_text(task.url);
+                        self.state.notice = "链接已复制".to_string();
+                    }
+                }
+                mini::MiniCommand::ShowMain => {
+                    ctx.send_viewport_cmd_to(ctx.viewport_id(), egui::ViewportCommand::Focus);
+                }
+                mini::MiniCommand::Close => {
+                    // 只停掉注册即可：下一帧不再 `show_viewport_deferred`，egui 会
+                    // 自己把窗口收掉。再补发一条 `ViewportCommand::Close` 是多余的，
+                    // 而且它会让关闭请求在窗口信息里再挂一帧。
+                    self.mini_open = false;
+                }
+            }
+        }
+    }
+
+    /// 对指定 id 做一次动作（供小窗这类非选中集入口用）。
+    fn act_on(&mut self, ids: &[String], act: &str) {
+        let outcome: ActOutcome = self.runtime.face.act(act, ids);
+        let label = act_label(act);
+        self.state.notice = if outcome.done {
+            format!("{label}（{} 项）", ids.len())
+        } else {
+            format!("{label}未执行：{}", outcome.why.unwrap_or_default())
+        };
+        self.refresh();
     }
 
     /// 队列是低频变化的数据，跟着 500 ms 的刷新节奏一起读即可。
@@ -717,7 +799,13 @@ impl SiphonApp {
             }
             Action::OpenBatch => self.state.batch.open(),
             Action::OpenColumns => self.state.columns_open = true,
-            Action::OpenRecent => self.state.recent_open = true,
+            Action::OpenRecent => self.state.recent_view = !self.state.recent_view,
+            Action::ToggleMini => {
+                self.mini_open = !self.mini_open;
+                if self.mini_open {
+                    self.mini_state.mark_opened();
+                }
+            }
             Action::FindNext => self.find_next(),
             Action::CheckUpdate => {
                 self.state.settings.open = true;
@@ -873,11 +961,17 @@ impl eframe::App for SiphonApp {
                     .inner_margin(egui::Margin::ZERO),
             )
             .show(ui, |ui| {
-                let outcome = task_table::show(ui, &mut self.state);
-                if let Some(id) = outcome.opened {
-                    self.state.detail = Some(id);
+                if self.state.recent_view {
+                    // 历史记录是主列表的另一种读法，嵌在内容区而不是另开一扇窗。
+                    recent::hint(ui, &mut self.state);
+                    recent::show(ui, &mut self.state);
+                } else {
+                    let outcome = task_table::show(ui, &mut self.state);
+                    if let Some(id) = outcome.opened {
+                        self.state.detail = Some(id);
+                    }
+                    actions.extend(outcome.actions);
                 }
-                actions.extend(outcome.actions);
             });
 
         if dialogs::show_add(ui, &mut self.state).is_some() {
@@ -906,10 +1000,15 @@ impl eframe::App for SiphonApp {
         dialogs::about(ui, &mut self.state);
         dialogs::show_shortcuts(ui, &mut self.state);
         dialogs::show_columns(ui, &mut self.state);
-        dialogs::show_recent(ui, &mut self.state);
 
         // 设置窗口：动作由绘制层返回，app 层翻译成后端读写。
-        if let Some(action) = settings::show(ui, &mut self.state) {
+        let info = settings::AppInfo {
+            rest: &self.rest,
+            mcp: self.mcp.as_deref(),
+            data_dir: &self.data_dir.display().to_string(),
+            version: env!("CARGO_PKG_VERSION"),
+        };
+        if let Some(action) = settings::show(ui, &mut self.state, &info) {
             match action {
                 settings::SettingsAction::Reload => self.reload_settings(),
                 settings::SettingsAction::Save => self.save_settings(),
@@ -923,7 +1022,38 @@ impl eframe::App for SiphonApp {
                 }
                 settings::SettingsAction::InstallUpdate => self.start_install(),
                 settings::SettingsAction::CancelInstall => self.state.update.confirm = false,
+                settings::SettingsAction::OpenDataDir => {
+                    if let Err(error) = crate::shell::open_path(&self.data_dir) {
+                        self.state.notice = error;
+                    }
+                }
+                settings::SettingsAction::CopyText(text) => {
+                    ui.ctx().copy_text(text);
+                    self.state.notice = "已复制到剪贴板".to_string();
+                }
+                settings::SettingsAction::OpenUrl(url) => {
+                    if let Err(error) = crate::shell::open_url(&url) {
+                        self.state.notice = error;
+                    }
+                }
             }
+        }
+
+        // 下载小窗：延迟视口必须每帧重发，否则下一帧 egui 会认为它已关闭。
+        if self.mini_open {
+            let state = std::sync::Arc::clone(&self.mini_state);
+            let tx = self.mini_tx.clone();
+            let viewport_id = Self::mini_viewport_id();
+            let builder = egui::ViewportBuilder::default()
+                .with_title("Siphon 小窗")
+                .with_inner_size([330.0, 470.0])
+                .with_min_inner_size([280.0, 200.0])
+                .with_always_on_top()
+                .with_taskbar(false);
+            ui.ctx()
+                .show_viewport_deferred(viewport_id, builder, move |ui, _class| {
+                    mini::draw(ui, &state, &tx, viewport_id);
+                });
         }
 
         actions.extend(queues::show(ui, &mut self.state));
@@ -1006,16 +1136,24 @@ impl eframe::App for SiphonApp {
             ctx.request_repaint();
         }
 
+        // 刷新节拍。**每一帧都要重新上弦**：只在真正刷新时请求重绘的话，
+        // 只要有一次提前到来的帧（小窗创建、输入事件）落在两个节拍之间，
+        // 这一帧就不会重新请求重绘 —— 之后主窗口再也没有任何东西唤醒它，
+        // 界面就此冻死（实测：打开小窗后主窗口停止刷新）。
         let now = std::time::Instant::now();
-        if self.next_refresh.is_none_or(|deadline| now >= deadline) {
-            self.refresh();
-            self.runtime.tick();
-            self.persist_preferences();
-            self.next_refresh = Some(now + Duration::from_millis(500));
-            ctx.request_repaint_after(Duration::from_millis(500));
+        match self.next_refresh {
+            Some(deadline) if now < deadline => ctx.request_repaint_after(deadline - now),
+            _ => {
+                self.refresh();
+                self.runtime.tick();
+                self.persist_preferences();
+                self.next_refresh = Some(now + Duration::from_millis(500));
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
         }
         // 更新事件每帧都查：检查/下载可能随时完成，不该等到下一个 500 ms。
         self.apply_update_events(ctx);
+        self.apply_mini_commands(ctx);
         while let Ok(result) = self.add_rx.try_recv() {
             match result {
                 AddResult::Ok(id) => {

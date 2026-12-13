@@ -1,27 +1,43 @@
-//! 设置窗口：把后端 `/config` 的四项值呈现为可编辑表单，并附「更新」分节。
+//! 设置窗口：把后端 `/config` 的值呈现为可编辑表单，另有外观、连接、更新、
+//! 关于四个只读/即时生效的分节。
 //!
 //! 绘制层只收集编辑与按钮意图，真正的校验在 `model::build_config_patch`、
 //! 写入在 `app::save_settings`（调 `ControlBackend::set_config`）。这样「显示
 //! 的值」与「后端真值」永远同源，不会出现界面显示已保存但后端没改的幽灵。
 //!
-//! 更新分节是**即时生效**的：更新源与自动检查不属于后端 config，改了就落盘，
-//! 不参与「保存」按钮。界面上明确写出这一点，避免用户以为要再点保存。
+//! 分两类，界面上写明白：
+//! - **要点保存**：常规（下载目录 / 并发）与速度（限速 / 乌龟 / 只在用电脑时）；
+//! - **即时生效**：外观（深浅色、缩放）、连接（复制地址）、更新（更新源、
+//!   自动检查）、关于（打开链接）。
 
 use egui::{RichText, Sense, Stroke, Ui, vec2};
 
 use crate::model::UiState;
 use crate::theme;
 
+/// 窗口外才知道的事实（由 app 层传入）。
+pub struct AppInfo<'a> {
+    pub rest: &'a str,
+    pub mcp: Option<&'a str>,
+    pub data_dir: &'a str,
+    pub version: &'a str,
+}
+
 /// 分节标题：标题 + 一条通栏细线。设置窗口的分节此前只靠间距，长表单里
 /// 很容易把「常规」的字段和「更新」的开关看成同一组。
-fn section(ui: &mut Ui, title: &str, p: &theme::Palette) {
-    ui.add_space(12.0);
-    ui.label(
-        RichText::new(title)
-            .font(theme::strong())
-            .strong()
-            .color(p.text),
-    );
+fn section(ui: &mut Ui, title: &str, note: Option<&str>, p: &theme::Palette) {
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(title)
+                .font(theme::strong())
+                .strong()
+                .color(p.text),
+        );
+        if let Some(note) = note {
+            ui.label(RichText::new(note).font(theme::small()).color(p.faint));
+        }
+    });
     ui.add_space(3.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter()
@@ -34,8 +50,8 @@ fn field_label(ui: &mut Ui, text: &str, p: &theme::Palette) {
     ui.label(RichText::new(text).font(theme::small()).color(p.muted));
 }
 
-/// 本帧用户点了什么。除 `Reload`/`Save` 外都由 app 层翻译成更新动作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 本帧用户点了什么。除 `Reload`/`Save` 外都由 app 层翻译成动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsAction {
     Reload,
     Save,
@@ -46,103 +62,269 @@ pub enum SettingsAction {
     ConfirmInstall,
     InstallUpdate,
     CancelInstall,
+    /// 打开数据目录。
+    OpenDataDir,
+    /// 复制一段文本到剪贴板。
+    CopyText(String),
+    /// 在浏览器里打开链接。
+    OpenUrl(String),
 }
 
 /// 返回本帧的动作；窗口未打开或没有按钮被点时为 `None`。
-pub fn show(ui: &mut Ui, state: &mut UiState) -> Option<SettingsAction> {
+pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<SettingsAction> {
     if !state.settings.open {
         return None;
     }
     let mut action = None;
     let mut close_clicked = false;
-    let settings = &mut state.settings;
-    let update = &mut state.update;
-    let mut window_open = settings.open;
-    let response = egui::Window::new("设置")
+    let mut window_open = true;
+    egui::Window::new("设置")
         .open(&mut window_open)
         .collapsible(false)
-        .resizable(false)
-        .default_width(460.0)
+        .resizable(true)
+        .default_size([540.0, 640.0])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ui.ctx(), |ui| {
-            ui.set_width(430.0);
+            ui.set_width(500.0);
             let p = theme::pal(ui);
-            section(ui, "常规", &p);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(600.0)
+                .show(ui, |ui| {
+                    general_section(ui, &mut state.settings, &p);
+                    speed_section(ui, &mut state.settings, &p);
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        let save = ui.add(
+                            egui::Button::new(
+                                RichText::new("保存")
+                                    .font(theme::strong())
+                                    .color(p.on_accent),
+                            )
+                            .fill(p.accent)
+                            .min_size(vec2(84.0, 28.0)),
+                        );
+                        if save.clicked() {
+                            action = Some(SettingsAction::Save);
+                        }
+                        if ui.button("重新读取").clicked() {
+                            action = Some(SettingsAction::Reload);
+                        }
+                        if ui.button("关闭").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                    ui.label(
+                        RichText::new("「常规」与「速度」需要点保存；下面各分节改完即生效。")
+                            .font(theme::small())
+                            .color(p.faint),
+                    );
 
-            field_label(ui, "下载目录", &p);
-            ui.add(
-                egui::TextEdit::singleline(&mut settings.download_directory)
-                    .desired_width(f32::INFINITY),
-            );
-
-            ui.add_space(8.0);
-            field_label(ui, "全局并发（留空表示不修改）", &p);
-            ui.add(
-                egui::TextEdit::singleline(&mut settings.global_concurrent)
-                    .hint_text("例如 4")
-                    .desired_width(f32::INFINITY),
-            );
-
-            ui.add_space(8.0);
-            field_label(ui, "全局限速（字节/秒，留空为不限速）", &p);
-            ui.add(
-                egui::TextEdit::singleline(&mut settings.speed_limit)
-                    .hint_text("留空 = 不限速")
-                    .desired_width(f32::INFINITY),
-            );
-
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                field_label(ui, "文件名冲突", &p);
-                ui.label(
-                    RichText::new(&settings.conflict_policy)
-                        .font(theme::small())
-                        .color(p.muted),
-                )
-                .on_hover_text("Rust 版固定为自动重命名，不能改成跳过或覆盖");
-            });
-
-            if !settings.error.is_empty() {
-                ui.add_space(6.0);
-                ui.colored_label(egui::Color32::from_rgb(200, 60, 60), &settings.error);
-            }
-            for note in &settings.notes {
-                ui.colored_label(egui::Color32::from_rgb(200, 140, 40), note);
-            }
-
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                let save = ui.add(
-                    egui::Button::new(
-                        RichText::new("保存")
-                            .font(theme::strong())
-                            .color(p.on_accent),
-                    )
-                    .fill(p.accent)
-                    .min_size(vec2(84.0, 28.0)),
-                );
-                if save.clicked() {
-                    action = Some(SettingsAction::Save);
-                }
-                if ui.button("重新读取").clicked() {
-                    action = Some(SettingsAction::Reload);
-                }
-                if ui.button("关闭").clicked() {
-                    close_clicked = true;
-                }
-            });
-
-            update_section(ui, update, &mut action, &p);
+                    appearance_section(ui, state, &p);
+                    connection_section(ui, info, &mut action, &p);
+                    update_section(ui, &mut state.update, &mut action, &p);
+                    about_section(ui, info, &mut action, &p);
+                });
         });
-    let _ = response;
     if close_clicked || !window_open {
-        settings.open = false;
+        state.settings.open = false;
         // 关窗口即放弃未确认的安装，避免下次打开时突然出现一个待确认弹层。
-        if update.confirm {
-            update.confirm = false;
-        }
+        state.update.confirm = false;
     }
     action
+}
+
+/// 常规：下载目录、并发、冲突策略。
+fn general_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
+    section(ui, "常规", None, p);
+
+    field_label(ui, "下载目录", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.download_directory).desired_width(f32::INFINITY),
+    );
+
+    ui.add_space(8.0);
+    field_label(ui, "全局并发（留空表示不修改）", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.global_concurrent)
+            .hint_text("例如 4")
+            .desired_width(f32::INFINITY),
+    );
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        field_label(ui, "文件名冲突", p);
+        ui.label(
+            RichText::new(&settings.conflict_policy)
+                .font(theme::small())
+                .color(p.muted),
+        )
+        .on_hover_text("Rust 版固定为自动重命名，不能改成跳过或覆盖");
+    });
+
+    if !settings.error.is_empty() {
+        ui.add_space(6.0);
+        ui.colored_label(p.danger, &settings.error);
+    }
+    for note in &settings.notes {
+        ui.colored_label(p.warning, note);
+    }
+}
+
+/// 速度：手动限速、乌龟限速、「只在用电脑时」开关，以及实际生效值。
+fn speed_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
+    section(ui, "速度", Some("留空 = 不限速"), p);
+
+    field_label(ui, "全局限速（字节/秒）", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.speed_limit)
+            .hint_text("留空 = 不限速")
+            .desired_width(f32::INFINITY),
+    );
+
+    ui.add_space(8.0);
+    field_label(ui, "乌龟模式限速（字节/秒）", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.turtle_limit)
+            .hint_text("留空 = 不开乌龟模式")
+            .desired_width(f32::INFINITY),
+    );
+
+    ui.add_space(6.0);
+    ui.checkbox(
+        &mut settings.only_when_active,
+        "只在用电脑时限速（离开电脑时放开全速）",
+    );
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        field_label(ui, "当前生效", p);
+        let text = if settings.effective_speed_limit.is_empty() {
+            "不限速".to_string()
+        } else {
+            format!("{} 字节/秒", settings.effective_speed_limit)
+        };
+        ui.label(RichText::new(text).font(theme::number()).color(p.muted));
+        ui.label(
+            RichText::new(if settings.user_active {
+                "（检测到你在电脑前）"
+            } else {
+                "（检测到你离开了电脑）"
+            })
+            .font(theme::small())
+            .color(p.faint),
+        );
+    });
+}
+
+/// 外观：深浅色与界面缩放。两者都只存在 GUI 自己的偏好文件里，改完即落盘。
+fn appearance_section(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
+    section(ui, "外观", Some("即时生效"), p);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut state.dark_mode, "深色外观");
+        ui.add_space(16.0);
+        ui.label(
+            RichText::new("界面缩放")
+                .font(theme::small())
+                .color(p.muted),
+        );
+        let mut zoom = state.zoom;
+        if ui
+            .add(
+                egui::Slider::new(&mut zoom, 0.5..=2.0)
+                    .suffix("%")
+                    .custom_formatter(|value, _| format!("{:.0}", value * 100.0)),
+            )
+            .changed()
+        {
+            state.zoom = zoom;
+        }
+        if ui.button("100%").clicked() {
+            state.zoom = 1.0;
+        }
+    });
+}
+
+/// 连接：本机回环地址与数据目录。
+fn connection_section(
+    ui: &mut Ui,
+    info: &AppInfo,
+    action: &mut Option<SettingsAction>,
+    p: &theme::Palette,
+) {
+    section(ui, "连接", Some("只监听本机回环"), p);
+    ui.horizontal(|ui| {
+        field_label(ui, "REST", p);
+        ui.label(
+            RichText::new(info.rest)
+                .font(theme::number())
+                .color(p.muted),
+        );
+        if ui.button("复制").clicked() {
+            *action = Some(SettingsAction::CopyText(info.rest.to_string()));
+        }
+    });
+    if let Some(mcp) = info.mcp {
+        ui.horizontal(|ui| {
+            field_label(ui, "MCP", p);
+            ui.label(RichText::new(mcp).font(theme::number()).color(p.muted));
+            if ui.button("复制").clicked() {
+                *action = Some(SettingsAction::CopyText(mcp.to_string()));
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        field_label(ui, "数据目录", p);
+        ui.label(
+            RichText::new(info.data_dir)
+                .font(theme::number())
+                .color(p.muted),
+        );
+        if ui.button("打开").clicked() {
+            *action = Some(SettingsAction::OpenDataDir);
+        }
+    });
+}
+
+/// 关于：版本与两条真正有用的链接（原先版本号挂在侧栏顶部）。
+fn about_section(
+    ui: &mut Ui,
+    info: &AppInfo,
+    action: &mut Option<SettingsAction>,
+    p: &theme::Palette,
+) {
+    section(ui, "关于", None, p);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Siphon Rust")
+                .font(egui::FontId::proportional(15.0))
+                .strong()
+                .color(p.text),
+        );
+        ui.label(
+            RichText::new(format!("v{}", info.version))
+                .font(theme::number())
+                .color(p.muted),
+        );
+    });
+    ui.label(
+        RichText::new("跨平台下载管理器：同一套控制面驱动 GUI、CLI、浏览器扩展与 AI 客户端。")
+            .font(theme::small())
+            .color(p.muted),
+    );
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.link("项目主页").clicked() {
+            *action = Some(SettingsAction::OpenUrl(
+                "https://github.com/XINKEJU/Siphon".to_string(),
+            ));
+        }
+        if ui.link("报告问题").clicked() {
+            *action = Some(SettingsAction::OpenUrl(
+                "https://github.com/XINKEJU/Siphon/issues".to_string(),
+            ));
+        }
+    });
 }
 
 fn update_section(
@@ -151,7 +333,7 @@ fn update_section(
     action: &mut Option<SettingsAction>,
     p: &theme::Palette,
 ) {
-    section(ui, "更新", p);
+    section(ui, "更新", Some("即时生效"), p);
     ui.horizontal(|ui| {
         field_label(ui, "当前版本", p);
         ui.label(
@@ -161,11 +343,12 @@ fn update_section(
         );
     });
     ui.label(
-        RichText::new("更新设置即时生效，不需要点上面的「保存」。")
-            .font(theme::small())
-            .color(p.faint),
-    )
-    .on_hover_text("更新源与自动检查存在数据目录的 update-preferences.json，CLI 与无界面宿主共用");
+        RichText::new(
+            "更新源与自动检查存在数据目录的 update-preferences.json，CLI 与无界面宿主共用。",
+        )
+        .font(theme::small())
+        .color(p.faint),
+    );
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -258,7 +441,7 @@ fn update_section(
         if let Some(page) = update.release_page()
             && ui.button("打开发布页").clicked()
         {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(page.to_string()));
+            *action = Some(SettingsAction::OpenUrl(page.to_string()));
         }
     });
 
@@ -285,7 +468,7 @@ fn update_section(
         }
     }
     if !update.error.is_empty() {
-        ui.colored_label(egui::Color32::from_rgb(200, 60, 60), &update.error);
+        ui.colored_label(p.danger, &update.error);
     }
     if let Some(log) = &update.install_log {
         ui.label(format!("安装日志：{log}"));
