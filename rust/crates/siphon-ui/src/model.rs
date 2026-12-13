@@ -4,9 +4,10 @@
 //! 三件事：分类树过滤、关键字过滤、排序；再加上选中集与对话框状态。
 //! 全部不依赖 egui，可以脱离窗口完整单测。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use siphon_api::control::{QueueView, TaskView};
+use siphon_core::mdm_contract::DownloadInfo;
 
 /// 左侧分类树的一个节点。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,8 +72,38 @@ pub fn query_matches(query: &str, task: &TaskView) -> bool {
             .is_some_and(|error| error.to_lowercase().contains(&needle))
 }
 
-/// 排序字段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 一列在过滤时用来比对的可读文本。与表格绘制保持同源，避免「看到的」
+/// 和「过滤命中的」不一致。`Added` 不在表格列里，返回空串。
+pub fn column_text(key: SortKey, task: &TaskView) -> String {
+    match key {
+        SortKey::Name => task.name.clone(),
+        SortKey::Category => crate::format::category_label(category_of(task)).to_string(),
+        SortKey::State => crate::format::state_label(&task.state).to_string(),
+        SortKey::Size => crate::format::bytes(task.total),
+        SortKey::Progress => format!(
+            "{:.0}%",
+            crate::format::progress(task.downloaded, task.total) * 100.0
+        ),
+        SortKey::Speed => crate::format::speed(task.speed),
+        SortKey::Eta => crate::format::eta(task.downloaded, task.total, task.speed),
+        SortKey::Added => String::new(),
+    }
+}
+
+/// 每列过滤：所有设置了过滤词的列都必须命中（AND），空值忽略。
+/// 大小写不敏感，子串匹配，与全局 `query_matches` 一致。
+pub fn column_filters_match(filters: &BTreeMap<SortKey, String>, task: &TaskView) -> bool {
+    filters.iter().all(|(key, needle)| {
+        let needle = needle.trim();
+        needle.is_empty()
+            || column_text(*key, task)
+                .to_lowercase()
+                .contains(&needle.to_lowercase())
+    })
+}
+
+/// 排序字段，同时充当列的标识（表头显隐、每列过滤都用它做键）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum SortKey {
     Name,
     Category,
@@ -492,6 +523,16 @@ pub struct UiState {
     pub find: FindDialog,
     /// 「批量添加」对话框：一次粘贴多行链接。
     pub batch: BatchDialog,
+    /// 被隐藏的列（表头右键「列」菜单控制）。文件名列永不隐藏。
+    pub hidden_cols: BTreeSet<SortKey>,
+    /// 每列过滤词（表头右键输入）。按列标识存，空值视为无过滤。
+    pub column_filters: BTreeMap<SortKey, String>,
+    /// 「列」设置窗口是否打开（视图菜单入口，列出所有列勾选框）。
+    pub columns_open: bool,
+    /// 最近下载快照（`/recent`，按完成时间倒序，后端已排好）。
+    pub recent: Vec<DownloadInfo>,
+    /// 「最近下载」窗口是否打开。
+    pub recent_open: bool,
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,
@@ -515,6 +556,9 @@ impl UiState {
             self.sort_key,
             self.sort_dir,
         )
+        .into_iter()
+        .filter(|task| column_filters_match(&self.column_filters, task))
+        .collect()
     }
 
     /// 单击选行：`additive` = ⌘/Ctrl，`range` = Shift。
@@ -567,6 +611,38 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_filters_are_case_insensitive_and_anded() {
+        let tasks = vec![
+            task("1", "Ubuntu ISO", "active", "general", 1000, 100),
+            task("2", "ubuntu 补丁", "paused", "programs", 500, 0),
+            task("3", "Movie.mkv", "completed", "video", 2000, 0),
+        ];
+        let mut filters = BTreeMap::new();
+        filters.insert(SortKey::Name, "ubuntu".to_string());
+        let hit = filter_and_sort(&tasks, "all", "", SortKey::Name, SortDir::Asc)
+            .into_iter()
+            .filter(|task| column_filters_match(&filters, task))
+            .collect::<Vec<_>>();
+        assert_eq!(hit.len(), 2, "名称过滤应大小写不敏感命中两条 ubuntu");
+        // 再叠加「分类」过滤：AND 后只剩 program 那条。
+        filters.insert(SortKey::Category, "程序".to_string());
+        let hit = filter_and_sort(&tasks, "all", "", SortKey::Name, SortDir::Asc)
+            .into_iter()
+            .filter(|task| column_filters_match(&filters, task))
+            .collect::<Vec<_>>();
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].id, "2");
+    }
+
+    #[test]
+    fn empty_column_filter_matches_all() {
+        let tasks = [task("1", "A", "active", "general", 100, 0)];
+        let mut filters = BTreeMap::new();
+        filters.insert(SortKey::Name, "   ".to_string());
+        assert!(column_filters_match(&filters, &tasks[0]));
+    }
 
     #[test]
     fn batch_links_skip_blanks_comments_and_duplicates() {

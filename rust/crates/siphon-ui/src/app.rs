@@ -385,6 +385,8 @@ impl SiphonApp {
 
     fn refresh(&mut self) {
         self.state.tasks = self.runtime.face.tasks();
+        // 最近下载：低频变化，跟着 500 ms 刷新一起取，避免打开窗口时空着。
+        self.state.recent = self.runtime.face.recent(60);
         // 清理已经不存在的选中项，避免「选了 3 项但只剩 1 项」的幽灵计数。
         let alive: std::collections::BTreeSet<String> = self
             .state
@@ -407,6 +409,12 @@ impl SiphonApp {
         }
         if std::env::var_os("SIPHON_UI_OPEN_ADD").is_some() {
             self.state.add.open();
+        }
+        if std::env::var_os("SIPHON_UI_OPEN_COLUMNS").is_some() {
+            self.state.columns_open = true;
+        }
+        if std::env::var_os("SIPHON_UI_OPEN_RECENT").is_some() {
+            self.state.recent_open = true;
         }
         // 详情窗口要显示保存位置，而 `/tasks` 列表刻意不返回它。这里按 id
         // 取一次完整体，跟着 500 ms 的刷新走；逐帧取会把速度采样打乱。
@@ -704,6 +712,8 @@ impl SiphonApp {
                 self.state.find.query = self.state.query.clone();
             }
             Action::OpenBatch => self.state.batch.open(),
+            Action::OpenColumns => self.state.columns_open = true,
+            Action::OpenRecent => self.state.recent_open = true,
             Action::FindNext => self.find_next(),
             Action::CheckUpdate => {
                 self.state.settings.open = true;
@@ -890,6 +900,8 @@ impl eframe::App for SiphonApp {
         }
         dialogs::about(ui, &mut self.state);
         dialogs::show_shortcuts(ui, &mut self.state);
+        dialogs::show_columns(ui, &mut self.state);
+        dialogs::show_recent(ui, &mut self.state);
 
         // 设置窗口：动作由绘制层返回，app 层翻译成后端读写。
         if let Some(action) = settings::show(ui, &mut self.state) {

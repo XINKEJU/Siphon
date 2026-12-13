@@ -21,6 +21,7 @@ use crate::model::{SortDir, SortKey, UiState};
 use crate::theme;
 use crate::views::elide;
 use crate::views::toolbar::Action;
+use std::collections::BTreeSet;
 
 /// 表格的一次绘制产出。绘制层不直接改后端，只把意图交回 `app`。
 #[derive(Debug, Default)]
@@ -86,8 +87,13 @@ const FIXED: [(Col, &str, f32, bool); 6] = [
 
 /// 按可用宽度排版。窄窗口下按固定顺序丢弃右侧列，而不是把每一列都压扁 ——
 /// 压扁后的「速度」列会显示成 `12…`，比不显示更糟。
-pub fn columns(width: f32) -> Vec<Column> {
-    let mut visible: Vec<(Col, &'static str, f32, bool)> = FIXED.to_vec();
+/// `hidden` 是用户主动隐藏的列（按 `SortKey` 标识），优先级高于自动丢弃。
+pub fn columns(width: f32, hidden: &BTreeSet<SortKey>) -> Vec<Column> {
+    let mut visible: Vec<(Col, &'static str, f32, bool)> = FIXED
+        .iter()
+        .copied()
+        .filter(|(col, _, _, _)| !hidden.contains(&col.sort_key()))
+        .collect();
     let fixed_sum = |cols: &[(Col, &'static str, f32, bool)]| -> f32 {
         cols.iter().map(|(_, _, w, _)| w + GAP).sum()
     };
@@ -123,7 +129,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Outcome {
     let mut outcome = Outcome::default();
     let p = theme::pal(ui);
     let width = ui.available_width();
-    let cols = columns(width);
+    let cols = columns(width, &state.hidden_cols);
 
     header(ui, state, &cols, width);
 
@@ -273,6 +279,54 @@ fn header(ui: &mut Ui, state: &mut UiState, cols: &[Column], width: f32) {
                 };
             }
         }
+        response.context_menu(|ui| header_menu(ui, state, column));
+    }
+}
+
+/// 表头右键菜单：本列过滤 + 快捷列显隐。用 `ui.interact` 拿到的是 `Response`，
+/// 在遍历完绘制后再弹菜单，避免菜单打开时改动正在绘制的列布局。
+fn header_menu(ui: &mut Ui, state: &mut UiState, column: &Column) {
+    let key = column.col.sort_key();
+    ui.label(egui::RichText::new(format!("过滤「{}」", column.label)).strong());
+    let entry = state.column_filters.entry(key).or_default();
+    let response = ui.text_edit_singleline(entry);
+    if response.changed() {
+        response.request_focus();
+    }
+    if ui.button("清除本列过滤").clicked() {
+        state.column_filters.remove(&key);
+        ui.close();
+    }
+    ui.separator();
+    ui.menu_button("显示的列", |ui| columns_menu(ui, state));
+}
+
+/// 列显隐勾选列表。`文件名` 是任务身份列，不允许隐藏。
+pub fn columns_menu(ui: &mut Ui, state: &mut UiState) {
+    let all = [
+        (SortKey::Name, "文件名"),
+        (SortKey::Category, "分类"),
+        (SortKey::State, "状态"),
+        (SortKey::Size, "大小"),
+        (SortKey::Progress, "进度"),
+        (SortKey::Speed, "速度"),
+        (SortKey::Eta, "剩余"),
+    ];
+    for (key, label) in all {
+        let mut shown = !state.hidden_cols.contains(&key);
+        let enabled = key != SortKey::Name;
+        let response = ui.add_enabled(enabled, egui::Checkbox::new(&mut shown, label));
+        if response.clicked() {
+            if shown {
+                state.hidden_cols.remove(&key);
+            } else {
+                state.hidden_cols.insert(key);
+            }
+        }
+    }
+    if ui.button("恢复全部列").clicked() {
+        state.hidden_cols.clear();
+        state.column_filters.clear();
     }
 }
 
@@ -619,7 +673,7 @@ mod tests {
 
     #[test]
     fn columns_fill_the_width_without_overlap() {
-        let cols = columns(1160.0);
+        let cols = columns(1160.0, &BTreeSet::new());
         assert_eq!(cols.len(), 7, "宽窗口应显示全部列");
         assert_eq!(cols[0].col, Col::Name);
         // 每列都在前一列右侧，且不重叠。
@@ -641,8 +695,8 @@ mod tests {
 
     #[test]
     fn narrow_width_drops_columns_instead_of_squeezing() {
-        let wide = columns(1160.0);
-        let narrow = columns(640.0);
+        let wide = columns(1160.0, &BTreeSet::new());
+        let narrow = columns(640.0, &BTreeSet::new());
         assert!(narrow.len() < wide.len(), "窄窗口必须丢列");
         // 丢的是末尾列，不是把名称压到不可读。
         assert_eq!(narrow[0].col, Col::Name);
@@ -650,6 +704,38 @@ mod tests {
         // 状态列永远保留：它是判断「任务怎么了」的必需信息。
         assert!(narrow.iter().any(|c| c.col == Col::State));
         assert!(!narrow.iter().any(|c| c.col == Col::Eta));
+    }
+
+    #[test]
+    fn hidden_columns_are_omitted_and_layout_reflows() {
+        let mut hidden = BTreeSet::new();
+        hidden.insert(SortKey::Speed);
+        hidden.insert(SortKey::Eta);
+        let cols = columns(1160.0, &hidden);
+        assert_eq!(cols.len(), 5, "隐藏两列后应只剩 5 列");
+        assert!(!cols.iter().any(|c| c.col == Col::Speed));
+        assert!(!cols.iter().any(|c| c.col == Col::Eta));
+        for pair in cols.windows(2) {
+            assert!(pair[0].x + pair[0].width <= pair[1].x, "隐藏列后不应重叠");
+        }
+    }
+
+    #[test]
+    fn hiding_all_optional_columns_keeps_name_only() {
+        let mut hidden = BTreeSet::new();
+        for key in [
+            SortKey::Category,
+            SortKey::State,
+            SortKey::Size,
+            SortKey::Progress,
+            SortKey::Speed,
+            SortKey::Eta,
+        ] {
+            hidden.insert(key);
+        }
+        let cols = columns(1160.0, &hidden);
+        assert_eq!(cols.len(), 1);
+        assert_eq!(cols[0].col, Col::Name, "文件名列永不可隐藏");
     }
 
     #[test]
@@ -663,7 +749,7 @@ mod tests {
 
     #[test]
     fn numeric_columns_are_right_aligned() {
-        let cols = columns(1160.0);
+        let cols = columns(1160.0, &BTreeSet::new());
         for col in cols {
             match col.col {
                 Col::Size | Col::Speed | Col::Eta => assert!(col.right, "{:?} 应右对齐", col.col),

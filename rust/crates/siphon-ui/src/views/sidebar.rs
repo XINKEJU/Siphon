@@ -64,6 +64,9 @@ pub fn show(
                 {
                     state.category = "finished".to_string();
                 }
+                if nav(ui, Icon::Clock, "最近下载", state.recent.len(), false).clicked() {
+                    actions.push(Action::OpenRecent);
+                }
 
                 ui.add_space(10.0);
                 theme::section_title(ui, "分类");

@@ -89,7 +89,7 @@ pub fn state_label(state: &str) -> &'static str {
         "pending" => "等待中",
         "active" => "下载中",
         "paused" => "已暂停",
-        "completed" => "已完成",
+        "completed" | "complete" => "已完成",
         "error" => "出错",
         "removed" => "已移除",
         _ => "未知状态",
@@ -120,6 +120,15 @@ pub fn category_label(key: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_label_accepts_both_control_plane_spellings() {
+        // /tasks 用 "completed"，/recent 的 MDM 契约用 "complete"，
+        // 两套来源都要显示成「已完成」，否则最近下载里全是「未知状态」。
+        assert_eq!(state_label("completed"), "已完成");
+        assert_eq!(state_label("complete"), "已完成");
+        assert_eq!(state_label("active"), "下载中");
+    }
 
     #[test]
     fn bytes_handles_units_and_unknown() {

@@ -34,6 +34,8 @@ pub enum Action {
     OpenFind,
     FindNext,
     OpenBatch,
+    OpenColumns,
+    OpenRecent,
     CheckUpdate,
     ToggleTheme,
     ZoomIn,
@@ -140,6 +142,12 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
             ui.separator();
             if item(ui, "队列…", "", true) {
                 actions.push(Action::OpenQueues);
+            }
+            if item(ui, "显示的列…", "", true) {
+                actions.push(Action::OpenColumns);
+            }
+            if item(ui, "最近下载…", "", true) {
+                actions.push(Action::OpenRecent);
             }
         });
 

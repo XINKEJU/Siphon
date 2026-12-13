@@ -22,11 +22,11 @@
 |---|---|---|---|---|---|---|
 | A1 | 顶部工具栏 | 8 槽 + 更多菜单，分组胶囊按钮（`ContentView+Toolbar.swift`） | `views/toolbar.rs:167`：添加/开始/暂停/移除/详情/队列/主题/设置/搜索；无 Add Torrent 直达、无 Stop All / Delete Completed 直达（后者在菜单里） | ⚠️ | P1 | UI 层补直达按钮 |
 | A2 | 任务表列数 | 14 列可排序/拖宽/显隐/每列过滤（`TaskTableView.swift`） | `views/task_table.rs:78`：7 列（文件名/分类/状态/大小/进度/速度/剩余）；`TaskView` 只有 12 字段，无添加时间/完成时间/来源/引擎/落点列 | ⚠️ | P1 | 需 `TaskView` 加字段 + 契约同步；UI 已支持列宽自适应与排序 |
-| A3 | 列显隐 / Columns 窗 | 表头右键过滤 + 14 列显隐窗 | ❌ 无列显隐/过滤 | ❌ | P1 | UI 层可加：显示列弹窗 + 每列过滤 |
+| A3 | 列显隐 / Columns 窗 | 表头右键过滤 + 14 列显隐窗 | ✅ 本轮补：表头右键「过滤本列 + 显示列」+ 视图菜单「显示的列…」窗；7 列可勾选（文件名恒显） | ✅ | P1 | 已完成，见 §6；列数受 `TaskView` 12 字段限制 |
 | A4 | Find 窗口 | `.searchable` + 查找下一个对话框 | ✅ 本轮补：`dialogs.rs::show_find` 独立查找窗 + 查找下一个（⌘F） | ✅ | P0 | 已完成，见 §6 |
 | A5 | 预览窗格 | 右侧预览（图片缩略图/ Finder 图标 + 大小进度来源） | ❌ 无；`app.rs:785` CentralPanel 只有任务表 | ❌ | P1 | UI 层加右侧可选预览面板 |
 | A6 | 拖放 / 批量 / 剪贴板批量 | 拖放 + ⌘B 剪贴板批量 + 序列生成器（上限 1000） | ✅ 本轮补：`app.rs::logic` 处理 dropped_files + `dialogs.rs::show_batch` 多行粘贴（⌘B，上限 1000、去重、跳过 # 注释）；序列生成器未做 | ⚠️ | P0 | 拖放/批量已完成，序列生成器留 P2，见 §6 |
-| A7 | Recent 视图 | 下载 → 最近下载…按 completedAt 倒序 | 后端 `/recent` 已实现（`control.rs:570`），UI 无入口 | ⚠️ | P1 | UI 层加 Recent 面板 |
+| A7 | Recent 视图 | 下载 → 最近下载…按 completedAt 倒序 | ✅ 本轮补：侧栏「最近下载」+ 视图菜单入口，`dialogs.rs::show_recent` 展示已完成历史 | ⚠️ | P1 | 已完成 UI；后端 `/recent` 按 `added` 排序且 `finished` 取当前时间（非真实完成时刻），无法严格按 completedAt 倒序 |
 | A8 | 完成分组通知 | 1.2 秒窗口合并 + 动作 | ❌ Rust 无通知系统（平台相关） | — | P2 | 需平台通知桥 |
 | A9 | 菜单结构 | 五菜单全动作 + 快捷键 | `views/toolbar.rs:15` 四菜单（文件/任务/视图/帮助，合并为两行） | ⚠️ | P2 | 已够用，非高频 |
 | A10 | 快捷键表窗口 | Help → 键盘快捷键窗口（20 个） | ✅ 本轮补：`dialogs.rs::show_shortcuts` + 帮助菜单入口（含 ⌘F/⌘B） | ✅ | P0 | 已完成，见 §6 |
@@ -90,10 +90,10 @@
 
 验证：`cargo test --workspace` 全绿（含 siphon-ui 44 单测 + 2 集成）；`cargo clippy -p siphon-ui --all-targets` 无新警告；Find 对话框经真机截图确认渲染正常。键盘快捷键因本机辅助访问未授权，无法用脚本注入，改用临时强制打开验证渲染后已撤销（无残留）。
 
-**P1（后续轮次）**
-- [ ] A3 列显隐 / 每列过滤
+**P1（第 2 轮已完成 A3/A7）**
+- [x] A3 列显隐/每列过滤：`model.rs` 用 `SortKey` 作列键存 `hidden_cols`/`column_filters`，`task_table.rs` 表头右键菜单 + `dialogs.rs::show_columns` 集中勾选窗；`UiState::visible()` 串联 AND 过滤；单测 4 项；真机截图验收（隐藏列重排、过滤后只剩匹配行）
+- [x] A7 Recent 面板：侧栏 + 视图菜单入口，`dialogs.rs::show_recent` 读 `/recent` 快照，独立绘制（DownloadInfo 刻意不含本地路径）；`format_day` 纯函数为日期列免 chrono；修复 `state_label` 不认 MDM `complete` 导致 recent 全显「未知状态」的缺陷；真机截图验收（空态 + 3 条数据态）
 - [ ] A5 预览窗格（需 TaskView 落点字段）
-- [ ] A7 Recent 面板（后端已就绪）
 - [ ] A1 工具栏 Add Torrent / Stop All 直达
 - [ ] A2 任务表扩列（需 TaskView 契约）
 - [ ] B2/B6 详情分 tab + BT 五 tab（需 TorrentDetail 契约）
