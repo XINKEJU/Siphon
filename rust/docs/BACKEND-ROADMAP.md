@@ -226,3 +226,24 @@
 - 已完成 / 已出错的种子拿不到文件列表（句柄已回收），要重新开始任务后才有。
 - `.torrent` 文件导入仍缺字节路由（UI 侧也没有文件对话框依赖）。
 - Windows / Linux 安装包、远程 HTTPS 配对、41 个偏好键设置存储：同前。
+
+### 第 5 轮：Rust 三平台 CI 从「从没绿过」到全绿（2026-12-13）
+
+第 3 轮加的 `.github/workflows/rust.yml` 首跑即红，此后逐轮修（每轮约 7 分钟）：
+
+| 平台 | 症状 | 性质 | 修法 |
+|---|---|---|---|
+| Windows | clippy 编译失败：`std::os::unix` 出现在测试代码里（`#!/bin/sh` 桩 + chmod、symlink、`/bin/sh -c` 子进程） | 测试代码也要编译（`--all-targets`） | 分别加 `#[cfg(all(test, unix))]` / `#[cfg(unix)]` / 整文件 `#![cfg(unix)]`；`control_plane.rs` 只把假 yt-dlp 那段与两条用例加 cfg，其余控制面用例三平台全跑 |
+| Ubuntu | `siphon-nm` CLI 往返用例写死 macOS 布局 | 测试写错 | 改为递归扫 `.json` 清单（不假设布局）；Windows 上跳过（会写真实 HKCU 注册表） |
+| Ubuntu | `siphon-update` 的 `install()` 在非 macOS 直接回 `Unsupported` | 测试写错 | 用例加 `#[cfg(target_os = "macos")]` |
+| Ubuntu | `settings_survive_a_restart` 依赖 `$HOME/Downloads` 存在 | 测试写错 | 测试把落点钉到临时目录里真实存在的子目录 |
+| Windows | `expand_tilde` 只认 `HOME` | **产品缺口** | 补 `USERPROFILE` 回退（与 manager / product 一致） |
+| Windows | `file://C:\Users\…` 里没有正斜杠，整段被当成 authority → 端口解析失败，**本地导入一律 `MalformedUrl`** | **产品缺口** | `normalize` 入口加 `windows_file_url()`：盘符开头的反斜杠路径归一成 `file:///C:/…`；UNC 刻意不猜，保持原样如实报错 |
+
+顺带：`control_plane` 的 `call()` 读超时 5s → 20s（全工作区并行跑时偶发 panic）。
+
+**验证**：`verify`（macOS Swift 门禁）与 `rust`（ubuntu / macos / windows × fmt / clippy / test）
+在 `099ba7a` 上同时全绿；本机 `cargo test --workspace` 1217 项全绿。
+
+**教训**：本机只有 macOS，跨平台失败只有 CI 能暴露 —— 新加 CI 必须盯首轮结果；
+「测试失败」要先判是测试写错还是产品真缺口（这次 `expand_tilde` 与 `file://` 都是后者）。
