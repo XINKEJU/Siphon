@@ -50,7 +50,6 @@ struct BrowserExtensionSettingsView: View {
                     Button("重新检测") {
                         diagnosticsNonce &+= 1
                     }
-                    .controlSize(.small)
                 }
                 AdvancedDetails("高级：连接状态与技术参数") {
                     BrowserExtensionDiagnosticsView()
@@ -99,7 +98,6 @@ struct BrowserExtensionSettingsView: View {
                     Button("去设置") {
                         if let onOpenFileTypes { onOpenFileTypes() }
                     }
-                    .controlSize(.small)
                     .disabled(onOpenFileTypes == nil)
                     Spacer()
                 }

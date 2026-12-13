@@ -19,7 +19,7 @@ struct SettingsQueuesView: View {
                     Text("最多同时下载：\(store.queues.globalConcurrent) 个")
                 }
                 Text(MDMI18n.t("所有队列共享这个上限；每个队列还能单独设置数量和时间段。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section(MDMI18n.t("队列")) {
@@ -50,7 +50,7 @@ struct SettingsQueuesView: View {
 
             Section {
                 Text(MDMI18n.t("任务按优先级排队；给队列设置的速度上限会平均分给队列里的下载。时间段可以跨午夜，例如 23 点到次日 7 点。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -93,30 +93,17 @@ private struct QueueEditorRow: View {
                      ? "队列总限速：\(queue.speedLimit / 1024) KB/s"
                      : "队列总限速：不限")
             }
-            HStack {
-                TextField("开始小时（0–23，留空不限）", text: hourBinding(\.startHour))
-                    .textFieldStyle(.roundedBorder)
-                TextField("结束小时（0–23）", text: hourBinding(\.endHour))
-                    .textFieldStyle(.roundedBorder)
-            }
-            HStack(spacing: 6) {
-                ForEach(0..<7, id: \.self) { index in
-                    let day = index + 1
-                    Toggle(["日", "一", "二", "三", "四", "五", "六"][index], isOn: Binding(
-                        get: { queue.daysOfWeek.isEmpty || queue.daysOfWeek.contains(day) },
-                        set: { on in
-                            var days = queue.daysOfWeek.isEmpty ? Set(1...7) : queue.daysOfWeek
-                            if on { days.insert(day) } else { days.remove(day) }
-                            queue.daysOfWeek = days.count == 7 ? [] : days
-                        }))
-                    .toggleStyle(.button)
-                    .controlSize(.mini)
-                }
-            }
+            TextField("开始小时（0–23，留空不限）", text: hourBinding(\.startHour))
+                .textFieldStyle(.roundedBorder)
+            TextField("结束小时（0–23）", text: hourBinding(\.endHour))
+                .textFieldStyle(.roundedBorder)
+            SettingsWeekdayChips(days: Binding(
+                get: { queue.daysOfWeek },
+                set: { queue.daysOfWeek = $0 }))
             Text("当前时段：\(queue.startHour.map(String.init) ?? "不限") – \(queue.endHour.map(String.init) ?? "不限")；填 0–23 之间的小时，开始与结束相同视为全天。")
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.caption2).foregroundStyle(.secondary)
             Text(MDMI18n.t("星期不勾选 = 每天；跨零点按开始那天计算。时段/星期外队列内的待下载任务不会启动。"))
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.caption2).foregroundStyle(.secondary)
         } label: {
             HStack {
                 Text(queue.name.isEmpty ? "未命名队列" : queue.name)

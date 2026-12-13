@@ -57,6 +57,33 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
+    /// One line under the pane title explaining what the page is for.
+    ///
+    /// It lives here, not in the page body, so every page grows the same
+    /// header block and no page can drift into a different layout rhythm.
+    var subtitle: String {
+        switch self {
+        case .general: return MDMI18n.t("下载位置、后台运行、文件处理、系统集成与自动化。")
+        case .saveTo: return MDMI18n.t("按文件类型把下载自动放进不同文件夹，只影响新下载。")
+        case .fileTypes: return MDMI18n.t("这里决定哪些下载会自动交给 Siphon，改动立即生效。")
+        case .downloads: return MDMI18n.t("进度窗口、完成动作与新建下载的默认行为。")
+        case .sounds: return MDMI18n.t("下载完成或失败时，可以用系统通知或提示音提醒你。")
+        case .regional: return MDMI18n.t("选择界面语言、配色主题和显示大小。")
+        case .browserExtension: return MDMI18n.t("连接状态、接管范围与接管的浏览器。")
+        case .sitesLogins: return MDMI18n.t("管理剪贴板链接、视频解析与站点规则。")
+        case .connection: return MDMI18n.t("默认连接数、按主机的例外、超时与重试。")
+        case .proxySocks: return MDMI18n.t("设置下载时使用的网络代理。")
+        case .remote: return MDMI18n.t("让 Siphon 接收来自浏览器或自动化工具的任务。")
+        case .speed: return MDMI18n.t("限速、临时减速与下载太慢时的处理。")
+        case .queues: return MDMI18n.t("并发数量、队列优先级与生效时段。")
+        case .accounts: return MDMI18n.t("账号与令牌只保存在系统钥匙串，不会出现在列表或日志里。")
+        case .archives: return MDMI18n.t("下载完成后自动解压，或运行你确认过的命令。")
+        case .integration: return MDMI18n.t("外部工具、Webhook、RSS、BT 增强与插件。")
+        case .gateway: return MDMI18n.t("IPFS 网关、S3 兼容存储与 libcurl 路径。")
+        case .about: return MDMI18n.t("版本信息、作者与软件更新。")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .general: return "gearshape"

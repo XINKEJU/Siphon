@@ -25,41 +25,57 @@ struct GatewaySettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(MDMI18n.t("IPFS / IPNS 网关")) {
-                TextField("网关地址", text: $ipfsGateway,
-                          prompt: Text(MDMI18n.t("https://ipfs.io 或 http://127.0.0.1:8080")))
-                    .textFieldStyle(.roundedBorder)
+                LabeledContent(MDMI18n.t("网关地址")) {
+                    TextField("", text: $ipfsGateway,
+                              prompt: Text(MDMI18n.t("https://ipfs.io 或 http://127.0.0.1:8080")))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
                 Text(MDMI18n.t("ipfs:// 与 ipns:// 会重写为 <网关>/ipfs/<CID> 后交给原生 HTTP 引擎拉取。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(MDMI18n.t("S3 兼容对象存储")) {
-                TextField("Endpoint（仅主机名）", text: $s3Endpoint,
-                          prompt: Text("s3.amazonaws.com / localhost:9000"))
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    TextField("区域", text: $s3Region, prompt: Text("us-east-1"))
-                        .textFieldStyle(.roundedBorder)
-                    TextField("访问密钥", text: $s3AccessKey)
+                LabeledContent("Endpoint") {
+                    TextField("", text: $s3Endpoint,
+                              prompt: Text("s3.amazonaws.com / localhost:9000"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                 }
-                SecureField("Secret Key（存入钥匙串）", text: $s3SecretKey)
-                    .textFieldStyle(.roundedBorder)
+                LabeledContent(MDMI18n.t("区域")) {
+                    TextField("", text: $s3Region, prompt: Text("us-east-1"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                LabeledContent(MDMI18n.t("访问密钥")) {
+                    TextField("", text: $s3AccessKey)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                LabeledContent("Secret Key") {
+                    SecureField("", text: $s3SecretKey)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
                 Toggle(MDMI18n.t("使用 HTTPS"), isOn: $s3UseHTTPS)
                 Text(MDMI18n.t("s3://bucket/key 会生成 AWS SigV4 预签名 URL。兼容 AWS S3、MinIO、Cloudflare R2、Wasabi、Backblaze B2。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("libcurl") {
-                TextField("curl 可执行文件", text: $curlPath)
-                    .textFieldStyle(.roundedBorder)
+                LabeledContent(MDMI18n.t("curl 可执行文件")) {
+                    TextField("", text: $curlPath, prompt: Text("/usr/bin/curl"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
                 Text(MDMI18n.t("用于 FTPS / SMB / TFTP / Gopher / RTSP 等协议。留空则使用 /usr/bin/curl。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                HStack {
+                HStack(spacing: 10) {
                     Button(settingsSaved ? "已保存" : "保存设置") { saveGatewaySettings() }
-                        .controlSize(.small)
                     if settingsSaved {
                         Text(MDMI18n.t("已生效")).font(.caption).foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 0)
                 }
             }
         }

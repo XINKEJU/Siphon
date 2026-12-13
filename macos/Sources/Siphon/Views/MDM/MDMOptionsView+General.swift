@@ -17,17 +17,14 @@ struct MDMSaveToPage: View {
     private var isGeneral: Bool { selectedKey == MDMCategory.general.rawValue }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("按文件类型把下载自动放进不同文件夹。改动只影响新下载，已下载的文件不会移动。")
-
-            MDMSection("保存位置") {
-                HStack(spacing: 8) {
-                    Picker("分类", selection: $selectedKey) {
-                        ForEach(categories) { cat in
-                            Text(cat.name).tag(cat.key)
-                        }
+        Form {
+            Section("保存位置") {
+                Picker("分类", selection: $selectedKey) {
+                    ForEach(categories) { cat in
+                        Text(cat.name).tag(cat.key)
                     }
-                    .frame(maxWidth: 240)
+                }
+                HStack(spacing: 8) {
                     Button(MDMI18n.t("新建…")) {
                         editor = CategoryDraft(
                             category: UserCategory(key: UUID().uuidString, name: "",
@@ -42,51 +39,45 @@ struct MDMSaveToPage: View {
                     .disabled(selected == nil)
                     Spacer()
                 }
-
                 if let cat = selected {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("自动放入「\(cat.name)」分类的文件类型")
-                            .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("文件类型") {
                         Text(cat.extensions.isEmpty ? "（无，按扩展名不归类）"
                                                    : cat.extensions.joined(separator: "  "))
                             .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                             .textSelection(.enabled)
                     }
-                    Divider()
-                    Text(isGeneral ? "「通用」分类的下载目录（根目录）"
-                                   : "「\(cat.name)」分类的默认目录（相对根目录）")
-                        .font(.caption).foregroundStyle(.secondary)
                     if isGeneral {
-                        HStack {
-                            Text(store.downloadDirectory.path)
-                                .lineLimit(1).truncationMode(.middle)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button(MDMI18n.t("浏览…")) { chooseRoot() }
+                        LabeledContent("下载文件夹") {
+                            HStack(spacing: 8) {
+                                Text(store.downloadDirectory.path)
+                                    .lineLimit(1).truncationMode(.middle)
+                                    .foregroundStyle(.secondary)
+                                Button(MDMI18n.t("浏览…")) { chooseRoot() }
+                            }
                         }
                     } else {
                         TextField("子目录（留空则存到根目录）", text: folderBinding(cat))
                             .textFieldStyle(.roundedBorder)
                     }
                 }
-
-                Divider()
                 Toggle(MDMI18n.t("把每个下载都保存到「通用」分类的文件夹"), isOn: $oneFolder)
                     .onChange(of: oneFolder) { _, new in
                         UserDefaults.standard.set(new, forKey: "Siphon.oneDownloadFolder")
                     }
                 Text(MDMI18n.t("开启后所有分类的下载都落在根目录；分类仍用于列表归类，已有任务保持原位。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
-            MDMSection("下载文件的安全标记") {
+            Section("下载文件的安全标记") {
                 Toggle(MDMI18n.t("按服务器提供的日期设置文件创建时间"), isOn: $setServerCreationDate)
                 Toggle(MDMI18n.t("打开下载的文件时提示安全警告"), isOn: $quarantineDownloads)
                 Text(MDMI18n.t("开启后首次打开被下载的文件时，系统会像对待 Safari / Chrome 下载一样提示安全警告。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
-            MDMSection("下载过程") {
+            Section("下载过程") {
                 Text(MDMI18n.t("下载中的文件直接写入目标文件夹，完成后自动改名，不需要额外整理。"))
                     .font(.caption).foregroundStyle(.secondary)
                 AdvancedDetails("高级：临时文件与磁盘空间检查") {
@@ -96,12 +87,11 @@ struct MDMSaveToPage: View {
                 }
             }
 
-            HStack {
+            Section {
                 Button(MDMI18n.t("恢复内置分类")) { restoreAsk = true }
-                Spacer()
             }
-            .font(.caption)
         }
+        .formStyle(.grouped)
         .sheet(item: $editor) { draft in
             CategoryEditorSheet(draft: draft) { key in
                 selectedKey = key
@@ -192,14 +182,14 @@ struct CategoryEditorSheet: View {
                 .disabled(draft.category.key == MDMCategory.general.rawValue)
             if draft.category.key == MDMCategory.general.rawValue {
                 Text(MDMI18n.t("「通用」分类始终使用下载根目录，子目录固定为空。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             TextField("扩展名，逗号分隔（如 zip, rar）", text: $extensions)
                 .textFieldStyle(.roundedBorder)
                 .font(.caption.monospaced())
             Toggle(MDMI18n.t("此类新下载自动开始"), isOn: $autoStart)
             Text(MDMI18n.t("文件类型在保存后立即用于归类新任务；已下载的文件不会被移动。"))
-                .font(.caption).foregroundStyle(.tertiary)
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if !draft.isNew, !draft.category.isBuiltin {
                     Button(MDMI18n.t("删除"), role: .destructive) {

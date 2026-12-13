@@ -44,10 +44,8 @@ struct MDMFileTypesPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            MDMPageIntro("这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。")
-
-            MDMSection(MDMI18n.t("自动接管的文件类型")) {
+        Form {
+            Section(MDMI18n.t("自动接管的文件类型")) {
                 HStack {
                     Label("\(enabled.count) 种类型已接管", systemImage: "checkmark.seal")
                         .font(.caption).foregroundStyle(.secondary)
@@ -85,20 +83,20 @@ struct MDMFileTypesPage: View {
                     .padding(.top, 2)
                 }
 
-                HStack(spacing: 8) {
-                    TextField("添加类型，例如 ISO", text: $newType)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 200)
-                        .onSubmit { addType() }
+                TextField("添加类型，例如 ISO", text: $newType)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { addType() }
+                HStack(spacing: 10) {
                     Button(MDMI18n.t("添加")) { addType() }
                         .disabled(normalizedNewType.isEmpty)
+                    Text(MDMI18n.t("点标签切换是否接管")).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Text(MDMI18n.t("点标签切换是否接管")).font(.caption).foregroundStyle(.tertiary)
                 }
             }
 
-            MDMSection("这些网站不自动接管") {
-                TextField("example.com *.example.com", text: $excludedSites)
+            Section("这些网站不自动接管") {
+                TextField("要排除的站点", text: $excludedSites,
+                          prompt: Text("example.com *.example.com"))
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: excludedSites) { _, new in
                         BrowserCaptureRules.excludedSites = new
@@ -109,11 +107,11 @@ struct MDMFileTypesPage: View {
                         BrowserCaptureRules.excludedSites = ""
                     }
                     Spacer()
-                    Text(MDMI18n.t("用空格分开，子网站同样生效")).font(.caption).foregroundStyle(.tertiary)
+                    Text(MDMI18n.t("用空格分开，子网站同样生效")).font(.caption).foregroundStyle(.secondary)
                 }
             }
 
-            MDMSection("这些具体链接不自动接管") {
+            Section("这些具体链接不自动接管") {
                 HStack {
                     Text(addresses.isEmpty ? "尚未添加地址" : "已添加 \(addresses.count) 条地址")
                         .font(.caption).foregroundStyle(.secondary)
@@ -122,19 +120,22 @@ struct MDMFileTypesPage: View {
                 }
             }
 
-            MDMSection("最小文件大小") {
-                HStack {
-                    Text(MDMI18n.t("小于"))
-                    TextField("0", value: $minKb, format: .number)
-                        .textFieldStyle(.roundedBorder).frame(width: 86)
-                        .onChange(of: minKb) { _, new in BrowserCaptureRules.minKb = max(0, new) }
-                    Text(MDMI18n.t("KB 的文件留给浏览器（0 = 全部接管）"))
-                    Spacer()
+            Section("最小文件大小") {
+                LabeledContent(MDMI18n.t("小于")) {
+                    HStack(spacing: 6) {
+                        TextField("", value: $minKb, format: .number)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 72)
+                            .onChange(of: minKb) { _, new in BrowserCaptureRules.minKb = max(0, new) }
+                        Text("KB").foregroundStyle(.secondary)
+                    }
                 }
                 Text(MDMI18n.t("收据、图标这类小文件不弹下载面板。"))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .formStyle(.grouped)
         .sheet(isPresented: $editingAddresses) {
             MDMAddressListSheet(addresses: $addresses)
         }

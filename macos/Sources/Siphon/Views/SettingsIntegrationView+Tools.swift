@@ -13,19 +13,17 @@ struct ExternalToolsSection: View {
         Section {
             ForEach(ExternalTool.allCases) { tool in
                 toolRow(tool)
-                Divider()
             }
             if let message {
                 Text(message).font(.caption).foregroundStyle(.orange)
                     .textSelection(.enabled)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Button(MDMI18n.t("重新检测")) { refresh() }
-                    .controlSize(.small)
-                Spacer()
-                Text(MDMI18n.t("工具安装在应用包之外，更新 Siphon 不会删除。"))
-                    .font(.caption2).foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
             }
+            Text(MDMI18n.t("工具安装在应用包之外，更新 Siphon 不会删除。"))
+                .font(.caption).foregroundStyle(.secondary)
         } header: {
             Label(MDMI18n.t("外部工具"), systemImage: "hammer.and.screwdriver")
         }
@@ -75,7 +73,6 @@ struct ExternalToolsSection: View {
                 HStack(spacing: 8) {
                     if tool.supportsDirectInstall {
                         Button(MDMI18n.t("一键安装")) { install(tool) }
-                            .controlSize(.small)
                     }
                     if !tool.supportsDirectInstall,
                        ExternalTool.homebrewPath() != nil {
@@ -84,31 +81,29 @@ struct ExternalToolsSection: View {
                                 message = MDMI18n.t("未检测到 Homebrew，请复制安装命令手动执行。")
                             }
                         }
-                        .controlSize(.small)
                     }
                     Button(MDMI18n.t("复制安装命令")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(tool.installCommand,
                                                       forType: .string)
                     }
-                    .controlSize(.small)
                     Link(MDMI18n.t("打开官网"), destination: tool.homePage)
-                        .controlSize(.small)
                 }
             }
 
-            HStack(spacing: 6) {
-                TextField(MDMI18n.t("自定义路径（可选）"),
-                          text: pathDraft(for: tool))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                Button(MDMI18n.t("保存")) {
-                    var mutable = tool
-                    mutable.customPath = pathDrafts[tool.id] ?? ""
-                    refresh()
+            LabeledContent(MDMI18n.t("自定义路径（可选）")) {
+                HStack(spacing: 8) {
+                    TextField("", text: pathDraft(for: tool))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    Button(MDMI18n.t("保存")) {
+                        var mutable = tool
+                        mutable.customPath = pathDrafts[tool.id] ?? ""
+                        refresh()
+                    }
+                    .disabled((pathDrafts[tool.id] ?? "") == (tool.customPath ?? ""))
                 }
-                .controlSize(.small)
-                .disabled((pathDrafts[tool.id] ?? "") == (tool.customPath ?? ""))
             }
         }
         .padding(.vertical, 4)

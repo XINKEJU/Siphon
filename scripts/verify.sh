@@ -673,7 +673,7 @@ start = page.index("struct MDMArchivesPage")
 end = page.find("\nstruct ", start + 10)
 body = page[start:] if end < 0 else page[start:end]
 status = body.find("Text(archiveStatus)")
-command_section = body.find('MDMSection(MDMI18n.t("完成后处理命令"))')
+command_section = body.find('Section(MDMI18n.t("完成后处理命令"))')
 if status < 0 or command_section < 0 or status > command_section:
     sys.exit("FAIL  archive status is not shown above the post-process section")
 PY
@@ -715,13 +715,15 @@ grep -q 'mdmSelectAll' macos/Sources/Siphon/SiphonApp.swift || {
     echo "Select All menu command is missing" >&2; exit 1; }
 grep -Fq 'store.selectAll(visible.map(\.id))' macos/Sources/Siphon/Views/TaskListView.swift || {
     echo "Select All does not respect the active filter" >&2; exit 1; }
-# 4) Notification switch: three entry points, one preference. Local @State copies
-#    used to disagree until the window was reopened.
-[[ $(grep -l '@AppStorage("Siphon.notificationsEnabled")' \
-      macos/Sources/Siphon/Views/SettingsIntegrationView.swift \
-      macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift \
-      macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift | wc -l | tr -d ' ') -eq 3 ]] || {
-    echo "notification switch no longer shares one @AppStorage source" >&2; exit 1; }
+# 4) Notification switch: one preference, one home. It used to be exposed on
+#    three pages (integration tab, downloads, sounds) with three copies that
+#    disagreed until the window was reopened; 声音页 is the only owner now.
+[[ $(grep -rl '@AppStorage("Siphon.notificationsEnabled")' \
+      macos/Sources/Siphon/Views | wc -l | tr -d ' ') -eq 1 ]] || {
+    echo "notification switch is exposed on more than one page" >&2; exit 1; }
+grep -q '@AppStorage("Siphon.notificationsEnabled")' \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift || {
+    echo "notification switch left the sounds page" >&2; exit 1; }
 ! grep -rq 'set(.*forKey: "Siphon.notificationsEnabled")' macos/Sources/Siphon/Views || {
     echo "a view still writes the notification pref by hand" >&2; exit 1; }
 # 5) Global seeding upload cap: UI → store → aria2, and re-applied after restart
@@ -997,7 +999,7 @@ grep -q 'SubtitleChoice.savedDefault.languages' macos/Sources/Siphon/Managers/Do
     echo "default subtitles are not injected at enqueueMedias" >&2; exit 1; }
 grep -q 'options\["Siphon.Subtitles"\] = subtitleChoice.languages ?? ""' macos/Sources/Siphon/Views/AddTaskView.swift || {
     echo "explicit no-subtitle choice would be overridden by the default" >&2; exit 1; }
-grep -q 'Picker(MDMI18n.t("新任务默认字幕"), selection: $subtitleChoice)' macos/Sources/Siphon/Views/SettingsIntegrationView+Basics.swift || {
+grep -q 'Picker(MDMI18n.t("新任务默认字幕"), selection: $subtitleChoice)' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift || {
     echo "default subtitle picker missing from settings" >&2; exit 1; }
 # Hard-coded UI strings never reach the 90+ shipping catalogs. The ratchet lets
 # the number fall but not grow: new user-visible text must go through MDMI18n.t.
@@ -1082,7 +1084,7 @@ grep -q "page_btnToken" macos/Resources/BrowserExtension/page.js
 grep -q "DownloadPopupController.shared.present" macos/Sources/Siphon/Managers/DownloadStore/*.swift macos/Sources/Siphon/Managers/DownloadStore/Control/*.swift macos/Sources/Siphon/Managers/DownloadStore/Services/*.swift
 grep -q "nonactivatingPanel" macos/Sources/Siphon/Managers/DownloadPopupController.swift
 grep -q "segmentSnapshot(for: taskID)" macos/Sources/Siphon/Views/DownloadPopupView*.swift
-grep -q "DownloadPopupController.PrefKey.onDownload" macos/Sources/Siphon/Views/SettingsGeneralView.swift
+grep -q "DownloadPopupController.PrefKey.onDownload" macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift
 ! sed -n '/case "add":/,/case "pause":/p' macos/Sources/Siphon/AppDelegate.swift | grep -q "showMainWindow"
 # The panel content must stay fully opaque: a transparent底板 lets the desktop
 # bleed through and makes the compact window look like floating frosted glass.
@@ -1275,7 +1277,7 @@ grep -q "143" macos/Sources/Siphon/Views/MDM/CategoryTreeView.swift
 grep -q 'case fileName, queue, size, status, timeLeft, transferRate, lastTry' macos/Sources/Siphon/Views/TaskTableView*.swift
 grep -q "case description, added, source, peers, shareRatio, uploadSpeed, saveTo" macos/Sources/Siphon/Views/TaskTableView*.swift
 grep -q 'case connection, proxySocks, remote' macos/Sources/Siphon/Views/SettingsSection.swift
-grep -q 'case .proxySocks: card(MDMProxySocksPage())' macos/Sources/Siphon/Views/SettingsView.swift
+grep -q 'case .proxySocks: MDMProxySocksPage()' macos/Sources/Siphon/Views/SettingsView.swift
 grep -q "case status, events, limiter, completion" macos/Sources/Siphon/Views/MDM/MDMProgress*.swift macos/Sources/Siphon/Views/MDM/MDMProgressView*.swift
 grep -q "func mdmRecentAnswer" macos/Sources/Siphon/MDM/StoreMDMBridge.swift
 grep -q 'case ("GET", "/recent")' macos/Sources/Siphon/Managers/DownloadStore/*.swift macos/Sources/Siphon/Managers/DownloadStore/Control/*.swift macos/Sources/Siphon/Managers/DownloadStore/Services/*.swift
@@ -1487,21 +1489,88 @@ echo "PASS  user-friendly settings guards"
 
 echo
 echo "== settings visual consistency guards =="
-# Every Options page uses one skeleton: MDMPageIntro + MDMSection cards.
-# A second visual system (Form, glassCard, or an ad-hoc rounded card) must not
+# One container, one row rhythm. Every pane is a native grouped `Form`; the
+# MDM card boxes (`MDMSection`) are gone, and a second visual system must not
 # creep back in, or switching tabs changes the whole look again.
-grep -Fq 'struct MDMPageIntro' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'init(_ text: String) { self.text = text }' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+! grep -rq 'MDMSection(' macos/Sources/Siphon/Views
+! grep -rq 'MDMPageIntro(' macos/Sources/Siphon/Views
+! grep -Fq 'func card<Content: View>' macos/Sources/Siphon/Views/SettingsView.swift
+grep -Fq '.formStyle(.grouped)' macos/Sources/Siphon/Views/SettingsView.swift
+# Every pane opens with the same header: symbol, title, one sentence. The
+# sentence comes from SettingsSection so no page can start differently.
+grep -Fq 'private var pageHeader: some View' macos/Sources/Siphon/Views/SettingsView.swift
+grep -Fq 'Text(active.subtitle)' macos/Sources/Siphon/Views/SettingsView.swift
+grep -Fq 'var subtitle: String' macos/Sources/Siphon/Views/SettingsSection.swift
+# The eleven MDM-era panes are forms now, not gray boxes.
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+General.swift
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+FileTypes.swift
 grep -Fq 'Section("连接状态")' macos/Sources/Siphon/Views/BrowserExtensionSettingsView.swift
-grep -Fq 'MDMSection(MDMI18n.t("通知")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection(MDMI18n.t("事件提示音")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection(MDMI18n.t("语言与外观")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection(MDMI18n.t("连接方式")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-grep -Fq 'MDMSection(MDMI18n.t("网盘加速解析")' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-! grep -q '        Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-! grep -q 'formStyle(.grouped)' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-! grep -q 'glassCard' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
-! grep -q 'RoundedRectangle(cornerRadius: 10)' macos/Sources/Siphon/Views/MDM/MDMOptionsView*.swift
+grep -Fq 'Section(MDMI18n.t("事件提示音")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'Section(MDMI18n.t("语言与外观")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'Section(MDMI18n.t("连接方式")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'Section(MDMI18n.t("网盘加速解析")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+# One picker style and one control size: macOS draws `.menu` as a pop-up, and a
+# stray `.segmented` inside an ordinary row made two pages disagree. The window
+# footer's 简洁/高级 segmented control is chrome, so SettingsView is excluded.
+! grep -q 'pickerStyle(.segmented)' \
+    macos/Sources/Siphon/Views/SettingsGeneralView.swift \
+    macos/Sources/Siphon/Views/SettingsSpeedView.swift \
+    macos/Sources/Siphon/Views/SettingsQueuesView.swift \
+    macos/Sources/Siphon/Views/SettingsAboutView.swift \
+    macos/Sources/Siphon/Views/SettingsGatewayView.swift \
+    macos/Sources/Siphon/Views/SettingsIntegrationView.swift \
+    macos/Sources/Siphon/Views/SettingsIntegrationView+*.swift \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+*.swift
+! grep -q 'controlSize(.mini)' \
+    macos/Sources/Siphon/Views/SettingsGeneralView.swift \
+    macos/Sources/Siphon/Views/SettingsSpeedView.swift \
+    macos/Sources/Siphon/Views/SettingsQueuesView.swift \
+    macos/Sources/Siphon/Views/SettingsAboutView.swift \
+    macos/Sources/Siphon/Views/MDM/MDMOptionsView+*.swift
+# 星期多选只有一个实现，通用页与队列页共用同一个控件。
+grep -Fq 'struct SettingsWeekdayChips' macos/Sources/Siphon/Views/SettingsControls.swift
+grep -Fq 'SettingsWeekdayChips(days: Binding(' macos/Sources/Siphon/Views/SettingsGeneralView.swift
+grep -Fq 'SettingsWeekdayChips(days: Binding(' macos/Sources/Siphon/Views/SettingsQueuesView.swift
+# 标签在左、控件在右。旧写法把标签和输入框塞进同一个 HStack
+# （`Text("做种比"); TextField(…)`），同一个页面里控件位置左右不一；
+# 分号粘连的语句一律不允许，短输入行必须是 `LabeledContent`。
+! grep -rEq 'Text\(MDMI18n\.t\("[^"]*"\)\);' macos/Sources/Siphon/Views
+grep -Fq 'LabeledContent(MDMI18n.t("做种比"))' macos/Sources/Siphon/Views/SettingsIntegrationView+Integrations.swift
+grep -Fq 'LabeledContent(MDMI18n.t("做种时长（分）"))' macos/Sources/Siphon/Views/SettingsIntegrationView+Integrations.swift
+grep -Fq 'LabeledContent(MDMI18n.t("当前可用 Tracker"))' macos/Sources/Siphon/Views/SettingsIntegrationView+Integrations.swift
+grep -Fq 'LabeledContent(MDMI18n.t("BT 监听端口"))' macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
+grep -Fq 'LabeledContent(MDMI18n.t("地址"))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'LabeledContent(MDMI18n.t("端口"))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'LabeledContent(MDMI18n.t("网关地址"))' macos/Sources/Siphon/Views/SettingsGatewayView.swift
+grep -Fq 'LabeledContent(MDMI18n.t("访问密钥"))' macos/Sources/Siphon/Views/SettingsGatewayView.swift
+# 插件行的开关也必须在行尾（和其他开关一致），不能缩到行首。
+! grep -Fq 'HStack(alignment: .top) {' macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
+# 自定义提示音按钮的标题曾因 `files[event].map` 对空字符串取值而变成空白灰块。
+! grep -Fq 'files[event].map {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+grep -Fq 'fileButtonTitle(for: event)' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
+# 分组表单的每一行自带分隔线，行间再插 `Divider()` 会画出双线。
+! grep -q 'Divider()' \
+    macos/Sources/Siphon/Views/SettingsQueuesView.swift \
+    macos/Sources/Siphon/Views/SettingsGatewayView.swift \
+    macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift \
+    macos/Sources/Siphon/Views/SettingsIntegrationView+Integrations.swift \
+    macos/Sources/Siphon/Views/SettingsIntegrationView+Tools.swift
+# A setting lives on exactly one page: the duplicated sections (clipboard,
+# yt-dlp, local API, proxy, site rules, archive, per-host, notifications, popup,
+# concurrency, duplicate links, hourly quota) used to show the same switch on
+# two pages with different neighbours.
+! grep -q 'var proxySection' macos/Sources/Siphon/Views/SettingsIntegrationView*.swift
+! grep -q 'var clipboardSection' macos/Sources/Siphon/Views/SettingsIntegrationView*.swift
+! grep -q 'var archiveSection' macos/Sources/Siphon/Views/SettingsIntegrationView*.swift
+! grep -q 'var perHostSection' macos/Sources/Siphon/Views/SettingsIntegrationView*.swift
+! grep -q '同时下载数量' macos/Sources/Siphon/Views/SettingsGeneralView.swift
+! grep -q 'MDMI18n.t("下载弹窗")' macos/Sources/Siphon/Views/SettingsGeneralView.swift
+! grep -q 'Section(MDMI18n.t("重复链接"))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift
+! grep -q 'Section(MDMI18n.t("下载限额"))' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift
+grep -Fq 'Section(MDMI18n.t("下载限额"))' macos/Sources/Siphon/Views/SettingsSpeedView.swift
 # The ⌘, window is uniformly Form + grouped; no glass controls in any tab.
 grep -Fq '.formStyle(.grouped)' macos/Sources/Siphon/Views/SettingsAboutView.swift
 ! grep -q 'glassCard' macos/Sources/Siphon/Views/SettingsAboutView.swift
@@ -1535,9 +1604,11 @@ PY
 grep -Fq 'List(selection: $selection)' macos/Sources/Siphon/Views/SettingsView.swift
 grep -Fq 'ForEach(SettingsGroup.allCases)' macos/Sources/Siphon/Views/SettingsView.swift
 grep -Fq '.listStyle(.sidebar)' macos/Sources/Siphon/Views/SettingsView.swift
-# MDM card pages need the outer ScrollView; Form pages must not get a second one.
-grep -Fq 'private func card<Content: View>(_ page: Content) -> some View {' macos/Sources/Siphon/Views/SettingsView.swift
-! grep -Fq 'case .general: card(' macos/Sources/Siphon/Views/SettingsView.swift
+# Every pane is its own `Form`; no outer ScrollView/`card` wrapper may come back,
+# or a pane would scroll inside a scroll view again.
+! grep -Fq 'private func card<Content: View>' macos/Sources/Siphon/Views/SettingsView.swift
+! grep -Fq 'ScrollView {' macos/Sources/Siphon/Views/SettingsView.swift
+! grep -Fq 'card(MDM' macos/Sources/Siphon/Views/SettingsView.swift
 # The primary action must still auto-enable capture (first-run reachability).
 grep -Fq 'if !store.browserCaptureEnabled { store.setBrowserCaptureEnabled(true) }' macos/Sources/Siphon/Views/BrowserExtensionInstallPanel.swift
 # Opening Settings from code must go through the menu item first. Trusting

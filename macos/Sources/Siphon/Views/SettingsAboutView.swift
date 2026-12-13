@@ -54,7 +54,7 @@ struct AboutSettingsView: View {
                 Text(MDMI18n.t("问题反馈与新版本发布都在 GitHub 上。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(MDMI18n.t("许可证：MIT。aria2 以独立进程调用，不随本应用分发。"))
-                    .font(.caption2).foregroundStyle(.tertiary)
+                    .font(.caption2).foregroundStyle(.secondary)
             }
 
             Section(MDMI18n.t("软件更新")) {
@@ -74,7 +74,6 @@ struct AboutSettingsView: View {
                             Task { await updater.downloadAndInstall() }
                         }
                         .disabled(updater.installing)
-                        .controlSize(.small)
                     }
                 }
                 if !updater.status.isEmpty {
@@ -113,18 +112,19 @@ struct AboutSettingsView: View {
                         }
                     }
                     Text("默认从 \(UpdateChecker.githubRepo) 的 Releases 取最新版本。")
-                        .font(.caption2).foregroundStyle(.tertiary)
+                        .font(.caption2).foregroundStyle(.secondary)
                     if sourceChoice == .feed {
-                        HStack {
-                            TextField("HTTPS 更新源 JSON", text: $updateFeedText)
-                                .textFieldStyle(.roundedBorder)
+                        TextField("HTTPS 更新源 JSON", text: $updateFeedText)
+                            .textFieldStyle(.roundedBorder)
+                        HStack(spacing: 10) {
                             Button(MDMI18n.t("保存")) { updater.feedURL = updateFeedText }
+                            Spacer(minLength: 0)
                         }
                         Text(MDMI18n.t("自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。"))
-                            .font(.caption2).foregroundStyle(.tertiary)
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     Text(MDMI18n.t("安装前会校验资产摘要、bundle ID 与代码签名身份，并经你确认；校验失败即取消，替换失败自动还原。GitHub 未提供摘要的版本只打开发布页面，不做自动替换。"))
-                        .font(.caption2).foregroundStyle(.tertiary)
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
             }
 

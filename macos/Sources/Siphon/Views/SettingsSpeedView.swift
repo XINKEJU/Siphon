@@ -17,32 +17,39 @@ struct SpeedSettingsView: View {
                         Text(mode.rawValue).tag(mode)
                     }
                 }
-                .pickerStyle(.segmented)
                 if store.turtleConfig.mode != .off {
-                    HStack {
-                        Text(MDMI18n.t("限速"))
-                        TextField("字节/秒", value: Binding(
-                            get: { store.turtleConfig.limitBytesPerSec },
-                            set: { store.turtleConfig.limitBytesPerSec = $0 }),
-                            format: .number)
-                            .textFieldStyle(.roundedBorder)
-                        Text("B/s").foregroundStyle(.secondary)
+                    LabeledContent(MDMI18n.t("限速")) {
+                        HStack(spacing: 6) {
+                            TextField("", value: Binding(
+                                get: { store.turtleConfig.limitBytesPerSec },
+                                set: { store.turtleConfig.limitBytesPerSec = $0 }),
+                                format: .number)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 110)
+                            Text("B/s").foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if store.turtleConfig.mode == .auto {
-                    HStack {
-                        Text(MDMI18n.t("时段"))
-                        TextField("开始(分)", value: Binding(
-                            get: { store.turtleConfig.autoStartMinutes },
-                            set: { store.turtleConfig.autoStartMinutes = $0 }),
-                            format: .number)
-                            .textFieldStyle(.roundedBorder)
-                        Text("–").foregroundStyle(.secondary)
-                        TextField("结束(分)", value: Binding(
-                            get: { store.turtleConfig.autoEndMinutes },
-                            set: { store.turtleConfig.autoEndMinutes = $0 }),
-                            format: .number)
-                            .textFieldStyle(.roundedBorder)
+                    LabeledContent(MDMI18n.t("时段（分钟）")) {
+                        HStack(spacing: 6) {
+                            TextField("", value: Binding(
+                                get: { store.turtleConfig.autoStartMinutes },
+                                set: { store.turtleConfig.autoStartMinutes = $0 }),
+                                format: .number)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 78)
+                            Text("–").foregroundStyle(.secondary)
+                            TextField("", value: Binding(
+                                get: { store.turtleConfig.autoEndMinutes },
+                                set: { store.turtleConfig.autoEndMinutes = $0 }),
+                                format: .number)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 78)
+                        }
                     }
                     Text(MDMI18n.t("填的是从 0 点算起的分钟数（例如 22:00 填 1320），可以跨午夜；只在这个时段减速。"))
                         .font(.caption).foregroundStyle(.secondary)
@@ -51,12 +58,17 @@ struct SpeedSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(MDMI18n.t("全局限速")) {
-                HStack {
-                    TextField("字节/秒", text: $limitText, prompt: Text(MDMI18n.t("留空为不限速")))
-                        .textFieldStyle(.roundedBorder)
-                    Button(MDMI18n.t("应用")) {
-                        store.applySpeedLimit(limitText)
-                        if store.speedLimitError == nil { limitText = store.speedLimitText }
+                LabeledContent(MDMI18n.t("下载上限")) {
+                    HStack(spacing: 6) {
+                        TextField("", text: $limitText, prompt: Text(MDMI18n.t("留空为不限速")))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 130)
+                        Text("B/s").foregroundStyle(.secondary)
+                        Button(MDMI18n.t("应用")) {
+                            store.applySpeedLimit(limitText)
+                            if store.speedLimitError == nil { limitText = store.speedLimitText }
+                        }
                     }
                 }
                 if let err = store.speedLimitError {
@@ -75,7 +87,7 @@ struct SpeedSettingsView: View {
                     }
                 }
                 Text(EngineCapabilities.summary(.globalLimit))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.tertiary)
                 Text(EngineCapabilities.summary(.perTaskLimit))
                     .font(.caption).foregroundStyle(.tertiary)
                 Toggle(MDMI18n.t("仅在我使用电脑时应用全局限速"), isOn: Binding(
@@ -85,14 +97,19 @@ struct SpeedSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(MDMI18n.t("做种上传限速")) {
-                HStack {
-                    TextField("", text: Binding(
-                        get: { store.globalUploadLimitText },
-                        set: { store.globalUploadLimitText = $0 }),
-                        prompt: Text(MDMI18n.t("留空为不限速")))
-                        .textFieldStyle(.roundedBorder)
-                    Button(MDMI18n.t("应用")) {
-                        store.applyGlobalUploadLimit(store.globalUploadLimitText)
+                LabeledContent(MDMI18n.t("上传上限")) {
+                    HStack(spacing: 6) {
+                        TextField("", text: Binding(
+                            get: { store.globalUploadLimitText },
+                            set: { store.globalUploadLimitText = $0 }),
+                            prompt: Text(MDMI18n.t("留空为不限速")))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 130)
+                        Text("B/s").foregroundStyle(.secondary)
+                        Button(MDMI18n.t("应用")) {
+                            store.applyGlobalUploadLimit(store.globalUploadLimitText)
+                        }
                     }
                 }
                 if let err = store.globalUploadLimitError {
@@ -102,15 +119,17 @@ struct SpeedSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(MDMI18n.t("下载限额")) {
-                HStack {
-                    Text(MDMI18n.t("每小时最多下载"))
-                    TextField("0 = 不限", value: Binding(
-                        get: { store.hourlyQuotaMB },
-                        set: { store.hourlyQuotaMB = max(0, $0) }),
-                        format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 100)
-                    Text("MB").foregroundStyle(.secondary)
+                LabeledContent(MDMI18n.t("每小时最多下载")) {
+                    HStack(spacing: 6) {
+                        TextField("", value: Binding(
+                            get: { store.hourlyQuotaMB },
+                            set: { store.hourlyQuotaMB = max(0, $0) }),
+                            format: .number)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 80)
+                        Text("MB").foregroundStyle(.secondary)
+                    }
                 }
                 if store.hourlyQuotaMB > 0 {
                     Text("本小时已用 \(Formatting.bytes(store.hourlyQuotaUsedBytes)) / \(store.hourlyQuotaMB) MB；达到后暂停全部活动任务，下一个小时自动恢复仅因限额暂停的任务。")
@@ -121,11 +140,14 @@ struct SpeedSettingsView: View {
                 }
             }
             Section(MDMI18n.t("下载太慢时")) {
-                HStack {
-                    TextField("字节/秒", text: $lowSpeedText, prompt: Text(MDMI18n.t("0 = 关闭")))
-                        .textFieldStyle(.roundedBorder)
-                    Text("B/s").foregroundStyle(.secondary)
-                    Button(MDMI18n.t("应用")) {
+                LabeledContent(MDMI18n.t("低速阈值")) {
+                    HStack(spacing: 6) {
+                        TextField("", text: $lowSpeedText, prompt: Text(MDMI18n.t("0 = 关闭")))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 120)
+                        Text("B/s").foregroundStyle(.secondary)
+                        Button(MDMI18n.t("应用")) {
                         let trimmed = lowSpeedText.trimmingCharacters(in: .whitespaces)
                         if trimmed.isEmpty {
                             LowSpeedPolicy.limit = 0
@@ -136,7 +158,8 @@ struct SpeedSettingsView: View {
                         } else {
                             lowSpeedError = "请输入 0 或正整数（字节/秒）；0 表示关闭。"
                         }
-                        lowSpeedText = "\(LowSpeedPolicy.limit)"
+                            lowSpeedText = "\(LowSpeedPolicy.limit)"
+                        }
                     }
                 }
                 if let err = lowSpeedError {
@@ -154,7 +177,6 @@ struct SpeedSettingsView: View {
                             limitText = v
                             store.applySpeedLimit(v)
                         }
-                        .controlSize(.small)
                     }
                 }
             }
