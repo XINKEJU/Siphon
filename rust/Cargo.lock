@@ -4948,6 +4948,7 @@ dependencies = [
 name = "siphon-runtime"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "siphon-api",
  "siphon-core",

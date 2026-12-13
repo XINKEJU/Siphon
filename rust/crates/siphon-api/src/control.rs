@@ -293,6 +293,22 @@ pub struct ConfigView {
     pub global_concurrent: usize,
     pub speed_limit: String,
     pub conflict_policy: String,
+    /// 乌龟模式限速，文本语义同 `speedLimit`（空串 = 没开）。
+    #[serde(default)]
+    pub turtle_limit: String,
+    /// 「只在用电脑时限速」：用户离开电脑时不限速。
+    #[serde(default)]
+    pub only_when_active: bool,
+    /// 用户此刻是否在电脑前。它是限速折叠的输入，客户端据此判断
+    /// 「我设了只在用电脑时限速，为什么现在全速跑」。
+    #[serde(default)]
+    pub user_active: bool,
+    /// 此刻**实际生效**的全局限速（手动 + 乌龟 + 只在用电脑时折叠后的结果）。
+    ///
+    /// 与 `speedLimit` 分开是因为后者是「用户在输入框里写的那个数」：开乌龟
+    /// 模式后两者会不同，混成一个字段会让用户以为自己在改乌龟的速率。
+    #[serde(default)]
+    pub effective_speed_limit: String,
 }
 
 /// `/torrents` 的一行。字段与 Swift `handleAsync` 里的列表项一致。
@@ -1190,6 +1206,7 @@ mod tests {
                     global_concurrent: 3,
                     speed_limit: String::new(),
                     conflict_policy: "rename".into(),
+                    ..Default::default()
                 }),
                 queue_calls: Mutex::new(Vec::new()),
                 priorities: Mutex::new(Vec::new()),

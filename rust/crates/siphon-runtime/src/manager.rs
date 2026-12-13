@@ -937,6 +937,33 @@ impl DownloadManager {
         self.apply_effective_limits()
     }
 
+    /// 开关「只在用电脑时限速」。
+    ///
+    /// 之前只有构造期能设（`ManagerConfig::only_when_active`），运行中改不了
+    /// —— `/config` 因此无法如实暴露它。现在补上写入面，读写才成对。
+    pub fn set_only_when_active(&self, only_when_active: bool) -> LimitChange {
+        {
+            let mut inner = self.lock();
+            inner.only_when_active = only_when_active;
+        }
+        self.apply_effective_limits()
+    }
+
+    /// 乌龟模式限速（字节/秒，`None` = 没开）。
+    pub fn turtle_limit(&self) -> Option<i64> {
+        self.lock().turtle_limit
+    }
+
+    /// 「只在用电脑时限速」当前是开还是关。
+    pub fn only_when_active(&self) -> bool {
+        self.lock().only_when_active
+    }
+
+    /// 用户此刻是否在电脑前（空闲检测的输入；默认 `true`）。
+    pub fn user_active(&self) -> bool {
+        self.lock().user_active
+    }
+
     /// 改单个任务自己的限速（队列份额与全局上限仍在上面折叠）。
     pub fn set_task_limit(
         &self,

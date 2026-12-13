@@ -51,9 +51,9 @@
 
 | # | 能力 | macOS | Rust | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| C1 | 设置页数 | 18 页 | `views/settings.rs:52` 单窗口 2 分节（常规 4 项 + 更新） | ❌ | P1 | 需 `ConfigView` 扩字段 |
+| C1 | 设置页数 | 18 页 | `views/settings.rs:52` 单窗口 2 分节（常规 4 项 + 更新） | ⚠️ | P1 | 后端已扩 `turtleLimit`/`onlyWhenActive`/`userActive`/`effectiveSpeedLimit` 并落盘，UI 尚未接线 |
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
-| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ❌ 后端无对应配置存储 | ❌ | P1 | 需扩 `ConfigView` + 后端存储 |
+| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ❌ 后端仍无对应配置存储（`preference_keys.rs` 的 41 键只是常量） | ❌ | P1 | 需扩 `ConfigView` + 后端存储；限速类已落地 |
 | C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
 
 ---
@@ -97,7 +97,7 @@
 - [x] A1 工具栏直达（第 3 轮）：磁铁「添加种子」按钮（`Action::AddTorrent` → `AddDialog::open_torrent` 聚焦链接框粘贴 magnet）+ 批量胶囊「停止全部（PauseAll）/ 清除已完成（RemoveCompleted）」，与菜单同源、启用态由全局计数决定；文件菜单补「添加种子（磁力链接）」；`focus_url` 单测 1 项；真机截图验收（磁铁图标可辨、批量胶囊禁用/启用态正确、种子对话框链接框聚焦）。.torrent 文件导入未做——后端无字节路由 + 无文件对话框依赖，属契约级欠账
 - [ ] A2 任务表扩列：后端 TaskView 已于后端建设第 1 轮扩 5 字段（protocol/origin/speedLimit/note/completedAt，见 rust/docs/BACKEND-ROADMAP.md），UI 侧列渲染留后续；仍缺添加时间（creation_times 是内存映射，重启丢失，不暴露）
 - [ ] B2/B6 详情分 tab + BT 五 tab（需 TorrentDetail 契约）
-- [ ] C1/C3 设置分节扩展（需 ConfigView 契约）
+- [ ] C1/C3 设置分节扩展：后端建设第 2 轮已把 `ConfigView` 扩到 8 字段（新增 `turtleLimit`/`onlyWhenActive`/`userActive`/`effectiveSpeedLimit`）并让设置落盘（`config.json`，重启恢复），UI 侧尚未接线；协议网关/站点登录/保存与分类等仍无后端存储
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）

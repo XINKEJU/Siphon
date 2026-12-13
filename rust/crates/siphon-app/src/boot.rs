@@ -192,10 +192,30 @@ fn generate_token() -> String {
 fn open_manager(
     options: &Options,
 ) -> Result<(Arc<DownloadManager>, Option<Arc<BtDriver>>), String> {
-    let download_dir = options
+    // 上次通过 `/config` 写下的设置。必须在建 BT 会话之前读：会话的输出目录
+    // 是构造参数，等管理器打开后再改就晚了。
+    let saved =
+        siphon_runtime::settings::load(&siphon_runtime::settings::path_in(&options.data_dir));
+    let mut notices = Vec::new();
+    // 落点优先级：命令行显式 > 落盘值（且目录还在）> 默认。
+    let mut download_dir = options
         .download_dir
         .clone()
         .unwrap_or_else(|| ManagerConfig::new(&options.data_dir).download_dir);
+    if options.download_dir.is_none()
+        && let Some(saved) = &saved
+    {
+        let candidate = std::path::PathBuf::from(&saved.download_directory);
+        if !saved.download_directory.trim().is_empty() && candidate.is_dir() {
+            download_dir = candidate;
+        } else if !saved.download_directory.trim().is_empty() {
+            notices.push(format!(
+                "上次的下载目录 {} 已不可用，沿用 {}",
+                saved.download_directory,
+                download_dir.display()
+            ));
+        }
+    }
     let bt = if options.enable_bt {
         let mut config = BtConfig::new(&download_dir);
         config.persistence = Some(options.data_dir.join("bt-session"));
@@ -213,7 +233,12 @@ fn open_manager(
     let mut config = ManagerConfig::new(&options.data_dir);
     config.download_dir = download_dir;
     let (manager, report) = DownloadManager::open(config, registry).map_err(|e| e.to_string())?;
-    for notice in report.notices {
+    notices.extend(report.notices);
+    if let Some(saved) = &saved {
+        // 落点已经在上面定好（并可能因目录消失而回退），这里只套其余几项。
+        notices.extend(saved.apply(&manager, true));
+    }
+    for notice in notices {
         eprintln!("note: {notice}");
     }
     Ok((manager, bt))

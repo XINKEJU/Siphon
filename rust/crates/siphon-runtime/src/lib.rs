@@ -68,6 +68,7 @@ pub mod manager;
 pub mod naming;
 pub mod probe;
 pub mod proxy;
+pub mod settings;
 pub mod system_proxy;
 pub mod task_store;
 
@@ -84,6 +85,7 @@ pub use manager::{DownloadManager, LimitChange, ManagerConfig, ManagerError};
 pub use naming::{sanitize_file_name, unique_destination};
 pub use probe::HttpProbe;
 pub use proxy::{ProxyRouter, SharedProxy};
+pub use settings::PersistedSettings;
 pub use system_proxy::Discovered;
 pub use task_store::ManagerStore;
 // 预解析入口的再导出：调用方（CLI / REST / UI）不必直接依赖 siphon-protocols。

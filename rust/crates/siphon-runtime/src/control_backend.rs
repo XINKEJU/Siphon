@@ -412,6 +412,14 @@ impl ControlBackend for ControlFace {
             global_concurrent: global,
             speed_limit: siphon_core::format_limit_text(self.manager.global_limit()),
             conflict_policy: RENAME_ONLY.to_string(),
+            turtle_limit: siphon_core::format_limit_text(self.manager.turtle_limit()),
+            only_when_active: self.manager.only_when_active(),
+            user_active: self.manager.user_active(),
+            // 合成值与手动值分开给：开乌龟模式后两者不同，客户端要能看出
+            // 「我设的是手动上限，此刻跑的却是乌龟速率」。
+            effective_speed_limit: siphon_core::format_limit_text(
+                self.manager.effective_global_limit(),
+            ),
         }
     }
 
@@ -465,6 +473,28 @@ impl ControlBackend for ControlFace {
                 ));
             }
         }
+        if let Some(text) = patch.get("turtleLimit").and_then(Value::as_str) {
+            let limit = siphon_core::check_limit_text(text).map_err(|error| error.to_string())?;
+            let change = self.manager.set_turtle_limit(limit);
+            if !change.deferred.is_empty() {
+                notes.push(format!(
+                    "{} 个运行中的任务要等下次启动才按新乌龟限速跑（子进程引擎的限速是启动参数）",
+                    change.deferred.len()
+                ));
+            }
+        }
+        if let Some(value) = patch.get("userActive") {
+            let Some(active) = value.as_bool() else {
+                return Err(format!("userActive 必须是布尔值：{value}"));
+            };
+            self.manager.set_user_active(active);
+        }
+        if let Some(value) = patch.get("onlyWhenActive") {
+            let Some(only) = value.as_bool() else {
+                return Err(format!("onlyWhenActive 必须是布尔值：{value}"));
+            };
+            self.manager.set_only_when_active(only);
+        }
         if let Some(policy) = patch
             .get("conflictPolicy")
             .and_then(Value::as_str)
@@ -476,6 +506,14 @@ impl ControlBackend for ControlFace {
             notes.push(format!(
                 "conflictPolicy={policy} 未生效：目前固定自动重命名（{RENAME_ONLY}）"
             ));
+        }
+        // 设置只在内存里的话重启就退回默认值，所以改完必须落一份快照。
+        // 落盘失败不能把已经生效的修改退回去 —— 只能如实说「重启会丢」。
+        if let Err(error) = crate::settings::save(
+            &crate::settings::path_in(&self.manager.directory()),
+            &crate::settings::PersistedSettings::snapshot(&self.manager),
+        ) {
+            notes.push(format!("设置已生效但没能落盘，重启后会丢失：{error}"));
         }
         Ok(ConfigOutcome {
             config: self.config(),

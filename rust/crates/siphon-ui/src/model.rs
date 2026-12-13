@@ -859,6 +859,7 @@ mod tests {
             global_concurrent: concurrent,
             speed_limit: limit.to_string(),
             conflict_policy: "rename".to_string(),
+            ..Default::default()
         }
     }
 

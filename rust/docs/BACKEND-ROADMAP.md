@@ -9,7 +9,7 @@
 
 | 线 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| 1. 契约字段扩展 | `TaskView` / `ConfigView` / `TorrentDetail` 补齐原生前端需要的数据 | 无（最底层） | 进行中：TaskView 已完成 |
+| 1. 契约字段扩展 | `TaskView` / `ConfigView` / `TorrentDetail` 补齐原生前端需要的数据 | 无（最底层） | 进行中：TaskView、ConfigView 已完成；TorrentDetail 未动 |
 | 2. 引擎能力补齐 | HTTP 远端文件名探测、全局限速引擎级令牌桶、上传限速热改、BT 加密 swarm 提示 | 部分依赖契约暴露 | 未开始 |
 | 3. 远程控制 HTTPS 配对 | README 明确未实现的大块，需 TLS + 配对协议 | 依赖鉴权/契约稳定 | 未开始 |
 | 4. 稳定性与可观测性 | 三平台 CI 矩阵、BT 真机 swarm、错误语义契约测试、安装包 | 独立 | 未开始 |
@@ -19,9 +19,13 @@
 ## 后端欠账地图（来自 README / DEVELOPMENT.md 实测结论）
 
 ### 契约层
-- `ConfigView` 仅 4 字段（downloadDirectory / globalConcurrent / speedLimit / conflictPolicy）；
-  `preference_keys.rs` 定义 41 键，但多数**没有运行时读写通路**。龟速/onlyWhenActive/userActive
-  在 manager 内部有状态、无公开 getter——扩 ConfigView 前须先补 getter 与偏好存储。
+- `ConfigView` 原仅 4 字段（downloadDirectory / globalConcurrent / speedLimit / conflictPolicy），
+  **第 2 轮已扩到 8 字段**（补 turtleLimit / onlyWhenActive / userActive / effectiveSpeedLimit）
+  并接上写入；`preference_keys.rs` 的 41 键仍多数**没有运行时读写通路**（协议网关、站点登录、
+  保存与分类等），扩这些仍需先建存储。
+- **配置此前完全不落盘**（`dirty` 只管 `tasks.json`），连原有 4 字段重启也丢。第 2 轮补上
+  `config.json`（`siphon-runtime::settings`）：读容错、写原子、启动时套回，命令行显式
+  `--download-dir` 压过落盘值。
 - `TaskView` 原 12 字段；`TaskRecord` 已持久化 proto / origin / speedLimit / note / completedAt
   等丰富字段，此前未投影出来。
 - `TorrentDetail` 重启后 `live:false` + 空文件列表（BT 会话不过夜），是如实答复，非缺陷。
@@ -76,3 +80,32 @@
 **未做（留后续轮次）**
 - ConfigView 扩展：需先补 manager getter 与偏好存储读写通路，属独立一轮。
 - addedAt：需把 `creation_times` 从内存映射改为持久化，才敢暴露。
+
+### 第 2 轮：ConfigView 扩展 + 设置落盘（2026-12-13）
+
+**交付**
+- `ConfigView` 4 → 8 字段，新增 `turtleLimit` / `onlyWhenActive` / `userActive` /
+  `effectiveSpeedLimit`，全部 `#[serde(default)]` 向后兼容。`effectiveSpeedLimit` 与
+  `speedLimit` 刻意分开：后者是「用户写在输入框里的数」，前者是手动 + 乌龟 + 只在用电脑时
+  折叠后**此刻实际生效**的值，混成一个字段会让用户以为自己在改乌龟速率。
+- manager 补 `turtle_limit()` / `only_when_active()` / `user_active()` 三个 getter 与
+  `set_only_when_active()`（此前只有构造期能设，`/config` 无法如实暴露）。
+- `set_config` 接受 `turtleLimit`（文本）/ `userActive` / `onlyWhenActive`；布尔键传非布尔值
+  直接报错而不是静默忽略。
+- **配置落盘**：新增 `siphon-runtime::settings`（`config.json`，与 `tasks.json` 同级）。
+  此前下载目录、并发、限速、乌龟开关只活在内存里，重启全退回默认值 —— 比缺字段更根本。
+  读容错（缺失/损坏 → 默认值，绝不阻止启动）、写原子（临时文件 + rename）；
+  `siphon-app::open_manager` 启动时套回，命令行显式 `--download-dir` 压过落盘值，
+  落盘目录已消失则沿用默认并给出 notice。`userActive` 刻意**不**落盘：它是「此刻人在不在
+  电脑前」的运行时输入。
+
+**验证**
+- 集成测试 5 项（`crates/siphon-runtime/tests/settings.rs`）：写 → 换新管理器 → 读回、
+  目录失效回退、命令行优先、控制面折叠值与落盘、非布尔值拒绝。
+- 单测 4 项（`settings.rs`）：落盘往返、缺失/损坏、缺字段与未知字段容错、无临时文件残留。
+- `cargo test --workspace` 全绿；clippy 无警告。
+
+**未做（留后续轮次）**
+- 41 个偏好键对应的协议网关 / 站点登录 / 保存与分类等设置仍无存储与读写通路。
+- CLI `config-set` 未加 `--turtle-limit` 等新选项（REST 已可写，CLI 留后续）。
+- `addedAt` 仍需把 `creation_times` 改为持久化才敢暴露。
