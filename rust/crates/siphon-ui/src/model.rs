@@ -181,6 +181,9 @@ pub struct AddDialog {
     pub queue: String,
     pub start_paused: bool,
     pub error: String,
+    /// 由「添加种子」直达入口置位：绘制时把焦点交给链接框，用户粘贴
+    /// magnet 链接后可直接回车提交。普通「添加任务」入口不置位。
+    pub focus_url: bool,
 }
 
 impl AddDialog {
@@ -188,6 +191,12 @@ impl AddDialog {
     pub fn open(&mut self) {
         self.open = true;
         self.error.clear();
+    }
+
+    /// 添加种子直达：打开对话框并请求聚焦链接框，便于直接粘贴 magnet。
+    pub fn open_torrent(&mut self) {
+        self.open();
+        self.focus_url = true;
     }
 
     pub fn close(&mut self) {
@@ -642,6 +651,18 @@ mod tests {
         let mut filters = BTreeMap::new();
         filters.insert(SortKey::Name, "   ".to_string());
         assert!(column_filters_match(&filters, &tasks[0]));
+    }
+
+    #[test]
+    fn add_torrent_opens_dialog_and_requests_url_focus() {
+        let mut dialog = AddDialog {
+            error: "上次的错误".to_string(),
+            ..Default::default()
+        };
+        dialog.open_torrent();
+        assert!(dialog.open);
+        assert!(dialog.focus_url);
+        assert!(dialog.error.is_empty(), "打开对话框应清掉上次错误");
     }
 
     #[test]

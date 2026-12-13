@@ -14,6 +14,9 @@ use crate::theme;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Add,
+    /// 添加种子：打开添加对话框并把链接框聚焦，提示粘贴 magnet。
+    /// 完整的 .torrent 文件导入需要后端字节路由 + 文件对话框，属契约级欠账。
+    AddTorrent,
     Pause,
     Resume,
     Start,
@@ -41,7 +44,10 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    ToggleQueue { name: String, start: bool },
+    ToggleQueue {
+        name: String,
+        start: bool,
+    },
     Quit,
 }
 
@@ -56,6 +62,9 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
         ui.menu_button("文件", |ui| {
             if item(ui, "添加任务", "⌘N", true) {
                 actions.push(Action::Add);
+            }
+            if item(ui, "添加种子（磁力链接）", "", true) {
+                actions.push(Action::AddTorrent);
             }
             if item(ui, "批量添加…", "", true) {
                 actions.push(Action::OpenBatch);
@@ -198,6 +207,12 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
         {
             actions.push(Action::Add);
         }
+        if icons::button(ui, Icon::Magnet, "添加种子：粘贴磁力链接（magnet:）", true)
+            .on_hover_text("打开添加框并定位到链接栏，粘贴 magnet: 链接")
+            .clicked()
+        {
+            actions.push(Action::AddTorrent);
+        }
         ui.add_space(4.0);
         separator(ui, &p);
 
@@ -224,6 +239,30 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
         }
         if controls[3].clicked() {
             actions.push(Action::Detail);
+        }
+        ui.add_space(4.0);
+        separator(ui, &p);
+
+        // 批量动作直达：与「更多」菜单同源，但无需展开菜单。启用态由全局
+        // 计数决定（与菜单项一致），空列表时不给可点的按钮。
+        let counts = state.counts();
+        let batch = icons::segment(
+            ui,
+            "toolbar-batch",
+            &[
+                (
+                    Icon::Pause,
+                    "停止全部进行中任务",
+                    counts.active > 0 || counts.waiting > 0,
+                ),
+                (Icon::Trash, "清除已完成任务", counts.done > 0),
+            ],
+        );
+        if batch[0].clicked() {
+            actions.push(Action::PauseAll);
+        }
+        if batch[1].clicked() {
+            actions.push(Action::RemoveCompleted);
         }
         ui.add_space(4.0);
         separator(ui, &p);

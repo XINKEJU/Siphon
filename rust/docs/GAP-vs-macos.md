@@ -20,7 +20,7 @@
 
 | # | 能力 | macOS | Rust | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| A1 | 顶部工具栏 | 8 槽 + 更多菜单，分组胶囊按钮（`ContentView+Toolbar.swift`） | `views/toolbar.rs:167`：添加/开始/暂停/移除/详情/队列/主题/设置/搜索；无 Add Torrent 直达、无 Stop All / Delete Completed 直达（后者在菜单里） | ⚠️ | P1 | UI 层补直达按钮 |
+| A1 | 顶部工具栏 | 8 槽 + 更多菜单，分组胶囊按钮（`ContentView+Toolbar.swift`） | ✅ 本轮补：磁铁「添加种子」直达（聚焦链接框粘贴 magnet）+ 批量胶囊「停止全部 / 清除已完成」，与菜单同源；缺 .torrent 文件导入（后端无字节路由 + UI 无文件对话框依赖） | ⚠️ | P1 | 直达按钮已完成；.torrent 导入属契约级欠账，见 §6 |
 | A2 | 任务表列数 | 14 列可排序/拖宽/显隐/每列过滤（`TaskTableView.swift`） | `views/task_table.rs:78`：7 列（文件名/分类/状态/大小/进度/速度/剩余）；`TaskView` 只有 12 字段，无添加时间/完成时间/来源/引擎/落点列 | ⚠️ | P1 | 需 `TaskView` 加字段 + 契约同步；UI 已支持列宽自适应与排序 |
 | A3 | 列显隐 / Columns 窗 | 表头右键过滤 + 14 列显隐窗 | ✅ 本轮补：表头右键「过滤本列 + 显示列」+ 视图菜单「显示的列…」窗；7 列可勾选（文件名恒显） | ✅ | P1 | 已完成，见 §6；列数受 `TaskView` 12 字段限制 |
 | A4 | Find 窗口 | `.searchable` + 查找下一个对话框 | ✅ 本轮补：`dialogs.rs::show_find` 独立查找窗 + 查找下一个（⌘F） | ✅ | P0 | 已完成，见 §6 |
@@ -28,7 +28,7 @@
 | A6 | 拖放 / 批量 / 剪贴板批量 | 拖放 + ⌘B 剪贴板批量 + 序列生成器（上限 1000） | ✅ 本轮补：`app.rs::logic` 处理 dropped_files + `dialogs.rs::show_batch` 多行粘贴（⌘B，上限 1000、去重、跳过 # 注释）；序列生成器未做 | ⚠️ | P0 | 拖放/批量已完成，序列生成器留 P2，见 §6 |
 | A7 | Recent 视图 | 下载 → 最近下载…按 completedAt 倒序 | ✅ 本轮补：侧栏「最近下载」+ 视图菜单入口，`dialogs.rs::show_recent` 展示已完成历史 | ⚠️ | P1 | 已完成 UI；后端 `/recent` 按 `added` 排序且 `finished` 取当前时间（非真实完成时刻），无法严格按 completedAt 倒序 |
 | A8 | 完成分组通知 | 1.2 秒窗口合并 + 动作 | ❌ Rust 无通知系统（平台相关） | — | P2 | 需平台通知桥 |
-| A9 | 菜单结构 | 五菜单全动作 + 快捷键 | `views/toolbar.rs:15` 四菜单（文件/任务/视图/帮助，合并为两行） | ⚠️ | P2 | 已够用，非高频 |
+| A9 | 菜单结构 | 五菜单全动作 + 快捷键 | 四菜单（文件/任务/视图/帮助），本轮文件菜单补「添加种子（磁力链接）」；命令面板 10 动作中 8 项已有菜单入口，grabber 无后端、toggleSidebar 无状态（均不做） | ⚠️ | P2 | 已够用；非高频项不做 |
 | A10 | 快捷键表窗口 | Help → 键盘快捷键窗口（20 个） | ✅ 本轮补：`dialogs.rs::show_shortcuts` + 帮助菜单入口（含 ⌘F/⌘B） | ✅ | P0 | 已完成，见 §6 |
 | A11 | 顶部筛选标签 | 由分类树 + 列过滤承担，无恒 .all 死状态 | `views/sidebar.rs` 分类树承担 | ✅ | — | — |
 
@@ -94,7 +94,7 @@
 - [x] A3 列显隐/每列过滤：`model.rs` 用 `SortKey` 作列键存 `hidden_cols`/`column_filters`，`task_table.rs` 表头右键菜单 + `dialogs.rs::show_columns` 集中勾选窗；`UiState::visible()` 串联 AND 过滤；单测 4 项；真机截图验收（隐藏列重排、过滤后只剩匹配行）
 - [x] A7 Recent 面板：侧栏 + 视图菜单入口，`dialogs.rs::show_recent` 读 `/recent` 快照，独立绘制（DownloadInfo 刻意不含本地路径）；`format_day` 纯函数为日期列免 chrono；修复 `state_label` 不认 MDM `complete` 导致 recent 全显「未知状态」的缺陷；真机截图验收（空态 + 3 条数据态）
 - [ ] A5 预览窗格（需 TaskView 落点字段）
-- [ ] A1 工具栏 Add Torrent / Stop All 直达
+- [x] A1 工具栏直达（第 3 轮）：磁铁「添加种子」按钮（`Action::AddTorrent` → `AddDialog::open_torrent` 聚焦链接框粘贴 magnet）+ 批量胶囊「停止全部（PauseAll）/ 清除已完成（RemoveCompleted）」，与菜单同源、启用态由全局计数决定；文件菜单补「添加种子（磁力链接）」；`focus_url` 单测 1 项；真机截图验收（磁铁图标可辨、批量胶囊禁用/启用态正确、种子对话框链接框聚焦）。.torrent 文件导入未做——后端无字节路由 + 无文件对话框依赖，属契约级欠账
 - [ ] A2 任务表扩列（需 TaskView 契约）
 - [ ] B2/B6 详情分 tab + BT 五 tab（需 TorrentDetail 契约）
 - [ ] C1/C3 设置分节扩展（需 ConfigView 契约）

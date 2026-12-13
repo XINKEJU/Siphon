@@ -56,6 +56,11 @@ pub fn show_add(ui: &mut Ui, state: &mut UiState) -> Option<()> {
                     .hint_text("https://…  ·  magnet:?xt=…  ·  ftp://…")
                     .desired_width(f32::INFINITY),
             );
+            // 焦点请求只需一帧，消费标记避免后续每帧都抢焦点（会打断用户输入）。
+            if dialog.focus_url {
+                link.request_focus();
+                dialog.focus_url = false;
+            }
             // 回车即提交：这个对话框 90% 的用法就是粘贴链接后回车。
             if link.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                 submitted = true;
