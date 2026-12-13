@@ -222,6 +222,23 @@ pub struct TaskView {
     pub destination: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    // 以下字段来自 TaskRecord 的持久化字段，重启后仍在。全部 Option + default
+    // 是为了向后兼容：老客户端不认识也不受影响，新客户端读旧快照得到 None。
+    /// 协议 raw value（http / magnet / bt / …），来自 `TaskRecord.proto`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    /// 来源标记（浏览器/CLI/手动），来自 `TaskRecord.origin`；不是下载 URL。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// 单任务限速（字节/秒），来自 `TaskRecord.speedLimit`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_limit: Option<i64>,
+    /// 用户备注，来自 `TaskRecord.note`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// 完成时间（ISO 8601，来自 `TaskRecord.completedAt`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
 }
 
 /// `/queues` 里的一行队列。
@@ -634,29 +651,20 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
             Reply::ok(serde_json::to_value(answer).unwrap_or_else(|_| json!({"ok": false})))
         }
         ("GET", "/tasks") => {
+            // 整体序列化 TaskView，而不是逐字段 json!：后者曾让 TaskView 新增的
+            // protocol/origin/speedLimit/note/completedAt 五个字段只出现在单条
+            // 查询里，列表却漏掉——离线单测全绿，真机才暴露。
+            // 本地落点在**出口处**剥离：不依赖上游 ControlBackend 实现是否
+            // 自觉置 None（测试桩就可能不遵守），安全约束必须在出口兜底。
             let tasks: Vec<Value> = backend
                 .tasks()
                 .into_iter()
                 .map(|task| {
-                    // 列表不返回落点。
-                    json!({
-                        "id": task.id,
-                        "name": task.name,
-                        "url": task.url,
-                        "state": task.state,
-                        "queue": task.queue,
-                        "category": task.category,
-                        "priority": task.priority,
-                        "downloaded": task.downloaded,
-                        "total": task.total,
-                        // 列表里给出速度与 peer 数：CLI / 扩展只读 /tasks，
-                        // 缺了它们就只能显示「0 B/s」这种假事实。
-                        "speed": task.speed,
-                        "peers": task.peers,
-                        // 列表不返回 destination（本地路径不进列表），但错误
-                        // 必须给：否则「为什么这个任务是红的」无从判断。
-                        "error": task.error,
-                    })
+                    let mut value = serde_json::to_value(task).unwrap_or_else(|_| json!({}));
+                    if let Some(object) = value.as_object_mut() {
+                        object.remove("destination");
+                    }
+                    value
                 })
                 .collect();
             Reply::ok(json!({"ok": true, "tasks": tasks}))
@@ -922,6 +930,11 @@ mod tests {
                         downloaded: 10,
                         total: 100,
                         destination: Some("/tmp/a.zip".into()),
+                        protocol: Some("http".into()),
+                        origin: Some("browser".into()),
+                        speed_limit: Some(2048),
+                        note: Some("一个备注".into()),
+                        completed_at: Some("2026-12-13T09:00:00Z".into()),
                         ..Default::default()
                     },
                     TaskView {
@@ -1118,9 +1131,16 @@ mod tests {
         let tasks = list.body["tasks"].as_array().unwrap();
         assert_eq!(tasks.len(), 2);
         assert!(tasks[0].get("destination").is_none());
+        // 列表必须用整体序列化：新增字段若只在单条查询出现，这里会漏掉。
+        assert_eq!(tasks[0]["protocol"], json!("http"));
+        assert_eq!(tasks[0]["origin"], json!("browser"));
+        assert_eq!(tasks[0]["speedLimit"], json!(2048));
+        assert_eq!(tasks[0]["note"], json!("一个备注"));
+        assert_eq!(tasks[0]["completedAt"], json!("2026-12-13T09:00:00Z"));
 
         let detail = dispatch("GET", "/tasks/a", b"", &fake);
         assert_eq!(detail.body["task"]["destination"], json!("/tmp/a.zip"));
+        assert_eq!(detail.body["task"]["protocol"], json!("http"));
 
         let missing = dispatch("GET", "/tasks/zzz", b"", &fake);
         assert_eq!(missing.status, 404);

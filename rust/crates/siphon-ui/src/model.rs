@@ -710,6 +710,7 @@ mod tests {
             peers: 0,
             destination: None,
             error: None,
+            ..Default::default()
         }
     }
 

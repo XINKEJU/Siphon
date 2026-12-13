@@ -715,6 +715,11 @@ fn view_of(
         peers: 0, // peer 数只有 BT 快照里才有，见 `torrent()`。
         destination: with_destination.then(|| record.destination.clone()),
         error: record.error.clone(),
+        protocol: Some(record.proto.clone()),
+        origin: record.origin.clone(),
+        speed_limit: record.speed_limit,
+        note: record.note.clone(),
+        completed_at: record.completed_at.clone(),
     }
 }
 
@@ -784,6 +789,39 @@ pub(crate) fn video_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TaskView 的五个新字段必须来自 TaskRecord 的真实持久化值，且列表视图
+    /// 仍不带本地路径（destination 只在单条查询里给）。
+    #[test]
+    fn view_of_exposes_persisted_fields_and_hides_destination_in_list() {
+        let record: siphon_core::model::TaskRecord = serde_json::from_value(serde_json::json!({
+            "id": "t1",
+            "name": "a.iso",
+            "source": "magnet:?xt=urn:btih:abc",
+            "destination": "/private/tmp/secret",
+            "proto": "magnet",
+            "state": "completed",
+            "queueName": "main",
+            "downloaded": 100,
+            "total": 100,
+            "origin": "browser",
+            "speedLimit": 2048,
+            "note": "留着",
+            "completedAt": "2026-12-13T09:00:00Z"
+        }))
+        .unwrap();
+
+        let list = view_of(&record, false, 0);
+        assert!(list.destination.is_none(), "列表视图不得泄漏本地落点");
+        assert_eq!(list.protocol.as_deref(), Some("magnet"));
+        assert_eq!(list.origin.as_deref(), Some("browser"));
+        assert_eq!(list.speed_limit, Some(2048));
+        assert_eq!(list.note.as_deref(), Some("留着"));
+        assert_eq!(list.completed_at.as_deref(), Some("2026-12-13T09:00:00Z"));
+
+        let single = view_of(&record, true, 0);
+        assert_eq!(single.destination.as_deref(), Some("/private/tmp/secret"));
+    }
 
     #[test]
     fn speed_meter_uses_the_delta_between_samples() {

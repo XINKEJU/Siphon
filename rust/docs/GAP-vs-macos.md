@@ -95,7 +95,7 @@
 - [x] A7 Recent 面板：侧栏 + 视图菜单入口，`dialogs.rs::show_recent` 读 `/recent` 快照，独立绘制（DownloadInfo 刻意不含本地路径）；`format_day` 纯函数为日期列免 chrono；修复 `state_label` 不认 MDM `complete` 导致 recent 全显「未知状态」的缺陷；真机截图验收（空态 + 3 条数据态）
 - [ ] A5 预览窗格（需 TaskView 落点字段）
 - [x] A1 工具栏直达（第 3 轮）：磁铁「添加种子」按钮（`Action::AddTorrent` → `AddDialog::open_torrent` 聚焦链接框粘贴 magnet）+ 批量胶囊「停止全部（PauseAll）/ 清除已完成（RemoveCompleted）」，与菜单同源、启用态由全局计数决定；文件菜单补「添加种子（磁力链接）」；`focus_url` 单测 1 项；真机截图验收（磁铁图标可辨、批量胶囊禁用/启用态正确、种子对话框链接框聚焦）。.torrent 文件导入未做——后端无字节路由 + 无文件对话框依赖，属契约级欠账
-- [ ] A2 任务表扩列（需 TaskView 契约）
+- [ ] A2 任务表扩列：后端 TaskView 已于后端建设第 1 轮扩 5 字段（protocol/origin/speedLimit/note/completedAt，见 rust/docs/BACKEND-ROADMAP.md），UI 侧列渲染留后续；仍缺添加时间（creation_times 是内存映射，重启丢失，不暴露）
 - [ ] B2/B6 详情分 tab + BT 五 tab（需 TorrentDetail 契约）
 - [ ] C1/C3 设置分节扩展（需 ConfigView 契约）
 
