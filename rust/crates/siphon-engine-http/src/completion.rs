@@ -247,6 +247,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn symlink_is_not_a_regular_file() {
         let d = tempfile::tempdir().unwrap();
         let target = d.path().join("real.bin");

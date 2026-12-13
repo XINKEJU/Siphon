@@ -411,6 +411,14 @@ fn extension_id_validation_matches_macos_rules() {
 }
 
 /// 真的启动 `siphon-nm-install`：`SIPHON_HOME` 指到临时目录，断言落盘结果。
+///
+/// **不断言具体路径**：三端布局不同（macOS `~/Library/Application Support/…`、
+/// Linux `$XDG_CONFIG_HOME/…`、Windows 支持目录 + 注册表），写死 macOS 路径会让
+/// 这条用例在 Linux 上必然失败 —— 它本来测的是「装 → 看 → 卸」这条链路，
+/// 不是布局本身（布局由上面几条注入式用例覆盖）。
+///
+/// Windows 上跳过：安装器会写**真实**的 HKCU 注册表，测试不该有那种副作用。
+#[cfg(not(target_os = "windows"))]
 #[test]
 fn cli_install_and_status_round_trip() {
     let dir = tempdir().unwrap();
@@ -430,11 +438,18 @@ fn cli_install_and_status_round_trip() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains(HOST_NAME), "输出应包含宿主名：{stdout}");
 
-    let manifest = dir
-        .path()
-        .join("Library/Application Support/Google/Chrome/NativeMessagingHosts")
-        .join(format!("{HOST_NAME}.json"));
-    assert!(manifest.is_file(), "清单未写入 {}", manifest.display());
+    let manifests = manifests_under(dir.path());
+    assert!(!manifests.is_empty(), "安装后应至少写出一份清单");
+    let chromium = manifests
+        .iter()
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|n| n == std::ffi::OsStr::new(&format!("{HOST_NAME}.json")))
+        })
+        .unwrap_or_else(|| panic!("应有一份 Chromium 清单，实得 {manifests:?}"));
+    let value = read_json(chromium);
+    assert_eq!(value["name"], HOST_NAME);
+    assert_eq!(value["path"], gateway.to_string_lossy().as_ref());
 
     let out = Command::new(exe)
         .arg("status")
@@ -452,5 +467,30 @@ fn cli_install_and_status_round_trip() {
         .output()
         .expect("启动卸载失败");
     assert!(out.status.success());
-    assert!(!manifest.exists(), "卸载后清单必须消失");
+    assert!(
+        manifests_under(dir.path()).is_empty(),
+        "卸载后清单必须全部消失"
+    );
+}
+
+/// 递归找出临时目录下的所有 `.json` 清单（不假设布局）。
+#[cfg(not(target_os = "windows"))]
+fn manifests_under(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "json") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
 }

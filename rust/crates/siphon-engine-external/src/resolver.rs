@@ -338,6 +338,8 @@ mod tests {
         assert_eq!(download_extension(&vp9, VideoQuality::Auto), "mkv");
     }
 
+    /// 写一个 `#!/bin/sh` 桩并 chmod +x —— 只有 unix 能这么干。
+    #[cfg(unix)]
     fn stub(bin: &std::path::Path, body: &str) {
         let script = format!("#!/bin/sh\ncat <<'JSON'\n{body}\nJSON\n");
         std::fs::write(bin, script).unwrap();
@@ -346,6 +348,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn resolves_a_single_page_with_the_quality_recipe() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("yt-dlp");
@@ -366,6 +369,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn playlist_is_capped_at_50_and_empty_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("yt-dlp");
@@ -399,6 +403,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_failing_binary_reports_yt_dlp_in_the_error() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("yt-dlp");

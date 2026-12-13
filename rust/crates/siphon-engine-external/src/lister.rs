@@ -146,7 +146,7 @@ impl DirLister {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod process_tests {
     use super::*;
     use std::fs;
