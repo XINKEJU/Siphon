@@ -376,3 +376,4 @@ IPFS 网关、S3 兼容存储与 libcurl 路径。	IPFS gateways, S3-compatible 
 网关地址	Gateway URL
 访问密钥	Access key
 curl 可执行文件	curl executable
+新任务入队	New tasks join the queue

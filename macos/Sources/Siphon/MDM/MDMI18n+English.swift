@@ -715,4 +715,5 @@ let English: [String: String] = [
     "秒（5–600）": "seconds (5–600)",
     "网关地址": "Gateway URL",
     "访问密钥": "Access key",
+    "新任务入队": "New tasks join the queue",
 ]

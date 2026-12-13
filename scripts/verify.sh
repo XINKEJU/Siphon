@@ -667,7 +667,7 @@ grep -q 'func taskDirectory(for fileName: String, base: URL?, category: String?,
 # rendered inside 「完成后处理命令」, where it read as a command problem.
 python3 - <<'PY'
 import io, sys
-page = io.open("macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift",
+page = io.open("macos/Sources/Siphon/Views/MDM/MDMOptionsView+Archives.swift",
                encoding="utf-8").read()
 start = page.index("struct MDMArchivesPage")
 end = page.find("\nstruct ", start + 10)
@@ -696,7 +696,7 @@ grep -q 'openHomebrewInstall(for tool: ExternalTool)' macos/Sources/Siphon/Manag
     echo "Homebrew install handoff is missing" >&2; exit 1; }
 grep -q '在终端安装' macos/Sources/Siphon/Views/SettingsIntegrationView+Tools.swift || {
     echo "Terminal install button is not mounted" >&2; exit 1; }
-! grep -Fq 'rar 暂不支持' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
+! grep -Fq 'rar 暂不支持' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift macos/Sources/Siphon/Views/MDM/MDMOptionsView+Archives.swift macos/Sources/Siphon/Views/SettingsIntegrationView+Advanced.swift
 
 # Wiring guards (2026-12-13 audit). Each one pins a path that used to have a
 # backend implementation with no caller, or a control that persisted nothing.
@@ -936,6 +936,14 @@ awk 'END { if (NR > 500) { print FILENAME " is " NR " lines" > "/dev/stderr"; ex
     macos/Sources/Siphon/Managers/ArchiveManager.swift
 [[ -f macos/Sources/Siphon/Managers/ArchiveManager+PostProcessing.swift ]] || {
     echo "ArchiveManager post-processing file missing" >&2; exit 1; }
+# Settings panes are split by feature, not accumulated in one giant file.
+# The archives page used to push MDMOptionsView+Advanced.swift over the ceiling.
+for f in macos/Sources/Siphon/Views/MDM/MDMOptionsView+*.swift \
+         macos/Sources/Siphon/Views/SettingsIntegrationView+*.swift; do
+    awk 'END { if (NR > 500) { print FILENAME " is " NR " lines" > "/dev/stderr"; exit 1 } }' "$f" || exit 1
+done
+[[ -f macos/Sources/Siphon/Views/MDM/MDMOptionsView+Archives.swift ]] || {
+    echo "Archives settings slice missing" >&2; exit 1; }
 # Optional helpers must keep a single detection/install surface. A dropped case
 # here silently sends users back to a bare "brew install" hint with no version
 # or override, which was the original onboarding gap.
@@ -1507,6 +1515,7 @@ grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Downloads.swift
 grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Browser.swift
 grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+FileTypes.swift
+grep -Fq 'Form {' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Archives.swift
 grep -Fq 'Section("连接状态")' macos/Sources/Siphon/Views/BrowserExtensionSettingsView.swift
 grep -Fq 'Section(MDMI18n.t("事件提示音")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift
 grep -Fq 'Section(MDMI18n.t("语言与外观")' macos/Sources/Siphon/Views/MDM/MDMOptionsView+Advanced.swift

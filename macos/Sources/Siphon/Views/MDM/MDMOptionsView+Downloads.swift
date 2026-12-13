@@ -78,7 +78,7 @@ struct MDMDownloadsPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section(MDMI18n.t("队列")) {
+            Section(MDMI18n.t("新任务入队")) {
                 Toggle(MDMI18n.t("只加入队列，不自动开始下载"), isOn: $addToQueueOnly)
                 Text(MDMI18n.t("开启后新任务以暂停状态加入，手动「继续」或启动队列才开始。"))
                     .font(.caption).foregroundStyle(.secondary)
