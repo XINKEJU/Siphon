@@ -412,6 +412,36 @@ pub struct SettingsDialog {
     pub auto_categorize: bool,
     /// 分类 key → 子目录名（后端给的**生效值**，空串 = 下载根目录）。
     pub category_folders: std::collections::BTreeMap<String, String>,
+    /// IPFS / IPNS 网关（后端给的生效值）。
+    pub ipfs_gateway: String,
+    /// S3 端点 / 区域 / Access Key（**不含** Secret Key）。
+    pub s3_endpoint: String,
+    pub s3_region: String,
+    pub s3_access_key: String,
+    pub s3_use_https: bool,
+    /// Secret Key 是否已保存（后端只报存在性）。
+    pub s3_secret_set: bool,
+    /// Secret Key 输入框：空串 = 保持原值。密码类字段从不回填。
+    pub s3_secret_key: String,
+    /// 勾上 = 清掉已保存的 Secret Key。
+    pub clear_s3_secret: bool,
+    /// 代理模式：`off` / `manual` / `system`。
+    pub proxy_mode: String,
+    /// 代理类型：`http` / `socks5`。
+    pub proxy_kind: String,
+    pub proxy_host: String,
+    /// 端口用文本暂存：空串与非法输入都要能表达，并在保存时给出具体错误。
+    pub proxy_port: String,
+    pub proxy_username: String,
+    /// 代理密码输入框：空串 = 保持原值。
+    pub proxy_password: String,
+    /// 勾上 = 清掉已保存的代理密码。
+    pub clear_proxy_password: bool,
+    pub proxy_no_proxy: String,
+    /// 代理密码是否已保存（只读展示）。
+    pub proxy_secret_set: bool,
+    /// 系统只配置了 PAC：本实现不求值，代理不会生效（只读展示）。
+    pub proxy_pac_unevaluated: bool,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
     pub notes: Vec<String>,
     pub error: String,
@@ -430,6 +460,28 @@ impl SettingsDialog {
         self.conflict_policy = config.conflict_policy.clone();
         self.auto_categorize = config.auto_categorize;
         self.category_folders = effective_folders(config);
+        self.ipfs_gateway = config.ipfs_gateway.clone();
+        self.s3_endpoint = config.s3.endpoint.clone();
+        self.s3_region = config.s3.region.clone();
+        self.s3_access_key = config.s3.access_key.clone();
+        self.s3_use_https = config.s3.use_https;
+        self.s3_secret_set = config.s3.secret_set;
+        self.s3_secret_key.clear();
+        self.clear_s3_secret = false;
+        self.proxy_mode = config.proxy.mode.clone();
+        self.proxy_kind = config.proxy.kind.clone();
+        self.proxy_host = config.proxy.host.clone();
+        self.proxy_port = if config.proxy.port == 0 {
+            String::new()
+        } else {
+            config.proxy.port.to_string()
+        };
+        self.proxy_username = config.proxy.username.clone();
+        self.proxy_password.clear();
+        self.clear_proxy_password = false;
+        self.proxy_no_proxy = config.proxy.no_proxy.clone();
+        self.proxy_secret_set = config.proxy.secret_set;
+        self.proxy_pac_unevaluated = config.proxy.pac_unevaluated;
         self.notes.clear();
         self.error.clear();
     }
@@ -451,6 +503,48 @@ pub struct ConfigPatch {
     pub auto_categorize: Option<bool>,
     /// 整表替换的分类目录名；`Some` 表示表里有改动。
     pub category_folders: Option<std::collections::BTreeMap<String, String>>,
+    /// IPFS 网关；`Some("")` = 回到内置默认。
+    pub ipfs_gateway: Option<String>,
+    /// S3 段：只带**改过的**键；`secret_key` 只在用户输入或勾了清除时出现。
+    pub s3: Option<S3Patch>,
+    /// 代理段：同样只带改过的键。
+    pub proxy: Option<ProxyPatch>,
+}
+
+/// `/config` 的 `s3` 段。`None` 的字段 = 本次不动。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct S3Patch {
+    pub endpoint: Option<String>,
+    pub region: Option<String>,
+    pub access_key: Option<String>,
+    pub use_https: Option<bool>,
+    /// `Some("")` = 清除已保存的 Secret Key。
+    pub secret_key: Option<String>,
+}
+
+impl S3Patch {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// `/config` 的 `proxy` 段。`None` 的字段 = 本次不动。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProxyPatch {
+    pub mode: Option<String>,
+    pub kind: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    /// `Some("")` = 清除已保存的密码。
+    pub password: Option<String>,
+    pub no_proxy: Option<String>,
+}
+
+impl ProxyPatch {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// 后端给的分类目录表 + 内置默认值补齐。
@@ -508,6 +602,94 @@ pub fn build_config_patch(
     // 「用户改过目录名」。空串是合法意图（存到根目录），不能被过滤掉。
     if draft.category_folders != effective_folders(current) {
         patch.category_folders = Some(draft.category_folders.clone());
+    }
+    // ---- 协议网关 ----
+    let ipfs = draft.ipfs_gateway.trim().trim_end_matches('/');
+    if ipfs != current.ipfs_gateway.trim().trim_end_matches('/') {
+        if !ipfs.is_empty() && !(ipfs.starts_with("http://") || ipfs.starts_with("https://")) {
+            return Err("IPFS 网关必须以 http:// 或 https:// 开头".to_string());
+        }
+        patch.ipfs_gateway = Some(ipfs.to_string());
+    }
+    let mut s3 = S3Patch::default();
+    let endpoint = draft.s3_endpoint.trim();
+    if endpoint != current.s3.endpoint.trim() {
+        s3.endpoint = Some(endpoint.to_string());
+    }
+    let region = draft.s3_region.trim();
+    if region != current.s3.region.trim() {
+        s3.region = Some(region.to_string());
+    }
+    let access_key = draft.s3_access_key.trim();
+    if access_key != current.s3.access_key.trim() {
+        s3.access_key = Some(access_key.to_string());
+    }
+    if draft.s3_use_https != current.s3.use_https {
+        s3.use_https = Some(draft.s3_use_https);
+    }
+    if !draft.s3_secret_key.is_empty() {
+        // 输入的密钥原样下发：后端只去首尾空白，中间字符是密钥的一部分。
+        s3.secret_key = Some(draft.s3_secret_key.clone());
+    } else if draft.clear_s3_secret && current.s3.secret_set {
+        s3.secret_key = Some(String::new());
+    }
+    if !s3.is_empty() {
+        patch.s3 = Some(s3);
+    }
+    // ---- 代理 ----
+    let mut proxy = ProxyPatch::default();
+    let mode = draft.proxy_mode.trim();
+    if !matches!(mode, "off" | "manual" | "system") {
+        return Err(format!(
+            "代理模式只接受 off / manual / system（收到 {mode}）"
+        ));
+    }
+    if mode != current.proxy.mode {
+        proxy.mode = Some(mode.to_string());
+    }
+    if mode == "manual" {
+        let kind = draft.proxy_kind.trim();
+        if !matches!(kind, "http" | "socks5") {
+            return Err(format!("代理类型只接受 http / socks5（收到 {kind}）"));
+        }
+        // 从别的模式切进来时带**全量**：后端在 `off` 时已经把 manual 清掉了，
+        // 只发「改过的字段」会让它拿不到主机名。已经就是手动模式时只发改过的，
+        // 否则「看一眼设置再保存」会把环境变量发现的代理固化成用户配置。
+        let switched = mode != current.proxy.mode;
+        if switched || kind != current.proxy.kind {
+            proxy.kind = Some(kind.to_string());
+        }
+        let host = draft.proxy_host.trim();
+        if host.is_empty() {
+            return Err("手动代理需要主机名（例如 127.0.0.1）".to_string());
+        }
+        if switched || host != current.proxy.host.trim() {
+            proxy.host = Some(host.to_string());
+        }
+        let port_text = draft.proxy_port.trim();
+        let port = port_text
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port > 0)
+            .ok_or_else(|| format!("代理端口必须是 1–65535 的整数，收到：{port_text}"))?;
+        if switched || port != current.proxy.port {
+            proxy.port = Some(port);
+        }
+        let username = draft.proxy_username.trim();
+        if switched || username != current.proxy.username.trim() {
+            proxy.username = Some(username.to_string());
+        }
+        if !draft.proxy_password.is_empty() {
+            proxy.password = Some(draft.proxy_password.clone());
+        } else if draft.clear_proxy_password && current.proxy.secret_set {
+            proxy.password = Some(String::new());
+        }
+    }
+    if draft.proxy_no_proxy.trim() != current.proxy.no_proxy.trim() {
+        proxy.no_proxy = Some(draft.proxy_no_proxy.trim().to_string());
+    }
+    if !proxy.is_empty() {
+        patch.proxy = Some(proxy);
     }
     Ok(patch)
 }
@@ -1199,6 +1381,171 @@ mod tests {
         draft.speed_limit.clear();
         let patch = build_config_patch(&draft, &current).unwrap();
         assert_eq!(patch.speed_limit, Some(String::new()));
+    }
+
+    #[test]
+    fn config_patch_carries_gateway_changes() {
+        let current = config("/downloads", 4, "");
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+        // 没动过：网关两段都不下发。
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert!(patch.ipfs_gateway.is_none());
+        assert!(patch.s3.is_none());
+
+        // 尾斜杠收敛后再比较与下发，避免「只多了个斜杠」也算一次修改。
+        draft.ipfs_gateway = "https://gw.example/".into();
+        draft.s3_endpoint = " minio.example:9000 ".into();
+        draft.s3_region = "cn-east-1".into();
+        draft.s3_access_key = "AK".into();
+        draft.s3_secret_key = "SK".into();
+        draft.s3_use_https = false;
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert_eq!(patch.ipfs_gateway.as_deref(), Some("https://gw.example"));
+        let s3 = patch.s3.expect("改过 S3 应下发");
+        assert_eq!(s3.endpoint.as_deref(), Some("minio.example:9000"));
+        assert_eq!(s3.region.as_deref(), Some("cn-east-1"));
+        assert_eq!(s3.access_key.as_deref(), Some("AK"));
+        assert_eq!(s3.secret_key.as_deref(), Some("SK"));
+        assert_eq!(s3.use_https, Some(false));
+
+        // scheme 不对的网关在界面层就拦住，不必等后端 400。
+        draft.ipfs_gateway = "ipfs://bafyCID".into();
+        assert!(
+            build_config_patch(&draft, &current)
+                .unwrap_err()
+                .contains("http")
+        );
+    }
+
+    #[test]
+    fn gateway_secret_is_only_sent_when_typed_or_cleared() {
+        let mut current = config("/downloads", 4, "");
+        current.s3.secret_set = true;
+        current.s3.endpoint = "minio.example:9000".into();
+        current.s3.region = "us-east-1".into();
+        current.s3.access_key = "AK".into();
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+        assert!(draft.s3_secret_key.is_empty(), "密钥永不回填");
+
+        // 只改端点：不带 secretKey，后端保持原值。
+        draft.s3_endpoint = "other.example".into();
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert_eq!(
+            patch.s3.expect("端点变了应下发").secret_key,
+            None,
+            "没输入密钥时不得下发空串（那会被当成清除）"
+        );
+
+        // 勾「清除」才发空串。
+        draft.clear_s3_secret = true;
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert_eq!(patch.s3.unwrap().secret_key.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn config_patch_carries_manual_proxy_in_full() {
+        let current = config("/downloads", 4, "");
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+
+        // 切到手动：主机端口必须齐全。
+        draft.proxy_mode = "manual".into();
+        assert!(
+            build_config_patch(&draft, &current).is_err(),
+            "缺主机端口应拦住"
+        );
+
+        draft.proxy_host = "127.0.0.1".into();
+        draft.proxy_port = "7890".into();
+        draft.proxy_kind = "socks5".into();
+        draft.proxy_password = "secret".into();
+        let patch = build_config_patch(&draft, &current).unwrap();
+        let proxy = patch.proxy.expect("切模式应下发");
+        assert_eq!(proxy.mode.as_deref(), Some("manual"));
+        // 手动模式全量下发：后端从 off 切回来时手里没有旧主机名可用。
+        assert_eq!(proxy.host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(proxy.port, Some(7890));
+        assert_eq!(proxy.kind.as_deref(), Some("socks5"));
+        assert_eq!(proxy.password.as_deref(), Some("secret"));
+
+        // 端口非法。
+        draft.proxy_port = "0".into();
+        assert!(
+            build_config_patch(&draft, &current)
+                .unwrap_err()
+                .contains("端口")
+        );
+        draft.proxy_port = "70000".into();
+        assert!(build_config_patch(&draft, &current).is_err());
+
+        // 切回直连：只发 mode，不把主机端口塞回去。
+        // 「当前」要是手动模式 —— 否则草稿从 off 改回 off 本来就等于没改。
+        let mut manual_current = config("/downloads", 4, "");
+        manual_current.proxy.mode = "manual".into();
+        manual_current.proxy.host = "127.0.0.1".into();
+        manual_current.proxy.port = 7890;
+        manual_current.proxy.secret_set = true;
+        let mut draft = SettingsDialog::default();
+        draft.reload(&manual_current);
+        draft.proxy_mode = "off".into();
+        let patch = build_config_patch(&draft, &manual_current).unwrap();
+        let proxy = patch.proxy.expect("切模式应下发");
+        assert_eq!(proxy.mode.as_deref(), Some("off"));
+        assert_eq!(proxy.host, None);
+        assert_eq!(proxy.port, None);
+    }
+
+    #[test]
+    fn an_untouched_manual_proxy_is_not_rewritten() {
+        // 「当前」是环境变量发现的代理：它显示成 manual，但不是用户配的。
+        let mut current = config("/downloads", 4, "");
+        current.proxy.mode = "manual".into();
+        current.proxy.host = "127.0.0.1".into();
+        current.proxy.port = 7890;
+        current.proxy.username = "env".into();
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+
+        // 只改下载并发：不能把环境变量那份代理顺手固化成配置。
+        draft.global_concurrent = "6".into();
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert_eq!(patch.global_concurrent, Some(6));
+        assert_eq!(patch.proxy, None, "没动过的代理不该被写回");
+
+        // 真改了端口则只带端口。
+        draft.proxy_port = "7891".into();
+        let proxy = build_config_patch(&draft, &current)
+            .unwrap()
+            .proxy
+            .expect("改过端口应下发");
+        assert_eq!(proxy.port, Some(7891));
+        assert_eq!(proxy.host, None);
+        assert_eq!(proxy.mode, None);
+    }
+
+    #[test]
+    fn settings_reload_clears_typed_secrets() {
+        let mut current = config("/downloads", 4, "");
+        current.proxy.secret_set = true;
+        current.proxy.mode = "manual".into();
+        current.proxy.host = "10.0.0.1".into();
+        current.proxy.port = 3128;
+        let mut draft = SettingsDialog {
+            proxy_password: "typed".into(),
+            s3_secret_key: "typed".into(),
+            clear_proxy_password: true,
+            clear_s3_secret: true,
+            ..Default::default()
+        };
+        draft.reload(&current);
+        assert!(draft.proxy_password.is_empty());
+        assert!(draft.s3_secret_key.is_empty());
+        assert!(!draft.clear_proxy_password);
+        assert!(!draft.clear_s3_secret);
+        assert_eq!(draft.proxy_port, "3128");
+        assert!(draft.proxy_secret_set);
     }
 
     #[test]

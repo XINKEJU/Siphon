@@ -291,6 +291,48 @@ impl SiphonApp {
         if let Some(folders) = patch.category_folders {
             raw["categoryFolders"] = json!(folders);
         }
+        if let Some(gateway) = patch.ipfs_gateway {
+            raw["ipfsGateway"] = json!(gateway);
+        }
+        if let Some(s3) = patch.s3 {
+            let mut object = serde_json::Map::new();
+            if let Some(value) = s3.endpoint {
+                object.insert("endpoint".into(), json!(value));
+            }
+            if let Some(value) = s3.region {
+                object.insert("region".into(), json!(value));
+            }
+            if let Some(value) = s3.access_key {
+                object.insert("accessKey".into(), json!(value));
+            }
+            if let Some(value) = s3.use_https {
+                object.insert("useHttps".into(), json!(value));
+            }
+            if let Some(value) = s3.secret_key {
+                // 空串在这里是「清除已保存的密钥」，不是「没改」—— 不能被过滤掉。
+                object.insert("secretKey".into(), json!(value));
+            }
+            raw["s3"] = Value::Object(object);
+        }
+        if let Some(proxy) = patch.proxy {
+            let mut object = serde_json::Map::new();
+            for (key, value) in [
+                ("mode", proxy.mode),
+                ("type", proxy.kind),
+                ("host", proxy.host),
+                ("username", proxy.username),
+                ("noProxy", proxy.no_proxy),
+                ("password", proxy.password),
+            ] {
+                if let Some(value) = value {
+                    object.insert(key.into(), json!(value));
+                }
+            }
+            if let Some(port) = proxy.port {
+                object.insert("port".into(), json!(port));
+            }
+            raw["proxy"] = Value::Object(object);
+        }
         match self.runtime.face.set_config(&raw) {
             Ok(outcome) => {
                 self.state.settings.reload(&outcome.config);

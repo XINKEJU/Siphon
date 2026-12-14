@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### Added（Rust 端「网络代理 + 协议网关」设置：把库里的能力接成入口）
+
+`siphon-protocols` 里的代理路由、S3 SigV4、IPFS 改写此前只有库没有入口：`ipfs://` 只能用写死的
+`https://ipfs.io`，`s3://` 因缺凭据必然失败，代理只能靠环境变量（macOS 版的 18 页设置里这两页都缺）。
+
+- `ConfigView` 增 `ipfsGateway`、`s3`（endpoint / region / accessKey / useHttps / secretSet）、
+  `proxy`（mode `off`/`manual`/`system`、type、host、port、username、noProxy、secretSet、
+  pacUnevaluated），`POST /config` 校验后写入并落 `config.json`，重启自动恢复。
+- 秘密与非秘密分开落盘：S3 Secret Key、代理密码写 **0600 的 `credentials.json`**（临时文件 + rename、
+  拒绝符号链接），`config.json` 保持 0644 且不含密钥；`GET /config` 只回 `secretSet`，永不回显。
+  写入语义统一为「不给 = 保持原值、给空串 = 清除」。
+- 手动 / 系统代理热改到引擎（含 curl 子进程环境），回环地址永远直连；系统只给 PAC 时不求值 JS，
+  如实上报 `pacUnevaluated`。环境变量代理只在用户没配过时采用，不会被一次保存冻进配置。
+- 设置页新增「网络代理」「协议网关」两节；密码框不回填，勾选才清除。
+- 真机验证：写入 → 两类文件落盘（`credentials.json` 实测 0600）→ 重启恢复 → `ipfs://` 改写成网关
+  URL、`s3://` 签成预签名 URL、任务确实经所配代理（失败在 `127.0.0.1:7890`）；1270 项测试全绿。
+
 ### Added（Rust 端「保存与分类」设置：新任务按分类落子目录）
 
 Rust 版此前所有新任务都平铺在下载根目录，macOS 版的「按类型自动归类」未移植。

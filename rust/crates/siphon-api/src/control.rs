@@ -330,6 +330,84 @@ pub struct ConfigView {
     /// 客户端也不必自己去猜某个分类的默认目录叫什么。
     #[serde(default)]
     pub category_folders: std::collections::BTreeMap<String, String>,
+    /// IPFS / IPNS 网关（`ipfs://CID` 会被改写成 `<网关>/ipfs/CID`）。
+    #[serde(default)]
+    pub ipfs_gateway: String,
+    /// S3 兼容存储的连接配置（**不含** Secret Key）。
+    #[serde(default)]
+    pub s3: S3View,
+    /// 代理配置（**不含**密码）。
+    #[serde(default)]
+    pub proxy: ProxyView,
+}
+
+/// `/config` 里的 S3 段。
+///
+/// Secret Key 只在写入方向出现（`POST /config` 的 `s3.secretKey`），读出方向永远
+/// 只有 `secretSet` —— 回环控制面同时服务浏览器扩展与自动化脚本，一条 `GET /config`
+/// 不该能把长期密钥带走。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct S3View {
+    /// 主机，可带 `:port`，不含 scheme。
+    pub endpoint: String,
+    pub region: String,
+    pub access_key: String,
+    pub use_https: bool,
+    /// Secret Key 是否已保存。
+    pub secret_set: bool,
+}
+
+impl Default for S3View {
+    fn default() -> Self {
+        // 与后端的默认一致：新装是 https。客户端拿 `Default::default()` 拼请求时
+        // 不该把「没写 useHttps」解释成「改成明文 http」。
+        Self {
+            endpoint: String::new(),
+            region: String::new(),
+            access_key: String::new(),
+            use_https: true,
+            secret_set: false,
+        }
+    }
+}
+
+/// `/config` 里的代理段。
+///
+/// `mode`：`off`（直连）/ `manual`（用手动代理）/ `system`（读系统代理设置）。
+/// `system` 模式下 `host`/`port` 只是上一份手动配置的残留，客户端不该拿它判断
+/// 「现在走哪个代理」—— 那要看 `/rules` 的 `proxy` 段。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyView {
+    /// `off` / `manual` / `system`
+    pub mode: String,
+    /// `http` / `socks5`
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// 额外旁路（叠加在内置的 `NO_PROXY` 之上）。
+    pub no_proxy: String,
+    /// 代理密码是否已保存（不回显密码本身）。
+    pub secret_set: bool,
+    /// 系统只配置了 PAC 脚本：本实现不求值 JS，代理由此不生效。
+    pub pac_unevaluated: bool,
+}
+
+impl Default for ProxyView {
+    fn default() -> Self {
+        Self {
+            mode: "off".into(),
+            kind: "http".into(),
+            host: String::new(),
+            port: 0,
+            username: String::new(),
+            no_proxy: String::new(),
+            secret_set: false,
+            pac_unevaluated: false,
+        }
+    }
 }
 
 /// `/torrents` 的一行。字段与 Swift `handleAsync` 里的列表项一致。

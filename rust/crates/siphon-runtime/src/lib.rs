@@ -63,6 +63,7 @@ pub mod adapters;
 pub mod blocking;
 pub mod bt;
 pub mod control_backend;
+pub mod credentials;
 pub mod fetch;
 pub mod manager;
 pub mod naming;

@@ -276,3 +276,55 @@
 
 **未做**
 - 协议网关（IPFS / S3 的 UI 配置与落盘；PAC 已决策不做）、站点登录（密钥安全存储）。
+
+### 第 7 轮：网络代理与协议网关（2026-12-15）
+
+> 对应 GAP 清单第 11 轮。到上一轮为止，`siphon-protocols` 里的代理路由、S3 SigV4、IPFS 改写
+> 都是**只有库、没有入口**：`ipfs://` 只能用写死的 `https://ipfs.io`，`s3://` 因缺凭据必然失败，
+> 代理只能靠环境变量。本轮把这三处接成「设置 → 落盘 → 重启恢复 → 引擎真用上」的闭环，
+> 并顺带立了一条秘密落盘口径。
+
+**交付**
+
+- `siphon-runtime::credentials`（新）：`credentials.json` 只存秘密（`s3SecretKey` / `proxyPassword`），
+  **0600 + 临时文件 + rename**，符号链接拒绝覆盖，读失败/坏 JSON 一律当「没配过」。
+  `config.json` 继续 0644，只放端点、区域、Access Key、代理主机端口等非秘密字段。
+- `ConfigView` 加三段（均 `#[serde(default)]`，老客户端不受影响）：
+  - `ipfsGateway`：生效网关值；
+  - `s3`：`endpoint` / `region` / `accessKey` / `useHttps` / `secretSet`；
+  - `proxy`：`mode`（`off`/`manual`/`system`）/ `type` / `host` / `port` / `username` / `noProxy` /
+    `secretSet` / `pacUnevaluated`。
+  **读出方向永远没有密钥本身**：回环控制面同时服务浏览器扩展，`GET /config` 不该能带走长期密钥。
+- `set_config` 三个新键，逐个先校验再写入（不做半写半错）：
+  - `ipfsGateway` 只收 `http(s)`，去尾斜杠；空串 = 回内置默认（不是「网关为空」）；
+  - `s3.endpoint` 去 scheme / 尾斜杠，`region` 非空，`useHttps` 布尔；
+  - `proxy.mode` 枚举校验，`manual` 要求主机 + 1–65535 端口，`system` 才去读系统代理；
+  - `secretKey` / `password`：**不给 = 保持原值，给空串 = 清除**（回显既然不给，清除就必须能表达）。
+- 生效链路：`DownloadManager::update_protocol_settings` / `set_proxy_settings`（锁内改，`Arc`
+  不替换，引擎与探测器的代理串自然落到新配置）；`PersistedSettings` 加 `ipfsGateway` / `s3` /
+  `proxy`，启动时 `apply` 合并凭据套回。
+- 环境变量代理不再被「顺手冻住」：只有用户显式写过代理（`POST /config` 或落盘值恢复）才落盘，
+  否则继续沿用 `HTTP_PROXY` / `HTTPS_PROXY` 的发现结果。
+- 设置页新增两节：「网络代理」（模式/类型/主机/端口/用户名/密码/旁路）与「协议网关」
+  （IPFS 网关 + S3 五项）。密码框不回填，只有勾「清除已保存的…」才发空串。
+
+**验证**
+
+- `cargo test --workspace` 1270 项全绿（新增 18 项）：凭据文件权限/往返/坏文件/符号链接、
+  网关落盘与「密钥不进 `config.json`」、`ipfs://` 改写、`s3://` 预签名、空网关回默认、
+  S3/代理各 6 类形状错误、代理密码改写与清除、代理路由（旁路直连 vs 走代理）、
+  UI patch 的「输入才发 / 勾选才清」与手动代理全量下发。
+- `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 干净。
+- 真机（headless `--port 18871 --no-mcp --no-bt`）：
+  - `POST /config` 写入网关 + S3 + `socks5://alice@127.0.0.1:7890` → `config.json` 有端点/区域/
+    Access Key、**没有** Secret Key 与代理密码；`credentials.json` 有两者，`stat` 实测 `0600`；
+  - 重启后 `GET /config` 三段全部恢复，`/rules` 的 `proxy.manual` 为真；
+  - `ipfs://bafyCID/demo.bin` 建任务后 URL 为 `https://gw.example/ipfs/bafyCID/demo.bin`；
+  - `s3://bucket/demo.bin` 签成 `http://minio.example:9000/bucket/demo.bin?X-Amz-Algorithm=…&X-Amz-Signature=…`；
+  - 两条任务都因 `Couldn't connect to 127.0.0.1 port 7890` 失败 —— 反证代理确实下发到了 curl 子进程。
+
+**未做（已知边界）**
+- 站点登录（HTTP Basic 挑战）：密钥存储已就位，但原生 HTTP 引擎还没有「401 后用网站凭据重试」
+  的回退，也没有站点清单 UI。
+- PAC 仍不求值（已决策）；系统只给 PAC 时只上报 `pacUnevaluated`，不假装代理生效。
+- S3 的 `sessionToken`（临时凭据）暂不暴露：`s3::Config` 有字段，设置页与 `/config` 都还没接。

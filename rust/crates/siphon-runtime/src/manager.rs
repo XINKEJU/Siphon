@@ -265,6 +265,11 @@ struct Inner {
     prober: Option<Prober>,
     /// 代理路由器。`None` 时所有任务直连。
     proxy: Option<SharedProxy>,
+    /// 代理配置是否由用户显式写过（设置页 / `POST /config`）。
+    ///
+    /// 与「环境变量发现的代理」分开记：只有用户写过的才落盘，否则一次保存
+    /// 就会把当时的环境变量冻进 `config.json`，之后改环境变量再也不生效。
+    proxy_configured: bool,
     /// 目录列表器。`None` 时目录链接不展开。
     lister: Option<Arc<DirLister>>,
     /// 已经推给引擎生效的单任务限速。
@@ -376,6 +381,7 @@ impl DownloadManager {
             prober: config.prober,
             lister: config.lister,
             proxy: config.proxy,
+            proxy_configured: false,
             applied: BTreeMap::new(),
         };
         let manager = Arc::new(Self {
@@ -1199,6 +1205,56 @@ impl DownloadManager {
             .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
             .filter(|(key, _)| !key.is_empty())
             .collect();
+    }
+
+    // ------------------------------------------------------ 协议网关 / 代理
+
+    /// 当前的协议网关设置（IPFS 网关 + S3 连接配置）。
+    ///
+    /// 它的消费点在 [`Self::add_url`] 的预解析：`ipfs://CID` 会被改写成
+    /// `<网关>/ipfs/CID`，`s3://bucket/key` 会被签成预签名 HTTPS URL。
+    pub fn protocol_settings(&self) -> siphon_protocols::Settings {
+        self.lock().normalize_settings.clone()
+    }
+
+    /// 原地修改协议网关设置。
+    ///
+    /// 用「改一份再写回」而不是逐个字段的 setter：调用方（控制面）本来就要读
+    /// 现值再决定改哪几项，一次锁内完成才不会被两个并发 `POST /config` 交叉写。
+    pub fn update_protocol_settings(&self, update: impl FnOnce(&mut siphon_protocols::Settings)) {
+        let mut inner = self.lock();
+        update(&mut inner.normalize_settings);
+    }
+
+    /// 当前的代理配置。`None` 表示这台管理器从没建过代理路由器（全部直连）。
+    pub fn proxy_settings(&self) -> Option<siphon_protocols::proxy::ProxySettings> {
+        self.lock().proxy.as_ref().map(|proxy| proxy.settings())
+    }
+
+    /// 整份替换代理配置（设置页保存时调用）。
+    ///
+    /// 已经建好的 `ureq::Agent` 不重建：它们在下次取用时按新的代理串自然落到
+    /// 新的缓存项（与 [`crate::proxy::ProxyRouter::set_settings`] 同一语义）。
+    /// 管理器此前没有代理路由器时补建一个 —— 这里的 `Arc` 之后不再被替换，
+    /// 所以引擎拿到的 `proxy` 字段与后续热改指向同一份配置。
+    pub fn set_proxy_settings(&self, settings: siphon_protocols::proxy::ProxySettings) {
+        let mut inner = self.lock();
+        match inner.proxy.as_ref() {
+            Some(proxy) => proxy.set_settings(settings),
+            None => inner.proxy = Some(Arc::new(ProxyRouter::new(settings))),
+        }
+        inner.proxy_configured = true;
+    }
+
+    /// 代理配置是用户显式写的（而不是环境变量 / 系统设置发现的）。
+    pub fn proxy_configured(&self) -> bool {
+        self.lock().proxy_configured
+    }
+
+    /// 标记「代理是用户配过的」：启动时套回落盘值后调用，好让下一次保存
+    /// 继续把它写回文件，而不是因为「这次没过设置页」就把它丢掉。
+    pub fn mark_proxy_configured(&self) {
+        self.lock().proxy_configured = true;
     }
 
     /// 全局并发与队列表（`/queues`）。

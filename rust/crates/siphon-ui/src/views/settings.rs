@@ -6,8 +6,9 @@
 //! 的值」与「后端真值」永远同源，不会出现界面显示已保存但后端没改的幽灵。
 //!
 //! 分两类，界面上写明白：
-//! - **要点保存**：常规（下载目录 / 并发）、速度（限速 / 乌龟 / 只在用电脑时）
-//!   与保存与分类（自动归类开关 / 每个分类的子目录名）；
+//! - **要点保存**：常规（下载目录 / 并发）、速度（限速 / 乌龟 / 只在用电脑时）、
+//!   保存与分类（自动归类开关 / 每个分类的子目录名）、网络代理（直连 / 手动 / 系统）、
+//!   协议网关（IPFS 网关 / S3 端点与凭据）；
 //! - **即时生效**：外观（深浅色、缩放）、连接（复制地址）、更新（更新源、
 //!   自动检查）、关于（打开链接）。
 
@@ -101,6 +102,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     general_section(ui, &mut state.settings, &p);
                     speed_section(ui, &mut state.settings, &p);
                     save_section(ui, &mut state.settings, &p);
+                    network_section(ui, &mut state.settings, &p);
+                    gateway_section(ui, &mut state.settings, &p);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         let save = ui.add(
@@ -277,6 +280,155 @@ fn save_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &th
     ui.label(
         RichText::new(
             "「通用」始终存到下载根目录。BT / 磁力任务由 librqbit 决定落点，暂时不会进子目录。",
+        )
+        .font(theme::small())
+        .color(p.faint),
+    );
+}
+
+/// 网络代理：直连 / 手动 / 系统三种模式。
+///
+/// 只画「模式 + 手动代理的四项 + 旁路」：某主机该不该走代理、回环永远直连、
+/// PAC 不求值这些规则全在后端（`ProxySettings::route`），界面不抄第二份判定。
+fn network_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
+    section(ui, "网络代理", Some("改完点下面的保存"), p);
+    ui.horizontal(|ui| {
+        field_label(ui, "模式", p);
+        for (value, label, hint) in [
+            ("off", "直连", "不走代理"),
+            ("manual", "手动", "自己填代理地址"),
+            ("system", "系统", "读系统代理设置（PAC 不求值）"),
+        ] {
+            ui.selectable_value(&mut settings.proxy_mode, value.to_string(), label)
+                .on_hover_text(hint);
+        }
+    });
+
+    if settings.proxy_mode == "system" && settings.proxy_pac_unevaluated {
+        ui.colored_label(
+            p.warning,
+            "系统只配置了 PAC 脚本：本实现不求值 JS，代理不会生效（/rules 也如实这么报）",
+        );
+    }
+
+    if settings.proxy_mode == "manual" {
+        ui.horizontal(|ui| {
+            field_label(ui, "类型", p);
+            ui.selectable_value(&mut settings.proxy_kind, "http".to_string(), "HTTP");
+            ui.selectable_value(&mut settings.proxy_kind, "socks5".to_string(), "SOCKS5");
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, "主机", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.proxy_host)
+                    .hint_text("127.0.0.1")
+                    .desired_width(180.0),
+            );
+            field_label(ui, "端口", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.proxy_port)
+                    .hint_text("7890")
+                    .desired_width(72.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, "用户名", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.proxy_username)
+                    .hint_text("留空表示代理不需要认证")
+                    .desired_width(180.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, "密码", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.proxy_password)
+                    .password(true)
+                    .hint_text(if settings.proxy_secret_set {
+                        "已保存，留空表示不改"
+                    } else {
+                        "留空表示没有密码"
+                    })
+                    .desired_width(180.0),
+            );
+            if settings.proxy_secret_set {
+                ui.checkbox(&mut settings.clear_proxy_password, "清除已保存的密码");
+            }
+        });
+    }
+
+    ui.horizontal(|ui| {
+        field_label(ui, "额外旁路", p);
+        ui.add(
+            egui::TextEdit::singleline(&mut settings.proxy_no_proxy)
+                .hint_text("逗号分隔，例如 corp.example.com,.internal")
+                .desired_width(f32::INFINITY),
+        );
+    });
+    ui.label(
+        RichText::new("代理密码写在 0600 的 credentials.json 里，/config 只回「是否已保存」。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+}
+
+/// 协议网关：IPFS / IPNS 网关与 S3 兼容对象存储。
+fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
+    section(ui, "协议网关", Some("改完点下面的保存"), p);
+
+    field_label(ui, "IPFS / IPNS 网关", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.ipfs_gateway)
+            .hint_text("https://ipfs.io 或 http://127.0.0.1:8080")
+            .desired_width(f32::INFINITY),
+    );
+    ui.label(
+        RichText::new("ipfs:// 与 ipns:// 会改写成 <网关>/ipfs/<CID> 后交给 HTTP 引擎拉取。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+
+    ui.add_space(8.0);
+    field_label(ui, "S3 Endpoint", p);
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.s3_endpoint)
+            .hint_text("s3.amazonaws.com 或 127.0.0.1:9000")
+            .desired_width(f32::INFINITY),
+    );
+    ui.horizontal(|ui| {
+        field_label(ui, "区域", p);
+        ui.add(
+            egui::TextEdit::singleline(&mut settings.s3_region)
+                .hint_text("us-east-1")
+                .desired_width(140.0),
+        );
+        field_label(ui, "Access Key", p);
+        ui.add(
+            egui::TextEdit::singleline(&mut settings.s3_access_key)
+                .hint_text("AKIA…")
+                .desired_width(180.0),
+        );
+    });
+    ui.horizontal(|ui| {
+        field_label(ui, "Secret Key", p);
+        ui.add(
+            egui::TextEdit::singleline(&mut settings.s3_secret_key)
+                .password(true)
+                .hint_text(if settings.s3_secret_set {
+                    "已保存，留空表示不改"
+                } else {
+                    "写入 0600 凭据文件，不回显"
+                })
+                .desired_width(200.0),
+        );
+        if settings.s3_secret_set {
+            ui.checkbox(&mut settings.clear_s3_secret, "清除已保存的密钥");
+        }
+        ui.checkbox(&mut settings.s3_use_https, "使用 HTTPS");
+    });
+    ui.label(
+        RichText::new(
+            "s3://bucket/key 会生成 AWS SigV4 预签名 URL（AWS S3 / MinIO / R2 / Wasabi / B2 通用）。",
         )
         .font(theme::small())
         .color(p.faint),

@@ -235,8 +235,12 @@ fn open_manager(
     let (manager, report) = DownloadManager::open(config, registry).map_err(|e| e.to_string())?;
     notices.extend(report.notices);
     if let Some(saved) = &saved {
+        // 秘密（S3 Secret Key / 代理密码）在另一个 0600 文件里，和设置一起套回。
+        let credentials = siphon_runtime::credentials::load(&siphon_runtime::credentials::path_in(
+            &options.data_dir,
+        ));
         // 落点已经在上面定好（并可能因目录消失而回退），这里只套其余几项。
-        notices.extend(saved.apply(&manager, true));
+        notices.extend(saved.apply(&manager, true, &credentials));
     }
     for notice in notices {
         eprintln!("note: {notice}");

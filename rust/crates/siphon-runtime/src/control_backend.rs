@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use siphon_api::control::{
-    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, MediaView, QueueOutcome,
-    QueuePatch, QueueView, TaskView, TorrentDetail, TorrentFileView, TorrentPeerView,
-    TorrentTrackerView, TorrentView,
+    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, MediaView, ProxyView,
+    QueueOutcome, QueuePatch, QueueView, S3View, TaskView, TorrentDetail, TorrentFileView,
+    TorrentPeerView, TorrentTrackerView, TorrentView,
 };
 use siphon_core::browser_capture::{CaptureRules, SeenStore, browser_name};
 use siphon_core::mdm_contract::AddAnswer;
@@ -71,6 +71,15 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// `POST /config` 里 `s3` 段解析出的增量（`None` = 该键没出现，保持原值）。
+#[derive(Debug, Default)]
+struct S3Update {
+    endpoint: Option<String>,
+    region: Option<String>,
+    access_key: Option<String>,
+    use_https: Option<bool>,
 }
 
 /// 控制面门面：把 `Arc<DownloadManager>` 包一层再实现 [`ControlBackend`]。
@@ -415,6 +424,23 @@ impl ControlBackend for ControlFace {
 
     fn config(&self) -> ConfigView {
         let (global, _) = self.manager.queues();
+        let protocol = self.manager.protocol_settings();
+        let credentials =
+            crate::credentials::load(&crate::credentials::path_in(&self.manager.directory()));
+        let proxy = self.manager.proxy_settings().unwrap_or_default();
+        // 手动（含环境变量 `HTTPS_PROXY` 发现的那一份）优先，其次系统代理，
+        // 否则直连 —— 与 [`siphon_protocols::proxy::ProxySettings::route`] 同一顺序。
+        let (mode, kind, host, port, username) = match proxy.manual.as_ref() {
+            Some(manual) if manual.is_valid() => (
+                "manual",
+                manual.kind.scheme(),
+                manual.host.clone(),
+                manual.port,
+                manual.username.clone(),
+            ),
+            _ if proxy.use_system => ("system", "http", String::new(), 0, String::new()),
+            _ => ("off", "http", String::new(), 0, String::new()),
+        };
         ConfigView {
             download_directory: self.manager.download_dir().to_string_lossy().into_owned(),
             global_concurrent: global,
@@ -434,6 +460,25 @@ impl ControlBackend for ControlFace {
             category_folders: siphon_core::product::category_folders(
                 &self.manager.category_folders(),
             ),
+            ipfs_gateway: protocol.ipfs_gateway.clone(),
+            s3: S3View {
+                endpoint: protocol.s3.endpoint.clone(),
+                region: protocol.s3.region.clone(),
+                access_key: protocol.s3.access_key.clone(),
+                use_https: protocol.s3.use_https,
+                // 只报「有没有」，不回显密钥。
+                secret_set: !protocol.s3.secret_key.trim().is_empty(),
+            },
+            proxy: ProxyView {
+                mode: mode.to_string(),
+                kind: kind.to_string(),
+                host,
+                port,
+                username,
+                no_proxy: proxy.no_proxy.clone(),
+                secret_set: !credentials.proxy_password.is_empty(),
+                pac_unevaluated: proxy.pac_unevaluated(),
+            },
         }
     }
 
@@ -541,6 +586,292 @@ impl ControlBackend for ControlFace {
             // 整表替换：设置页保存的就是整张表，局部合并会让「清空某个目录」
             // 表达不出来（空串和「没带这个 key」会变成同一件事）。
             self.manager.set_category_folders(folders);
+        }
+        // 秘密放在 `credentials.json`（0600）里，`config.json` 只留非秘密字段。
+        // 先把现有的秘密读出来：`password` / `secretKey` 不给 = 保持原值，
+        // 给空串 = 清除 —— 两种意图都必须能表达。
+        //
+        // 三段新键都**先解析、再写入**：任何一段有问题时，前面已经解析过的段也不许
+        // 先生效。否则用户看到 400，内存里却改了一半，重启后又悄悄回退，最难排查。
+        let credentials_path = crate::credentials::path_in(&self.manager.directory());
+        let mut credentials = crate::credentials::load(&credentials_path);
+        let mut secrets_changed = false;
+
+        // ---- 解析：IPFS 网关 ----
+        let mut next_ipfs: Option<String> = None;
+        if let Some(value) = patch.get("ipfsGateway") {
+            let Some(raw) = value.as_str() else {
+                return Err("ipfsGateway 必须是字符串".to_string());
+            };
+            let gateway = raw.trim();
+            if gateway.is_empty() {
+                // 空串 = 回到内置默认，而不是让 `ipfs://` 变成「网关为空」的错误。
+                next_ipfs = Some(siphon_protocols::Settings::default().ipfs_gateway);
+            } else {
+                let trimmed = gateway.trim_end_matches('/');
+                let parsed = siphon_protocols::Uri::parse(trimmed)
+                    .map_err(|_| format!("ipfsGateway 不是合法 URL：{raw}"))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err(format!(
+                        "ipfsGateway 只接受 http(s) 网关（收到 {}）：ipfs:// 要被改写成真实可下载的 URL",
+                        parsed.scheme()
+                    ));
+                }
+                if parsed.host().is_empty() {
+                    return Err(format!("ipfsGateway 缺少主机名：{raw}"));
+                }
+                next_ipfs = Some(trimmed.to_string());
+            }
+        }
+
+        // ---- 解析：S3 ----
+        let mut next_s3: Option<S3Update> = None;
+        if let Some(value) = patch.get("s3") {
+            let Some(object) = value.as_object() else {
+                return Err(
+                    "s3 必须是对象（endpoint / region / accessKey / secretKey / useHttps）"
+                        .to_string(),
+                );
+            };
+            let mut update = S3Update::default();
+            if let Some(value) = object.get("endpoint") {
+                let Some(text) = value.as_str() else {
+                    return Err("s3.endpoint 必须是字符串".to_string());
+                };
+                let host = text
+                    .trim()
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .trim_matches('/')
+                    .to_string();
+                if host.is_empty() {
+                    return Err(
+                        "s3.endpoint 不能为空（例如 s3.amazonaws.com 或 127.0.0.1:9000）".into(),
+                    );
+                }
+                update.endpoint = Some(host);
+            }
+            if let Some(value) = object.get("region") {
+                let Some(text) = value.as_str() else {
+                    return Err("s3.region 必须是字符串".to_string());
+                };
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err("s3.region 不能为空（例如 us-east-1）".to_string());
+                }
+                update.region = Some(text.to_string());
+            }
+            if let Some(value) = object.get("accessKey") {
+                let Some(text) = value.as_str() else {
+                    return Err("s3.accessKey 必须是字符串".to_string());
+                };
+                update.access_key = Some(text.trim().to_string());
+            }
+            if let Some(value) = object.get("useHttps") {
+                let Some(flag) = value.as_bool() else {
+                    return Err("s3.useHttps 必须是布尔值".to_string());
+                };
+                update.use_https = Some(flag);
+            }
+            if let Some(value) = object.get("secretKey") {
+                let Some(text) = value.as_str() else {
+                    return Err("s3.secretKey 必须是字符串".to_string());
+                };
+                credentials.s3_secret_key = text.trim().to_string();
+                secrets_changed = true;
+            }
+            next_s3 = Some(update);
+        }
+
+        // ---- 解析：代理 ----
+        let mut next_proxy: Option<siphon_protocols::proxy::ProxySettings> = None;
+        let mut proxy_pac_note = false;
+        if let Some(value) = patch.get("proxy") {
+            let Some(object) = value.as_object() else {
+                return Err(
+                    "proxy 必须是对象（mode / type / host / port / username / password / noProxy）"
+                        .to_string(),
+                );
+            };
+            let mode = match object.get("mode") {
+                None => None,
+                Some(value) => {
+                    let Some(text) = value.as_str() else {
+                        return Err("proxy.mode 必须是字符串".to_string());
+                    };
+                    let text = text.trim();
+                    if !matches!(text, "off" | "manual" | "system") {
+                        return Err(format!(
+                            "proxy.mode 只接受 off / manual / system（收到 {text}）"
+                        ));
+                    }
+                    Some(text.to_string())
+                }
+            };
+            let kind = match object.get("type") {
+                None => None,
+                Some(value) => {
+                    let Some(text) = value.as_str() else {
+                        return Err("proxy.type 必须是字符串".to_string());
+                    };
+                    let parsed = siphon_protocols::proxy::ProxyKind::parse(text)
+                        .ok_or_else(|| format!("proxy.type 只接受 http / socks5（收到 {text}）"))?;
+                    Some(parsed)
+                }
+            };
+            let host = match object.get("host") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| "proxy.host 必须是字符串".to_string())?
+                        .trim()
+                        .to_string(),
+                ),
+            };
+            let port = match object.get("port") {
+                None => None,
+                Some(value) => {
+                    let Some(port) = value.as_u64() else {
+                        return Err("proxy.port 必须是整数".to_string());
+                    };
+                    let port = u16::try_from(port)
+                        .ok()
+                        .filter(|port| *port > 0)
+                        .ok_or_else(|| "proxy.port 必须在 1–65535 之间".to_string())?;
+                    Some(port)
+                }
+            };
+            let username = match object.get("username") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| "proxy.username 必须是字符串".to_string())?
+                        .trim()
+                        .to_string(),
+                ),
+            };
+            let no_proxy = match object.get("noProxy") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| "proxy.noProxy 必须是字符串".to_string())?
+                        .trim()
+                        .to_string(),
+                ),
+            };
+            if let Some(value) = object.get("password") {
+                let Some(text) = value.as_str() else {
+                    return Err("proxy.password 必须是字符串".to_string());
+                };
+                // 密码不去空白：中间与首尾的空格都可能是密码的一部分。
+                credentials.proxy_password = text.to_string();
+                secrets_changed = true;
+            }
+
+            use siphon_protocols::proxy::{ManualProxy, ProxyKind, ProxySettings};
+            let current = self.manager.proxy_settings().unwrap_or_default();
+            let manual = current.manual.clone();
+            let mode = mode.unwrap_or_else(|| {
+                if manual.as_ref().is_some_and(|p| p.is_valid()) {
+                    "manual".into()
+                } else if current.use_system {
+                    "system".into()
+                } else {
+                    "off".into()
+                }
+            });
+            let mut settings = ProxySettings {
+                no_proxy: no_proxy.unwrap_or_else(|| current.no_proxy.clone()),
+                ..ProxySettings::default()
+            };
+            match mode.as_str() {
+                "manual" => {
+                    let host = host.unwrap_or_else(|| {
+                        manual.as_ref().map(|p| p.host.clone()).unwrap_or_default()
+                    });
+                    let port = port
+                        .or_else(|| manual.as_ref().map(|p| p.port))
+                        .unwrap_or(0);
+                    let kind = kind.unwrap_or_else(|| {
+                        manual.as_ref().map(|p| p.kind).unwrap_or(ProxyKind::Http)
+                    });
+                    let username = username.unwrap_or_else(|| {
+                        manual
+                            .as_ref()
+                            .map(|p| p.username.clone())
+                            .unwrap_or_default()
+                    });
+                    let proxy = ManualProxy::new(kind, host, port)
+                        .with_auth(username, &credentials.proxy_password);
+                    if !proxy.is_valid() {
+                        return Err(format!(
+                            "手动代理需要主机名与 1–65535 的端口（收到 {}:{}）",
+                            proxy.host, proxy.port
+                        ));
+                    }
+                    settings.manual = Some(proxy);
+                }
+                "system" => {
+                    // 只有用户显式选了这个模式才去读系统设置（可能起子进程）。
+                    let discovered = crate::proxy::ProxyRouter::discover(true).settings();
+                    settings.use_system = true;
+                    settings.system_proxy = discovered.system_proxy;
+                    settings.pac_url = discovered.pac_url;
+                    proxy_pac_note = settings.pac_unevaluated();
+                }
+                _ => {}
+            }
+            next_proxy = Some(settings);
+        }
+
+        // ---- 写入（到这里三段都已确认合法）----
+        if let Some(gateway) = next_ipfs {
+            self.manager
+                .update_protocol_settings(|settings| settings.ipfs_gateway = gateway);
+        }
+        if let Some(update) = next_s3 {
+            self.manager.update_protocol_settings(|settings| {
+                if let Some(endpoint) = &update.endpoint {
+                    settings.s3.endpoint = endpoint.clone();
+                }
+                if let Some(region) = &update.region {
+                    settings.s3.region = region.clone();
+                }
+                if let Some(access_key) = &update.access_key {
+                    settings.s3.access_key = access_key.clone();
+                }
+                if let Some(use_https) = update.use_https {
+                    settings.s3.use_https = use_https;
+                }
+                settings.s3.secret_key = credentials.s3_secret_key.trim().to_string();
+            });
+            let s3 = self.manager.protocol_settings().s3;
+            if !s3.access_key.is_empty() && s3.secret_key.is_empty() {
+                notes.push(
+                    "S3 有 Access Key 但缺 Secret Key，s3:// 链接仍会报「凭据未配置」".into(),
+                );
+            }
+            if s3.access_key.is_empty() && !s3.secret_key.is_empty() {
+                notes.push(
+                    "S3 有 Secret Key 但缺 Access Key，s3:// 链接仍会报「凭据未配置」".into(),
+                );
+            }
+        }
+        if let Some(settings) = next_proxy {
+            self.manager.set_proxy_settings(settings);
+            if proxy_pac_note {
+                notes.push("系统只配置了 PAC 脚本，本实现不求值 JS，代理不会生效".to_string());
+            }
+        }
+        if secrets_changed
+            && let Err(error) = crate::credentials::save(&credentials_path, &credentials)
+        {
+            notes.push(format!(
+                "凭据已生效但没能写进 credentials.json，重启后会丢失：{error}"
+            ));
         }
         // 设置只在内存里的话重启就退回默认值，所以改完必须落一份快照。
         // 落盘失败不能把已经生效的修改退回去 —— 只能如实说「重启会丢」。

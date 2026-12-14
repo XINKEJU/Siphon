@@ -50,7 +50,7 @@ fn settings_survive_a_restart() {
 
     let notices = siphon_runtime::settings::load(&path)
         .expect("应能读回落盘设置")
-        .apply(&second, false);
+        .apply(&second, false, &Default::default());
     assert!(notices.is_empty(), "{notices:?}");
 
     assert_eq!(second.global_limit(), Some(4096));
@@ -77,7 +77,7 @@ fn a_vanished_download_directory_falls_back_with_a_notice() {
         ..Default::default()
     };
 
-    let notices = saved.apply(&manager, false);
+    let notices = saved.apply(&manager, false, &Default::default());
 
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains("已不可用"), "{notices:?}");
@@ -100,7 +100,7 @@ fn keep_download_dir_leaves_the_command_line_choice_alone() {
         download_directory: dir.path().join("other").to_string_lossy().into_owned(),
         ..Default::default()
     };
-    saved.apply(&manager, true);
+    saved.apply(&manager, true, &Default::default());
 
     assert_eq!(manager.download_dir(), chosen);
 }
@@ -227,4 +227,341 @@ fn non_boolean_switches_are_rejected_instead_of_ignored() {
         .set_config(&serde_json::json!({"userActive": 1}))
         .unwrap_err();
     assert!(error.contains("userActive"), "{error}");
+}
+
+// ---------------------------------------------------------------- 协议网关
+
+fn config_text(dir: &TempDir) -> String {
+    std::fs::read_to_string(siphon_runtime::settings::path_in(dir.path()))
+        .expect("config.json 应已落盘")
+}
+
+#[test]
+fn gateway_settings_survive_a_restart_and_the_secret_never_lands_in_config() {
+    let dir = TempDir::new().unwrap();
+    let first = manager(&dir);
+    let face = ControlFace::new(Arc::clone(&first));
+
+    let outcome = face
+        .set_config(&serde_json::json!({
+            "ipfsGateway": "https://gw.example/",
+            "s3": {
+                "endpoint": "https://minio.example:9000/",
+                "region": "cn-east-1",
+                "accessKey": "AKIA-TEST",
+                "secretKey": "TOP-SECRET",
+                "useHttps": false,
+            },
+        }))
+        .expect("应接受一份完整网关配置");
+
+    // 尾斜杠与 scheme 都被收敛成签名器认识的形状。
+    assert_eq!(outcome.config.ipfs_gateway, "https://gw.example");
+    assert_eq!(outcome.config.s3.endpoint, "minio.example:9000");
+    assert_eq!(outcome.config.s3.region, "cn-east-1");
+    assert_eq!(outcome.config.s3.access_key, "AKIA-TEST");
+    assert!(!outcome.config.s3.use_https);
+    assert!(outcome.config.s3.secret_set);
+
+    // 应答里不回显密钥。
+    let answer = serde_json::to_string(&outcome.config).unwrap();
+    assert!(!answer.contains("TOP-SECRET"), "应答不得回显 Secret Key");
+
+    // 磁盘上也不在 config.json 里。
+    let plain = config_text(&dir);
+    assert!(plain.contains("AKIA-TEST"), "非秘密字段照常落盘");
+    assert!(
+        !plain.contains("TOP-SECRET"),
+        "Secret Key 不得进 config.json"
+    );
+    let credentials =
+        siphon_runtime::credentials::load(&siphon_runtime::credentials::path_in(dir.path()));
+    assert_eq!(credentials.s3_secret_key, "TOP-SECRET");
+
+    // 重启：新管理器 + 落盘设置 + 凭据。
+    let second = manager(&dir);
+    let saved = siphon_runtime::settings::load(&siphon_runtime::settings::path_in(dir.path()))
+        .expect("应能读回设置");
+    saved.apply(&second, true, &credentials);
+
+    let protocol = second.protocol_settings();
+    assert_eq!(protocol.ipfs_gateway, "https://gw.example");
+    assert_eq!(protocol.s3.endpoint, "minio.example:9000");
+    assert_eq!(protocol.s3.access_key, "AKIA-TEST");
+    assert_eq!(protocol.s3.secret_key, "TOP-SECRET");
+    assert!(!protocol.s3.use_https);
+}
+
+#[test]
+fn configured_gateway_actually_rewrites_ipfs_and_presigns_s3() {
+    use std::collections::BTreeMap;
+
+    let dir = TempDir::new().unwrap();
+    let manager = manager(&dir);
+    let face = ControlFace::new(Arc::clone(&manager));
+
+    // 没配凭据时如实报「未配置」，而不是签出一个必然 403 的 URL。
+    let error = siphon_protocols::normalize(
+        "s3://bucket/a.bin",
+        &BTreeMap::new(),
+        &manager.protocol_settings(),
+        &siphon_runtime::NoFetcher,
+    )
+    .expect_err("缺凭据必须失败");
+    assert!(format!("{error}").contains("凭据未配置"), "{error}");
+
+    face.set_config(&serde_json::json!({
+        "ipfsGateway": "http://127.0.0.1:8080",
+        "s3": {
+            "endpoint": "minio.example:9000",
+            "region": "us-east-1",
+            "accessKey": "AKIA-TEST",
+            "secretKey": "TOP-SECRET",
+            "useHttps": false,
+        },
+    }))
+    .expect("应接受");
+
+    let settings = manager.protocol_settings();
+    let ipfs = siphon_protocols::normalize(
+        "ipfs://bafyCID/video/a.mkv",
+        &BTreeMap::new(),
+        &settings,
+        &siphon_runtime::NoFetcher,
+    )
+    .expect("ipfs 应能改写成网关 URL");
+    assert_eq!(
+        ipfs[0].url.to_string(),
+        "http://127.0.0.1:8080/ipfs/bafyCID/video/a.mkv"
+    );
+
+    let s3 = siphon_protocols::normalize(
+        "s3://bucket/a.bin",
+        &BTreeMap::new(),
+        &settings,
+        &siphon_runtime::NoFetcher,
+    )
+    .expect("配好凭据后应能预签名");
+    let url = s3[0].url.to_string();
+    assert!(
+        url.starts_with("http://minio.example:9000/bucket/a.bin?"),
+        "{url}"
+    );
+    assert!(url.contains("X-Amz-Signature="), "{url}");
+}
+
+#[test]
+fn gateway_shapes_are_validated_instead_of_silently_accepted() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    let error = face
+        .set_config(&serde_json::json!({"ipfsGateway": "ipfs://bafyCID"}))
+        .unwrap_err();
+    assert!(error.contains("http(s)"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"ipfsGateway": 3}))
+        .unwrap_err();
+    assert!(error.contains("ipfsGateway"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"s3": {"endpoint": ""}}))
+        .unwrap_err();
+    assert!(error.contains("s3.endpoint"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"s3": {"region": "  "}}))
+        .unwrap_err();
+    assert!(error.contains("s3.region"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"s3": {"useHttps": "yes"}}))
+        .unwrap_err();
+    assert!(error.contains("useHttps"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"s3": {"secretKey": 1}}))
+        .unwrap_err();
+    assert!(error.contains("secretKey"), "{error}");
+}
+
+#[test]
+fn an_empty_gateway_goes_back_to_the_builtin_default() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    face.set_config(&serde_json::json!({"ipfsGateway": "https://gw.example"}))
+        .expect("先设一个自定义网关");
+    let outcome = face
+        .set_config(&serde_json::json!({"ipfsGateway": "  "}))
+        .expect("空串应回到默认");
+    assert_eq!(outcome.config.ipfs_gateway, "https://ipfs.io");
+}
+
+// ---------------------------------------------------------------- 代理
+
+#[test]
+fn manual_proxy_is_applied_and_the_password_stays_out_of_config() {
+    let dir = TempDir::new().unwrap();
+    let first = manager(&dir);
+    let face = ControlFace::new(Arc::clone(&first));
+
+    let outcome = face
+        .set_config(&serde_json::json!({
+            "proxy": {
+                "mode": "manual",
+                "type": "socks5",
+                "host": "127.0.0.1",
+                "port": 7890,
+                "username": "alice",
+                "password": "p@ss word",
+                "noProxy": "corp.example.com",
+            },
+        }))
+        .expect("应接受手动代理");
+
+    assert_eq!(outcome.config.proxy.mode, "manual");
+    assert_eq!(outcome.config.proxy.kind, "socks5");
+    assert_eq!(outcome.config.proxy.host, "127.0.0.1");
+    assert_eq!(outcome.config.proxy.port, 7890);
+    assert_eq!(outcome.config.proxy.username, "alice");
+    assert!(outcome.config.proxy.secret_set);
+    let answer = serde_json::to_string(&outcome.config).unwrap();
+    assert!(!answer.contains("p@ss word"), "应答不得回显代理密码");
+
+    // 真路由：密码进代理串，旁路里的主机直连。
+    let settings = first.proxy_settings().expect("应已装上代理路由器");
+    let manual = settings.manual.as_ref().expect("手动代理应生效");
+    assert_eq!(
+        manual.url().as_deref(),
+        Some("socks5://alice:p%40ss%20word@127.0.0.1:7890")
+    );
+    assert!(matches!(
+        settings.route("corp.example.com", 443),
+        siphon_protocols::proxy::ProxyRoute::Direct
+    ));
+    assert!(matches!(
+        settings.route("cdn.example.net", 443),
+        siphon_protocols::proxy::ProxyRoute::Proxy { .. }
+    ));
+
+    let plain = config_text(&dir);
+    assert!(plain.contains("127.0.0.1"), "代理地址照常落盘");
+    assert!(!plain.contains("p@ss word"), "代理密码不得进 config.json");
+
+    // 重启后代理仍在，密码从凭据文件里来。
+    let second = manager(&dir);
+    let saved = siphon_runtime::settings::load(&siphon_runtime::settings::path_in(dir.path()))
+        .expect("应能读回设置");
+    let credentials =
+        siphon_runtime::credentials::load(&siphon_runtime::credentials::path_in(dir.path()));
+    saved.apply(&second, true, &credentials);
+    let restored = second.proxy_settings().expect("重启后应有代理");
+    assert_eq!(
+        restored.manual.as_ref().and_then(|p| p.url()).as_deref(),
+        Some("socks5://alice:p%40ss%20word@127.0.0.1:7890")
+    );
+
+    // 切回直连：manual 被清掉，旁路保留。
+    let outcome = face
+        .set_config(&serde_json::json!({"proxy": {"mode": "off"}}))
+        .expect("应接受直连");
+    assert_eq!(outcome.config.proxy.mode, "off");
+    let settings = first.proxy_settings().expect("路由器仍在");
+    assert!(settings.manual.is_none());
+    assert!(!settings.use_system);
+    assert_eq!(settings.no_proxy, "corp.example.com");
+}
+
+#[test]
+fn proxy_password_can_be_replaced_and_cleared() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    face.set_config(&serde_json::json!({
+        "proxy": {"mode": "manual", "type": "http", "host": "10.0.0.1", "port": 3128,
+                  "username": "u", "password": "first"},
+    }))
+    .expect("首次写入");
+
+    // 不带 password = 保持原值；只改端口不能把密码弄丢。
+    let outcome = face
+        .set_config(&serde_json::json!({"proxy": {"mode": "manual", "port": 8080}}))
+        .expect("只改端口");
+    assert!(outcome.config.proxy.secret_set);
+    let settings = face.config().proxy;
+    assert_eq!(settings.port, 8080);
+
+    // 显式空串 = 清除。
+    let outcome = face
+        .set_config(&serde_json::json!({"proxy": {"password": ""}}))
+        .expect("清除密码");
+    assert!(!outcome.config.proxy.secret_set);
+}
+
+#[test]
+fn proxy_shapes_are_validated() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"mode": "sometimes"}}))
+        .unwrap_err();
+    assert!(error.contains("proxy.mode"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"type": "ftp"}}))
+        .unwrap_err();
+    assert!(error.contains("proxy.type"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"mode": "manual", "host": "  ", "port": 8080}}))
+        .unwrap_err();
+    assert!(error.contains("手动代理"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"mode": "manual", "host": "h", "port": 0}}))
+        .unwrap_err();
+    assert!(error.contains("proxy.port"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"port": 70000}}))
+        .unwrap_err();
+    assert!(error.contains("proxy.port"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"proxy": {"noProxy": 3}}))
+        .unwrap_err();
+    assert!(error.contains("noProxy"), "{error}");
+}
+
+#[test]
+fn a_bad_proxy_block_does_not_leave_the_gateway_half_applied() {
+    let dir = TempDir::new().unwrap();
+    let manager = manager(&dir);
+    let face = ControlFace::new(Arc::clone(&manager));
+
+    // 网关 + S3 都合法，代理端口非法：整次请求应当什么也不改。
+    let error = face
+        .set_config(&serde_json::json!({
+            "ipfsGateway": "https://gw.example",
+            "s3": {"endpoint": "minio.example:9000", "region": "us-east-1",
+                   "accessKey": "AK", "secretKey": "SK"},
+            "proxy": {"mode": "manual", "host": "127.0.0.1", "port": 0},
+        }))
+        .unwrap_err();
+    assert!(error.contains("proxy.port"), "{error}");
+
+    let protocol = manager.protocol_settings();
+    assert_eq!(protocol.ipfs_gateway, "https://ipfs.io", "网关不该先生效");
+    assert!(protocol.s3.access_key.is_empty(), "S3 不该先生效");
+    assert!(
+        !siphon_runtime::settings::path_in(dir.path()).exists(),
+        "失败的请求不该落 config.json"
+    );
+    assert!(
+        !siphon_runtime::credentials::path_in(dir.path()).exists(),
+        "失败的请求不该落凭据文件"
+    );
 }

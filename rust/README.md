@@ -1,6 +1,6 @@
 # Siphon Rust 版
 
-> 状态：**阶段 1–3 完成，egui 桌面 UI 与 macOS 自更新已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）、macOS 打包与自更新均已实现；远程控制 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.99 MB**（预算 10–17 MB），测试 1177 项全绿。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+> 状态：**阶段 1–3 完成，egui 桌面 UI 与 macOS 自更新已落地**（引擎抽象层与任务存储/调度、aria2 兼容 JSON-RPC、REST / MCP 回环服务、Native Messaging 网关与宿主清单安装器、CLI、无界面宿主、命令 schema 运行时校验与 `Idempotency-Key` 幂等、跨平台 GUI（含设置窗口与进度详情窗口）、网络代理与协议网关设置、macOS 打包与自更新均已实现；远程控制 / 扩展生态仍未开始）。GUI 采用 eframe 0.38 + glow（关闭 wgpu）、`system_fonts` 中文支持，release 二进制实测 **7.99 MB**（预算 10–17 MB），测试 1270 项全绿。开发文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 跨平台三端（macOS / Windows / Linux）的 Rust 客户端。当前 Siphon 的 macOS 客户端是 Swift（`macos/`），Windows 客户端是 C#（`windows/`）。
 
@@ -37,6 +37,7 @@ rust/
     siphon-engine-bt/     BitTorrent：librqbit 封装、磁力/种子、快照、限速、做种目标
     siphon-engine-local/  本地导入：file:// 拷贝、data: URI、base64、限速
     siphon-runtime/      组合根：九个引擎接入统一抽象层 + DownloadManager + 限速热改
+                         + 代理/协议网关配置 + 0600 凭据存储
                          + aria2 兼容层的真实存储适配
     siphon-api/          回环服务：aria2 兼容 24 方法 + 控制面（/ping /rules /act /add /browser/*）
                          + MCP 工具面（7 个工具，独立端口 18802）
@@ -103,25 +104,25 @@ rust/
 
 | crate | 状态 | 测试 |
 |---|---|---:|
-| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶** / **做种目标规则**） | 156 |
+| `siphon-core` | 完成（任务模型 / 状态机 / **引擎抽象层** / **任务存储** / **调度与限速合并** / **令牌桶** / **做种目标规则**） | 162 |
 | `siphon-engine-http` | 完成（含 30 个端到端 + 7 个契约回归 + 坏分片修复 + 分段级镜像分配；令牌桶已下沉 core） | 170 |
 | `siphon-engine-stream` | 完成（含 11 个端到端） | 25 |
 | `siphon-engine-ed2k` | 完成（含 6 个端到端 + **按块令牌桶限速**，7 个端到端） | 37 |
 | `siphon-engine-external` | 完成（curl + yt-dlp + gallery-dl + SSH 族 / NFS 系统工具桥 + **目录列表器** + **yt-dlp `-J` 媒体解析**，共用子进程机制与工具定位） | 56 |
 | `siphon-engine-bt` | 完成（librqbit 9.1 封装 + **单任务下载限速** + **做种目标簿记**；5 单测 + 4 集成） | 9 |
 | `siphon-engine-local` | 完成（`file://` 流式拷贝 / `data:` URI 落盘 / 手写 base64 / 取消与限速；10 单测 + 6 集成） | 16 |
-| `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 265 |
-| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **自动化契约：运行时校验器 + `Idempotency-Key` 幂等层** + **MCP 工具面与独立监听**） | 83 |
+| `siphon-protocols` | 完成（含站点适配器接入归一化、文件名探测判定、代理路由决策、**目录列表解析**） | 268 |
+| `siphon-api` | 完成（aria2 兼容 24 方法 + 回环 JSON-RPC + 控制面全路由与 socket 层 + `/schema` `/openapi.json` + **自动化契约：运行时校验器 + `Idempotency-Key` 幂等层** + **MCP 工具面与独立监听**） | 87 |
 | `siphon-nm` | 完成（帧协议 + 两族消息分发 + 令牌刷新 + 宿主清单安装器；14 单测 + 7 契约 + 8 端到端 + 13 安装器） | 42 |
-| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由 + HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore`） | 131 |
-| `siphon-cli` | 完成（24 个入口 + `update`、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 59 |
-| `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
-| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、**设计系统**（配色令牌 / 8px 网格 / 自绘矢量图标）、菜单栏 + 分组工具栏 + 侧栏（分组计数、累计下载）+ 自绘任务表（分类彩色图标、状态胶囊、进度条、优先级徽标、可排序表头、Shift 连选、右键菜单）+ 状态栏（计数 / 吞吐 / 控制面弹层）；添加对话框（分类与队列下拉、保存位置、回车提交）、队列窗口、设置窗口（分节 + `/config` 增量写入 + 更新分节）、进度详情窗口（按 id 取含落点的完整体、BT 文件/上传/分享率）；亮暗主题 + 100–200% 缩放 + 偏好持久化；42 项测试 + 真进程 REST 与设置往返验证） | 42 |
-| `siphon-update` | 完成（GitHub Releases（Atom 优先 / 资产页 / REST 兜底 + 资产标记筛选）与自定义签名源；HTTPS-only、SHA-256、Ed25519、bundle 身份与 `codesign` 校验、helper 换包回滚；CLI `update` 与 GUI 共用） | 77 |
-| **合计** | | **1177** |
+| `siphon-runtime` | 完成（**九个引擎**的 trait 适配 + DownloadManager（`add_url` / 视频入口 / 文件名探测）+ 控制面门面（配置 / 队列 / 优先级 / 种子 / 视频解析）+ 代理路由（**手动/系统代理热改**）+ HttpFetcher + HttpProbe + 命名净化 + 目录展开 + **限速热改** + `ManagerStore` + **0600 凭据存储**） | 177 |
+| `siphon-cli` | 完成（24 个入口 + `update`、退出码 0/1/2/3/4、`ok:false` 当失败、客户端过滤；真控制面端到端） | 61 |
+| `siphon-app` | 完成（无界面宿主：0700 数据目录 + 0600 令牌与凭据、REST/MCP 双监听、BT 可降级、1 秒合并落盘；真进程端到端） | 5 |
+| `siphon-ui` | 完成（跨平台 GUI：eframe 0.38 + glow、系统 CJK 字体、**设计系统**（配色令牌 / 8px 网格 / 自绘矢量图标）、菜单栏 + 分组工具栏 + 侧栏（分组计数、累计下载）+ 自绘任务表（分类彩色图标、状态胶囊、进度条、优先级徽标、可排序表头、Shift 连选、右键菜单）+ 状态栏（计数 / 吞吐 / 控制面弹层）；添加对话框（分类与队列下拉、保存位置、回车提交）、队列窗口、设置窗口（分节 + `/config` 增量写入 + 更新 / **网络代理** / **协议网关**分节）、进度详情窗口（按 id 取含落点的完整体、BT 文件/上传/分享率）；亮暗主题 + 100–200% 缩放 + 偏好持久化；74 项测试 + 真进程 REST 与设置往返验证） | 74 |
+| `siphon-update` | 完成（GitHub Releases（Atom 优先 / 资产页 / REST 兜底 + 资产标记筛选）与自定义签名源；HTTPS-only、SHA-256、Ed25519、bundle 身份与 `codesign` 校验、helper 换包回滚；CLI `update` 与 GUI 共用） | 81 |
+| **合计** | | **1270** |
 
 `cargo test --workspace` / `cargo clippy --workspace --all-targets` /
-`cargo fmt --all -- --check` 三项均干净（2026-12-11 实测）。
+`cargo fmt --all -- --check` 三项均干净（2026-12-15 实测）。
 不纳入 `scripts/verify.sh`（Rust 侧自成一系）。
 
 启动方式：
@@ -137,6 +138,28 @@ SIPHON_TOKEN=<日志里的 TOKEN> cargo run -p siphon-cli -- status
 
 两者共用参数（`--data-dir` / `--download-dir` / `--port` / `--mcp-port` / `--no-bt`），
 可在同一数据目录交替启动；GUI 进程内 REST/MCP 与浏览器桥同样可用。
+
+## 网络配置与凭据
+
+数据目录里有两份配置，秘密与非秘密**分开**：
+
+| 文件 | 内容 | 权限 |
+|---|---|---|
+| `config.json` | 下载目录、并发、限速、队列、`ipfsGateway`、`s3`（端点/区域/Access Key/`useHttps`）、`proxy`（模式/类型/主机/端口/用户名/旁路） | 0644 |
+| `credentials.json` | `s3SecretKey`、`proxyPassword` | **0600** |
+
+- 秘密只从 `credentials.json` 读：`GET /config` 只回 `secretSet` 布尔，`POST /config` 给空串才表示清除，
+  不给该键表示保持原值。回环控制面同时服务浏览器扩展与自动化脚本，一条 `GET /config`
+  不该能把长期密钥带走。
+- `POST /config` 接受三段：`ipfsGateway`（只收 `http(s)`，空串 = 回默认 `https://ipfs.io`）、
+  `s3`、`proxy`（`mode` = `off` / `manual` / `system`）。
+- `ipfs://` / `ipns://` 改写成 `<网关>/ipfs|ipns/<CID>`；`s3://bucket/key` 签成 AWS SigV4 预签名 URL
+  （AWS S3 / MinIO / R2 / Wasabi / B2 通用），缺凭据时如实报「S3 凭据未配置」而不是签一个必然 403 的地址。
+- 代理三种模式：`manual` 走手动代理，`system` 读系统代理设置（`scutil` / 注册表），`off` 直连。
+  **PAC 不求值 JS**（已决策不做），系统只给 PAC 时 `/config` 的 `proxy.pacUnevaluated` 与 `/rules`
+  都会如实说明；回环地址永远直连。
+- 环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 仍然生效，但只有在用户没在设置里写过代理时
+  才被采用 —— 否则一次保存就会把当时的环境变量冻进 `config.json`。
 
 ## 打包与安装（macOS）
 

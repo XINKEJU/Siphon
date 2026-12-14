@@ -52,6 +52,76 @@ pub struct PersistedSettings {
     /// 队列定义（并发/优先级/串行/限速/启用）。空数组 = 没存过，沿用默认队列。
     #[serde(default)]
     pub queues: Vec<siphon_core::scheduler::QueueSpec>,
+    /// IPFS / IPNS 网关。空串 = 用内置默认（`https://ipfs.io`）。
+    #[serde(default)]
+    pub ipfs_gateway: String,
+    /// S3 兼容存储的连接配置。`None` = 没配过，`s3://` 链接会如实报「凭据未配置」。
+    ///
+    /// Secret Key **不在这里**：它在 [`crate::credentials`] 的 0600 文件里。
+    #[serde(default)]
+    pub s3: Option<PersistedS3>,
+    /// 手动代理。`None` = 用户没在设置里配过，启动时沿用环境变量 / 系统发现。
+    ///
+    /// 代理密码同样不在这个文件里，见 [`crate::credentials::Credentials::proxy_password`]。
+    #[serde(default)]
+    pub proxy: Option<PersistedProxy>,
+}
+
+/// `config.json` 里的 S3 连接配置（端点/区域/Access Key，**不含** Secret Key）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PersistedS3 {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key: String,
+    /// `true`（默认）走 https。
+    pub use_https: bool,
+}
+
+impl PersistedS3 {
+    fn from_config(config: &siphon_protocols::s3::Config) -> Self {
+        Self {
+            endpoint: config.endpoint.clone(),
+            region: config.region.clone(),
+            access_key: config.access_key.clone(),
+            use_https: config.use_https,
+        }
+    }
+
+    /// 与内置默认一致且没有 Access Key：这种「从没配过」的状态不写进文件。
+    fn is_default(&self, config: &siphon_protocols::s3::Config) -> bool {
+        self.access_key.trim().is_empty()
+            && self.endpoint == config.endpoint
+            && self.region == config.region
+            && self.use_https
+    }
+}
+
+/// `config.json` 里的代理配置（**不含**密码）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PersistedProxy {
+    /// `off` / `manual` / `system`。
+    pub mode: String,
+    /// `http` / `https` / `socks5`（`manual` 模式才有意义）。
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub no_proxy: String,
+}
+
+impl Default for PersistedProxy {
+    fn default() -> Self {
+        Self {
+            mode: "off".into(),
+            kind: "http".into(),
+            host: String::new(),
+            port: 0,
+            username: String::new(),
+            no_proxy: String::new(),
+        }
+    }
 }
 
 /// 设置文件在任务库目录里的位置。
@@ -76,6 +146,7 @@ pub fn save(path: &Path, settings: &PersistedSettings) -> std::io::Result<()> {
 impl PersistedSettings {
     /// 管理器当前的设置快照（落盘用）。
     pub fn snapshot(manager: &DownloadManager) -> Self {
+        let protocol = manager.protocol_settings();
         Self {
             download_directory: manager.download_dir().to_string_lossy().into_owned(),
             global_concurrent: manager.global_concurrent(),
@@ -85,6 +156,55 @@ impl PersistedSettings {
             auto_categorize: manager.auto_categorize(),
             category_folders: manager.category_folders(),
             queues: manager.queues().1,
+            // 默认网关不写进文件：空串就是默认，写死一遍反而会在默认值变化后
+            // 变成一份过时的覆盖值。
+            ipfs_gateway: {
+                let gateway = protocol.ipfs_gateway.trim().to_string();
+                if gateway == siphon_protocols::Settings::default().ipfs_gateway {
+                    String::new()
+                } else {
+                    gateway
+                }
+            },
+            s3: {
+                let persisted = PersistedS3::from_config(&protocol.s3);
+                if persisted.is_default(&siphon_protocols::s3::Config::default()) {
+                    None
+                } else {
+                    Some(persisted)
+                }
+            },
+            // 环境变量发现的代理不算「用户配过」：写进文件会让之后改环境变量
+            // 再也起不到作用。只有走过设置页写入的才落盘。
+            proxy: manager
+                .proxy_settings()
+                .filter(|_| manager.proxy_configured())
+                .map(|proxy| PersistedProxy {
+                    mode: if proxy.manual.as_ref().is_some_and(|p| p.is_valid()) {
+                        "manual".into()
+                    } else if proxy.use_system {
+                        "system".into()
+                    } else {
+                        "off".into()
+                    },
+                    kind: proxy
+                        .manual
+                        .as_ref()
+                        .map(|p| p.kind.scheme().to_string())
+                        .unwrap_or_else(|| "http".into()),
+                    host: proxy
+                        .manual
+                        .as_ref()
+                        .map(|p| p.host.clone())
+                        .unwrap_or_default(),
+                    port: proxy.manual.as_ref().map(|p| p.port).unwrap_or(0),
+                    username: proxy
+                        .manual
+                        .as_ref()
+                        .map(|p| p.username.clone())
+                        .unwrap_or_default(),
+                    no_proxy: proxy.no_proxy.clone(),
+                }),
         }
     }
 
@@ -95,7 +215,15 @@ impl PersistedSettings {
     ///
     /// 落盘目录已不存在时**不**报错退出，而是沿用默认目录并说明 —— 用户删掉
     /// 了一个旧目录，不该导致下载器起不来。
-    pub fn apply(&self, manager: &Arc<DownloadManager>, keep_download_dir: bool) -> Vec<String> {
+    ///
+    /// `credentials` 是 [`crate::credentials`] 里读到的秘密：S3 Secret Key 与代理
+    /// 密码不在 `config.json` 里，要在这里合进来才算完整的一份配置。
+    pub fn apply(
+        &self,
+        manager: &Arc<DownloadManager>,
+        keep_download_dir: bool,
+        credentials: &crate::credentials::Credentials,
+    ) -> Vec<String> {
         let mut notices = Vec::new();
         if !keep_download_dir
             && !self.download_directory.trim().is_empty()
@@ -126,7 +254,105 @@ impl PersistedSettings {
                 dropped.join("、")
             ));
         }
+        notices.extend(self.apply_protocol(manager, credentials));
         notices
+    }
+
+    /// 协议网关（IPFS / S3）与代理。秘密来自 `credentials`。
+    fn apply_protocol(
+        &self,
+        manager: &Arc<DownloadManager>,
+        credentials: &crate::credentials::Credentials,
+    ) -> Vec<String> {
+        let mut notices = Vec::new();
+        let gateway = self.ipfs_gateway.trim();
+        let s3 = self.s3.clone();
+        let secret = credentials.s3_secret_key.trim().to_string();
+        manager.update_protocol_settings(|settings| {
+            if !gateway.is_empty() {
+                settings.ipfs_gateway = gateway.to_string();
+            }
+            if let Some(saved) = &s3 {
+                // 端点/区域为空说明是手改坏的文件：保留内置默认值，不把空串
+                // 交给签名器（那会得到 `https:///bucket/...` 这种 URL）。
+                if !saved.endpoint.trim().is_empty() {
+                    settings.s3.endpoint = saved.endpoint.trim().to_string();
+                }
+                if !saved.region.trim().is_empty() {
+                    settings.s3.region = saved.region.trim().to_string();
+                }
+                settings.s3.access_key = saved.access_key.trim().to_string();
+                settings.s3.use_https = saved.use_https;
+                settings.s3.secret_key = secret.clone();
+            }
+        });
+        if let Some(saved) = &s3
+            && !saved.access_key.trim().is_empty()
+            && credentials.s3_secret_key.trim().is_empty()
+        {
+            notices.push("S3 Access Key 已恢复，但 Secret Key 不在本机（凭据文件缺失或被删），s3:// 链接会失败".to_string());
+        }
+
+        if let Some(saved) = &self.proxy {
+            let (settings, note) = self.build_proxy(saved, credentials);
+            manager.set_proxy_settings(settings);
+            manager.mark_proxy_configured();
+            notices.extend(note);
+        }
+        notices
+    }
+
+    /// 把落盘的代理配置还原成 [`ProxySettings`]。
+    ///
+    /// `system` 模式在这里才真的去读系统代理（`scutil` / 注册表）：那可能起子
+    /// 进程，只在用户显式选了这个模式时做。
+    fn build_proxy(
+        &self,
+        saved: &PersistedProxy,
+        credentials: &crate::credentials::Credentials,
+    ) -> (siphon_protocols::proxy::ProxySettings, Option<String>) {
+        use siphon_protocols::proxy::{ManualProxy, ProxyKind, ProxySettings};
+        let mut settings = ProxySettings {
+            no_proxy: saved.no_proxy.trim().to_string(),
+            ..ProxySettings::default()
+        };
+        match saved.mode.trim() {
+            "manual" => {
+                let proxy = ManualProxy::new(
+                    ProxyKind::parse(&saved.kind).unwrap_or(ProxyKind::Http),
+                    saved.host.trim(),
+                    saved.port,
+                )
+                .with_auth(saved.username.trim(), &credentials.proxy_password);
+                if proxy.is_valid() {
+                    settings.manual = Some(proxy);
+                    (settings, None)
+                } else {
+                    (
+                        settings,
+                        Some(format!(
+                            "上次的代理 {}:{} 不是有效的地址（主机为空或端口为 0），本次直连",
+                            saved.host, saved.port
+                        )),
+                    )
+                }
+            }
+            "system" => {
+                let discovered = crate::proxy::ProxyRouter::discover(true).settings();
+                settings.use_system = true;
+                settings.system_proxy = discovered.system_proxy;
+                settings.pac_url = discovered.pac_url;
+                if settings.pac_unevaluated() {
+                    (
+                        settings,
+                        Some("系统只配置了 PAC 脚本，本实现不求值 JS，代理不会生效".to_string()),
+                    )
+                } else {
+                    (settings, None)
+                }
+            }
+            _ => (settings, None),
+        }
     }
 }
 
@@ -162,6 +388,7 @@ mod tests {
                 speed_limit: 0,
                 active: false,
             }],
+            ..Default::default()
         };
         save(&path, &settings).expect("应能落盘");
         assert_eq!(load(&path), Some(settings));

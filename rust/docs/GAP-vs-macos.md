@@ -5,12 +5,12 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-13 首次建立。
+> 更新：2026-12-15 第 11 轮（网络代理 + 协议网关）。
 
 ## 0. 结论
 
 1. **底层能力大体对齐，差距集中在"控制面 → UI"的最后一公里。** Rust 后端已暴露 `/config` `/queues` `/recent` `/rules` `/video/info` `/torrent/*` 等 20+ 路由，egui UI 只消费了其中约三分之一。许多 macOS 已有的交互，Rust 侧缺的是**入口**而不是能力。
-2. **真正的深水区是契约字段。** macOS 的设置页有 18 页、任务模型字段数十个；Rust 的 `ConfigView` 仅 4 字段（`download_directory` / `global_concurrent` / `speed_limit` / `conflict_policy`），`TaskView` 仅 12 字段。设置页做不深、表格列做不全，根因在这里，不在 UI 绘制。扩字段须同步 `shared/contracts/` 与 Windows，属独立大工程。
+2. **真正的深水区是契约字段。** macOS 的设置页有 18 页、任务模型字段数十个；Rust 的 `ConfigView` 已扩到 11 组字段（下载目录 / 并发 / 限速 / 冲突策略 / 乌龟 / 仅活动时 / 自动归类 / 分类目录 / IPFS 网关 / S3 / 代理），`TaskView` 仍 12 字段。设置页做不深、表格列做不全，根因在这里，不在 UI 绘制。扩字段须同步 `shared/contracts/` 与 Windows，属独立大工程。
 3. **平台专有的系统集成本质不可移植。** 菜单栏/Dock/通知/Quick Look/Service/开机自启/quarantine 依赖 AppKit，egui 跨平台版不追求；已在 §5 标注"不做"或"—"。
 4. 本轮（第 1 轮）处理所有 **P0** 项 + UI 视觉对齐；P1/P2 按后续轮次推进。
 
@@ -51,9 +51,9 @@
 
 | # | 能力 | macOS | Rust | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| C1 | 设置页数 | 18 页 | `views/settings.rs:52` 单窗口 2 分节（常规 4 项 + 更新） | ⚠️ | P1 | 后端已扩 `turtleLimit`/`onlyWhenActive`/`userActive`/`effectiveSpeedLimit` 并落盘，UI 尚未接线 |
+| C1 | 设置页数 | 18 页 | `views/settings.rs` 单窗口 6 分节（常规 / 限速 / 保存与分类 / 队列 / **网络代理** / **协议网关**）+ 更新分节 | ⚠️ | P1 | 仍少于 macOS 18 页；差的是归档、通知、站点登录、远程等整页功能，不是排版 |
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
-| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ⚠️ 已补「队列」（并发 ±1 / 启停，`POST /queues` + 落盘）与「保存与分类」（自动归类开关 + 每分类子目录名；`ConfigView` 2 字段 + 落盘 + 新任务按显式分类/扩展名派生落点，BT 排除）。**未做**：协议网关（IPFS/S3 能力已在 `siphon-protocols`，但未接配置与落盘；PAC 已决策不做）、站点登录（HTTP Basic，需密钥存储） | ⚠️ | P1 | 见 §6 |
+| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ⚠️ 已补「队列」「保存与分类」，第 11 轮补「协议网关」与「网络代理」：`ConfigView` 加 `ipfsGateway` / `s3` / `proxy`，`set_config` 校验并落 `config.json`，秘密（S3 Secret Key、代理密码）落 **0600 `credentials.json`**、只回 `secretSet`；`manual`/`system` 代理热改到引擎（含 curl 子进程 env），PAC 不求值并如实上报。**未做**：站点登录（HTTP Basic 挑战；密钥存储已就位，差引擎侧 401 回退与站点清单） | ⚠️ | P1 | 见 §6 |
 | C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
 
 ---
@@ -126,9 +126,16 @@
   （librqbit 只认会话级目录，拼前缀会显示不存在的路径）；设置页给开关 + 6 个分类目录名。
   真机验证：写入 → `config.json` 落盘 → 重启恢复 → 新任务 `.mkv` 落 `Movies/` 全通过，
   路径逃逸 `../../escape` 收敛为 `escape`
-- [ ] C3 余下：协议网关（IPFS 网关 / S3 签名能力已在 `siphon-protocols`，但未接配置路由与
-  `config.json` 落盘，且 S3 密钥明文落盘口径待定；PAC 代理已决策不做）、站点登录
-  （HTTP Basic，需解决密钥安全存储）
+- [x] C3 协议网关 + 网络代理（第 11 轮）：`siphon-runtime::credentials`（0600、原子写、拒符号
+  链接）承接 S3 Secret Key 与代理密码；`ConfigView` 加 `ipfsGateway` / `s3`（endpoint/region/
+  accessKey/useHttps/secretSet）/ `proxy`（mode/type/host/port/username/noProxy/secretSet/
+  pacUnevaluated）；`set_config` 先校验后写入，`config.json` 只留非秘密字段，`GET /config` 永不
+  回显密钥；启动时 `PersistedSettings::apply` 合并凭据套回。设置页新增「网络代理」「协议网关」
+  两节（密码框不回填、勾选才清除）。真机验证：写入 → 两类文件落盘（`credentials.json` 实测
+  0600）→ 重启恢复 → `ipfs://` 改写成网关 URL、`s3://` 签成预签名 URL、任务经 `127.0.0.1:7890`
+  代理失败（证明确实走了代理）全部通过
+- [ ] C3 余下：站点登录（HTTP Basic 挑战）—— 密钥安全存储已就位，差「401 后用站点凭据重试」的
+  引擎侧回退与站点清单 UI；PAC 已决策不做（系统只给 PAC 时如实上报 `pacUnevaluated`）
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）
