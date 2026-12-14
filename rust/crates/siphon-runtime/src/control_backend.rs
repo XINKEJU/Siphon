@@ -428,6 +428,12 @@ impl ControlBackend for ControlFace {
             effective_speed_limit: siphon_core::format_limit_text(
                 self.manager.effective_global_limit(),
             ),
+            auto_categorize: self.manager.auto_categorize(),
+            // 回生效表（内置目录名 + 用户覆盖）：客户端看到的就是真实落点，
+            // 不必自己再合并一次默认值。
+            category_folders: siphon_core::product::category_folders(
+                &self.manager.category_folders(),
+            ),
         }
     }
 
@@ -514,6 +520,27 @@ impl ControlBackend for ControlFace {
             notes.push(format!(
                 "conflictPolicy={policy} 未生效：目前固定自动重命名（{RENAME_ONLY}）"
             ));
+        }
+        if let Some(value) = patch.get("autoCategorize") {
+            let Some(on) = value.as_bool() else {
+                return Err(format!("autoCategorize 必须是布尔值：{value}"));
+            };
+            self.manager.set_auto_categorize(on);
+        }
+        if let Some(value) = patch.get("categoryFolders") {
+            let Some(object) = value.as_object() else {
+                return Err("categoryFolders 必须是对象（分类 key → 子目录名）".to_string());
+            };
+            let mut folders = BTreeMap::new();
+            for (key, folder) in object {
+                let Some(folder) = folder.as_str() else {
+                    return Err(format!("categoryFolders.{key} 必须是字符串"));
+                };
+                folders.insert(key.clone(), folder.trim().to_string());
+            }
+            // 整表替换：设置页保存的就是整张表，局部合并会让「清空某个目录」
+            // 表达不出来（空串和「没带这个 key」会变成同一件事）。
+            self.manager.set_category_folders(folders);
         }
         // 设置只在内存里的话重启就退回默认值，所以改完必须落一份快照。
         // 落盘失败不能把已经生效的修改退回去 —— 只能如实说「重启会丢」。

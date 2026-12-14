@@ -33,6 +33,12 @@ fn settings_survive_a_restart() {
     first.set_global_limit(Some(4096));
     first.set_turtle_limit(Some(512));
     first.set_only_when_active(true);
+    first.set_auto_categorize(true);
+    first.set_category_folders(
+        [("video".to_string(), "Movies".to_string())]
+            .into_iter()
+            .collect(),
+    );
 
     let path = siphon_runtime::settings::path_in(dir.path());
     siphon_runtime::settings::save(&path, &PersistedSettings::snapshot(&first)).unwrap();
@@ -50,6 +56,11 @@ fn settings_survive_a_restart() {
     assert_eq!(second.global_limit(), Some(4096));
     assert_eq!(second.turtle_limit(), Some(512));
     assert!(second.only_when_active());
+    assert!(second.auto_categorize());
+    assert_eq!(
+        second.category_folders().get("video").map(String::as_str),
+        Some("Movies")
+    );
     // `userActive` 刻意不落盘：它是「此刻人在不在电脑前」的运行时输入，
     // 重启后由空闲检测重新给，写死一个值等于替用户伪造状态。
     assert!(second.user_active());
@@ -129,6 +140,77 @@ fn config_face_exposes_the_folded_limit_and_persists() {
     assert_eq!(on_disk.speed_limit, Some(4096));
     assert_eq!(on_disk.turtle_limit, Some(512));
     assert!(on_disk.only_when_active);
+}
+
+#[test]
+fn config_exposes_the_effective_category_folders() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    let outcome = face
+        .set_config(&serde_json::json!({
+            "autoCategorize": true,
+            "categoryFolders": {"video": "Movies", "documents": ""},
+        }))
+        .expect("应能写入");
+
+    assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
+    assert!(outcome.config.auto_categorize);
+    assert_eq!(
+        outcome
+            .config
+            .category_folders
+            .get("video")
+            .map(String::as_str),
+        Some("Movies")
+    );
+    // 空串是「存到根目录」的合法意图，不能被当成「没设置」。
+    assert_eq!(
+        outcome
+            .config
+            .category_folders
+            .get("documents")
+            .map(String::as_str),
+        Some("")
+    );
+    // 没覆盖的分类回内置目录名：客户端拿到的就是真实落点。
+    assert_eq!(
+        outcome
+            .config
+            .category_folders
+            .get("compressed")
+            .map(String::as_str),
+        Some("压缩包")
+    );
+
+    let on_disk = siphon_runtime::settings::load(&siphon_runtime::settings::path_in(dir.path()))
+        .expect("set_config 之后必须落盘");
+    assert!(on_disk.auto_categorize);
+    assert_eq!(
+        on_disk.category_folders.get("video").map(String::as_str),
+        Some("Movies")
+    );
+}
+
+#[test]
+fn category_folders_reject_wrong_shapes() {
+    let dir = TempDir::new().unwrap();
+    let face = ControlFace::new(manager(&dir));
+
+    let error = face
+        .set_config(&serde_json::json!({"autoCategorize": "yes"}))
+        .unwrap_err();
+    assert!(error.contains("autoCategorize"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"categoryFolders": ["视频"]}))
+        .unwrap_err();
+    assert!(error.contains("categoryFolders"), "{error}");
+
+    let error = face
+        .set_config(&serde_json::json!({"categoryFolders": {"video": 1}}))
+        .unwrap_err();
+    assert!(error.contains("categoryFolders.video"), "{error}");
 }
 
 #[test]

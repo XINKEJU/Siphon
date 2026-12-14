@@ -17,7 +17,7 @@
 use crate::model::TaskRecord;
 use crate::state::DownloadState;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 产品身份常量。
 pub mod identity {
@@ -608,6 +608,77 @@ pub fn safe_folder_name(raw: &str) -> Option<String> {
     Some(name.to_string())
 }
 
+/// 内置分类的目录表（key → 目录名；`general` 固定空串 = 根目录）。
+///
+/// 这张表给的是**生效值**而不是「用户改过的差量」：设置页要把它填进输入框，
+/// `/config` 客户端要能一眼看出每个分类落到哪个目录，不能让调用方自己去猜
+/// 某个分类的默认目录叫什么。
+pub fn default_category_folders() -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for category in Category::ALL {
+        if category.is_root() {
+            continue;
+        }
+        out.insert(
+            category.as_str().to_string(),
+            category.folder_name().unwrap_or_default().to_string(),
+        );
+    }
+    out
+}
+
+/// 生效目录表：内置目录名 + 用户覆盖。
+///
+/// 覆盖值经 [`safe_folder_name`] 收敛成**单个**路径分量；`..`、`a/b`、纯空白
+/// 一律折成空串（= 根目录），被手改过的 `config.json` 无法把文件写出下载目录。
+/// 覆盖表里多出来的 key（例如将来要支持的自定义分类）原样保留，不静默丢弃。
+pub fn category_folders(overrides: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = default_category_folders();
+    for (key, raw) in overrides {
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        out.insert(key.to_string(), safe_folder_name(raw).unwrap_or_default());
+    }
+    out
+}
+
+/// 某个分类 key 的落盘子目录。`None` = 存到下载根目录。
+///
+/// 覆盖表优先（设置页改过的名字），否则用内置目录名（`general` 没有目录）。
+pub fn folder_for_category(key: &str, overrides: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(raw) = overrides.get(key) {
+        return safe_folder_name(raw);
+    }
+    Category::parse(key)
+        .and_then(Category::folder_name)
+        .map(str::to_string)
+}
+
+/// 一条新任务该落到哪个子目录（`None` = 根目录）。
+///
+/// 判定顺序与界面上的分类列一致：**显式分类优先**，否则按文件名派生。
+/// 显式分类的两种写法都认：
+/// - 内置 key（`video`）→ 用它自己的目录；`general` 就是根目录，不再往下推断；
+/// - 别的字符串（`视频`、`我的收藏`）→ 原文当目录名，净化后使用。
+pub fn folder_for_task(
+    file_name: &str,
+    explicit: Option<&str>,
+    overrides: &BTreeMap<String, String>,
+) -> Option<String> {
+    if let Some(key) = explicit.map(str::trim).filter(|key| !key.is_empty()) {
+        if let Some(folder) = folder_for_category(key, overrides) {
+            return Some(folder);
+        }
+        if Category::parse(key).is_some() {
+            return None;
+        }
+        return safe_folder_name(key);
+    }
+    folder_for_category(Category::categorize(file_name).as_str(), overrides)
+}
+
 /// 文件名的最后一个扩展名（小写、无点）。无扩展名返回空串。
 fn extension_of(file_name: &str) -> String {
     let file = file_name.rsplit('/').next().unwrap_or(file_name);
@@ -800,6 +871,73 @@ mod tests {
         assert_eq!(
             set.folder_name_for_key(Some("video")),
             Some("视频".to_string())
+        );
+    }
+
+    #[test]
+    fn default_category_folders_match_builtin_names() {
+        let table = default_category_folders();
+        assert_eq!(table.get("general").map(String::as_str), Some(""));
+        assert_eq!(table.get("video").map(String::as_str), Some("视频"));
+        assert_eq!(table.get("compressed").map(String::as_str), Some("压缩包"));
+        // 根分支（all/unfinished/finished/queues）不是内容分类，不该出现在表里。
+        assert!(!table.contains_key("all"));
+        assert!(!table.contains_key("queues"));
+    }
+
+    #[test]
+    fn category_folders_apply_overrides_and_neutralize_escapes() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("video".to_string(), "Movies".to_string());
+        overrides.insert("documents".to_string(), "../../Library".to_string());
+        overrides.insert("music".to_string(), "   ".to_string());
+        overrides.insert("custom".to_string(), "自定义".to_string());
+        let table = category_folders(&overrides);
+        assert_eq!(table.get("video").map(String::as_str), Some("Movies"));
+        assert_eq!(
+            table.get("documents").map(String::as_str),
+            Some("Library"),
+            "覆盖值只能留下最后一个路径分量"
+        );
+        assert_eq!(table.get("music").map(String::as_str), Some(""));
+        assert_eq!(table.get("compressed").map(String::as_str), Some("压缩包"));
+        assert_eq!(table.get("custom").map(String::as_str), Some("自定义"));
+    }
+
+    #[test]
+    fn folder_for_task_prefers_explicit_category_then_derives() {
+        let overrides = BTreeMap::new();
+        // 按文件名派生。
+        assert_eq!(
+            folder_for_task("movie.mkv", None, &overrides).as_deref(),
+            Some("视频")
+        );
+        assert_eq!(folder_for_task("a.unknown", None, &overrides), None);
+        // 显式内置 key 优先于派生。
+        assert_eq!(
+            folder_for_task("movie.mkv", Some("music"), &overrides).as_deref(),
+            Some("音乐")
+        );
+        // 显式 general = 根目录，不再往下推断成「视频」。
+        assert_eq!(
+            folder_for_task("movie.mkv", Some("general"), &overrides),
+            None
+        );
+        // 非内置 key：原文当目录名（净化后）。
+        assert_eq!(
+            folder_for_task("a.zip", Some("我的收藏"), &overrides).as_deref(),
+            Some("我的收藏")
+        );
+        assert_eq!(
+            folder_for_task("a.zip", Some("../etc"), &overrides).as_deref(),
+            Some("etc")
+        );
+        // 覆盖表对派生分类同样生效。
+        let mut overrides = BTreeMap::new();
+        overrides.insert("video".to_string(), "Movies".to_string());
+        assert_eq!(
+            folder_for_task("movie.mkv", None, &overrides).as_deref(),
+            Some("Movies")
         );
     }
 

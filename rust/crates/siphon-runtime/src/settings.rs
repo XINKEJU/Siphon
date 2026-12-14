@@ -43,6 +43,12 @@ pub struct PersistedSettings {
     pub turtle_limit: Option<i64>,
     /// 「只在用电脑时限速」：用户离开时不限速。
     pub only_when_active: bool,
+    /// 「保存与分类」：新任务按分类落到子目录。
+    #[serde(default)]
+    pub auto_categorize: bool,
+    /// 分类 key → 子目录名（空串 = 根目录）。空表 = 用内置目录名。
+    #[serde(default)]
+    pub category_folders: std::collections::BTreeMap<String, String>,
     /// 队列定义（并发/优先级/串行/限速/启用）。空数组 = 没存过，沿用默认队列。
     #[serde(default)]
     pub queues: Vec<siphon_core::scheduler::QueueSpec>,
@@ -76,6 +82,8 @@ impl PersistedSettings {
             speed_limit: manager.global_limit(),
             turtle_limit: manager.turtle_limit(),
             only_when_active: manager.only_when_active(),
+            auto_categorize: manager.auto_categorize(),
+            category_folders: manager.category_folders(),
             queues: manager.queues().1,
         }
     }
@@ -107,6 +115,8 @@ impl PersistedSettings {
         manager.set_global_limit(self.speed_limit);
         manager.set_turtle_limit(self.turtle_limit);
         manager.set_only_when_active(self.only_when_active);
+        manager.set_auto_categorize(self.auto_categorize);
+        manager.set_category_folders(self.category_folders.clone());
         // 队列在启动时先建了一个默认 `main`；有落盘值时整表替换。
         let dropped = manager.restore_queues(self.queues.clone());
         if !dropped.is_empty() {
@@ -140,6 +150,10 @@ mod tests {
             speed_limit: Some(2048),
             turtle_limit: None,
             only_when_active: true,
+            auto_categorize: true,
+            category_folders: [("video".to_string(), "Movies".to_string())]
+                .into_iter()
+                .collect(),
             queues: vec![siphon_core::scheduler::QueueSpec {
                 name: "bt".into(),
                 priority: 1,

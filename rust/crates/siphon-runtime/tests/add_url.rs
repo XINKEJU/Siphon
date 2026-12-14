@@ -280,6 +280,63 @@ fn traversal_in_name_stays_inside_download_dir() {
 }
 
 #[test]
+fn auto_categorize_puts_new_downloads_into_category_folder() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    manager.set_auto_categorize(true);
+
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+    let destination = std::path::PathBuf::from(&manager.get(&ids[0]).unwrap().destination);
+    assert_eq!(
+        destination.parent().unwrap(),
+        downloads.path().join("压缩包"),
+        "zip 应当落到「压缩包」子目录：{destination:?}"
+    );
+}
+
+#[test]
+fn auto_categorize_honours_explicit_category_and_overrides() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    manager.set_auto_categorize(true);
+    manager.set_category_folders(
+        [("compressed".to_string(), "Archives".to_string())]
+            .into_iter()
+            .collect(),
+    );
+
+    // 显式分类优先于扩展名派生。
+    let mut options = opts();
+    options.insert("category".to_string(), "music".to_string());
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &options)
+        .unwrap();
+    let destination = std::path::PathBuf::from(&manager.get(&ids[0]).unwrap().destination);
+    assert_eq!(destination.parent().unwrap(), downloads.path().join("音乐"));
+
+    // 没有显式分类时用覆盖过的目录名。
+    let ids = manager
+        .add_url("https://example.com/files/b.zip", &opts())
+        .unwrap();
+    let destination = std::path::PathBuf::from(&manager.get(&ids[0]).unwrap().destination);
+    assert_eq!(
+        destination.parent().unwrap(),
+        downloads.path().join("Archives")
+    );
+}
+
+#[test]
+fn auto_categorize_off_keeps_everything_in_the_root() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    manager.set_auto_categorize(false);
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+    let destination = std::path::PathBuf::from(&manager.get(&ids[0]).unwrap().destination);
+    assert_eq!(destination.parent().unwrap(), downloads.path());
+}
+
+#[test]
 fn claimed_site_failure_leaves_no_half_task() {
     let page = "https://www.mediafire.com/file/abc/report.pdf/file";
     let (manager, _store, _downloads) = setup(MapFetcher::new(&[(

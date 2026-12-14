@@ -247,3 +247,32 @@
 
 **教训**：本机只有 macOS，跨平台失败只有 CI 能暴露 —— 新加 CI 必须盯首轮结果；
 「测试失败」要先判是测试写错还是产品真缺口（这次 `expand_tilde` 与 `file://` 都是后者）。
+
+### 第 6 轮：保存与分类（2026-12-14）
+
+> 本轮成果在上一会话中已写入工作副本，但因故未提交、未验证即被中断；本轮接手后
+> 先确认它是完整闭环而非半成品，跑通全部门禁与真机验证，再正式落库。
+
+**交付**
+- `ConfigView` 加 `autoCategorize` / `categoryFolders` 两字段（均 `#[serde(default)]`）。
+  `categoryFolders` 回**生效表**（内置目录名 + 用户覆盖），客户端不必自己合并默认值。
+- `set_config` 接受两键：`autoCategorize` 必须是布尔值，`categoryFolders` 必须是
+  `key → 字符串` 对象，整表替换（局部合并表达不出「清空某目录」）。改完落 `config.json`。
+- `Product::folder_for_task`：显式分类优先（内置 key 用它自己的目录，`general` = 根目录），
+  否则按文件名派生；覆盖值经 `safe_folder_name` 收敛成**单层**路径分量，`..` / `a/b` /
+  空白一律折成根目录，手改坏的 `config.json` 无法把文件写出下载目录。
+- 落点接线：`add_url` 的每条请求按自己的分类拼子目录；yt-dlp 子进程引擎的 `-o` 同样吃
+  分类子目录；**BT / 磁力排除**（librqbit 只认会话级下载目录，任务级落点被忽略，
+  拼前缀只会让界面显示一个磁盘上不存在的路径）。
+- `PersistedSettings` 加两字段，启动恢复与下载目录同一时机；老 `config.json` 缺字段读默认值。
+
+**验证**
+- `cargo check` / `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings`
+  全绿；`cargo test --workspace` 1252 项全绿（新增 32 项：分类派生、覆盖净化、路径逃逸、
+  BT 排除、patch 增量、落盘往返）。
+- 真机（headless `--port 18931 --no-mcp --no-bt`）：`POST /config` 写入 → `/config` 回生效表 →
+  `config.json` 落盘 → 重启后 `/config` 恢复；新任务 `.mkv` 落 `Movies/sample.mkv`；
+  覆盖值 `../../escape` 在回包与落点都收敛为 `escape`。
+
+**未做**
+- 协议网关（IPFS / S3 的 UI 配置与落盘；PAC 已决策不做）、站点登录（密钥安全存储）。

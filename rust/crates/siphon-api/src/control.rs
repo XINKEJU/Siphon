@@ -321,6 +321,15 @@ pub struct ConfigView {
     /// 模式后两者会不同，混成一个字段会让用户以为自己在改乌龟的速率。
     #[serde(default)]
     pub effective_speed_limit: String,
+    /// 「保存与分类」：新任务按分类落到子目录。
+    #[serde(default)]
+    pub auto_categorize: bool,
+    /// 分类 key → 子目录名（**生效值**，空串 = 下载根目录）。
+    ///
+    /// 回的是整张表而不是「用户改过的差量」：设置页要把它直接填进输入框，
+    /// 客户端也不必自己去猜某个分类的默认目录叫什么。
+    #[serde(default)]
+    pub category_folders: std::collections::BTreeMap<String, String>,
 }
 
 /// `/torrents` 的一行。字段与 Swift `handleAsync` 里的列表项一致。

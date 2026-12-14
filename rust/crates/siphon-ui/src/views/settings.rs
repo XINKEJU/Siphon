@@ -6,7 +6,8 @@
 //! 的值」与「后端真值」永远同源，不会出现界面显示已保存但后端没改的幽灵。
 //!
 //! 分两类，界面上写明白：
-//! - **要点保存**：常规（下载目录 / 并发）与速度（限速 / 乌龟 / 只在用电脑时）；
+//! - **要点保存**：常规（下载目录 / 并发）、速度（限速 / 乌龟 / 只在用电脑时）
+//!   与保存与分类（自动归类开关 / 每个分类的子目录名）；
 //! - **即时生效**：外观（深浅色、缩放）、连接（复制地址）、更新（更新源、
 //!   自动检查）、关于（打开链接）。
 
@@ -99,6 +100,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                 .show(ui, |ui| {
                     general_section(ui, &mut state.settings, &p);
                     speed_section(ui, &mut state.settings, &p);
+                    save_section(ui, &mut state.settings, &p);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         let save = ui.add(
@@ -121,9 +123,11 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                         }
                     });
                     ui.label(
-                        RichText::new("「常规」与「速度」需要点保存；下面各分节改完即生效。")
-                            .font(theme::small())
-                            .color(p.faint),
+                        RichText::new(
+                            "「常规」「速度」「保存与分类」需要点保存；下面各分节改完即生效。",
+                        )
+                        .font(theme::small())
+                        .color(p.faint),
                     );
 
                     appearance_section(ui, state, &p);
@@ -222,6 +226,61 @@ fn speed_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &t
             .color(p.faint),
         );
     });
+}
+
+/// 保存与分类：新任务按分类落到子目录。
+///
+/// 只给「开关 + 每个分类的目录名」两件事：真正决定落点的规则（显式分类优先、
+/// 否则按扩展名派生、目录名只能是单层）都统一在后端，界面不再抄一份判定。
+fn save_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
+    section(ui, "保存与分类", Some("只影响之后的新任务"), p);
+    ui.checkbox(&mut settings.auto_categorize, "按类型自动归类子文件夹");
+    if !settings.auto_categorize {
+        ui.label(
+            RichText::new("关闭时所有新任务都存到上面「常规」里的下载目录。")
+                .font(theme::small())
+                .color(p.faint),
+        );
+        return;
+    }
+
+    ui.add_space(4.0);
+    // 固定顺序，避免 BTreeMap 的字典序把「视频」排到「压缩包」前面跳来跳去。
+    for key in [
+        "compressed",
+        "documents",
+        "music",
+        "programs",
+        "video",
+        "torrents",
+    ] {
+        let Some(folder) = settings.category_folders.get_mut(key) else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [72.0, 20.0],
+                egui::Label::new(
+                    RichText::new(crate::format::category_label(key))
+                        .font(theme::small())
+                        .color(p.muted),
+                ),
+            );
+            ui.add(
+                egui::TextEdit::singleline(folder)
+                    .hint_text("留空 = 下载根目录")
+                    .desired_width(f32::INFINITY),
+            );
+        });
+    }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(
+            "「通用」始终存到下载根目录。BT / 磁力任务由 librqbit 决定落点，暂时不会进子目录。",
+        )
+        .font(theme::small())
+        .color(p.faint),
+    );
 }
 
 /// 外观：深浅色与界面缩放。两者都只存在 GUI 自己的偏好文件里，改完即落盘。

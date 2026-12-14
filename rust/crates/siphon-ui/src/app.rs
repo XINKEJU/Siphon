@@ -285,6 +285,12 @@ impl SiphonApp {
         if let Some(only) = patch.only_when_active {
             raw["onlyWhenActive"] = json!(only);
         }
+        if let Some(on) = patch.auto_categorize {
+            raw["autoCategorize"] = json!(on);
+        }
+        if let Some(folders) = patch.category_folders {
+            raw["categoryFolders"] = json!(folders);
+        }
         match self.runtime.face.set_config(&raw) {
             Ok(outcome) => {
                 self.state.settings.reload(&outcome.config);

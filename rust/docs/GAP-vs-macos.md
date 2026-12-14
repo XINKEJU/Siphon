@@ -53,7 +53,7 @@
 |---|---|---|---|---|---|---|
 | C1 | 设置页数 | 18 页 | `views/settings.rs:52` 单窗口 2 分节（常规 4 项 + 更新） | ⚠️ | P1 | 后端已扩 `turtleLimit`/`onlyWhenActive`/`userActive`/`effectiveSpeedLimit` 并落盘，UI 尚未接线 |
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
-| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ⚠️ 本轮补「队列」：设置页可改并发 ±1 与启停，`POST /queues` + `config.json` 落盘、启动恢复；队列优先级/队列限速仍只走 API。**未做**：协议网关（浏览器扩展桥）、站点登录（HTTP Basic，需密钥存储）、保存与分类（按分类子目录落盘） | ⚠️ | P1 | 见 §6 |
+| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ⚠️ 已补「队列」（并发 ±1 / 启停，`POST /queues` + 落盘）与「保存与分类」（自动归类开关 + 每分类子目录名；`ConfigView` 2 字段 + 落盘 + 新任务按显式分类/扩展名派生落点，BT 排除）。**未做**：协议网关（IPFS/S3 能力已在 `siphon-protocols`，但未接配置与落盘；PAC 已决策不做）、站点登录（HTTP Basic，需密钥存储） | ⚠️ | P1 | 见 §6 |
 | C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
 
 ---
@@ -120,8 +120,15 @@
   `QueueSpecPatch`/`QueueTable::apply_patch` + `config.json` 的 `queues` 字段；设置页新增「队列」分节，
   并发 ±1 与启停改完即生效（不走「保存」按钮），失败时回读真实状态。停用队列是真的停：
   `Scheduler` 出队时会跳过 `active == false` 的队列
-- [ ] C3 余下：协议网关（浏览器扩展桥）、站点登录（HTTP Basic，需解决密钥落盘）、
-  保存与分类（按分类子目录落盘，且 BT 引擎忽略任务级落点）
+- [x] C3 保存与分类（第 10 轮）：`ConfigView` 加 `autoCategorize` / `categoryFolders`（回生效表）；
+  `set_config` 接受两键并落盘；`Product::folder_for_task` 按「显式分类优先，否则按文件名派生」
+  决定子目录，覆盖值经 `safe_folder_name` 收敛为单层（路径逃逸防护）；BT / 磁力排除
+  （librqbit 只认会话级目录，拼前缀会显示不存在的路径）；设置页给开关 + 6 个分类目录名。
+  真机验证：写入 → `config.json` 落盘 → 重启恢复 → 新任务 `.mkv` 落 `Movies/` 全通过，
+  路径逃逸 `../../escape` 收敛为 `escape`
+- [ ] C3 余下：协议网关（IPFS 网关 / S3 签名能力已在 `siphon-protocols`，但未接配置路由与
+  `config.json` 落盘，且 S3 密钥明文落盘口径待定；PAC 代理已决策不做）、站点登录
+  （HTTP Basic，需解决密钥安全存储）
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）

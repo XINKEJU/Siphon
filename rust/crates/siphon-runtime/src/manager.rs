@@ -82,6 +82,10 @@ pub struct ManagerConfig {
     pub turtle_limit: Option<i64>,
     /// 「只在用电脑时限速」：用户离开时不限速。
     pub only_when_active: bool,
+    /// 「保存与分类」：新任务按分类落到子目录。
+    pub auto_categorize: bool,
+    /// 分类 key → 子目录名（覆盖内置目录名；空串 = 根目录）。
+    pub category_folders: BTreeMap<String, String>,
     /// 预解析配置（IPFS 网关 / S3 签名）。
     pub normalize_settings: siphon_protocols::Settings,
     /// 文件名探测器（`Content-Disposition`）。`None` 表示不发探测请求。
@@ -104,6 +108,8 @@ impl std::fmt::Debug for ManagerConfig {
             .field("global_limit", &self.global_limit)
             .field("turtle_limit", &self.turtle_limit)
             .field("only_when_active", &self.only_when_active)
+            .field("auto_categorize", &self.auto_categorize)
+            .field("category_folders", &self.category_folders)
             .field("normalize_settings", &self.normalize_settings)
             .field("prober", &self.prober.is_some())
             .field("lister", &self.lister.is_some())
@@ -126,6 +132,9 @@ impl ManagerConfig {
             global_limit: None,
             turtle_limit: None,
             only_when_active: false,
+            // 默认不按分类分目录：与 Swift 版一致，用户明确打开后才改变落点。
+            auto_categorize: false,
+            category_folders: BTreeMap::new(),
             normalize_settings: siphon_protocols::Settings::default(),
             // 默认不探测：测试与嵌入式用法不该因为加一个任务就去碰网络。
             // `DownloadManager::open` 会装上真实的 `HttpProbe`。
@@ -245,6 +254,10 @@ struct Inner {
     dirty: bool,
     /// 下载文件落点（`add_url` 用）。
     download_dir: PathBuf,
+    /// 「保存与分类」：新任务是否按分类落到子目录。
+    auto_categorize: bool,
+    /// 分类 key → 子目录名。空表 = 用内置目录名（见 `product::default_category_folders`）。
+    category_folders: BTreeMap<String, String>,
     /// 预解析（站点适配器 / 播放列表 / Metalink）的抓取后端。
     fetcher: Arc<dyn siphon_protocols::Fetcher + Send + Sync>,
     normalize_settings: siphon_protocols::Settings,
@@ -356,6 +369,8 @@ impl DownloadManager {
             user_active: true,
             dirty: false,
             download_dir: config.download_dir,
+            auto_categorize: config.auto_categorize,
+            category_folders: config.category_folders,
             fetcher,
             normalize_settings: config.normalize_settings,
             prober: config.prober,
@@ -423,6 +438,16 @@ impl DownloadManager {
 
     pub fn download_dir(&self) -> PathBuf {
         self.lock().download_dir.clone()
+    }
+
+    /// 新任务是否按分类落到子目录（「保存与分类」）。
+    pub fn auto_categorize(&self) -> bool {
+        self.lock().auto_categorize
+    }
+
+    /// 分类 key → 子目录名（**存的就是用户给的表**，不在这里合并内置默认值）。
+    pub fn category_folders(&self) -> BTreeMap<String, String> {
+        self.lock().category_folders.clone()
     }
 
     /// 代理路由器（`None` = 全部直连）。
@@ -584,6 +609,10 @@ impl DownloadManager {
                         .and_then(|raw| crate::naming::sanitize_file_name(raw))
                 })
                 .flatten();
+            let explicit_category = options
+                .get("category")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty());
 
             for req in requests {
                 let id = fresh_id(&ids);
@@ -591,8 +620,21 @@ impl DownloadManager {
                 let name = requested_out
                     .clone()
                     .unwrap_or_else(|| task_name(&req, &id));
-                let destination =
-                    crate::naming::unique_destination(&download_dir, &name, &mut taken);
+                // 「保存与分类」：子目录只由**这一条**任务的分类决定（显式分类优先，
+                // 否则按文件名派生）。BT 任务除外 —— librqbit 只认会话级下载目录，
+                // 任务级落点被忽略，给它拼前缀只会让界面显示一个不存在的位置。
+                let dir = if inner.auto_categorize && honors_category_folders(req.proto) {
+                    siphon_core::product::folder_for_task(
+                        &name,
+                        explicit_category,
+                        &inner.category_folders,
+                    )
+                    .map(|folder| download_dir.join(folder))
+                    .unwrap_or_else(|| download_dir.clone())
+                } else {
+                    download_dir.clone()
+                };
+                let destination = crate::naming::unique_destination(&dir, &name, &mut taken);
                 let mut record = TaskRecord::new(
                     id.clone(),
                     name,
@@ -688,6 +730,26 @@ impl DownloadManager {
                 &inner.download_dir,
                 &mut taken,
             )?;
+            // yt-dlp 是子进程引擎，`-o` 直接指到任务落点，所以它同样吃分类子目录
+            // （视频任务几乎总会落进「视频」）。
+            if inner.auto_categorize
+                && let Some(folder) = siphon_core::product::folder_for_task(
+                    &record.name,
+                    options
+                        .get("category")
+                        .map(|value| value.trim())
+                        .filter(|value| !value.is_empty()),
+                    &inner.category_folders,
+                )
+            {
+                record.destination = crate::naming::unique_destination(
+                    &inner.download_dir.join(folder),
+                    &record.name,
+                    &mut taken,
+                )
+                .to_string_lossy()
+                .into_owned();
+            }
             record.queue_name = inner
                 .scheduler
                 .queues()
@@ -1120,6 +1182,25 @@ impl DownloadManager {
         Ok(dir)
     }
 
+    /// 开关「按分类落到子目录」。只影响**之后**的新任务（已有任务不搬家）。
+    pub fn set_auto_categorize(&self, on: bool) {
+        self.lock().auto_categorize = on;
+    }
+
+    /// 整表替换分类目录名（设置页保存的是整张表，不做局部合并）。
+    ///
+    /// 这里只去掉空 key 与首尾空白；把 `..`、`a/b` 折成根目录是
+    /// [`siphon_core::product::folder_for_category`] 的事 —— 保存时不该悄悄把
+    /// 用户写的值改掉，落盘规则只在真正落点那一刻执行一次。
+    pub fn set_category_folders(&self, folders: BTreeMap<String, String>) {
+        let mut inner = self.lock();
+        inner.category_folders = folders
+            .into_iter()
+            .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
+            .filter(|(key, _)| !key.is_empty())
+            .collect();
+    }
+
     /// 全局并发与队列表（`/queues`）。
     pub fn queues(&self) -> (usize, Vec<QueueSpec>) {
         let inner = self.lock();
@@ -1386,6 +1467,18 @@ fn fill_server_names(
     }
 }
 
+/// 「保存与分类」的落点是否由任务自己决定。
+///
+/// BT（librqbit）只认会话级下载目录：`EngineTask.destination` 被忽略，真实的
+/// 落点是「下载目录 + 种子名」。给磁力/种子任务拼一个 `视频/` 前缀，界面会显示
+/// 一个**磁盘上不存在**的路径 —— 所以这条规则要把它们排除掉，并如实写进文档。
+fn honors_category_folders(proto: DownloadProtocol) -> bool {
+    !matches!(
+        proto,
+        DownloadProtocol::Bittorrent | DownloadProtocol::Magnet
+    )
+}
+
 fn task_name(req: &siphon_protocols::NormalizedRequest, id: &TaskId) -> String {
     // `data:` URI 的「路径末段」是媒体类型与载荷（`text/plain;base64,AAAA`），
     // 拿来当文件名既难看又可能超长。与 Swift 版一致，固定叫 `data.bin`；
@@ -1547,6 +1640,17 @@ mod tests {
         let epoch = parse_iso_epoch("2026-12-10T09:00:00Z").unwrap();
         assert_eq!(format_iso(epoch), "2026-12-10T09:00:00Z");
         assert_eq!(parse_iso_epoch(&format_iso(epoch)), Some(epoch));
+    }
+
+    #[test]
+    fn bt_tasks_are_excluded_from_category_folders() {
+        // 「保存与分类」只对认任务级落点的引擎生效。
+        assert!(honors_category_folders(DownloadProtocol::Http));
+        assert!(honors_category_folders(DownloadProtocol::Https));
+        assert!(honors_category_folders(DownloadProtocol::Ftp));
+        // librqbit 只认会话级下载目录：拼一个 `视频/` 前缀只会显示不存在的路径。
+        assert!(!honors_category_folders(DownloadProtocol::Magnet));
+        assert!(!honors_category_folders(DownloadProtocol::Bittorrent));
     }
 
     #[test]

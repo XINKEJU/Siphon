@@ -408,6 +408,10 @@ pub struct SettingsDialog {
     pub user_active: bool,
     /// 冲突策略只读展示；Rust 侧固定 `rename`，不提供编辑。
     pub conflict_policy: String,
+    /// 「保存与分类」：新任务按分类落到子目录。
+    pub auto_categorize: bool,
+    /// 分类 key → 子目录名（后端给的**生效值**，空串 = 下载根目录）。
+    pub category_folders: std::collections::BTreeMap<String, String>,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
     pub notes: Vec<String>,
     pub error: String,
@@ -424,6 +428,8 @@ impl SettingsDialog {
         self.effective_speed_limit = config.effective_speed_limit.clone();
         self.user_active = config.user_active;
         self.conflict_policy = config.conflict_policy.clone();
+        self.auto_categorize = config.auto_categorize;
+        self.category_folders = effective_folders(config);
         self.notes.clear();
         self.error.clear();
     }
@@ -441,6 +447,25 @@ pub struct ConfigPatch {
     pub turtle_limit: Option<String>,
     /// `Some` 表示用户翻转了这个开关。
     pub only_when_active: Option<bool>,
+    /// 「保存与分类」开关；`Some` 表示用户翻转了它。
+    pub auto_categorize: Option<bool>,
+    /// 整表替换的分类目录名；`Some` 表示表里有改动。
+    pub category_folders: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// 后端给的分类目录表 + 内置默认值补齐。
+///
+/// 老服务端不返回 `categoryFolders`，直接拿空表画界面会显示一排空输入框，
+/// 让人以为「所有分类都存到根目录」。补的默认值来自 `siphon-core`，与后端
+/// 真正落点用的是同一份规则，不是界面另写一套。
+fn effective_folders(
+    config: &siphon_api::control::ConfigView,
+) -> std::collections::BTreeMap<String, String> {
+    let mut table = config.category_folders.clone();
+    for (key, folder) in siphon_core::product::default_category_folders() {
+        table.entry(key).or_insert(folder);
+    }
+    table
 }
 
 /// 校验草稿并生成增量 patch。
@@ -475,6 +500,14 @@ pub fn build_config_patch(
     }
     if draft.only_when_active != current.only_when_active {
         patch.only_when_active = Some(draft.only_when_active);
+    }
+    if draft.auto_categorize != current.auto_categorize {
+        patch.auto_categorize = Some(draft.auto_categorize);
+    }
+    // 整表比较：后端回的是生效表，草稿带着同一张表，所以「有差异」等价于
+    // 「用户改过目录名」。空串是合法意图（存到根目录），不能被过滤掉。
+    if draft.category_folders != effective_folders(current) {
+        patch.category_folders = Some(draft.category_folders.clone());
     }
     Ok(patch)
 }
@@ -1120,6 +1153,31 @@ mod tests {
         assert_eq!(patch.global_concurrent, Some(8));
         assert_eq!(patch.download_directory, None);
         assert_eq!(patch.speed_limit, None);
+    }
+
+    #[test]
+    fn config_patch_carries_save_and_categorize_changes() {
+        let current = config("/downloads", 4, "");
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+        // 只翻开关：目录表没动就不该跟着下发。
+        draft.auto_categorize = true;
+        let patch = build_config_patch(&draft, &current).unwrap();
+        assert_eq!(patch.auto_categorize, Some(true));
+        assert_eq!(patch.category_folders, None);
+
+        // 改一个目录名：整表下发（后端按整表替换）。
+        draft
+            .category_folders
+            .insert("video".to_string(), "Movies".to_string());
+        let patch = build_config_patch(&draft, &current).unwrap();
+        let folders = patch.category_folders.expect("改过目录名应当整表下发");
+        assert_eq!(folders.get("video").map(String::as_str), Some("Movies"));
+        // 其余分类保持内置目录名，客户端不得把它们悄悄清空。
+        assert_eq!(
+            folders.get("compressed").map(String::as_str),
+            Some("压缩包")
+        );
     }
 
     #[test]
