@@ -286,6 +286,12 @@ impl QueueView {
     }
 }
 
+/// 队列参数局部修改（`POST /queues` 的请求体，`name` 单独传）。
+///
+/// 定义在 `siphon-core`：调度与持久化用的是同一份语义，契约层只做转出，
+/// 不再抄一份结构 —— 抄出来的那份迟早会和调度用的字段对不上。
+pub type QueuePatch = siphon_core::scheduler::QueueSpecPatch;
+
 /// `/config` 的当前值。
 ///
 /// `speedLimit` 是**字符串**而不是数字，与 Swift 的 `speedLimitText` 同形：
@@ -342,6 +348,34 @@ pub struct TorrentFileView {
     pub priority: i32,
 }
 
+/// 种子的一个对端（连接 tab 的一行）。
+///
+/// `address` 同时充当稳定 id：librqbit 不给对端 peer_id，编一个哈希当 id 只会
+/// 让两次快照之间对不上。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentPeerView {
+    pub address: String,
+    /// 对端客户端名；引擎不知道时为空串（不显示成 `unknown`）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    pub downloaded: i64,
+    pub uploaded: i64,
+    /// 引擎的内部连接状态（`live` / `queued` / `dead`）。
+    pub state: String,
+}
+
+/// 种子声明的一个 tracker。
+///
+/// `status` 固定为 `unknown`：librqbit 不公开 announce 结果，这里如实留空，
+/// 不把「有 URL」当成「工作中」。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentTrackerView {
+    pub url: String,
+    pub status: String,
+}
+
 /// `/torrents/<id>` 的详细快照。
 ///
 /// `live` 是 Rust 侧多出来的字段：BT 会话不过夜，重启后任务只剩 `tasks.json`
@@ -363,6 +397,13 @@ pub struct TorrentDetail {
     pub share_ratio: f64,
     pub is_sequential: bool,
     pub files: Vec<TorrentFileView>,
+    /// 已连接或曾连接的对端。空数组的两种含义由 `live` 区分：`live:true` 是
+    /// 真的没连上人，`live:false` 是拿不到快照——客户端不能把后者画成「0 个连接」。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<TorrentPeerView>,
+    /// 种子声明的 tracker。librqbit 只给 URL，不给 announce 状态与健康度。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trackers: Vec<TorrentTrackerView>,
     pub live: bool,
     /// 必须告诉客户端的已知限制（如实说明，不是错误）。
     ///
@@ -452,6 +493,26 @@ impl ActOutcome {
 }
 
 /// 控制面的后端：实现方是 `siphon-runtime` 的 `DownloadManager`。
+/// `POST /queues` 的结果：全局并发 + 整表最新状态。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueueOutcome {
+    pub global_concurrent: usize,
+    pub queues: Vec<QueueView>,
+    /// 没照做的部分（例如落盘失败），客户端要把它显示出来。
+    pub notes: Vec<String>,
+}
+
+impl QueueOutcome {
+    pub fn only(global_concurrent: usize, queues: Vec<QueueView>) -> Self {
+        Self {
+            global_concurrent,
+            queues,
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// 控制面后端：HTTP 路由只做解析与序列化，状态全在实现方。
 pub trait ControlBackend: Send + Sync {
     /// `/ping` 应答里的应用名。
     fn app_label(&self) -> String;
@@ -524,6 +585,15 @@ pub trait ControlBackend: Send + Sync {
     /// `/queues`：全局并发上限 + 队列表。
     fn queues(&self) -> (usize, Vec<QueueView>) {
         (1, Vec::new())
+    }
+
+    /// `POST /queues`：改一个队列的并发/优先级/串行/限速/启用。
+    ///
+    /// 返回**整表**的最新状态：客户端不必再发一次 `GET /queues`，也避免
+    /// 「我改的是第 2 个队列，但列表顺序变了」的对不上。
+    fn update_queue(&self, name: &str, patch: &QueuePatch) -> Result<QueueOutcome, String> {
+        let _ = (name, patch);
+        Err("该服务端不支持修改队列".to_string())
     }
 
     /// `/queue`：启动/停止某个队列（`name` 为空时对全部队列生效）。
@@ -783,6 +853,69 @@ pub fn dispatch(method: &str, path: &str, body: &[u8], backend: &dyn ControlBack
                 "globalConcurrent": global,
                 "queues": queues,
             }))
+        }
+        ("POST", "/queues") => {
+            let Some(body) = json_body() else {
+                return Reply::fail(200, "invalid_params", "malformed json");
+            };
+            let Some(name) = body
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            else {
+                return Reply::fail(200, "invalid_params", "missing queue name");
+            };
+            // 只把请求体里出现的字段放进 patch：缺省项保持后端当前值，
+            // 不能让客户端「只想改并发」却把优先级重置成 0。
+            let mut patch = QueuePatch::default();
+            if let Some(value) = body.get("maxConcurrent") {
+                let Some(n) = value.as_u64() else {
+                    return Reply::fail(200, "invalid_params", "maxConcurrent 必须是正整数");
+                };
+                patch.max_concurrent = Some(n as usize);
+            }
+            if let Some(value) = body.get("priority") {
+                let Some(priority) = value.as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                    return Reply::fail(200, "invalid_params", "priority out of range");
+                };
+                patch.priority = Some(priority);
+            }
+            if let Some(value) = body.get("sequential") {
+                let Some(flag) = value.as_bool() else {
+                    return Reply::fail(200, "invalid_params", "sequential 必须是布尔值");
+                };
+                patch.sequential = Some(flag);
+            }
+            if let Some(value) = body.get("active") {
+                let Some(flag) = value.as_bool() else {
+                    return Reply::fail(200, "invalid_params", "active 必须是布尔值");
+                };
+                patch.active = Some(flag);
+            }
+            if let Some(value) = body.get("speedLimit") {
+                let Some(limit) = value.as_i64() else {
+                    return Reply::fail(200, "invalid_params", "speedLimit 必须是整数");
+                };
+                patch.speed_limit = Some(limit);
+            }
+            if patch.is_empty() {
+                return Reply::fail(200, "invalid_params", "nothing to update");
+            }
+            match backend.update_queue(name, &patch) {
+                Ok(outcome) => {
+                    let mut answer = json!({
+                        "ok": true,
+                        "globalConcurrent": outcome.global_concurrent,
+                        "queues": outcome.queues,
+                    });
+                    if !outcome.notes.is_empty() {
+                        answer["notes"] = json!(outcome.notes);
+                    }
+                    Reply::ok(answer)
+                }
+                Err(why) => Reply::fail(200, "invalid_params", &why),
+            }
         }
         ("POST", "/queue") => {
             let Some(body) = json_body() else {
@@ -1627,5 +1760,130 @@ mod tests {
         assert_eq!(reply.body["ok"], json!(true));
         assert_eq!(reply.body["version"], json!(crate::schema::VERSION));
         assert!(reply.body["schema"]["definitions"]["add"].is_object());
+    }
+
+    #[test]
+    fn post_queues_applies_only_the_fields_in_the_body() {
+        struct Queuey;
+        impl ControlBackend for Queuey {
+            fn app_label(&self) -> String {
+                "queuey".into()
+            }
+            fn recent(&self, _limit: usize) -> Vec<DownloadInfo> {
+                Vec::new()
+            }
+            fn tasks(&self) -> Vec<TaskView> {
+                Vec::new()
+            }
+            fn act(&self, _act: &str, _ids: &[String]) -> ActOutcome {
+                ActOutcome::done()
+            }
+            fn add(&self, _request: &AddRequest) -> AddAnswer {
+                AddAnswer::failed("nope")
+            }
+            fn update_queue(&self, name: &str, patch: &QueuePatch) -> Result<QueueOutcome, String> {
+                if name != "main" {
+                    return Err(format!("没有这个队列：{name}"));
+                }
+                Ok(QueueOutcome {
+                    global_concurrent: 4,
+                    queues: vec![QueueView {
+                        name: name.to_string(),
+                        // 没带 maxConcurrent 的 patch 不该改动并发（默认 1）。
+                        max_concurrent: patch.max_concurrent.unwrap_or(1),
+                        active: patch.active.unwrap_or(true),
+                        ..QueueView::default()
+                    }],
+                    notes: Vec::new(),
+                })
+            }
+        }
+
+        let reply = dispatch(
+            "POST",
+            "/queues",
+            br#"{"name":"main","maxConcurrent":3}"#,
+            &Queuey,
+        );
+        assert_eq!(reply.body["ok"], json!(true));
+        assert_eq!(reply.body["queues"][0]["maxConcurrent"], json!(3));
+        assert_eq!(reply.body["queues"][0]["active"], json!(true));
+
+        // 只改启用状态时不能把并发顺手写回旧值（这里是 1，说明确实没带）。
+        let reply = dispatch(
+            "POST",
+            "/queues",
+            br#"{"name":"main","active":false}"#,
+            &Queuey,
+        );
+        assert_eq!(reply.body["queues"][0]["active"], json!(false));
+        assert_eq!(reply.body["queues"][0]["maxConcurrent"], json!(1));
+
+        // 空 patch / 缺名字 / 类型不对都要报错，而不是静默成功。
+        let bad_bodies: [&[u8]; 4] = [
+            br#"{"name":"main"}"#,
+            br#"{}"#,
+            br#"{"name":"main","maxConcurrent":-2}"#,
+            br#"{"name":"main","active":"yes"}"#,
+        ];
+        for body in bad_bodies {
+            let reply = dispatch("POST", "/queues", body, &Queuey);
+            assert_eq!(
+                reply.body["ok"],
+                json!(false),
+                "{:?}",
+                std::str::from_utf8(body)
+            );
+        }
+
+        // 后端自己不认识的队列名：把错误原样回给客户端。
+        let reply = dispatch(
+            "POST",
+            "/queues",
+            br#"{"name":"bt","active":true}"#,
+            &Queuey,
+        );
+        assert_eq!(reply.body["ok"], json!(false));
+        assert!(
+            reply.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("没有这个队列"),
+            "{:?}",
+            reply.body
+        );
+    }
+
+    #[test]
+    fn torrent_detail_carries_peers_and_trackers_and_hides_them_when_empty() {
+        let detail = TorrentDetail {
+            id: "t".into(),
+            name: "示例".into(),
+            info_hash: "ab".repeat(20),
+            peers: vec![TorrentPeerView {
+                address: "1.2.3.4:6881".into(),
+                client: String::new(),
+                downloaded: 10,
+                uploaded: 20,
+                state: "live".into(),
+            }],
+            trackers: vec![TorrentTrackerView {
+                url: "udp://tracker.example:80".into(),
+                status: "unknown".into(),
+            }],
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&detail).unwrap();
+        assert_eq!(value["peers"][0]["address"], json!("1.2.3.4:6881"));
+        // 客户端名未知时不写空串：客户端无需区分「空」与「没有」。
+        assert!(value["peers"][0].get("client").is_none(), "{value}");
+        assert_eq!(value["trackers"][0]["status"], json!("unknown"));
+        let back: TorrentDetail = serde_json::from_value(value).unwrap();
+        assert_eq!(back, detail);
+
+        // 拿不到快照（`live:false`）时两个数组都不出现，避免客户端画成「0 个连接」。
+        let offline = serde_json::to_value(TorrentDetail::default()).unwrap();
+        assert!(offline.get("peers").is_none(), "{offline}");
+        assert!(offline.get("trackers").is_none(), "{offline}");
     }
 }

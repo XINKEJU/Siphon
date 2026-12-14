@@ -4,7 +4,7 @@
 //! 事实」。BT 的 `live:false` 是如实状态（会话不过夜），这里必须显式说明，
 //! 不能编一份空文件清单冒充「种子没有文件」。
 
-use egui::{CornerRadius, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{CornerRadius, Margin, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use siphon_api::control::{TaskView, TorrentDetail};
 
@@ -12,7 +12,7 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::model::{UiState, priority_label};
 use crate::theme;
-use crate::views::elide;
+use crate::views::detail_tabs;
 use crate::views::toolbar::Action;
 
 /// 详情窗口的纯数据投影。绘制层不持有后端句柄，app 层每帧填入。
@@ -56,27 +56,65 @@ pub fn show(ui: &mut Ui, state: &mut UiState, data: Option<DetailData<'_>>) -> O
             };
             let task = data.task;
             header(ui, task, &p);
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             action_row(ui, state, task, &mut outcome);
-            ui.add_space(12.0);
-            progress_card(ui, task, &p);
-            ui.add_space(10.0);
-            stats(ui, task, &p);
-            ui.add_space(10.0);
-            locations(ui, task, &p, &mut outcome);
-            if let Some(error) = &task.error {
-                ui.add_space(10.0);
-                egui::Frame::new()
-                    .fill(theme::tint(p.danger, 24))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(error).font(theme::small()).color(p.danger));
-                    });
-            }
-            if let Some(torrent) = data.torrent {
-                ui.add_space(12.0);
-                torrent_section(ui, state, torrent, &p, &mut outcome);
+            ui.add_space(8.0);
+            detail_tabs::tab_bar(ui, state, data.torrent.is_some(), &p);
+            match state.detail_tab.resolved(data.torrent.is_some()) {
+                crate::model::DetailTab::Status => {
+                    ui.add_space(10.0);
+                    progress_card(ui, task, &p);
+                    ui.add_space(10.0);
+                    stats(ui, task, &p);
+                    ui.add_space(10.0);
+                    locations(ui, task, &p, &mut outcome);
+                    if let Some(error) = &task.error {
+                        ui.add_space(10.0);
+                        egui::Frame::new()
+                            .fill(theme::tint(p.danger, 24))
+                            .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(error).font(theme::small()).color(p.danger));
+                            });
+                    }
+                    if let Some(torrent) = data.torrent {
+                        ui.add_space(12.0);
+                        torrent_stats(ui, torrent, &p);
+                    }
+                }
+                crate::model::DetailTab::Files => {
+                    if let Some(torrent) = data.torrent {
+                        let files = detail_tabs::files(ui, torrent, &p);
+                        if files.recheck {
+                            outcome.torrent_recheck = Some(torrent.id.clone());
+                        }
+                        match files.select {
+                            // 一个都不选等于「不下载」，后端会拒绝；在界面层直接说明。
+                            Some(indexes) if indexes.is_empty() => {
+                                state.notice = "至少要保留一个文件".to_string();
+                            }
+                            Some(indexes) => outcome.torrent_select = Some(indexes),
+                            None => {}
+                        }
+                    }
+                }
+                crate::model::DetailTab::Peers => {
+                    if let Some(torrent) = data.torrent {
+                        detail_tabs::peers(ui, torrent, &p);
+                    }
+                }
+                crate::model::DetailTab::Trackers => {
+                    if let Some(torrent) = data.torrent {
+                        detail_tabs::trackers(ui, torrent, &p);
+                    }
+                }
+                crate::model::DetailTab::Limiter => {
+                    detail_tabs::limiter(ui, task, &p, &mut outcome.actions);
+                }
+                crate::model::DetailTab::Completion => {
+                    detail_tabs::completion(ui, task, &p, &mut outcome.actions);
+                }
             }
         });
     if !open {
@@ -302,24 +340,13 @@ fn locations(ui: &mut Ui, task: &TaskView, p: &theme::Palette, out: &mut Outcome
 }
 
 /// BT 区：种子统计 + 文件勾选 + 重校验。
-fn torrent_section(
-    ui: &mut Ui,
-    state: &mut UiState,
-    torrent: &TorrentDetail,
-    p: &theme::Palette,
-    out: &mut Outcome,
-) {
+fn torrent_stats(ui: &mut Ui, torrent: &TorrentDetail, p: &theme::Palette) {
     ui.separator();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("种子").font(theme::strong()).color(p.text));
-        if icons::ghost(ui, Icon::Refresh, "重校验", torrent.live).clicked() {
-            out.torrent_recheck = Some(torrent.id.clone());
-        }
-    });
+    ui.label(RichText::new("种子").font(theme::strong()).color(p.text));
     if !torrent.live {
         ui.add_space(4.0);
         ui.label(
-            RichText::new("BT 会话已重启：文件列表与 peer 数不可用（任务本身仍在）")
+            RichText::new("BT 会话已重启：peer 数与 tracker 列表不可用（任务本身仍在）")
                 .font(theme::small())
                 .color(p.warning),
         );
@@ -346,104 +373,7 @@ fn torrent_section(
             ui.end_row();
         });
 
-    if torrent.files.is_empty() {
-        return;
-    }
     ui.add_space(8.0);
-    ui.label(
-        RichText::new(format!(
-            "文件（{} 项，点击切换是否下载）",
-            torrent.files.len()
-        ))
-        .font(theme::small())
-        .color(p.faint),
-    );
-    let mut toggled: Option<Vec<usize>> = None;
-    egui::ScrollArea::vertical()
-        .max_height(190.0)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for (index, file) in torrent.files.iter().enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-                if response.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::same(4), p.hover);
-                } else if index % 2 == 1 {
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::same(4), p.zebra);
-                }
-                let box_rect = Rect::from_center_size(
-                    pos2(rect.left() + 12.0, rect.center().y),
-                    vec2(13.0, 13.0),
-                );
-                let stroke = if file.selected {
-                    p.accent
-                } else {
-                    p.border_strong
-                };
-                ui.painter().rect_stroke(
-                    box_rect,
-                    CornerRadius::same(3),
-                    Stroke::new(1.2, stroke),
-                    egui::StrokeKind::Inside,
-                );
-                if file.selected {
-                    ui.painter()
-                        .rect_filled(box_rect.shrink(3.0), CornerRadius::same(2), p.accent);
-                }
-                let path = elide(
-                    ui,
-                    &file.path,
-                    theme::small(),
-                    rect.width() - 190.0,
-                    if file.selected { p.text } else { p.faint },
-                );
-                ui.painter().galley(
-                    pos2(rect.left() + 24.0, rect.center().y - path.size().y * 0.5),
-                    path,
-                    p.text,
-                );
-                let size = format!(
-                    "{} / {}",
-                    format::bytes(file.completed),
-                    format::bytes(file.length)
-                );
-                let galley = ui.painter().layout_no_wrap(size, theme::number(), p.muted);
-                ui.painter().galley(
-                    pos2(
-                        rect.right() - galley.size().x,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    p.muted,
-                );
-                if response.clicked() {
-                    let mut indexes = Vec::new();
-                    for (other_index, other) in torrent.files.iter().enumerate() {
-                        let chosen = if other_index == index {
-                            !other.selected
-                        } else {
-                            other.selected
-                        };
-                        if chosen {
-                            indexes.push(other.index);
-                        }
-                    }
-                    toggled = Some(indexes);
-                }
-            }
-        });
-    match toggled {
-        Some(indexes) if indexes.is_empty() => {
-            // 一个都不选等于「不下载」，后端会拒绝；在界面层直接说明原因。
-            state.notice = "至少要保留一个文件".to_string();
-        }
-        Some(indexes) => out.torrent_select = Some(indexes),
-        None => {}
-    }
-
-    ui.add_space(6.0);
     ui.label(
         RichText::new(format!("Info Hash {}", torrent.info_hash))
             .font(theme::small())

@@ -68,6 +68,12 @@ pub enum SettingsAction {
     CopyText(String),
     /// 在浏览器里打开链接。
     OpenUrl(String),
+    /// 改队列参数（并发 ± / 启停）。`None` 的字段表示这一项不动。
+    UpdateQueue {
+        name: String,
+        max_concurrent: Option<usize>,
+        active: Option<bool>,
+    },
 }
 
 /// 返回本帧的动作；窗口未打开或没有按钮被点时为 `None`。
@@ -121,6 +127,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     );
 
                     appearance_section(ui, state, &p);
+                    queues_section(ui, state, &mut action, &p);
                     connection_section(ui, info, &mut action, &p);
                     update_section(ui, &mut state.update, &mut action, &p);
                     about_section(ui, info, &mut action, &p);
@@ -246,6 +253,83 @@ fn appearance_section(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
 }
 
 /// 连接：本机回环地址与数据目录。
+/// 队列：并发数与启停。改完即生效，不走「保存」按钮。
+///
+/// 只放「一眼能看懂、点一下就安全」的两项：并发 ±1 与启停。优先级/队列限速
+/// 需要输入框 + 校验，留给 API（`POST /queues`），不在设置页里做半成品表单。
+fn queues_section(
+    ui: &mut Ui,
+    state: &mut UiState,
+    action: &mut Option<SettingsAction>,
+    p: &theme::Palette,
+) {
+    section(ui, "队列", Some("改完即生效；全局并发在「常规」里"), p);
+    if state.queues.is_empty() {
+        ui.label(
+            RichText::new("后端没有返回队列")
+                .font(theme::small())
+                .color(p.faint),
+        );
+        return;
+    }
+    for queue in &state.queues {
+        let mut next_concurrent = None;
+        let mut next_active = None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&queue.name).font(theme::body()).color(p.text));
+            if queue.sequential {
+                ui.label(RichText::new("串行").font(theme::small()).color(p.muted));
+            }
+            if !queue.active {
+                ui.label(
+                    RichText::new("已停用")
+                        .font(theme::small())
+                        .color(p.warning),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button(if queue.active { "停用" } else { "启用" })
+                    .clicked()
+                {
+                    next_active = Some(!queue.active);
+                }
+                if ui.small_button("+").clicked() {
+                    next_concurrent = Some(queue.max_concurrent + 1);
+                }
+                ui.label(
+                    RichText::new(queue.max_concurrent.to_string())
+                        .font(theme::number())
+                        .color(p.text),
+                );
+                if ui.small_button("−").clicked() {
+                    // 0 并发等于队列永远不动，下限按 1 收。
+                    next_concurrent = Some(queue.max_concurrent.saturating_sub(1).max(1));
+                }
+            });
+        });
+        if let Some(value) = next_concurrent {
+            *action = Some(SettingsAction::UpdateQueue {
+                name: queue.name.clone(),
+                max_concurrent: Some(value),
+                active: None,
+            });
+        }
+        if let Some(value) = next_active {
+            *action = Some(SettingsAction::UpdateQueue {
+                name: queue.name.clone(),
+                max_concurrent: None,
+                active: Some(value),
+            });
+        }
+    }
+    ui.label(
+        RichText::new("队列优先级与队列级限速目前只能通过 API 修改（POST /queues）。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+}
+
 fn connection_section(
     ui: &mut Ui,
     info: &AppInfo,

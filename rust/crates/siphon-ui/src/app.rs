@@ -25,7 +25,8 @@ use crate::model::{CategoryNode, UiState, build_config_patch};
 use crate::theme;
 use crate::views::toolbar::Action;
 use crate::views::{
-    detail, dialogs, mini, queues, recent, settings, sidebar, status_bar, task_table, toolbar,
+    detail, dialogs, mini, preview, queues, recent, settings, sidebar, status_bar, task_table,
+    toolbar,
 };
 
 pub const USAGE: &str = "\
@@ -446,6 +447,26 @@ impl SiphonApp {
             .detail
             .as_ref()
             .and_then(|id| self.runtime.face.task(id));
+        // 预览窗格同理：只对「唯一选中」取完整体（列表那份没有落点）。
+        self.state.preview_task = if self.state.preview_open && self.state.selected.len() == 1 {
+            self.state
+                .selected
+                .iter()
+                .next()
+                .and_then(|id| self.runtime.face.task(id))
+        } else {
+            None
+        };
+        if std::env::var_os("SIPHON_UI_OPEN_PREVIEW").is_some() {
+            // 截图 / 自动化入口：开窗并选中第一条，省掉手工点一遍。
+            self.state.preview_open = true;
+            if self.state.selected.is_empty()
+                && let Some(id) = self.state.tasks.first().map(|task| task.id.clone())
+            {
+                self.state.selected.insert(id.clone());
+                self.state.preview_task = self.runtime.face.task(&id);
+            }
+        }
     }
 
     /// 小窗视口 id。固定哈希：延迟视口必须每帧用同一个 id 才会复用同一扇窗。
@@ -806,6 +827,13 @@ impl SiphonApp {
                     self.mini_state.mark_opened();
                 }
             }
+            Action::TogglePreview => {
+                self.state.preview_open = !self.state.preview_open;
+                // 关掉时立刻丢掉快照，下一次打开不会先闪一条旧任务。
+                if !self.state.preview_open {
+                    self.state.preview_task = None;
+                }
+            }
             Action::FindNext => self.find_next(),
             Action::CheckUpdate => {
                 self.state.settings.open = true;
@@ -966,6 +994,8 @@ impl eframe::App for SiphonApp {
                     recent::hint(ui, &mut self.state);
                     recent::show(ui, &mut self.state);
                 } else {
+                    // 预览窗格先占右侧宽度，表格在剩下的区域里排版。
+                    actions.extend(preview::show(ui, &mut self.state));
                     let outcome = task_table::show(ui, &mut self.state);
                     if let Some(id) = outcome.opened {
                         self.state.detail = Some(id);
@@ -1015,6 +1045,32 @@ impl eframe::App for SiphonApp {
                 settings::SettingsAction::CheckUpdate => self.request_check(),
                 settings::SettingsAction::ApplyUpdateSource => self.apply_update_source(),
                 settings::SettingsAction::SetAutoCheck(enabled) => self.set_auto_check(enabled),
+                settings::SettingsAction::UpdateQueue {
+                    name,
+                    max_concurrent,
+                    active,
+                } => {
+                    let patch = siphon_api::QueuePatch {
+                        max_concurrent,
+                        active,
+                        ..Default::default()
+                    };
+                    match self.runtime.face.update_queue(&name, &patch) {
+                        Ok(outcome) => {
+                            // 马上用应答里的整表更新，不必等下一帧的 `/queues` 轮询。
+                            self.state.queues = outcome.queues;
+                            self.state.global_concurrent = outcome.global_concurrent;
+                            if let Some(note) = outcome.notes.first() {
+                                self.state.notice = note.clone();
+                            }
+                        }
+                        Err(error) => {
+                            self.state.notice = error;
+                            // 失败后立刻重读，界面不要停在用户以为改成功的状态。
+                            self.state.queues = self.runtime.face.queues().1;
+                        }
+                    }
+                }
                 settings::SettingsAction::ConfirmInstall => {
                     if self.state.update.can_install() {
                         self.state.update.confirm = true;

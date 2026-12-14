@@ -57,6 +57,9 @@ pub enum ManagerError {
     /// 目标不是一个可用目录（`/config` 改落点时的预检）。
     #[error("不是一个目录：{0}")]
     NotADirectory(PathBuf),
+    /// 队列名不存在（`POST /queues` 是写操作，不回退到默认队列）。
+    #[error("没有这个队列：{0}")]
+    QueueNotFound(String),
 }
 
 /// 探测 `Content-Disposition` 的后端（`&dyn` 塞进 `Arc` 后要能跨线程）。
@@ -1123,6 +1126,37 @@ impl DownloadManager {
         let global = inner.scheduler.global_concurrent();
         let queues = inner.scheduler.queues().iter().cloned().collect();
         (global, queues)
+    }
+
+    /// 改一个队列的参数（`POST /queues`）。
+    ///
+    /// 队列不存在时**直接报错**，不像调度那样回退到默认队列：`POST /queues`
+    /// 是写操作，拼错名字时改掉 main 的并发比失败更糟。
+    pub fn update_queue(
+        &self,
+        name: &str,
+        patch: &siphon_core::scheduler::QueueSpecPatch,
+    ) -> Result<QueueSpec, ManagerError> {
+        let mut inner = self.lock();
+        let mut table = inner.scheduler.queues().clone();
+        let Some(spec) = table.apply_patch(name, patch) else {
+            return Err(ManagerError::QueueNotFound(name.to_string()));
+        };
+        inner.scheduler.set_queues(table);
+        inner.dirty = true;
+        Ok(spec)
+    }
+
+    /// 用 `config.json` 里的队列恢复调度表，返回被丢弃的队列名。
+    pub fn restore_queues(&self, specs: Vec<QueueSpec>) -> Vec<String> {
+        let mut inner = self.lock();
+        if specs.is_empty() {
+            return Vec::new();
+        }
+        let mut table = inner.scheduler.queues().clone();
+        let dropped = table.replace(specs);
+        inner.scheduler.set_queues(table);
+        dropped
     }
 
     /// 某个任务活着时的引擎句柄。重启后被恢复成 `paused` 的任务没有句柄。

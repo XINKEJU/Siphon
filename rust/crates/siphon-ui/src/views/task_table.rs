@@ -32,15 +32,19 @@ pub struct Outcome {
 }
 
 /// 列。`Name` 是弹性列，其余固定宽。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Col {
     Name,
     Category,
+    Queue,
     State,
     Size,
     Progress,
     Speed,
     Eta,
+    Added,
+    Source,
+    Note,
 }
 
 impl Col {
@@ -48,11 +52,38 @@ impl Col {
         match self {
             Col::Name => SortKey::Name,
             Col::Category => SortKey::Category,
+            Col::Queue => SortKey::Queue,
             Col::State => SortKey::State,
             Col::Size => SortKey::Size,
             Col::Progress => SortKey::Progress,
             Col::Speed => SortKey::Speed,
             Col::Eta => SortKey::Eta,
+            Col::Added => SortKey::Added,
+            Col::Source => SortKey::Source,
+            Col::Note => SortKey::Note,
+        }
+    }
+
+    /// 窄窗口下的丢列顺序：数字越大越先被丢掉。文件名不参与（永不可丢）。
+    ///
+    /// 与「视觉顺序」分开：时间/来源/备注排在表格末尾看起来自然，但**来源 URL
+    /// 与备注是最长也最不常用的两列**，压窄时应该最先让位；「剩余时间」只有
+    /// 正在下载时才有意义，也比分类先让位。
+    fn drop_rank(self) -> u8 {
+        match self {
+            Col::Name => 0,
+            Col::Note => 11,
+            Col::Source => 10,
+            Col::Eta => 9,
+            // 分类在侧栏已有一份，压窄时先让位；队列一行只有两三个字，
+            // 而且「为什么这条还没开始」只有这一列能回答。
+            Col::Category => 8,
+            Col::Queue => 7,
+            Col::Speed => 5,
+            Col::Size => 4,
+            Col::Added => 3,
+            Col::Progress => 2,
+            Col::State => 1,
         }
     }
 }
@@ -71,22 +102,29 @@ pub struct Column {
 const GAP: f32 = 16.0;
 const PAD: f32 = 14.0;
 /// 名称列的最小宽度：再窄就只能显示两三个字，不如丢掉末尾几列。
-const NAME_MIN: f32 = 220.0;
+/// 200 而不是 220：默认窗口（1180 − 侧栏 218 ≈ 940）刚好放得下「分类」与
+/// 「添加时间」两列，再高就只能二选一。
+const NAME_MIN: f32 = 200.0;
 /// 文件名列的左侧留白：色块图标（24）+ 间距（8）。
 const NAME_LEAD: f32 = 32.0;
 
-/// 固定列（从右到左的丢弃顺序）：先丢「剩余」，再丢「分类」，然后「速度」。
-const FIXED: [(Col, &str, f32, bool); 6] = [
-    (Col::Category, "分类", 84.0, false),
-    (Col::State, "状态", 92.0, false),
-    (Col::Size, "大小", 92.0, true),
-    (Col::Progress, "进度", 140.0, false),
-    (Col::Speed, "速度", 100.0, true),
-    (Col::Eta, "剩余", 84.0, true),
+/// 固定列（`true` = 右对齐）。数组顺序是**视觉顺序**，丢列顺序见
+/// [`Col::drop_rank`]：压窄时按重要度让位，而不是简单地砍掉末尾几列。
+const FIXED: [(Col, &str, f32, bool); 10] = [
+    (Col::Category, "分类", 76.0, false),
+    (Col::Queue, "队列", 72.0, false),
+    (Col::State, "状态", 88.0, false),
+    (Col::Size, "大小", 84.0, true),
+    (Col::Progress, "进度", 124.0, false),
+    (Col::Speed, "速度", 96.0, true),
+    (Col::Eta, "剩余", 80.0, true),
+    (Col::Added, "添加时间", 136.0, false),
+    (Col::Source, "来源", 180.0, false),
+    (Col::Note, "备注", 160.0, false),
 ];
 
-/// 按可用宽度排版。窄窗口下按固定顺序丢弃右侧列，而不是把每一列都压扁 ——
-/// 压扁后的「速度」列会显示成 `12…`，比不显示更糟。
+/// 按可用宽度排版。窄窗口下按 [`Col::drop_rank`] 依次丢掉最不重要的列，
+/// 而不是把每一列都压扁 —— 压扁后的「速度」列会显示成 `12…`，比不显示更糟。
 /// `hidden` 是用户主动隐藏的列（按 `SortKey` 标识），优先级高于自动丢弃。
 pub fn columns(width: f32, hidden: &BTreeSet<SortKey>) -> Vec<Column> {
     let mut visible: Vec<(Col, &'static str, f32, bool)> = FIXED
@@ -99,7 +137,14 @@ pub fn columns(width: f32, hidden: &BTreeSet<SortKey>) -> Vec<Column> {
     };
     let mut name_width = width - PAD * 2.0 - fixed_sum(&visible);
     while name_width < NAME_MIN && !visible.is_empty() {
-        visible.pop();
+        // 丢「最不重要」的那一列：先看 drop_rank，同分时丢靠后的（视觉上更靠右）。
+        let worst = visible
+            .iter()
+            .enumerate()
+            .max_by_key(|(index, (col, _, _, _))| (col.drop_rank(), *index))
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        visible.remove(worst);
         name_width = width - PAD * 2.0 - fixed_sum(&visible);
     }
     let name_width = name_width.max(140.0);
@@ -222,6 +267,11 @@ fn header(ui: &mut Ui, state: &mut UiState, cols: &[Column], width: f32) {
                 .rect_filled(cell.shrink2(vec2(0.0, 4.0)), CornerRadius::same(4), p.hover);
         }
         let color = if active { p.accent } else { p.muted };
+        let response = if column.col == Col::Added {
+            response.on_hover_text("时间按 UTC 显示（后端以 UTC 落盘）")
+        } else {
+            response
+        };
         let galley = ui
             .painter()
             .layout_no_wrap(column.label.to_string(), theme::small(), color);
@@ -306,11 +356,15 @@ pub fn columns_menu(ui: &mut Ui, state: &mut UiState) {
     let all = [
         (SortKey::Name, "文件名"),
         (SortKey::Category, "分类"),
+        (SortKey::Queue, "队列"),
         (SortKey::State, "状态"),
         (SortKey::Size, "大小"),
         (SortKey::Progress, "进度"),
         (SortKey::Speed, "速度"),
         (SortKey::Eta, "剩余"),
+        (SortKey::Added, "添加时间"),
+        (SortKey::Source, "来源"),
+        (SortKey::Note, "备注"),
     ];
     for (key, label) in all {
         let mut shown = !state.hidden_cols.contains(&key);
@@ -408,6 +462,20 @@ fn paint_row(ui: &mut Ui, rect: Rect, task: &TaskView, cols: &[Column], p: &them
                     p.muted,
                 );
             }
+            Col::Queue => {
+                let text = elide(
+                    ui,
+                    &crate::model::queue_text(task),
+                    theme::small(),
+                    column.width,
+                    p.muted,
+                );
+                ui.painter().galley(
+                    pos2(cell.left(), center - text.size().y * 0.5),
+                    text,
+                    p.muted,
+                );
+            }
             Col::State => {
                 let color = p.state_color(&task.state);
                 icons::pill(
@@ -482,6 +550,55 @@ fn paint_row(ui: &mut Ui, rect: Rect, task: &TaskView, cols: &[Column], p: &them
                     center,
                     p.muted,
                 );
+            }
+            Col::Added => {
+                // 旧记录没有 addedAt：`format::iso_datetime` 回 `—`，不编时间。
+                let text = task
+                    .added_at
+                    .as_deref()
+                    .map(format::iso_datetime)
+                    .unwrap_or_else(|| "—".to_string());
+                let galley = ui.painter().layout_no_wrap(text, theme::number(), p.muted);
+                ui.painter().galley(
+                    pos2(cell.left(), center - galley.size().y * 0.5),
+                    galley,
+                    p.muted,
+                );
+            }
+            Col::Source => {
+                let text = elide(
+                    ui,
+                    &crate::model::source_text(task),
+                    theme::small(),
+                    column.width,
+                    p.muted,
+                );
+                ui.painter().galley(
+                    pos2(cell.left(), center - text.size().y * 0.5),
+                    text,
+                    p.muted,
+                );
+            }
+            Col::Note => {
+                // 有备注显示备注，没有就显示错误原因（与 macOS 的 description 列
+                // 同义）。错误用危险色，让它在一屏里能被一眼看到。
+                let has_note = task.note.as_deref().is_some_and(|note| !note.is_empty());
+                let color = if has_note {
+                    p.muted
+                } else if task.error.is_some() {
+                    p.danger
+                } else {
+                    p.faint
+                };
+                let text = elide(
+                    ui,
+                    &crate::model::note_text(task),
+                    theme::small(),
+                    column.width,
+                    color,
+                );
+                ui.painter()
+                    .galley(pos2(cell.left(), center - text.size().y * 0.5), text, color);
             }
         }
     }
@@ -673,8 +790,9 @@ mod tests {
 
     #[test]
     fn columns_fill_the_width_without_overlap() {
-        let cols = columns(1160.0, &BTreeSet::new());
-        assert_eq!(cols.len(), 7, "宽窗口应显示全部列");
+        // 1600 宽才放得下全部 10 列；窗口默认 1180（内容区约 940）放不下。
+        let cols = columns(1600.0, &BTreeSet::new());
+        assert_eq!(cols.len(), FIXED.len() + 1, "宽窗口应显示全部列");
         assert_eq!(cols[0].col, Col::Name);
         // 每列都在前一列右侧，且不重叠。
         for pair in cols.windows(2) {
@@ -687,7 +805,7 @@ mod tests {
         }
         let last = cols.last().unwrap();
         assert!(
-            last.x + last.width <= 1160.0,
+            last.x + last.width <= 1600.0,
             "最后一列超出可用宽度：{}",
             last.x + last.width
         );
@@ -695,15 +813,47 @@ mod tests {
 
     #[test]
     fn narrow_width_drops_columns_instead_of_squeezing() {
-        let wide = columns(1160.0, &BTreeSet::new());
+        let wide = columns(1600.0, &BTreeSet::new());
         let narrow = columns(640.0, &BTreeSet::new());
         assert!(narrow.len() < wide.len(), "窄窗口必须丢列");
-        // 丢的是末尾列，不是把名称压到不可读。
+        // 丢列不是把名称压到不可读。
         assert_eq!(narrow[0].col, Col::Name);
         assert!(narrow[0].width >= NAME_MIN);
         // 状态列永远保留：它是判断「任务怎么了」的必需信息。
         assert!(narrow.iter().any(|c| c.col == Col::State));
         assert!(!narrow.iter().any(|c| c.col == Col::Eta));
+        // 长文本列最先让位：来源 URL 与备注在 640 宽下不该占位置。
+        assert!(!narrow.iter().any(|c| c.col == Col::Source));
+        assert!(!narrow.iter().any(|c| c.col == Col::Note));
+    }
+
+    #[test]
+    fn default_window_keeps_added_time_and_queue_but_drops_source_and_note() {
+        // 窗口默认 1180 − 侧栏 218 − 边距 ≈ 940。时间列与队列列比来源/备注重要，
+        // 这个宽度下应该看得到它们，看不到两条长文本列。
+        let cols = columns(940.0, &BTreeSet::new());
+        assert!(
+            cols.iter().any(|c| c.col == Col::Added),
+            "默认宽度应保留添加时间"
+        );
+        assert!(
+            cols.iter().any(|c| c.col == Col::Queue),
+            "默认宽度应保留队列列"
+        );
+        assert!(!cols.iter().any(|c| c.col == Col::Source));
+        assert!(!cols.iter().any(|c| c.col == Col::Note));
+        assert!(cols.iter().any(|c| c.col == Col::Progress));
+    }
+
+    #[test]
+    fn drop_order_follows_importance_not_text_position() {
+        // 默认宽度下先让位的是「剩余时间」（只有下载中才有意义）、两条长文本列、
+        // 以及侧栏已有一份的分类；队列、状态、进度必须留着。
+        let cols = columns(940.0, &BTreeSet::new());
+        assert!(!cols.iter().any(|c| c.col == Col::Eta));
+        assert!(!cols.iter().any(|c| c.col == Col::Category));
+        assert!(cols.iter().any(|c| c.col == Col::Queue));
+        assert!(cols.iter().any(|c| c.col == Col::State));
     }
 
     #[test]
@@ -712,7 +862,6 @@ mod tests {
         hidden.insert(SortKey::Speed);
         hidden.insert(SortKey::Eta);
         let cols = columns(1160.0, &hidden);
-        assert_eq!(cols.len(), 5, "隐藏两列后应只剩 5 列");
         assert!(!cols.iter().any(|c| c.col == Col::Speed));
         assert!(!cols.iter().any(|c| c.col == Col::Eta));
         for pair in cols.windows(2) {
@@ -725,11 +874,15 @@ mod tests {
         let mut hidden = BTreeSet::new();
         for key in [
             SortKey::Category,
+            SortKey::Queue,
             SortKey::State,
             SortKey::Size,
             SortKey::Progress,
             SortKey::Speed,
             SortKey::Eta,
+            SortKey::Added,
+            SortKey::Source,
+            SortKey::Note,
         ] {
             hidden.insert(key);
         }
@@ -745,18 +898,33 @@ mod tests {
         }
         assert_eq!(Col::Name.sort_key(), SortKey::Name);
         assert_eq!(Col::Eta.sort_key(), SortKey::Eta);
+        assert_eq!(Col::Added.sort_key(), SortKey::Added);
+        assert_eq!(Col::Queue.sort_key(), SortKey::Queue);
+        assert_eq!(Col::Source.sort_key(), SortKey::Source);
+        assert_eq!(Col::Note.sort_key(), SortKey::Note);
     }
 
     #[test]
     fn numeric_columns_are_right_aligned() {
-        let cols = columns(1160.0, &BTreeSet::new());
+        let cols = columns(1600.0, &BTreeSet::new());
         for col in cols {
             match col.col {
                 Col::Size | Col::Speed | Col::Eta => assert!(col.right, "{:?} 应右对齐", col.col),
-                Col::Name | Col::Category | Col::State | Col::Progress => {
+                Col::Name | Col::Category | Col::Queue | Col::State | Col::Progress => {
+                    assert!(!col.right, "{:?} 应左对齐", col.col)
+                }
+                // 日期与长文本按左对齐读起来更快（固定宽度，抖动不敏感）。
+                Col::Added | Col::Source | Col::Note => {
                     assert!(!col.right, "{:?} 应左对齐", col.col)
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_fixed_column_is_unique() {
+        // 丢列逻辑按位置删，重复的列会让 `max_by_key` 选到不确定的一项。
+        let cols: BTreeSet<_> = FIXED.iter().map(|(col, _, _, _)| *col).collect();
+        assert_eq!(cols.len(), FIXED.len());
     }
 }

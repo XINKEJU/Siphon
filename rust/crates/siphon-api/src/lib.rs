@@ -31,7 +31,8 @@ pub mod store;
 
 pub use control::{
     ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, KNOWN_ACTS, MediaView,
-    QueueView, Reply, TaskView, TorrentDetail, TorrentFileView, TorrentView, dispatch,
+    QueueOutcome, QueuePatch, QueueView, Reply, TaskView, TorrentDetail, TorrentFileView,
+    TorrentPeerView, TorrentTrackerView, TorrentView, dispatch,
 };
 pub use control_server::{ControlConfig, ControlServer};
 pub use idempotency::{Idempotency, Lookup as IdempotencyLookup};

@@ -1,8 +1,10 @@
 //! 绘制层：只负责 egui 布局与事件转发，业务结果由 `app` 层写回状态。
 
 pub mod detail;
+pub mod detail_tabs;
 pub mod dialogs;
 pub mod mini;
+pub mod preview;
 pub mod queues;
 pub mod recent;
 pub mod settings;

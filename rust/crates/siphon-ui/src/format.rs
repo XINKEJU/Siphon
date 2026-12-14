@@ -103,6 +103,77 @@ pub fn state_label(state: &str) -> &'static str {
     }
 }
 
+/// ISO 8601（后端 `TaskRecord.createdAt` / `completedAt` 的形态，
+/// 如 `2026-12-13T08:00:00Z`）→ Unix 秒。
+///
+/// 只认 `YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`，与 runtime 落盘时的写法同口径；
+/// 解析不出来返回 `None`（旧记录没有时间，不能编一个 0 当「1970 年添加」）。
+pub fn iso_epoch(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (date, rest) = text.split_once('T')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !siphon_core::civil::is_valid_ymd(year, month, day) {
+        return None;
+    }
+
+    let (clock, offset) = split_offset(rest)?;
+    let mut time = clock.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.split('.').next()?.parse().ok()?;
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    Some(
+        siphon_core::civil::days_from_civil(year, month, day) * 86_400
+            + hour * 3_600
+            + minute * 60
+            + second
+            - offset,
+    )
+}
+
+/// 拆出「时间部分」与「时区偏移秒数」。没有时区标记按 UTC 处理。
+fn split_offset(rest: &str) -> Option<(&str, i64)> {
+    if let Some(stripped) = rest.strip_suffix('Z') {
+        return Some((stripped, 0));
+    }
+    // 负偏移要跳过日期部分的分隔符，只在时间之后找符号。
+    for (index, ch) in rest.char_indices() {
+        if index > 0 && (ch == '+' || ch == '-') {
+            let (clock, zone) = rest.split_at(index);
+            let sign = if ch == '+' { 1 } else { -1 };
+            let mut z = zone[1..].split(':');
+            let hours: i64 = z.next()?.parse().ok()?;
+            let minutes: i64 = z.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+            return Some((clock, sign * (hours * 3_600 + minutes * 60)));
+        }
+    }
+    Some((rest, 0))
+}
+
+/// ISO 8601 → `YYYY-MM-DD HH:MM`（**UTC**）。
+///
+/// 不转本地时区：GUI 没有时区数据，硬转要么引入 `chrono`（体积预算不允许），
+/// 要么自己解析 TZif。这里如实显示 UTC，表头提示里写明，不做「看起来像本地
+/// 时间其实差 8 小时」的假象。
+pub fn iso_datetime(text: &str) -> String {
+    let Some(epoch) = iso_epoch(text) else {
+        return "—".to_string();
+    };
+    let days = epoch.div_euclid(86_400);
+    let secs = epoch.rem_euclid(86_400);
+    let (year, month, day) = siphon_core::civil::civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        secs / 3_600,
+        (secs % 3_600) / 60
+    )
+}
+
 /// 分类 key → 中文显示名。内置 key 对齐 `siphon-core::product::Category::as_str()`：
 /// `general` / `compressed` / `documents` / `music` / `programs` / `video` / `torrents`。
 /// 自定义分类的 key 原样显示（它自带显示名，见 `UserCategory::name`）。
@@ -178,6 +249,36 @@ mod tests {
         assert_eq!(progress(-1, 10), 0.0);
         assert_eq!(progress(5, -1), 0.0);
         assert_eq!(progress(5, 0), 0.0);
+    }
+
+    #[test]
+    fn iso_epoch_parses_the_shapes_the_backend_writes() {
+        // runtime 的 `iso_now()` 写法：秒级 UTC。
+        assert_eq!(iso_epoch("2026-12-13T08:00:00Z"), Some(1_797_148_800));
+        // 带毫秒、带正负偏移都要认（外部导入的记录可能是这形态）。
+        assert_eq!(iso_epoch("2026-12-13T08:00:00.500Z"), Some(1_797_148_800));
+        assert_eq!(iso_epoch("2026-12-13T16:00:00+08:00"), Some(1_797_148_800));
+        assert_eq!(iso_epoch("2026-12-13T03:00:00-05:00"), Some(1_797_148_800));
+        // 非法输入返回 None，不猜时间。
+        for bad in [
+            "",
+            "2026-12-13",
+            "2026-13-01T00:00:00Z",
+            "2026-02-30T00:00:00Z",
+            "2026-12-13T24:00:00Z",
+            "not a date",
+        ] {
+            assert_eq!(iso_epoch(bad), None, "{bad:?} 不该被解析成功");
+        }
+    }
+
+    #[test]
+    fn iso_datetime_is_utc_and_dashes_the_unknown() {
+        assert_eq!(iso_datetime("2026-12-13T08:05:00Z"), "2026-12-13 08:05");
+        assert_eq!(iso_datetime("2026-01-02T00:00:00Z"), "2026-01-02 00:00");
+        // 旧记录没有时间：显示 `—`，不显示 1970。
+        assert_eq!(iso_datetime(""), "—");
+        assert_eq!(iso_datetime("garbage"), "—");
     }
 
     #[test]

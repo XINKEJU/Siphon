@@ -43,6 +43,9 @@ pub struct PersistedSettings {
     pub turtle_limit: Option<i64>,
     /// 「只在用电脑时限速」：用户离开时不限速。
     pub only_when_active: bool,
+    /// 队列定义（并发/优先级/串行/限速/启用）。空数组 = 没存过，沿用默认队列。
+    #[serde(default)]
+    pub queues: Vec<siphon_core::scheduler::QueueSpec>,
 }
 
 /// 设置文件在任务库目录里的位置。
@@ -73,6 +76,7 @@ impl PersistedSettings {
             speed_limit: manager.global_limit(),
             turtle_limit: manager.turtle_limit(),
             only_when_active: manager.only_when_active(),
+            queues: manager.queues().1,
         }
     }
 
@@ -103,6 +107,15 @@ impl PersistedSettings {
         manager.set_global_limit(self.speed_limit);
         manager.set_turtle_limit(self.turtle_limit);
         manager.set_only_when_active(self.only_when_active);
+        // 队列在启动时先建了一个默认 `main`；有落盘值时整表替换。
+        let dropped = manager.restore_queues(self.queues.clone());
+        if !dropped.is_empty() {
+            notices.push(format!(
+                "{} 个队列名无效或重复（{}），已跳过",
+                dropped.len(),
+                dropped.join("、")
+            ));
+        }
         notices
     }
 }
@@ -127,6 +140,14 @@ mod tests {
             speed_limit: Some(2048),
             turtle_limit: None,
             only_when_active: true,
+            queues: vec![siphon_core::scheduler::QueueSpec {
+                name: "bt".into(),
+                priority: 1,
+                max_concurrent: 3,
+                sequential: true,
+                speed_limit: 0,
+                active: false,
+            }],
         };
         save(&path, &settings).expect("应能落盘");
         assert_eq!(load(&path), Some(settings));
@@ -153,6 +174,18 @@ mod tests {
         assert_eq!(settings.global_concurrent, 5);
         assert_eq!(settings.speed_limit, None);
         assert!(!settings.only_when_active);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn old_files_without_queues_still_load() {
+        // 旧版本写下的 `config.json` 没有 queues 字段：读成空表，启动沿用默认队列，
+        // 不能因为缺字段就丢掉用户其它设置。
+        let path = test_path("no-queues");
+        std::fs::write(&path, br#"{"globalConcurrent": 6}"#).unwrap();
+        let settings = load(&path).expect("缺 queues 也要能读");
+        assert_eq!(settings.global_concurrent, 6);
+        assert!(settings.queues.is_empty());
         let _ = std::fs::remove_file(&path);
     }
 

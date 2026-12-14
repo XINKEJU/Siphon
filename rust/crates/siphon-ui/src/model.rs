@@ -73,11 +73,12 @@ pub fn query_matches(query: &str, task: &TaskView) -> bool {
 }
 
 /// 一列在过滤时用来比对的可读文本。与表格绘制保持同源，避免「看到的」
-/// 和「过滤命中的」不一致。`Added` 不在表格列里，返回空串。
+/// 和「过滤命中的」不一致。
 pub fn column_text(key: SortKey, task: &TaskView) -> String {
     match key {
         SortKey::Name => task.name.clone(),
         SortKey::Category => crate::format::category_label(category_of(task)).to_string(),
+        SortKey::Queue => queue_text(task),
         SortKey::State => crate::format::state_label(&task.state).to_string(),
         SortKey::Size => crate::format::bytes(task.total),
         SortKey::Progress => format!(
@@ -86,8 +87,60 @@ pub fn column_text(key: SortKey, task: &TaskView) -> String {
         ),
         SortKey::Speed => crate::format::speed(task.speed),
         SortKey::Eta => crate::format::eta(task.downloaded, task.total, task.speed),
-        SortKey::Added => String::new(),
+        SortKey::Added => task
+            .added_at
+            .as_deref()
+            .map(crate::format::iso_datetime)
+            .unwrap_or_else(|| "—".to_string()),
+        // 与 macOS 表格同义：`origin` 是用户粘的原文（视频页/短链），没有就退回
+        // 真正下载的 URL —— 两者都缺时说明记录不完整，不能编。
+        SortKey::Source => source_text(task),
+        SortKey::Note => note_text(task),
     }
+}
+
+/// 「队列」列：调度用的队列名。空队列名不算数据缺失（老记录可能没写），
+/// 统一显示成 `main`，与后端默认队列一致 —— 否则一列里一半空白。
+pub fn queue_text(task: &TaskView) -> String {
+    if task.queue.is_empty() {
+        "main".to_string()
+    } else {
+        task.queue.clone()
+    }
+}
+
+/// 「来源」列：优先用户粘贴的原始链接，退回下载 URL。
+pub fn source_text(task: &TaskView) -> String {
+    match task.origin.as_deref() {
+        Some(origin) if !origin.is_empty() => origin.to_string(),
+        _ if !task.url.is_empty() => task.url.clone(),
+        _ => "—".to_string(),
+    }
+}
+
+/// 「备注」列：用户备注优先，没有就显示错误原因（与 macOS 的 description 列一致）。
+pub fn note_text(task: &TaskView) -> String {
+    match task.note.as_deref() {
+        Some(note) if !note.is_empty() => note.to_string(),
+        _ => match task.error.as_deref() {
+            Some(error) if !error.is_empty() => error.to_string(),
+            _ => "—".to_string(),
+        },
+    }
+}
+
+/// 添加时间排序键（Unix 秒）。`addedAt` 缺失时退回任务 id 的毫秒前缀
+/// （`fresh_id` 的 `<十六进制毫秒>-<序号>` 形态），再不行当 0 ——
+/// 「未知」排在升序最前、降序最后，不会插进真实时间中间。
+fn added_rank(task: &TaskView) -> i64 {
+    if let Some(epoch) = task.added_at.as_deref().and_then(crate::format::iso_epoch) {
+        return epoch;
+    }
+    task.id
+        .split_once('-')
+        .and_then(|(millis, _)| i64::from_str_radix(millis, 16).ok())
+        .map(|millis| millis / 1_000)
+        .unwrap_or(0)
 }
 
 /// 每列过滤：所有设置了过滤词的列都必须命中（AND），空值忽略。
@@ -107,6 +160,7 @@ pub fn column_filters_match(filters: &BTreeMap<SortKey, String>, task: &TaskView
 pub enum SortKey {
     Name,
     Category,
+    Queue,
     State,
     Size,
     Progress,
@@ -114,6 +168,8 @@ pub enum SortKey {
     Eta,
     #[default]
     Added,
+    Source,
+    Note,
 }
 
 /// 排序方向。
@@ -124,8 +180,72 @@ pub enum SortDir {
     Desc,
 }
 
+/// 详情窗口的分页。默认落在「状态」——那是用户双击任务最想先看到的。
+///
+/// 「文件 / 连接 / 追踪器」只对种子有意义，Tab 条按任务种类过滤；
+/// 「限速 / 完成」对每种任务都成立。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DetailTab {
+    #[default]
+    Status,
+    Files,
+    Peers,
+    Trackers,
+    Limiter,
+    Completion,
+}
+
+impl DetailTab {
+    pub const ALL: [Self; 6] = [
+        Self::Status,
+        Self::Files,
+        Self::Peers,
+        Self::Trackers,
+        Self::Limiter,
+        Self::Completion,
+    ];
+
+    /// 只对种子任务出现的分页。
+    pub fn torrent_only(self) -> bool {
+        matches!(self, Self::Files | Self::Peers | Self::Trackers)
+    }
+
+    /// 当前任务没有种子数据时退回「状态」，不让 Tab 条停在看不见的分页上。
+    pub fn resolved(self, has_torrent: bool) -> Self {
+        if self.torrent_only() && !has_torrent {
+            Self::Status
+        } else {
+            self
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Status => "状态",
+            Self::Files => "文件",
+            Self::Peers => "连接",
+            Self::Trackers => "追踪器",
+            Self::Limiter => "限速",
+            Self::Completion => "完成",
+        }
+    }
+
+    /// 分页的悬停说明：一句话讲清这个分页能做什么、不能做什么。
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Status => "进度、速度、连接数与落点",
+            Self::Files => "种子内的文件与下载选择",
+            Self::Peers => "当前连接的对端",
+            Self::Trackers => "种子声明的 tracker（不报 announce 状态）",
+            Self::Limiter => "单任务限速（只读，见页内说明）",
+            Self::Completion => "完成时间、保存位置与备注",
+        }
+    }
+}
+
 /// 对任务切片做「分类 → 关键字 → 排序」过滤，返回新Vec而不改动输入。
-/// `Added` 用 id（形如 `<millis>-<seq>`）当代理键，因为 `TaskView` 没有 added 字段。
+/// `Added` 按真实添加时间（`addedAt`，缺失时退回 id 里的毫秒前缀）排，
+/// 不再按 id 字符串字典序 —— 两者在十六进制前缀长度变化时会给出不同顺序。
 pub fn filter_and_sort(
     tasks: &[TaskView],
     category: &str,
@@ -142,6 +262,9 @@ pub fn filter_and_sort(
         let order = match key {
             SortKey::Name => left.name.cmp(&right.name),
             SortKey::Category => category_of(left).cmp(category_of(right)),
+            SortKey::Queue => queue_text(left)
+                .to_lowercase()
+                .cmp(&queue_text(right).to_lowercase()),
             SortKey::State => left.state.cmp(&right.state),
             SortKey::Size => left.total.cmp(&right.total),
             SortKey::Progress => {
@@ -152,7 +275,13 @@ pub fn filter_and_sort(
             SortKey::Speed => left.speed.cmp(&right.speed),
             // 剩余时间按秒数比；算不出来的（速度 0 / 大小未知）排最后。
             SortKey::Eta => eta_rank(left).cmp(&eta_rank(right)),
-            SortKey::Added => left.id.cmp(&right.id),
+            SortKey::Added => added_rank(left).cmp(&added_rank(right)),
+            SortKey::Source => source_text(left)
+                .to_lowercase()
+                .cmp(&source_text(right).to_lowercase()),
+            SortKey::Note => note_text(left)
+                .to_lowercase()
+                .cmp(&note_text(right).to_lowercase()),
         };
         if dir == SortDir::Desc {
             order.reverse()
@@ -533,6 +662,8 @@ pub struct UiState {
     pub update: UpdateUi,
     /// 进度详情窗口的目标任务 id（按 id 查，刷新后仍能跟上同一任务）。
     pub detail: DetailTarget,
+    /// 详情窗口当前分页（状态 / 限速 / 完成）。
+    pub detail_tab: DetailTab,
     /// 详情窗口用的完整体（含落点、错误等列表不返回的字段）。
     /// 与列表同一节奏刷新：逐帧回查会把速度采样打乱。
     pub detail_task: Option<TaskView>,
@@ -567,6 +698,12 @@ pub struct UiState {
     /// 早先这是一个独立弹窗，用户反馈「为什么要单独开一个窗口」——历史记录
     /// 是主列表的另一种读法，嵌在内容区里才符合直觉（切回任一分类即退出）。
     pub recent_view: bool,
+    /// 右侧预览窗格是否打开（视图菜单 / 窗格右上角切换）。默认关闭：预览会
+    /// 吃掉列表宽度，没选中任务时只是一块空白。
+    pub preview_open: bool,
+    /// 预览窗格用的完整体（含落点）。`/tasks` 列表刻意不返回 `destination`，
+    /// 由 app 层按唯一选中的 id 单独取一次；未打开或多选时为空。
+    pub preview_task: Option<TaskView>,
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,
@@ -718,6 +855,85 @@ mod tests {
         };
         // 上限 1000，防止一次误粘贴几千行把添加线程与后端打爆。
         assert_eq!(dialog.links().len(), 1000);
+    }
+
+    #[test]
+    fn added_sort_uses_real_time_not_id_text() {
+        // 旧实现按 id 字符串比：`ffff-0` > `1a-0`，看似「新」，实际时间更早。
+        let mut older = task("ffff-0", "old", "completed", "general", 100, 0);
+        older.added_at = Some("2026-12-01T00:00:00Z".to_string());
+        let mut newer = task("1a-0", "new", "active", "general", 100, 0);
+        newer.added_at = Some("2026-12-13T00:00:00Z".to_string());
+        let tasks = vec![newer, older];
+
+        let asc = filter_and_sort(&tasks, "all", "", SortKey::Added, SortDir::Asc);
+        assert_eq!(asc[0].name, "old", "升序应按真实添加时间");
+        let desc = filter_and_sort(&tasks, "all", "", SortKey::Added, SortDir::Desc);
+        assert_eq!(desc[0].name, "new");
+    }
+
+    #[test]
+    fn added_sort_falls_back_to_the_id_millis_prefix() {
+        // 旧记录没有 addedAt：id 前缀是十六进制毫秒（`fresh_id` 的形态）。
+        let mut older = task("1a-0", "old", "completed", "general", 100, 0);
+        older.added_at = None;
+        let mut newer = task("1000-0", "new", "active", "general", 100, 0);
+        newer.added_at = None;
+        let tasks = vec![newer, older];
+        let desc = filter_and_sort(&tasks, "all", "", SortKey::Added, SortDir::Desc);
+        assert_eq!(desc[0].name, "new", "0x1000 ms 晚于 0x1a ms");
+    }
+
+    #[test]
+    fn queue_column_falls_back_to_the_default_queue_and_sorts() {
+        let mut item = task("1", "a.zip", "active", "beta", 100, 0);
+        assert_eq!(queue_text(&item), "beta");
+        // 老记录可能没写队列名：显示默认队列，而不是空一格。
+        item.queue = String::new();
+        assert_eq!(queue_text(&item), "main");
+        assert_eq!(column_text(SortKey::Queue, &item), "main");
+
+        let mut filters = BTreeMap::new();
+        filters.insert(SortKey::Queue, "mai".to_string());
+        assert!(column_filters_match(&filters, &item));
+
+        let fast = task("2", "b.zip", "active", "alpha", 100, 0);
+        let slow = task("3", "c.zip", "active", "zeta", 100, 0);
+        let tasks = vec![slow, fast];
+        let asc = filter_and_sort(&tasks, "all", "", SortKey::Queue, SortDir::Asc);
+        assert_eq!(asc[0].queue, "alpha");
+        assert_eq!(asc[1].queue, "zeta");
+    }
+
+    #[test]
+    fn source_and_note_columns_follow_the_macos_semantics() {
+        let mut item = task("1", "a.zip", "error", "general", 100, 0);
+        item.error = Some("连接被拒绝".to_string());
+        // 没有 origin 时退回下载 URL；备注列退回错误原因。
+        assert_eq!(source_text(&item), item.url);
+        assert_eq!(note_text(&item), "连接被拒绝");
+        // 有 origin / note 时优先它们（origin 是用户粘的原文，不是下载地址）。
+        item.origin = Some("https://video.example/watch/1".to_string());
+        item.note = Some("季度报告".to_string());
+        assert_eq!(source_text(&item), "https://video.example/watch/1");
+        assert_eq!(note_text(&item), "季度报告");
+        // 两列的空态都是破折号，不冒出空串。
+        let bare = task("2", "b", "active", "general", 1, 0);
+        assert_eq!(note_text(&bare), "—");
+        assert_eq!(column_text(SortKey::Added, &bare), "—");
+    }
+
+    #[test]
+    fn added_and_source_columns_are_filterable() {
+        let mut item = task("1", "a.zip", "active", "general", 100, 0);
+        item.added_at = Some("2026-12-13T08:00:00Z".to_string());
+        item.origin = Some("https://mirror.example/file.zip".to_string());
+        let mut filters = BTreeMap::new();
+        filters.insert(SortKey::Added, "2026-12".to_string());
+        filters.insert(SortKey::Source, "mirror.example".to_string());
+        assert!(column_filters_match(&filters, &item));
+        filters.insert(SortKey::Source, "elsewhere.example".to_string());
+        assert!(!column_filters_match(&filters, &item));
     }
 
     fn task(id: &str, name: &str, state: &str, queue: &str, total: i64, speed: i64) -> TaskView {

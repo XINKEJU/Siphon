@@ -22,8 +22,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use siphon_api::control::{
-    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, MediaView, QueueView,
-    TaskView, TorrentDetail, TorrentFileView, TorrentView,
+    ActOutcome, AddRequest, ConfigOutcome, ConfigView, ControlBackend, MediaView, QueueOutcome,
+    QueuePatch, QueueView, TaskView, TorrentDetail, TorrentFileView, TorrentPeerView,
+    TorrentTrackerView, TorrentView,
 };
 use siphon_core::browser_capture::{CaptureRules, SeenStore, browser_name};
 use siphon_core::mdm_contract::AddAnswer;
@@ -533,6 +534,25 @@ impl ControlBackend for ControlFace {
         (global, specs.iter().map(QueueView::of).collect())
     }
 
+    fn update_queue(&self, name: &str, patch: &QueuePatch) -> Result<QueueOutcome, String> {
+        self.manager
+            .update_queue(name, patch)
+            .map_err(|error| error.to_string())?;
+        let (global, specs) = self.manager.queues();
+        let mut outcome = QueueOutcome::only(global, specs.iter().map(QueueView::of).collect());
+        // 与 `/config` 同一条纪律：先让修改生效，再落盘；落盘失败只提示，
+        // 不回滚 —— 用户已经看到队列变了，再悄悄改回去更难解释。
+        if let Err(error) = crate::settings::save(
+            &crate::settings::path_in(&self.manager.directory()),
+            &crate::settings::PersistedSettings::snapshot(&self.manager),
+        ) {
+            outcome
+                .notes
+                .push(format!("队列修改已生效，但没能落盘（重启会丢）：{error}"));
+        }
+        Ok(outcome)
+    }
+
     fn queue_action(&self, action: &str, name: Option<&str>) -> ActOutcome {
         // 未知队列名必须报错：静默 no-op 会让 `siphon start-queue typo` 回
         // 「ok」，用户再等半小时也等不到任何任务开始。
@@ -642,6 +662,10 @@ impl ControlBackend for ControlFace {
                     priority: 0,
                 })
                 .collect(),
+            // 对端与 tracker 直接来自引擎快照：控制面之前把它们丢掉了，
+            // 详情窗口的「连接 / 追踪器」两页因此没有数据可显示。
+            peers: peer_views(&snapshot.peers),
+            trackers: tracker_views(&snapshot.trackers),
             live: true,
             notes: torrent_notes(
                 true,
@@ -711,6 +735,31 @@ impl ControlFace {
 
 /// Rust 侧落点冲突只有一个策略：自动重命名（`a (1).zip`）。
 const RENAME_ONLY: &str = "rename";
+
+/// 引擎对端 → 控制面视图。抽成函数是为了能在没有 BT 会话的测试里验证映射。
+fn peer_views(peers: &[siphon_engine_bt::TorrentPeer]) -> Vec<TorrentPeerView> {
+    peers
+        .iter()
+        .map(|peer| TorrentPeerView {
+            address: peer.address.clone(),
+            client: peer.client.clone(),
+            downloaded: peer.downloaded as i64,
+            uploaded: peer.uploaded as i64,
+            state: peer.state.clone(),
+        })
+        .collect()
+}
+
+/// 引擎 tracker → 控制面视图（只有 URL 与固定 `unknown` 状态）。
+fn tracker_views(trackers: &[siphon_engine_bt::TorrentTracker]) -> Vec<TorrentTrackerView> {
+    trackers
+        .iter()
+        .map(|tracker| TorrentTrackerView {
+            url: tracker.url.clone(),
+            status: tracker.status.clone(),
+        })
+        .collect()
+}
 
 fn is_torrent(record: &siphon_core::model::TaskRecord) -> bool {
     matches!(record.proto.as_str(), "bittorrent" | "magnet")
@@ -1064,6 +1113,36 @@ mod tests {
         assert!(record.ytdlp == Some(true));
         // 没有扩展名时补 .mkv：yt-dlp 用它决定合并容器。
         assert_eq!(record.name, "demo.mkv");
+    }
+
+    #[test]
+    fn peers_and_trackers_map_without_inventing_fields() {
+        let peers = [siphon_engine_bt::TorrentPeer {
+            id: "p1".into(),
+            address: "1.2.3.4:6881".into(),
+            client: "qBittorrent 4.6".into(),
+            downloaded: 1_024,
+            uploaded: 2_048,
+            state: "live".into(),
+        }];
+        let views = peer_views(&peers);
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].address, "1.2.3.4:6881");
+        assert_eq!(views[0].downloaded, 1_024);
+        assert_eq!(views[0].uploaded, 2_048);
+        assert_eq!(views[0].state, "live");
+        // 引擎不知道客户端名时保留空串，由客户端决定是否显示。
+        assert!(peer_views(&[]).is_empty());
+
+        let trackers = [siphon_engine_bt::TorrentTracker {
+            url: "udp://tracker.example:80/announce".into(),
+            status: "unknown".into(),
+        }];
+        let views = tracker_views(&trackers);
+        assert_eq!(views[0].url, "udp://tracker.example:80/announce");
+        // 不把「有 URL」当成「工作中」：状态照抄引擎的 unknown。
+        assert_eq!(views[0].status, "unknown");
+        assert!(tracker_views(&[]).is_empty());
     }
 
     #[test]

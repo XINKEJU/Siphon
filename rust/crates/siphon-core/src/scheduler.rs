@@ -20,7 +20,8 @@ use crate::model::TaskRecord;
 use crate::state::DownloadState;
 
 /// 队列定义。字段是调度的全部输入。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct QueueSpec {
     pub name: String,
     /// 队列优先级：高的先出队（与任务自身优先级叠加）。
@@ -32,6 +33,58 @@ pub struct QueueSpec {
     pub speed_limit: i64,
     /// 队列是否处于启用状态（暂停的队列不启动新任务）。
     pub active: bool,
+}
+
+/// 缺字段时的兜底：手改坏的 `config.json` 不该让程序起不来，读成一个默认队列
+/// 也比 panic 好。
+impl Default for QueueSpec {
+    fn default() -> Self {
+        Self::new("main", 1)
+    }
+}
+
+/// 队列参数的局部修改：`None` = 这一项不动。
+///
+/// 与 `QueueSpec` 分开是因为「改优先级」不该顺手把并发数写回旧值 —— 用户拖动
+/// 时界面里的值可能比后端晚一帧。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QueueSpecPatch {
+    pub max_concurrent: Option<usize>,
+    pub priority: Option<i32>,
+    pub sequential: Option<bool>,
+    pub speed_limit: Option<i64>,
+    pub active: Option<bool>,
+}
+
+impl QueueSpecPatch {
+    /// 一个字段都没有的 patch：调用方多半解析错了请求体。
+    pub fn is_empty(&self) -> bool {
+        self.max_concurrent.is_none()
+            && self.priority.is_none()
+            && self.sequential.is_none()
+            && self.speed_limit.is_none()
+            && self.active.is_none()
+    }
+
+    /// 套到队列定义上。0 并发会抬到 1（`limit()` 也这么算，但别在定义里留 0）。
+    pub fn apply_to(&self, spec: &mut QueueSpec) {
+        if let Some(value) = self.max_concurrent {
+            spec.max_concurrent = value.max(1);
+        }
+        if let Some(value) = self.priority {
+            spec.priority = value;
+        }
+        if let Some(value) = self.sequential {
+            spec.sequential = value;
+        }
+        if let Some(value) = self.speed_limit {
+            spec.speed_limit = value;
+        }
+        if let Some(value) = self.active {
+            spec.active = value;
+        }
+    }
 }
 
 impl QueueSpec {
@@ -75,6 +128,38 @@ impl QueueTable {
     /// 精确查找，不回退。用于区分「队列存在但被停用」与「队列已不存在」。
     pub fn get(&self, name: &str) -> Option<&QueueSpec> {
         self.queues.iter().find(|q| q.name == name)
+    }
+
+    /// 按名字改一个队列，返回改完的定义；队列不存在返回 `None`。
+    ///
+    /// 名字不存在时**不**回退到默认队列：那会把「队列拼错了」静默变成
+    /// 「改了 main 的并发」。
+    pub fn apply_patch(&mut self, name: &str, patch: &QueueSpecPatch) -> Option<QueueSpec> {
+        let spec = self.queues.iter_mut().find(|q| q.name == name)?;
+        patch.apply_to(spec);
+        Some(spec.clone())
+    }
+
+    /// 整表替换（从 `config.json` 恢复用）。空名与重复名直接跳过。
+    ///
+    /// 返回被丢弃的名字，调用方可以据此提示「有队列没能恢复」。
+    pub fn replace(&mut self, specs: Vec<QueueSpec>) -> Vec<String> {
+        let mut kept: Vec<QueueSpec> = Vec::new();
+        let mut dropped: Vec<String> = Vec::new();
+        for mut spec in specs {
+            let name = spec.name.trim().to_string();
+            if name.is_empty() || kept.iter().any(|q| q.name == name) {
+                dropped.push(spec.name);
+                continue;
+            }
+            spec.name = name;
+            spec.max_concurrent = spec.max_concurrent.max(1);
+            kept.push(spec);
+        }
+        if !kept.is_empty() {
+            self.queues = kept;
+        }
+        dropped
     }
 
     /// 调度用的解析：找不到就回退到默认队列。
@@ -578,5 +663,68 @@ mod tests {
         q.sequential = true;
         q.max_concurrent = 9;
         assert_eq!(q.limit(), 1);
+    }
+
+    #[test]
+    fn patch_only_touches_the_fields_it_carries() {
+        let mut table = QueueTable::new(vec![QueueSpec::new("main", 3), QueueSpec::new("bt", 5)]);
+        let patch = QueueSpecPatch {
+            max_concurrent: Some(6),
+            active: Some(false),
+            ..QueueSpecPatch::default()
+        };
+        let updated = table.apply_patch("bt", &patch).expect("bt 应存在");
+        assert_eq!(updated.max_concurrent, 6);
+        assert!(!updated.active);
+        // 没带的字段保持不变：优先级仍是 0，串行仍是 false。
+        assert_eq!(updated.priority, 0);
+        assert!(!updated.sequential);
+        assert_eq!(
+            table.get("main").unwrap().max_concurrent,
+            3,
+            "别的队列不该动"
+        );
+        // 名字不存在时返回 None，不回退到默认队列。
+        assert!(table.apply_patch("nope", &patch).is_none());
+        assert!(QueueSpecPatch::default().is_empty());
+        assert!(!patch.is_empty());
+    }
+
+    #[test]
+    fn replace_skips_blank_and_duplicate_names() {
+        let mut table = QueueTable::default();
+        let dropped = table.replace(vec![
+            QueueSpec::new("main", 0),
+            QueueSpec::new(" ", 2),
+            QueueSpec::new("main", 4),
+            QueueSpec::new("bt", 2),
+        ]);
+        assert_eq!(table.len(), 2, "空名与重名都要丢掉");
+        assert_eq!(table.get("main").unwrap().max_concurrent, 1, "0 并发抬到 1");
+        assert_eq!(dropped.len(), 2);
+        // 全空的一次替换不该把现有队列清空。
+        let before = table.len();
+        table.replace(Vec::new());
+        assert_eq!(table.len(), before, "空表恢复不能清掉已有队列");
+    }
+
+    #[test]
+    fn queue_spec_survives_a_json_round_trip() {
+        let spec = QueueSpec {
+            name: "bt".into(),
+            priority: 2,
+            max_concurrent: 4,
+            sequential: true,
+            speed_limit: 1_048_576,
+            active: false,
+        };
+        let text = serde_json::to_string(&spec).unwrap();
+        assert!(text.contains("\"maxConcurrent\":4"), "{text}");
+        let back: QueueSpec = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, spec);
+        // 缺字段的文件读成默认值，而不是解析失败。
+        let partial: QueueSpec = serde_json::from_str(r#"{"name":"x"}"#).unwrap();
+        assert_eq!(partial.max_concurrent, 1);
+        assert!(partial.active);
     }
 }

@@ -41,6 +41,8 @@ pub enum Action {
     OpenRecent,
     /// 打开 / 关闭下载小窗。
     ToggleMini,
+    /// 打开 / 关闭右侧预览窗格。
+    TogglePreview,
     CheckUpdate,
     ToggleTheme,
     ZoomIn,
@@ -166,6 +168,14 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
             }
             if item(ui, "显示的列…", "", true) {
                 actions.push(Action::OpenColumns);
+            }
+            let preview_label = if state.preview_open {
+                "隐藏预览窗格"
+            } else {
+                "显示预览窗格"
+            };
+            if item(ui, preview_label, "", !state.recent_view) {
+                actions.push(Action::TogglePreview);
             }
             if item(ui, "最近下载", "", true) {
                 actions.push(Action::OpenRecent);
