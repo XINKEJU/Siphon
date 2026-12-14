@@ -39,6 +39,9 @@ fn settings_survive_a_restart() {
             .into_iter()
             .collect(),
     );
+    let mut rule = siphon_api::control::SiteRule::new("1", "example.com");
+    rule.referer = "https://example.com/".to_string();
+    first.replace_site_rules(vec![rule.clone()]);
 
     let path = siphon_runtime::settings::path_in(dir.path());
     siphon_runtime::settings::save(&path, &PersistedSettings::snapshot(&first)).unwrap();
@@ -61,6 +64,7 @@ fn settings_survive_a_restart() {
         second.category_folders().get("video").map(String::as_str),
         Some("Movies")
     );
+    assert_eq!(second.site_rules(), vec![rule], "站点规则应随重启恢复");
     // `userActive` 刻意不落盘：它是「此刻人在不在电脑前」的运行时输入，
     // 重启后由空闲检测重新给，写死一个值等于替用户伪造状态。
     assert!(second.user_active());

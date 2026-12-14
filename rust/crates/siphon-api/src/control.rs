@@ -24,6 +24,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use siphon_core::mdm_contract::{AddAnswer, DownloadInfo};
 
+/// 站点规则类型（`siphon-protocols` 的纯数据结构），重导出给 UI 等上层使用，
+/// 免得为引用一个契约字段再单独依赖协议 crate。
+pub use siphon_protocols::site_rules::SiteRule;
+
 /// `/act` 认识的动作（与 Swift `RESTRouter` 同一张表）。
 pub const KNOWN_ACTS: [&str; 7] = [
     "pause",
@@ -339,6 +343,27 @@ pub struct ConfigView {
     /// 代理配置（**不含**密码）。
     #[serde(default)]
     pub proxy: ProxyView,
+    /// 站点规则：按主机补 Referer / User-Agent / 自定义头、改文件名。
+    ///
+    /// 回整表（空数组 = 没配过）；`extraHeaders` 等字段是普通请求头，不含凭据。
+    #[serde(default)]
+    pub site_rules: Vec<SiteRule>,
+    /// HTTP Basic 站点登录清单（**不含**密码）。
+    ///
+    /// 回环控制面同时服务浏览器扩展，`GET /config` 不该把 Basic 密码带走；
+    /// 用户名是账号名（与代理用户名一样），明文回显供设置页编辑。
+    #[serde(default)]
+    pub site_logins: Vec<SiteLoginView>,
+}
+
+/// `/config` 里的一条站点登录（不含密码）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SiteLoginView {
+    pub host: String,
+    pub username: String,
+    /// 密码是否已保存（密码本身永不回显）。
+    pub secret_set: bool,
 }
 
 /// `/config` 里的 S3 段。
@@ -1155,6 +1180,22 @@ fn outcome_reply(outcome: ActOutcome) -> Reply {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn site_login_view_never_serializes_a_password() {
+        let view = SiteLoginView {
+            host: "example.com".into(),
+            username: "alice".into(),
+            secret_set: true,
+        };
+        let value = serde_json::to_value(&view).expect("serialize");
+        let object = value.as_object().expect("object");
+        assert!(!object.contains_key("password"), "密码字段不得进入应答");
+        assert!(!object.contains_key("secretKey"));
+        assert_eq!(object["host"], json!("example.com"));
+        assert_eq!(object["username"], json!("alice"));
+        assert_eq!(object["secretSet"], json!(true));
+    }
 
     struct Fake {
         adds: Mutex<Vec<AddRequest>>,

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use siphon_api::control::SiteRule;
 use siphon_api::control::{QueueView, TaskView};
 use siphon_core::mdm_contract::DownloadInfo;
 
@@ -442,9 +443,26 @@ pub struct SettingsDialog {
     pub proxy_secret_set: bool,
     /// 系统只配置了 PAC：本实现不求值，代理不会生效（只读展示）。
     pub proxy_pac_unevaluated: bool,
+    /// 站点规则整表（Referer / UA / 自定义头 / 文件名前后缀）。
+    pub site_rules: Vec<siphon_api::control::SiteRule>,
+    /// 站点登录草稿（密码输入框不回填，勾「清除」才发空串）。
+    pub site_logins: Vec<SiteLoginDraft>,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
     pub notes: Vec<String>,
     pub error: String,
+}
+
+/// 站点登录的 UI 草稿：用户名明文回填，密码框永远空着。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteLoginDraft {
+    pub host: String,
+    pub username: String,
+    /// 密码输入框：空串 = 保持原值（后端按 host 保留旧密码）。
+    pub password: String,
+    /// 后端是否已有密码（决定是否显示「清除」勾选框）。
+    pub secret_set: bool,
+    /// 勾上 = 清掉已保存的密码。
+    pub clear_secret: bool,
 }
 
 impl SettingsDialog {
@@ -482,6 +500,18 @@ impl SettingsDialog {
         self.proxy_no_proxy = config.proxy.no_proxy.clone();
         self.proxy_secret_set = config.proxy.secret_set;
         self.proxy_pac_unevaluated = config.proxy.pac_unevaluated;
+        self.site_rules = config.site_rules.clone();
+        self.site_logins = config
+            .site_logins
+            .iter()
+            .map(|view| SiteLoginDraft {
+                host: view.host.clone(),
+                username: view.username.clone(),
+                password: String::new(),
+                secret_set: view.secret_set,
+                clear_secret: false,
+            })
+            .collect();
         self.notes.clear();
         self.error.clear();
     }
@@ -509,6 +539,19 @@ pub struct ConfigPatch {
     pub s3: Option<S3Patch>,
     /// 代理段：同样只带改过的键。
     pub proxy: Option<ProxyPatch>,
+    /// 站点规则整表；`Some` 表示表里有改动（整表替换）。
+    pub site_rules: Option<Vec<siphon_api::control::SiteRule>>,
+    /// 站点登录整表；每条的 password 只在输入或勾清除时才带。
+    pub site_logins: Option<Vec<SiteLoginPatch>>,
+}
+
+/// `/config` 的一条站点登录增量。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteLoginPatch {
+    pub host: String,
+    pub username: String,
+    /// `Some("")` = 清除已保存的密码；`None` = 保持原值。
+    pub password: Option<String>,
 }
 
 /// `/config` 的 `s3` 段。`None` 的字段 = 本次不动。
@@ -602,6 +645,67 @@ pub fn build_config_patch(
     // 「用户改过目录名」。空串是合法意图（存到根目录），不能被过滤掉。
     if draft.category_folders != effective_folders(current) {
         patch.category_folders = Some(draft.category_folders.clone());
+    }
+    // ---- 站点规则 ----
+    // 整表比较；改了就整表下发。空主机是无效规则，提前拦住（后端也拒绝）。
+    if draft.site_rules != current.site_rules {
+        if let Some(bad) = draft
+            .site_rules
+            .iter()
+            .find(|rule| rule.host.trim().is_empty())
+        {
+            return Err(format!(
+                "站点规则有一条没填主机（id={}）：主机是匹配键，不能为空",
+                bad.id
+            ));
+        }
+        patch.site_rules = Some(draft.site_rules.clone());
+    }
+    // ---- 站点登录 ----
+    // 密码框空且没勾清除 = 保持原值（不进 patch）；否则整表下发。
+    let logins_changed = draft.site_logins.len() != current.site_logins.len()
+        || draft
+            .site_logins
+            .iter()
+            .zip(current.site_logins.iter())
+            .any(|(draft, view)| {
+                draft.host != view.host
+                    || draft.username != view.username
+                    || !draft.password.is_empty()
+                    || draft.clear_secret
+            })
+        || draft
+            .site_logins
+            .iter()
+            .any(|login| login.host.trim().is_empty());
+    if logins_changed {
+        if let Some(bad) = draft
+            .site_logins
+            .iter()
+            .find(|login| login.host.trim().is_empty())
+        {
+            return Err(format!(
+                "站点登录有一条没填主机（{}）：主机是匹配键，不能为空",
+                bad.username
+            ));
+        }
+        patch.site_logins = Some(
+            draft
+                .site_logins
+                .iter()
+                .map(|login| SiteLoginPatch {
+                    host: login.host.clone(),
+                    username: login.username.clone(),
+                    password: if !login.password.is_empty() {
+                        Some(login.password.clone())
+                    } else if login.clear_secret && login.secret_set {
+                        Some(String::new())
+                    } else {
+                        None
+                    },
+                })
+                .collect(),
+        );
     }
     // ---- 协议网关 ----
     let ipfs = draft.ipfs_gateway.trim().trim_end_matches('/');

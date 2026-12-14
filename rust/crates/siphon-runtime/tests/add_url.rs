@@ -511,3 +511,123 @@ fn category_queue_and_paused_land_in_the_record() {
     assert_eq!(record.state, "paused");
     assert_eq!(record.downloaded, 0);
 }
+
+#[test]
+fn site_rule_adds_headers_and_adjusts_file_name() {
+    let (manager, _store, downloads) = setup(MapFetcher::new(&[]));
+    let mut rule = siphon_api::control::SiteRule::new("1", "example.com");
+    rule.referer = "https://example.com/page".to_string();
+    rule.user_agent = "SiteUA/1.0".to_string();
+    rule.filename_prefix = "clip ".to_string();
+    rule.filename_suffix = " [siphon]".to_string();
+    rule.extra_headers
+        .insert("X-Token".to_string(), "abc".to_string());
+    manager.replace_site_rules(vec![rule]);
+
+    // 用户显式给的 User-Agent 不能被规则覆盖；Referer 与 X-Token 由规则补上。
+    let mut options = opts();
+    options.insert("User-Agent".to_string(), "Mine/1".to_string());
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &options)
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+
+    assert_eq!(
+        record.name, "clip a [siphon].zip",
+        "文件名前后缀应插在扩展名之前"
+    );
+    assert_eq!(
+        record.destination,
+        downloads
+            .path()
+            .join("clip a [siphon].zip")
+            .to_string_lossy()
+    );
+    let saved = record.options.expect("补头后应有 options");
+    assert_eq!(
+        saved.get("User-Agent").map(String::as_str),
+        Some("Mine/1"),
+        "用户显式的头不能被站点规则覆盖"
+    );
+    assert_eq!(
+        saved.get("Referer").map(String::as_str),
+        Some("https://example.com/page")
+    );
+    assert_eq!(saved.get("X-Token").map(String::as_str), Some("abc"));
+}
+
+#[test]
+fn site_rule_missing_host_is_rejected_by_enrich_helper() {
+    // 空主机规则命中不了任何 URL：补头应原样返回，不改变调用方的头。
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    let rule = siphon_api::control::SiteRule::new("1", "");
+    manager.replace_site_rules(vec![rule]);
+    let url = Uri::parse("https://example.com/a.zip").unwrap();
+    let mut options = opts();
+    options.insert("X-Only".to_string(), "1".to_string());
+    let enriched = manager.enrich_headers_for(&options, &url);
+    assert_eq!(enriched, options, "空主机规则不应改动任何头");
+}
+
+#[test]
+fn site_login_preloads_basic_authorization_header() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
+        host: "example.com".to_string(),
+        username: "alice".to_string(),
+        password: "p@ss".to_string(),
+    }]);
+
+    let ids = manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    let saved = record.options.expect("Basic 头应写进 options");
+    // alice:p@ss 的 base64 = YWxpY2U6cEBzcw==
+    assert_eq!(
+        saved.get("Authorization").map(String::as_str),
+        Some("Basic YWxpY2U6cEBzcw==")
+    );
+}
+
+#[test]
+fn explicit_authorization_header_wins_over_site_login() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
+        host: "example.com".to_string(),
+        username: "alice".to_string(),
+        password: "p@ss".to_string(),
+    }]);
+    let mut options = opts();
+    options.insert("Authorization".to_string(), "Bearer custom".to_string());
+
+    let ids = manager
+        .add_url("https://example.com/a.zip", &options)
+        .unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    let saved = record.options.expect("options 应在");
+    assert_eq!(
+        saved.get("Authorization").map(String::as_str),
+        Some("Bearer custom"),
+        "用户显式的 Authorization 不能被站点登录覆盖"
+    );
+}
+
+#[test]
+fn site_login_does_not_leak_to_a_different_host() {
+    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
+        host: "secret.example.com".to_string(),
+        username: "alice".to_string(),
+        password: "p@ss".to_string(),
+    }]);
+    let ids = manager.add_url("https://other.org/a.zip", &opts()).unwrap();
+    let record = manager.get(&ids[0]).unwrap();
+    let saved = record.options.unwrap_or_default();
+    assert!(
+        !saved
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case("authorization")),
+        "凭据不能发给不匹配的主机"
+    );
+}

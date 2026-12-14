@@ -65,6 +65,9 @@ pub struct PersistedSettings {
     /// 代理密码同样不在这个文件里，见 [`crate::credentials::Credentials::proxy_password`]。
     #[serde(default)]
     pub proxy: Option<PersistedProxy>,
+    /// 站点规则（Referer / UA / 自定义头 / 文件名前后缀）。空数组 = 没配过。
+    #[serde(default)]
+    pub site_rules: Vec<siphon_protocols::site_rules::SiteRule>,
 }
 
 /// `config.json` 里的 S3 连接配置（端点/区域/Access Key，**不含** Secret Key）。
@@ -205,6 +208,7 @@ impl PersistedSettings {
                         .unwrap_or_default(),
                     no_proxy: proxy.no_proxy.clone(),
                 }),
+            site_rules: manager.site_rules().to_vec(),
         }
     }
 
@@ -245,6 +249,9 @@ impl PersistedSettings {
         manager.set_only_when_active(self.only_when_active);
         manager.set_auto_categorize(self.auto_categorize);
         manager.set_category_folders(self.category_folders.clone());
+        manager.replace_site_rules(self.site_rules.clone());
+        // 站点登录凭据从 0600 凭据文件恢复（不进 config.json）。
+        manager.replace_site_logins(credentials.site_logins.clone());
         // 队列在启动时先建了一个默认 `main`；有落盘值时整表替换。
         let dropped = manager.restore_queues(self.queues.clone());
         if !dropped.is_empty() {

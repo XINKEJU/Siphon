@@ -44,12 +44,54 @@ pub struct Credentials {
     pub s3_secret_key: String,
     /// 手动代理的密码（用户名不算秘密，留在 `config.json` 里）。
     pub proxy_password: String,
+    /// HTTP Basic 站点登录凭据（用户名 + 密码都不回显）。
+    ///
+    /// 密码与用户名都在这里：站点登录后者的用户名也算敏感信息，不像代理用户名
+    /// 那样可以放进 `config.json`。
+    #[serde(default)]
+    pub site_logins: Vec<SiteLogin>,
+}
+
+/// 一条 HTTP Basic 站点凭据（落在 0600 的 `credentials.json` 里）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SiteLogin {
+    /// 精确主机（`example.com`）或通配（`*.example.com`，匹配裸域）。
+    pub host: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl SiteLogin {
+    /// 该规则是否匹配这个主机：精确优先，其次 `*.domain` 标签边界通配。
+    pub fn matches(&self, host: &str) -> bool {
+        let host = host.trim().to_ascii_lowercase();
+        let pattern = self.host.trim().to_ascii_lowercase();
+        if pattern.is_empty() || host.is_empty() {
+            return false;
+        }
+        if let Some(domain) = pattern.strip_prefix("*.") {
+            host == domain || host.ends_with(&format!(".{domain}"))
+        } else {
+            host == pattern
+        }
+    }
+
+    /// 构造 `Authorization: Basic <base64(user:pass)>` 的值。
+    pub fn authorization_header(&self) -> String {
+        let token = siphon_protocols::base64::encode(
+            format!("{}:{}", self.username, self.password).as_bytes(),
+        );
+        format!("Basic {token}")
+    }
 }
 
 impl Credentials {
     /// 一份凭据里没有任何秘密。
     pub fn is_empty(&self) -> bool {
-        self.s3_secret_key.trim().is_empty() && self.proxy_password.is_empty()
+        self.s3_secret_key.trim().is_empty()
+            && self.proxy_password.is_empty()
+            && self.site_logins.is_empty()
     }
 
     /// 去掉首尾空白后的副本。密码只去掉首尾空白：中间的空格是密码的一部分。
@@ -57,7 +99,26 @@ impl Credentials {
         Self {
             s3_secret_key: self.s3_secret_key.trim().to_string(),
             proxy_password: self.proxy_password.clone(),
+            site_logins: self
+                .site_logins
+                .iter()
+                .map(|login| SiteLogin {
+                    host: login.host.trim().to_string(),
+                    username: login.username.trim().to_string(),
+                    password: login.password.clone(),
+                })
+                .filter(|login| !login.host.is_empty())
+                .collect(),
         }
+    }
+
+    /// 匹配这个主机的站点凭据（精确规则优先于通配，与 `SiteRuleStore` 同序）。
+    pub fn site_login_for(&self, host: &str) -> Option<&SiteLogin> {
+        let exact = self
+            .site_logins
+            .iter()
+            .find(|login| !login.host.trim().starts_with("*.") && login.matches(host));
+        exact.or_else(|| self.site_logins.iter().find(|login| login.matches(host)))
     }
 }
 
@@ -132,6 +193,7 @@ mod tests {
         let creds = Credentials {
             s3_secret_key: "  wJalrXUtnFEMI/K7MDENG  ".into(),
             proxy_password: "p@ss word:1".into(),
+            ..Default::default()
         };
         save(&path, &creds).expect("save");
         let back = load(&path);
@@ -170,6 +232,7 @@ mod tests {
             &Credentials {
                 s3_secret_key: "k".into(),
                 proxy_password: String::new(),
+                ..Default::default()
             },
         )
         .expect("save");
@@ -205,5 +268,70 @@ mod tests {
         assert_eq!(value["s3SecretKey"], "");
         assert_eq!(value["proxyPassword"], "");
         assert!(load(&path).is_empty());
+    }
+
+    #[test]
+    fn site_login_matching_exact_wins_over_wildcard() {
+        let creds = Credentials {
+            site_logins: vec![
+                SiteLogin {
+                    host: "*.example.com".into(),
+                    username: "wild".into(),
+                    password: "wp".into(),
+                },
+                SiteLogin {
+                    host: "cdn.example.com".into(),
+                    username: "exact".into(),
+                    password: "ep".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            creds.site_login_for("CDN.EXAMPLE.COM").unwrap().username,
+            "exact"
+        );
+        assert_eq!(
+            creds.site_login_for("img.example.com").unwrap().username,
+            "wild"
+        );
+        assert_eq!(
+            creds.site_login_for("example.com").unwrap().username,
+            "wild"
+        );
+        assert!(creds.site_login_for("notexample.com").is_none());
+        assert!(creds.site_login_for("other.org").is_none());
+    }
+
+    #[test]
+    fn basic_header_encodes_user_and_password() {
+        let login = SiteLogin {
+            host: "x.com".into(),
+            username: "alice".into(),
+            password: "p@ss".into(),
+        };
+        // alice:p@ss 的 base64 是 YWxpY2U6cEBzcw==
+        assert_eq!(login.authorization_header(), "Basic YWxpY2U6cEBzcw==");
+    }
+
+    #[test]
+    fn site_logins_survive_a_save_load_round_trip() {
+        let dir = temp();
+        let path = path_in(dir.path());
+        let creds = Credentials {
+            site_logins: vec![SiteLogin {
+                host: "  example.com ".into(),
+                username: " alice ".into(),
+                password: " p@ss word ".into(),
+            }],
+            ..Default::default()
+        };
+        save(&path, &creds).expect("save");
+        let back = load(&path);
+        assert_eq!(back.site_logins.len(), 1);
+        assert_eq!(back.site_logins[0].host, "example.com");
+        assert_eq!(back.site_logins[0].username, "alice");
+        // 密码只去首尾空白，中间空格保留。
+        assert_eq!(back.site_logins[0].password, " p@ss word ");
     }
 }

@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-15 第 11 轮（网络代理 + 协议网关）。
+> 更新：2026-12-15 第 12 轮（站点规则 + 站点登录 Basic 认证）。
 
 ## 0. 结论
 
@@ -51,9 +51,9 @@
 
 | # | 能力 | macOS | Rust | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|
-| C1 | 设置页数 | 18 页 | `views/settings.rs` 单窗口 6 分节（常规 / 限速 / 保存与分类 / 队列 / **网络代理** / **协议网关**）+ 更新分节 | ⚠️ | P1 | 仍少于 macOS 18 页；差的是归档、通知、站点登录、远程等整页功能，不是排版 |
+| C1 | 设置页数 | 18 页 | `views/settings.rs` 单窗口 8 分节（常规 / 限速 / 保存与分类 / 队列 / 网络代理 / 协议网关 / **站点规则** / **站点登录**）+ 更新分节 | ⚠️ | P1 | 仍少于 macOS 18 页；差的是归档、通知、远程等整页功能，不是排版 |
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
-| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ⚠️ 已补「队列」「保存与分类」，第 11 轮补「协议网关」与「网络代理」：`ConfigView` 加 `ipfsGateway` / `s3` / `proxy`，`set_config` 校验并落 `config.json`，秘密（S3 Secret Key、代理密码）落 **0600 `credentials.json`**、只回 `secretSet`；`manual`/`system` 代理热改到引擎（含 curl 子进程 env），PAC 不求值并如实上报。**未做**：站点登录（HTTP Basic 挑战；密钥存储已就位，差引擎侧 401 回退与站点清单） | ⚠️ | P1 | 见 §6 |
+| C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ✅ 已补「队列」「保存与分类」「协议网关」「网络代理」（第 11 轮），第 12 轮补「站点规则」与「站点登录」：站点规则（Referer / UA / 自定义头 / 文件名前后缀）整表落 `config.json`、控制面读写、`add_url` 补头改名；站点登录（HTTP Basic）存 **0600 `credentials.json`**，`GET /config` 只回 host/username/`secretSet`、不回密码，`add_url` 按 URL 预置 `Authorization: Basic`（curl `--netrc` 同模型），按 host 精确/通配匹配且不跨站泄露 | ✅ | P1 | 见 §6 |
 | C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
 
 ---
@@ -134,10 +134,24 @@
   两节（密码框不回填、勾选才清除）。真机验证：写入 → 两类文件落盘（`credentials.json` 实测
   0600）→ 重启恢复 → `ipfs://` 改写成网关 URL、`s3://` 签成预签名 URL、任务经 `127.0.0.1:7890`
   代理失败（证明确实走了代理）全部通过
-- [ ] C3 余下：站点登录（HTTP Basic 挑战）—— 密钥安全存储已就位，差「401 后用站点凭据重试」的
-  引擎侧回退与站点清单 UI；PAC 已决策不做（系统只给 PAC 时如实上报 `pacUnevaluated`）
+- [x] C3 站点规则 + 站点登录（第 12 轮）：对齐 macOS「站点与登录」页的实际功能（站点规则，
+   而非它并不存在的 Basic 清单）。`SiteRuleStore` 从纯数据接成整链：`ConfigView.siteRules` +
+   `PersistedSettings.site_rules` + manager 持有 + `add_url` 在 normalize 前后按 URL 补头改名；
+   设置页「站点规则」分节（折叠面板 + 每行 `Key: Value` 自定义头）。站点登录按 GAP 字面补 Rust
+   增强：`credentials.json` 加 `site_logins`（0600），`ConfigView.siteLogins` 只回 host/username/
+   `secretSet` 不回密码，`set_config` 整表替换、密码「不给=保留、空串=清除」，`add_url` 按 host
+   预置 `Authorization: Basic`。**实现选择**：用预认证头（curl `--netrc` / aria2 同模型）而非
+   「401 挑战→重试」状态机 —— 协议层零 I/O、引擎侧三处（探测/worker/预解析）各自实现重试
+   既放大改动又不增加功能；预置头一处接线全链路生效。**真机抓包**：匹配主机的 GET 收到
+   `Authorization: Basic …` + 规则 `Referer`/`User-Agent`，不匹配主机（localhost）三者全无。
+   顺带修一个既有缺陷：`EngineTask::from_record` 原来只按小写键取头，规范大小写的
+   `Referer`/`User-Agent`/`Authorization` 存进 options 却到不了引擎（真机抓包暴露），改为
+   大小写不敏感。PAC 仍不做（系统只给 PAC 时如实上报 `pacUnevaluated`）
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）
 - [ ] i18n 接入 egui
 - [ ] 事件流、逐连接明细、debrid、link grabber、归档/视频对话框
+- [ ] 站点规则的任意自定义头（`extraHeaders` 里的 `X-Token` 等）进 HTTP 引擎：
+      目前只投影 6 类白名单头（Referer/UA/Authorization/Cookie/Origin/Accept），自定义头存进
+      `options` 但到不了 `EngineTask.headers`；需扩展头投影或给 `EngineTask` 加显式头字段

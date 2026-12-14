@@ -193,13 +193,18 @@ impl EngineTask {
     pub fn from_record(record: &TaskRecord) -> Self {
         let protocol = DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
         let options: BTreeMap<String, String> = record.options.clone().unwrap_or_default();
+        // 大小写不敏感地取头：站点规则补的 `Referer`/`User-Agent` 与预置的
+        // `Authorization` 用的是规范大小写，而 aria2 层给的是小写键。只按小写
+        // 精确匹配会让这些头在 `options` 里存着却到不了引擎（真机抓包才暴露）。
         let headers = HEADER_OPTIONS
             .iter()
             .filter_map(|(key, name)| {
                 options
-                    .get(*key)
-                    .filter(|v| !v.is_empty())
-                    .map(|v| ((*name).to_owned(), v.clone()))
+                    .iter()
+                    .find(|(option_key, _)| option_key.eq_ignore_ascii_case(key))
+                    .map(|(_, value)| value)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| ((*name).to_owned(), value.clone()))
             })
             .collect();
         Self {
@@ -623,6 +628,36 @@ mod tests {
         );
         // 非头选项原样保留给引擎解释，不进 headers。
         assert!(task.options.contains_key("out"));
+    }
+
+    #[test]
+    fn canonical_case_header_keys_are_recognized() {
+        // 站点规则补头与站点登录预置的 Authorization 用规范大小写（Referer /
+        // Authorization），不是 aria2 的小写键。真机抓包发现只按小写查会让这些头
+        // 存进 options 却到不了引擎。
+        let mut r = record("https");
+        r.options = Some(BTreeMap::from([
+            ("Referer".to_owned(), "https://example.com/".to_owned()),
+            ("User-Agent".to_owned(), "SiteUA/1.0".to_owned()),
+            (
+                "Authorization".to_owned(),
+                "Basic YWxpY2U6cEBzcw==".to_owned(),
+            ),
+        ]));
+        let task = EngineTask::from_record(&r);
+        let headers: BTreeMap<_, _> = task.headers.into_iter().collect();
+        assert_eq!(
+            headers.get("Referer").map(String::as_str),
+            Some("https://example.com/")
+        );
+        assert_eq!(
+            headers.get("User-Agent").map(String::as_str),
+            Some("SiteUA/1.0")
+        );
+        assert_eq!(
+            headers.get("Authorization").map(String::as_str),
+            Some("Basic YWxpY2U6cEBzcw==")
+        );
     }
 
     #[test]

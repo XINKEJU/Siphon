@@ -258,6 +258,11 @@ struct Inner {
     auto_categorize: bool,
     /// 分类 key → 子目录名。空表 = 用内置目录名（见 `product::default_category_folders`）。
     category_folders: BTreeMap<String, String>,
+    /// 站点规则（Referer / UA / 自定义头 / 文件名前后缀）。`add_url` 时按 URL 匹配补头改名。
+    site_rules: siphon_protocols::site_rules::SiteRuleStore,
+    /// HTTP Basic 站点登录凭据。`add_url` 时按 URL 匹配预置 Authorization 头。
+    /// 与 `credentials.json` 同源，改配置时同步刷新。
+    site_logins: Vec<crate::credentials::SiteLogin>,
     /// 预解析（站点适配器 / 播放列表 / Metalink）的抓取后端。
     fetcher: Arc<dyn siphon_protocols::Fetcher + Send + Sync>,
     normalize_settings: siphon_protocols::Settings,
@@ -376,6 +381,8 @@ impl DownloadManager {
             download_dir: config.download_dir,
             auto_categorize: config.auto_categorize,
             category_folders: config.category_folders,
+            site_rules: siphon_protocols::site_rules::SiteRuleStore::new(),
+            site_logins: Vec::new(),
             fetcher,
             normalize_settings: config.normalize_settings,
             prober: config.prober,
@@ -454,6 +461,36 @@ impl DownloadManager {
     /// 分类 key → 子目录名（**存的就是用户给的表**，不在这里合并内置默认值）。
     pub fn category_folders(&self) -> BTreeMap<String, String> {
         self.lock().category_folders.clone()
+    }
+
+    /// 站点规则整表（Referer / UA / 自定义头 / 文件名前后缀）。
+    pub fn site_rules(&self) -> Vec<siphon_protocols::site_rules::SiteRule> {
+        self.lock().site_rules.rules().to_vec()
+    }
+
+    /// 按对方给定的 URL 补上站点规则要求的请求头（只填空，不覆盖已给的键）。
+    ///
+    /// 纯函数式查表，锁内调用即可（不碰网络）。
+    pub fn enrich_headers_for(
+        &self,
+        options: &BTreeMap<String, String>,
+        url: &siphon_protocols::Uri,
+    ) -> BTreeMap<String, String> {
+        let inner = self.lock();
+        let pairs: Vec<(String, String)> = options
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        inner
+            .site_rules
+            .enriched_options(&pairs, url)
+            .into_iter()
+            .collect()
+    }
+
+    /// 按站点规则给文件名套前缀/后缀（在扩展名之前）。
+    pub fn adjusted_file_name(&self, name: &str, url: &siphon_protocols::Uri) -> String {
+        self.lock().site_rules.adjusted_file_name(name, url)
     }
 
     /// 代理路由器（`None` = 全部直连）。
@@ -538,12 +575,34 @@ impl DownloadManager {
         let inputs = expand_directory(input, lister.as_deref(), options, proxy.as_ref())?;
         let mut requests = Vec::new();
         for url in &inputs {
+            // 站点规则在 normalize 之前补头：站点适配器 / 播放列表抓取页面时也要带
+            // 上 Referer / UA / 自定义头，否则第一步就会被防盗链挡掉。
+            let enriched = siphon_protocols::Uri::parse(url)
+                .ok()
+                .map(|parsed| {
+                    let mut headers = self.enrich_headers_for(options, &parsed);
+                    // HTTP Basic 预认证：命中站点凭据时预置 Authorization 头（curl
+                    // --netrc 同模型）。用户或站点规则显式给的 Authorization 优先。
+                    let has_auth = headers
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case("authorization"));
+                    if !has_auth && let Some(basic) = self.basic_authorization_for(&parsed) {
+                        headers.insert("Authorization".to_string(), basic);
+                    }
+                    headers
+                })
+                .unwrap_or_else(|| options.clone());
             requests.extend(siphon_protocols::normalize(
                 url,
-                options,
+                &enriched,
                 &settings,
                 fetcher.as_ref(),
             )?);
+        }
+        // normalize 可能把 URL 改写成直链（站点适配器 / ipfs:// 网关等）。按改写后
+        // 的 URL 再补一次头：直链主机不同，规则应跟着最终 URL 走；只填空不覆盖。
+        for req in &mut requests {
+            req.options = self.enrich_headers_for(&req.options, &req.url);
         }
         // `mirrors` 选项（逗号分隔）当作额外镜像源。aria2 的 `addUri` 把第一个
         // 之后的 URI 当镜像，控制面与 MCP 用同一个键转达。只对 http(s) 生效：
@@ -623,9 +682,12 @@ impl DownloadManager {
             for req in requests {
                 let id = fresh_id(&ids);
                 ids.insert(id.clone());
-                let name = requested_out
+                let base_name = requested_out
                     .clone()
                     .unwrap_or_else(|| task_name(&req, &id));
+                // 站点规则的文件名前后缀：与 Swift `adjustedFileName` 一致，插在
+                // 扩展名之前。用最终 URL（可能已被规范化改写）匹配规则。
+                let name = inner.site_rules.adjusted_file_name(&base_name, &req.url);
                 // 「保存与分类」：子目录只由**这一条**任务的分类决定（显式分类优先，
                 // 否则按文件名派生）。BT 任务除外 —— librqbit 只认会话级下载目录，
                 // 任务级落点被忽略，给它拼前缀只会让界面显示一个不存在的位置。
@@ -1205,6 +1267,35 @@ impl DownloadManager {
             .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
             .filter(|(key, _)| !key.is_empty())
             .collect();
+    }
+
+    /// 整表替换站点规则（设置页保存整表；`replace_all` 与 Swift `SiteRuleStore` 同义）。
+    pub fn replace_site_rules(&self, rules: Vec<siphon_protocols::site_rules::SiteRule>) {
+        self.lock().site_rules.replace_all(rules);
+    }
+
+    /// 整表替换站点登录凭据（与 `credentials.json` 同步）。
+    pub fn replace_site_logins(&self, logins: Vec<crate::credentials::SiteLogin>) {
+        self.lock().site_logins = logins;
+    }
+
+    /// 该 URL 是否命中站点登录凭据，命中则返回 `Authorization: Basic …` 的值。
+    ///
+    /// 只按 host 匹配（精确优先、次之 `*.domain`），与 curl `--netrc` 的预认证同模型：
+    /// 把头预置进 task options，下载引擎 / 探测 / 预解析抓取都会带上，无需各自实现
+    /// 401 挑战状态机。调用方只填空，不会覆盖用户显式给的 Authorization 头。
+    pub fn basic_authorization_for(&self, url: &siphon_protocols::Uri) -> Option<String> {
+        let inner = self.lock();
+        let host = url.host();
+        let matched = inner
+            .site_logins
+            .iter()
+            .find(|login| !login.host.trim().starts_with("*.") && login.matches(host))
+            .or_else(|| inner.site_logins.iter().find(|login| login.matches(host)))?;
+        if matched.username.is_empty() && matched.password.is_empty() {
+            return None;
+        }
+        Some(matched.authorization_header())
     }
 
     // ------------------------------------------------------ 协议网关 / 代理

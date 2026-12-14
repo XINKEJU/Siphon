@@ -479,6 +479,16 @@ impl ControlBackend for ControlFace {
                 secret_set: !credentials.proxy_password.is_empty(),
                 pac_unevaluated: proxy.pac_unevaluated(),
             },
+            site_rules: self.manager.site_rules(),
+            site_logins: credentials
+                .site_logins
+                .iter()
+                .map(|login| siphon_api::control::SiteLoginView {
+                    host: login.host.clone(),
+                    username: login.username.clone(),
+                    secret_set: !login.password.is_empty(),
+                })
+                .collect(),
         }
     }
 
@@ -587,6 +597,28 @@ impl ControlBackend for ControlFace {
             // 表达不出来（空串和「没带这个 key」会变成同一件事）。
             self.manager.set_category_folders(folders);
         }
+        if let Some(value) = patch.get("siteRules") {
+            let Some(rows) = value.as_array() else {
+                return Err(
+                    "siteRules 必须是数组（每条含 host / referer / extraHeaders 等）".to_string(),
+                );
+            };
+            let rules: Vec<siphon_protocols::site_rules::SiteRule> = rows
+                .iter()
+                .map(|row| {
+                    serde_json::from_value::<siphon_protocols::site_rules::SiteRule>(row.clone())
+                        .map_err(|error| format!("siteRules 条目不合法：{error}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            // 主机名是匹配键，空的规则永远命中不了；静默丢弃会让用户以为配好了。
+            if let Some(bad) = rules.iter().find(|rule| rule.host.trim().is_empty()) {
+                return Err(format!(
+                    "siteRules 有一条没填主机（id={}）：主机是匹配键，不能为空",
+                    bad.id
+                ));
+            }
+            self.manager.replace_site_rules(rules);
+        }
         // 秘密放在 `credentials.json`（0600）里，`config.json` 只留非秘密字段。
         // 先把现有的秘密读出来：`password` / `secretKey` 不给 = 保持原值，
         // 给空串 = 清除 —— 两种意图都必须能表达。
@@ -596,6 +628,61 @@ impl ControlBackend for ControlFace {
         let credentials_path = crate::credentials::path_in(&self.manager.directory());
         let mut credentials = crate::credentials::load(&credentials_path);
         let mut secrets_changed = false;
+
+        // ---- 站点登录（整表替换）----
+        // 每条 {host, username, password?}：password 不给 = 保留同 host 旧条目的密码，
+        // 给空串 = 清除。用户名与主机明文，密码只进 0600 凭据文件、永不回显。
+        if let Some(value) = patch.get("siteLogins") {
+            let Some(rows) = value.as_array() else {
+                return Err(
+                    "siteLogins 必须是数组（每条含 host / username / password）".to_string()
+                );
+            };
+            let mut next_logins: Vec<crate::credentials::SiteLogin> =
+                Vec::with_capacity(rows.len());
+            for row in rows {
+                let Some(object) = row.as_object() else {
+                    return Err("siteLogins 每条必须是对象".to_string());
+                };
+                let host = object
+                    .get("host")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "siteLogins.host 必须是字符串".to_string())?
+                    .trim()
+                    .to_string();
+                if host.is_empty() {
+                    return Err("siteLogins 有一条没填主机：主机是匹配键，不能为空".to_string());
+                }
+                let username = object
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let password = match object.get("password") {
+                    Some(Value::String(text)) => text.clone(),
+                    Some(_) => return Err("siteLogins.password 必须是字符串".to_string()),
+                    // 不给密码：保留同 host 旧条目的密码（「只改用户名」不能丢密码）。
+                    None => credentials
+                        .site_logins
+                        .iter()
+                        .find(|old| old.host.eq_ignore_ascii_case(&host))
+                        .map(|old| old.password.clone())
+                        .unwrap_or_default(),
+                };
+                next_logins.push(crate::credentials::SiteLogin {
+                    host,
+                    username,
+                    password,
+                });
+            }
+            // 同 host 去重（后写的胜出），与 netrc 的「后出现者胜」一致。
+            let mut seen = std::collections::BTreeSet::new();
+            next_logins.retain(|login| seen.insert(login.host.to_ascii_lowercase()));
+            credentials.site_logins = next_logins.clone();
+            self.manager.replace_site_logins(next_logins);
+            secrets_changed = true;
+        }
 
         // ---- 解析：IPFS 网关 ----
         let mut next_ipfs: Option<String> = None;

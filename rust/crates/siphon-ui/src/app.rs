@@ -291,6 +291,24 @@ impl SiphonApp {
         if let Some(folders) = patch.category_folders {
             raw["categoryFolders"] = json!(folders);
         }
+        if let Some(rules) = patch.site_rules {
+            raw["siteRules"] = json!(rules);
+        }
+        if let Some(logins) = patch.site_logins {
+            let rows: Vec<serde_json::Value> = logins
+                .into_iter()
+                .map(|login| {
+                    let mut object = serde_json::Map::new();
+                    object.insert("host".into(), json!(login.host));
+                    object.insert("username".into(), json!(login.username));
+                    if let Some(password) = login.password {
+                        object.insert("password".into(), json!(password));
+                    }
+                    Value::Object(object)
+                })
+                .collect();
+            raw["siteLogins"] = json!(rows);
+        }
         if let Some(gateway) = patch.ipfs_gateway {
             raw["ipfsGateway"] = json!(gateway);
         }

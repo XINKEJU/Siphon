@@ -324,7 +324,61 @@
   - 两条任务都因 `Couldn't connect to 127.0.0.1 port 7890` 失败 —— 反证代理确实下发到了 curl 子进程。
 
 **未做（已知边界）**
-- 站点登录（HTTP Basic 挑战）：密钥存储已就位，但原生 HTTP 引擎还没有「401 后用网站凭据重试」
-  的回退，也没有站点清单 UI。
 - PAC 仍不求值（已决策）；系统只给 PAC 时只上报 `pacUnevaluated`，不假装代理生效。
 - S3 的 `sessionToken`（临时凭据）暂不暴露：`s3::Config` 有字段，设置页与 `/config` 都还没接。
+
+### 第 8 轮：站点规则与站点登录（2026-12-15）
+
+> 对应 GAP 第 12 轮。用户确认「两者都做」：既按 macOS 实际基准补齐站点规则整链，
+> 也按 GAP 字面补 Rust 独有的 HTTP Basic 站点登录。两者共用 `add_url` 的补头通道。
+
+**交付**
+
+- **站点规则整链**（对齐 macOS `SiteRuleStore` / `MDMSitesLoginsPage` 的实际功能）：
+  - 契约：`ConfigView.site_rules: Vec<SiteRule>`（复用 `siphon-protocols::site_rules::SiteRule`，
+    经 `siphon_api::control` 重导出给 UI，UI 不必直接依赖协议 crate）。
+  - 存储：`PersistedSettings.site_rules` 落 `config.json`；manager 的 `Inner` 持有 `SiteRuleStore`，
+    启动时 `apply` 恢复、`POST /config` 整表替换（`siteRules` 数组，空主机拒绝）。
+  - 生效：`add_url` 在 normalize **前**按输入 URL 补头（防盗链第一跳也要带），normalize **后**
+    按改写 URL 再补一次（直链主机可能不同）；文件名按最终 URL 套前缀/后缀（插在扩展名之前）。
+  - UI：设置页「站点规则」分节，折叠面板 + `Key: Value` 多行自定义头，只填空不覆盖显式头。
+- **站点登录（HTTP Basic，Rust 增强）**：
+  - `credentials.rs` 加 `site_logins: Vec<SiteLogin>`（`host` 精确/`*.domain` 通配）；密码与
+    用户名都在 0600 `credentials.json`，`config.json` 只留非秘密字段。
+  - `ConfigView.site_logins: Vec<SiteLoginView>` 只回 host/username/`secretSet`，`GET /config`
+    永不回显密码（契约测试锁死）；`set_config` 整表替换、同 host 去重、密码「不给=保留旧值、
+    空串=清除」。
+  - 生效：`add_url` 按 URL host 查凭据，预置 `Authorization: Basic <base64(user:pass)>` 进
+    options（curl `--netrc` / aria2 同模型）。用户或站点规则显式给的 Authorization 优先；
+    凭据只按匹配主机预置，不跟着改写后的直链走（避免跨站泄露）。
+  - UI：设置页「站点登录」分节，用户名明文回填、密码框不回填、勾「清除」才发空串。
+- **顺带修复既有缺陷**：`EngineTask::from_record` 原来只按小写键从 options 取头，站点规则/
+  站点登录用的规范大小写（`Referer`/`User-Agent`/`Authorization`）存进 options 却到不了引擎；
+  改为大小写不敏感，并加回归测试（真机抓包才暴露）。
+
+**实现选择：预认证头，不做 401 挑战状态机**
+
+`siphon-protocols` 是零 I/O 纯逻辑层，不能持有凭据；探测/worker/预解析抓取是三条独立请求路径，
+各自实现「401 → 读 `WWW-Authenticate` → 带凭据重试」会放大改动且不增加用户可见功能。预置
+`Authorization` 一处接线全链路生效，与 curl `--netrc`、aria2 `http-user` 语义一致。
+
+**验证**
+
+- `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings` 干净；
+  `cargo test --workspace` **1283 项全绿**（新增 12：凭据匹配/编码/往返、契约不回显密码、
+  Basic 预置与隔离、站点规则补头改名、UI 头文本往返）。
+- 真机（headless `--port 18941 --no-bt --no-mcp`）：
+  - `POST /config` 写站点规则 + 两条站点登录 → `GET /config` 回 host/username/`secretSet`、
+    **无密码字段**；`credentials.json` 实测 `0600` 且含密码，`config.json` 无密码关键字；
+  - 「只改用户名」保留密码、「password 空串」清除密码（`secretSet` 转 false）、kill 重启后
+    站点规则与站点登录全部恢复；
+  - 本地捕获服务器抓包：配置 host=`127.0.0.1` 后任务 GET 收到
+    `Authorization: Basic YWxpY2U6cEBzcw==` + 规则 `Referer` + `User-Agent: SiteUA/1.0`；
+    改投 `localhost`（不匹配主机）三者全无 —— 凭据与规则均未跨站泄露。
+
+**未做（已知边界）**
+- 站点规则的 `extraHeaders` 自定义头（如 `X-Token`）能进 `options`，但 `EngineTask::from_record`
+  只把 6 类白名单头投影进 `headers`，自定义头到不了 HTTP 引擎（Referer/UA/Authorization/Cookie
+  在白名单内、已生效）。要支持任意自定义头需扩展头投影白名单或给 `EngineTask` 加显式头字段，
+  属独立一轮；已记入 GAP §2。
+- PAC 仍不求值、S3 `sessionToken` 仍不暴露（同前）。

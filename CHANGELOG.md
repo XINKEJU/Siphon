@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+### Added（Rust 端「站点规则 + 站点登录」：对齐 macOS 站点与登录页，补 Basic 认证）
+
+macOS 的「站点与登录」页核心是**站点规则**（Referer / UA / 自定义头 / 文件名前后缀），Rust 端此前
+只有 `SiteRuleStore` 纯数据结构、没有落盘与控制面；GAP 里另记的「HTTP Basic 挑战」macOS 其实没有，
+本轮作为 Rust 增强一并补上，共用 `add_url` 的补头通道。
+
+- 站点规则整链：`ConfigView.siteRules` + `PersistedSettings.site_rules` + manager 持有，
+  `add_url` 在 normalize 前后按 URL 补头、按最终 URL 给文件名套前后缀；设置页新增「站点规则」
+  分节（折叠面板 + 每行 `Key: Value` 自定义头），只填空不覆盖调用方显式给的头。
+- 站点登录（HTTP Basic）：`credentials.json` 增 `site_logins`（0600），`ConfigView.siteLogins`
+  只回 host / username / `secretSet`、**不回密码**，写入语义同 Secret Key（不给=保留、空串=清除）；
+  `add_url` 按 host 精确 / `*.domain` 通配匹配预置 `Authorization: Basic`（curl `--netrc` 同模型），
+  不跨站泄露；设置页新增「站点登录」分节，密码框不回填、勾「清除」才发空串。
+
+### Fixed（Rust 端请求头大小写：站点规则与 Basic 头存进 options 却到不了引擎）
+
+`EngineTask::from_record` 原先只按小写键从 `options` 取头，规范大小写的 `Referer` /
+`User-Agent` / `Authorization` 会存进 options 却不进 `EngineTask.headers`。改为大小写不敏感，
+真机抓包确认 Basic 与规则头真正发到匹配主机、不发到不匹配主机。
+
 ### Added（Rust 端「网络代理 + 协议网关」设置：把库里的能力接成入口）
 
 `siphon-protocols` 里的代理路由、S3 SigV4、IPFS 改写此前只有库没有入口：`ipfs://` 只能用写死的

@@ -104,6 +104,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     save_section(ui, &mut state.settings, &p);
                     network_section(ui, &mut state.settings, &p);
                     gateway_section(ui, &mut state.settings, &p);
+                    site_rules_section(ui, &mut state.settings, &p);
+                    site_logins_section(ui, &mut state.settings, &p);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         let save = ui.add(
@@ -432,6 +434,172 @@ fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
         )
         .font(theme::small())
         .color(p.faint),
+    );
+}
+
+/// 站点规则：按主机补 Referer / User-Agent / 自定义头，给文件名套前后缀。
+///
+/// 与 macOS `MDMSitesLoginsPage` 的「站点规则」段同形：每条规则一个折叠面板，
+/// 自定义头用「每行 Key: Value」输入，规则只填空、不覆盖调用方显式给的头。
+fn site_rules_section(
+    ui: &mut Ui,
+    settings: &mut crate::model::SettingsDialog,
+    p: &theme::Palette,
+) {
+    section(ui, "站点规则", Some("防盗链头 / 文件名 · 改完点保存"), p);
+
+    let mut remove_at: Option<usize> = None;
+    for (index, rule) in settings.site_rules.iter_mut().enumerate() {
+        let title = if rule.host.trim().is_empty() {
+            "未命名站点".to_string()
+        } else {
+            rule.host.clone()
+        };
+        ui.collapsing(title, |ui| {
+            field_label(ui, "主机（example.com 或 *.example.com）", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut rule.host)
+                    .hint_text("example.com")
+                    .desired_width(f32::INFINITY),
+            );
+            field_label(ui, "Referer（防盗链）", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut rule.referer)
+                    .hint_text("https://example.com/")
+                    .desired_width(f32::INFINITY),
+            );
+            field_label(ui, "User-Agent", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut rule.user_agent)
+                    .hint_text("留空表示不改")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                field_label(ui, "文件名前缀", p);
+                ui.add(egui::TextEdit::singleline(&mut rule.filename_prefix).desired_width(150.0));
+                field_label(ui, "后缀", p);
+                ui.add(egui::TextEdit::singleline(&mut rule.filename_suffix).desired_width(150.0));
+            });
+            field_label(ui, "附加请求头（每行 Key: Value）", p);
+            let mut text = headers_text(&rule.extra_headers);
+            ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .hint_text("X-Token: abc\nAuthorization: Bearer …")
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY),
+            );
+            rule.extra_headers = parse_headers(&text);
+            if ui.button("删除这条规则").clicked() {
+                remove_at = Some(index);
+            }
+        });
+    }
+    if let Some(index) = remove_at {
+        settings.site_rules.remove(index);
+    }
+    if ui.button("添加站点规则").clicked() {
+        let id = next_site_rule_id(&settings.site_rules);
+        settings
+            .site_rules
+            .push(crate::model::SiteRule::new(id, String::new()));
+    }
+    ui.label(
+        RichText::new("规则只填补调用方没显式提供的请求头；通配主机用 *.example.com。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+}
+
+/// 附加头的双向文本转换：键排序后「Key: Value」逐行，解析时跳过空键/空值行。
+fn headers_text(headers: &std::collections::BTreeMap<String, String>) -> String {
+    let mut rows: Vec<_> = headers.iter().collect();
+    rows.sort_by_key(|(key, _)| key.as_str());
+    rows.into_iter()
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_headers(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if !key.is_empty() && !value.is_empty() {
+            out.insert(key.to_string(), value.to_string());
+        }
+    }
+    out
+}
+
+/// 新规则的 id：用现有 id 里最大的整数 + 1，避免整表替换时 id 撞车。
+fn next_site_rule_id(rules: &[crate::model::SiteRule]) -> String {
+    let max = rules
+        .iter()
+        .filter_map(|rule| rule.id.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    (max + 1).to_string()
+}
+
+/// 站点登录：HTTP Basic 凭据清单。密码框不回填，只显示「已保存」与清除勾选。
+fn site_logins_section(
+    ui: &mut Ui,
+    settings: &mut crate::model::SettingsDialog,
+    p: &theme::Palette,
+) {
+    section(ui, "站点登录", Some("HTTP Basic · 改完点保存"), p);
+
+    let mut remove_at: Option<usize> = None;
+    for (index, login) in settings.site_logins.iter_mut().enumerate() {
+        let title = if login.host.trim().is_empty() {
+            "未命名站点".to_string()
+        } else {
+            login.host.clone()
+        };
+        ui.collapsing(title, |ui| {
+            field_label(ui, "主机（example.com 或 *.example.com）", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut login.host)
+                    .hint_text("example.com")
+                    .desired_width(f32::INFINITY),
+            );
+            field_label(ui, "用户名", p);
+            ui.add(egui::TextEdit::singleline(&mut login.username).desired_width(f32::INFINITY));
+            field_label(ui, "密码", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut login.password)
+                    .password(true)
+                    .hint_text(if login.secret_set {
+                        "已保存，留空表示不改"
+                    } else {
+                        "写入 0600 凭据文件，不回显"
+                    })
+                    .desired_width(f32::INFINITY),
+            );
+            if login.secret_set {
+                ui.checkbox(&mut login.clear_secret, "清除已保存的密码");
+            }
+            if ui.button("删除这条").clicked() {
+                remove_at = Some(index);
+            }
+        });
+    }
+    if let Some(index) = remove_at {
+        settings.site_logins.remove(index);
+    }
+    if ui.button("添加站点登录").clicked() {
+        settings
+            .site_logins
+            .push(crate::model::SiteLoginDraft::default());
+    }
+    ui.label(
+        RichText::new("命中站点的请求会预置 Authorization: Basic（与 curl --netrc 同模型），密码只存本机 0600 凭据文件。")
+            .font(theme::small())
+            .color(p.faint),
     );
 }
 
@@ -801,5 +969,42 @@ fn update_section(
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_text_round_trips_sorted() {
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("X-Zed".to_string(), "2".to_string());
+        headers.insert("Referer".to_string(), "https://a.com".to_string());
+        let text = headers_text(&headers);
+        assert_eq!(text, "Referer: https://a.com\nX-Zed: 2");
+        let back = parse_headers(&text);
+        assert_eq!(back, headers);
+    }
+
+    #[test]
+    fn parse_headers_skips_malformed_and_keeps_value_colons() {
+        let parsed = parse_headers(
+            "  X-Empty:   \nno colon here\nX-Token: a:b:c\n :orphan\nReferer:https://x",
+        );
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.get("X-Token").map(String::as_str), Some("a:b:c"));
+        assert_eq!(parsed.get("Referer").map(String::as_str), Some("https://x"));
+    }
+
+    #[test]
+    fn new_rule_id_increments_past_existing_numeric_ids() {
+        let rules = vec![
+            crate::model::SiteRule::new("1", "a.com"),
+            crate::model::SiteRule::new("7", "b.com"),
+            crate::model::SiteRule::new("not-a-number", "c.com"),
+        ];
+        assert_eq!(next_site_rule_id(&rules), "8");
+        assert_eq!(next_site_rule_id(&[]), "1");
     }
 }
