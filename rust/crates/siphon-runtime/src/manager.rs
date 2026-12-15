@@ -240,9 +240,10 @@ fn apply_proxy(task: &mut EngineTask, record: &TaskRecord, proxy: Option<&Shared
 /// 那里等于把 `credentials.json`（0600）里守着的东西复制一份到可读文件里，
 /// 而且 base64 不是加密。
 ///
-/// 提交时按**原始链接**（`origin`，用户粘的那条）从内存里的凭据表重新推导：
-/// - 与添加时匹配的是同一条 URL，语义一致；
-/// - 重启后续传照样能用（`origin` 会落盘）；
+/// 提交时按**实际要下载的主机**（`source`）从内存里的凭据表重新推导：
+/// - 站点适配器把 URL 改写成 CDN 直链时，原站凭据**不会**跟着发到 CDN ——
+///   凭据只发给用户为它配过的那台主机；
+/// - `source` 会落盘，重启后续传照样能用；
 /// - 用的是**当前**凭据 —— 改过密码不必重建任务。
 ///
 /// 用户显式给的 Authorization 优先（它已经在 `task.headers` 里）。
@@ -258,8 +259,7 @@ fn apply_site_credential(
     {
         return;
     }
-    let url = record.origin.as_deref().unwrap_or(record.source.as_str());
-    let Ok(uri) = siphon_protocols::Uri::parse(url) else {
+    let Ok(uri) = siphon_protocols::Uri::parse(&record.source) else {
         return;
     };
     if let Some(basic) = site_basic_authorization(logins, &uri) {
@@ -656,6 +656,22 @@ impl DownloadManager {
         }
         // normalize 可能把 URL 改写成直链（站点适配器 / ipfs:// 网关等）。按改写后
         // 的 URL 再补一次头：直链主机不同，规则应跟着最终 URL 走；只填空不覆盖。
+        //
+        // 站点凭据不落盘：先把「我们注入的那一个」Authorization 从任务选项里摘掉 ——
+        // 用户显式给的 Authorization 照旧留着（macOS 也是这么落盘的），只有来自
+        // `credentials.json`（0600）的凭据不进 `tasks.json`（0644）。
+        //
+        // 摘在第二次补头**之前**：这样站点规则自己配的 Authorization 仍能补上
+        // （否则会是我们注入的那一个把它挡掉）。摘掉后由提交期按实际下载的主机
+        // 重新推导，见 `apply_site_credential`。
+        if !injected_auths.is_empty() {
+            for req in &mut requests {
+                req.options.retain(|key, value| {
+                    !(key.eq_ignore_ascii_case("authorization")
+                        && injected_auths.iter().any(|injected| injected == value))
+                });
+            }
+        }
         for req in &mut requests {
             req.options = self.enrich_headers_for(&req.options, &req.url);
         }
@@ -692,22 +708,8 @@ impl DownloadManager {
         // 锁外：为「路径点不出文件名」的链接补一次 `Content-Disposition`。
         // 这是网络请求，绝不能持锁（与 normalize 同理）。
         if let Some(prober) = prober {
-            fill_server_names(&mut requests, prober.as_ref(), options);
-        }
-
-        // 站点凭据不落盘：把「我们注入的那一个」Authorization 从任务选项里摘掉。
-        //
-        // 摘的是**值相等**的那一条 —— 用户显式给的 Authorization 照旧留在选项里
-        // （macOS 也是这么落盘的），只有来自 `credentials.json`（0600）的凭据
-        // 不进 `tasks.json`（0644）。摘掉后由提交期重新推导，见
-        // `apply_site_credential`。
-        if !injected_auths.is_empty() {
-            for req in &mut requests {
-                req.options.retain(|key, value| {
-                    !(key.eq_ignore_ascii_case("authorization")
-                        && injected_auths.iter().any(|injected| injected == value))
-                });
-            }
+            let logins = self.lock().site_logins.clone();
+            fill_server_names(&mut requests, prober.as_ref(), options, &logins);
         }
 
         let mut created = Vec::with_capacity(requests.len());
@@ -1652,6 +1654,7 @@ fn fill_server_names(
     requests: &mut [siphon_protocols::NormalizedRequest],
     prober: &dyn siphon_protocols::remote_filename::RangeProbe,
     options: &BTreeMap<String, String>,
+    logins: &[crate::credentials::SiteLogin],
 ) {
     for req in requests.iter_mut() {
         if req.suggested_name.is_some() {
@@ -1670,6 +1673,16 @@ fn fill_server_names(
         for (k, v) in &req.options {
             headers.retain(|(hold, _)| !hold.eq_ignore_ascii_case(k));
             headers.push((k.clone(), v.clone()));
+        }
+        // 站点登录凭据：按**这次探测要连的主机**算，不按原站算 ——
+        // 直链换了主机（站点适配器改写到 CDN）就不该把原站凭据发过去。
+        // 凭据不进 `req.options`（那会落进 0644 的 `tasks.json`），只在这里临时带上。
+        if !headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+            && let Some(basic) = site_basic_authorization(logins, &req.url)
+        {
+            headers.push(("Authorization".to_string(), basic));
         }
         if let Some(name) =
             siphon_protocols::remote_filename::suggested_name(prober, &url, &headers)
@@ -1910,5 +1923,119 @@ mod tests {
         // 坏时间戳按「到点」处理，避免任务被永久冻住。
         record.start_at = Some("garbage".into());
         assert!(start_reached(&record, 0));
+    }
+
+    fn credential_record(source: &str, origin: Option<&str>) -> TaskRecord {
+        TaskRecord {
+            id: "t".into(),
+            name: "t".into(),
+            source: source.into(),
+            destination: "/tmp/f".into(),
+            proto: "https".into(),
+            state: "pending".into(),
+            queue_name: "main".into(),
+            downloaded: 0,
+            total: 0,
+            error: None,
+            last_attempt_at: None,
+            completed_at: None,
+            uploaded: None,
+            origin: origin.map(str::to_string),
+            options: None,
+            checksum: None,
+            mirrors: None,
+            piece_hashes: None,
+            piece_length: None,
+            speed_limit: None,
+            priority: None,
+            boost: None,
+            connections: None,
+            ytdlp: None,
+            ytdlp_format: None,
+            gallerydl: None,
+            hls_bandwidth: None,
+            category: None,
+            note: None,
+            start_at: None,
+            was_active: None,
+            created_at: None,
+            extra: Default::default(),
+        }
+    }
+
+    fn login(host: &str) -> crate::credentials::SiteLogin {
+        crate::credentials::SiteLogin {
+            host: host.into(),
+            username: "alice".into(),
+            password: "p@ss".into(),
+        }
+    }
+
+    #[test]
+    fn site_credential_follows_the_host_we_actually_download_from() {
+        let logins = vec![login("example.com")];
+
+        // 直链与原站同主机 → 带凭据。
+        let mut task = EngineTask::from_record(&credential_record(
+            "https://example.com/a.zip",
+            Some("https://example.com/page"),
+        ));
+        apply_site_credential(
+            &mut task,
+            &credential_record(
+                "https://example.com/a.zip",
+                Some("https://example.com/page"),
+            ),
+            &logins,
+        );
+        assert!(
+            task.headers
+                .iter()
+                .any(|(key, value)| key == "Authorization" && value == "Basic YWxpY2U6cEBzcw=="),
+            "同主机应带上站点凭据：{:?}",
+            task.headers
+        );
+
+        // 站点适配器把 URL 改写到别的主机（CDN）→ **不带**原站凭据。
+        // 这是第 12 轮就存在的跨站泄露：凭据跟着选项走，被发到了改写后的直链。
+        let mut task = EngineTask::from_record(&credential_record(
+            "https://cdn.other.com/a.zip",
+            Some("https://example.com/page"),
+        ));
+        apply_site_credential(
+            &mut task,
+            &credential_record(
+                "https://cdn.other.com/a.zip",
+                Some("https://example.com/page"),
+            ),
+            &logins,
+        );
+        assert!(
+            !task
+                .headers
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("authorization")),
+            "原站凭据不该发给改写后的直链主机：{:?}",
+            task.headers
+        );
+    }
+
+    #[test]
+    fn explicit_authorization_is_not_overridden_by_site_credential() {
+        let mut record = credential_record("https://example.com/a.zip", None);
+        record.options = Some(BTreeMap::from([(
+            "Authorization".to_string(),
+            "Bearer mine".to_string(),
+        )]));
+        let mut task = EngineTask::from_record(&record);
+        apply_site_credential(&mut task, &record, &[login("example.com")]);
+        assert_eq!(
+            task.headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+                .map(|(_, value)| value.as_str()),
+            Some("Bearer mine"),
+            "用户显式给的 Authorization 优先"
+        );
     }
 }

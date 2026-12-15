@@ -415,18 +415,26 @@
 而该文件是 **0644**（本机人人可读），`credentials.json` 才是 0600。base64 不是加密，
 等于把守在 0600 文件里的密码复制了一份到可读文件里。
 
-改为：**凭据不进任务选项**，改由提交期（`apply_site_credential`）按 `origin`
-（用户粘的原始链接）从内存里的凭据表重新推导：
+改为：**凭据不进任务选项**，改由提交期（`apply_site_credential`）从内存里的凭据表重新推导，
+**按实际要下载的主机**（`source`）匹配：
 
 - 预解析抓取仍用带凭据的临时选项（只在内存里，不落盘）；
 - 落盘的 `record.options` 里没有凭据；
-- 提交时从凭据表重新推导 → 重启后续传照样能用（`origin` 会落盘），且用的是**当前**凭据；
+- 提交时从凭据表重新推导 → 重启后续传照样能用（`source` 会落盘），且用的是**当前**凭据；
 - 用户**显式**给的 Authorization 照旧随任务落盘（与 macOS 的非私密窗口语义一致）。
+
+**顺带修掉一个跨站泄露**（第 12 轮就有，其文档却声称不会）：第 12 轮把凭据放进任务选项，
+选项会一路跟着请求走，于是站点适配器把 URL 改写成 **CDN 直链**时，原站凭据被发到了 CDN。
+现在凭据只发给**用户为它配过的那台主机**：提交期按 `source` 匹配（直链换了主机就不带），
+文件名探测器按它自己的目标主机单独算（只在内存，不进任务选项）。
+另外，凭据的摘除时机提前到第二次补头**之前** —— 否则站点规则自己配的 `Authorization`
+会被我们注入的那一个挡掉（静默丢失）。
 
 ### 验证
 
 - `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings` 干净；
-  `cargo test --workspace` **1291 项全绿**（新增 7：`options` 模块 6 项 + 自定义头到引擎 1 项）。
+  `cargo test --workspace` **1293 项全绿**（新增 9：`options` 模块 6 项 + 自定义头到引擎 1 项 +
+  凭据归属 2 项）。
 - 真机（headless `--port 18961 --no-bt --no-mcp`）：
   - 匹配主机（`127.0.0.1`）的 GET 与探测 HEAD 都收到
     `Authorization: Basic YWxpY2U6cEBzcw==` + `Referer` + `User-Agent: SiteUA/1.0` +
@@ -434,7 +442,7 @@
   - `tasks.json`（0644）里**没有** `Authorization`、没有 base64 凭据串；凭据仍在 0600 的
     `credentials.json` 里；
   - 不匹配主机（`localhost`）只有引擎默认 UA —— 凭据与规则均未跨站泄露；
-  - **重启续传**：任务在传输中被 kill，重启后恢复为 `paused`（`origin` 保留），续传时
+  - **重启续传**：任务在传输中被 kill，重启后恢复为 `paused`（`source` 落盘），续传时
     慢服务器再次收到带 `Authorization` 的请求 —— 凭据是从凭据表重新推导的，不是从落盘记录里
     读出来的。
 
