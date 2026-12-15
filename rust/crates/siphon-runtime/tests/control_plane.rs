@@ -93,10 +93,13 @@ fn call(
     token: Option<&str>,
 ) -> (String, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
-    // 20 秒而不是 5 秒：全工作区并行跑测试时机器负载很高，5 秒读超时会在
-    // `read_to_string().unwrap()` 上偶发 panic（响应其实已经写回来了）。
+    // 90 秒而不是 5/20 秒：这个套件打的是真实外网（`example.com`），网络不通时
+    // 引擎会等满自己的连接超时（20 秒）或读超时（60 秒）才失败，而 `/act pause`
+    // 会 join 那个工作线程 —— 读超时必须**大于**引擎的最坏上界，否则请求还没回完
+    // 测试就先超时了（`read_to_string().unwrap()` panic 于 WouldBlock）。
+    // 之前取 20 秒恰好等于引擎的连接超时，两边赛跑 → 间歇失败。
     stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
+        .set_read_timeout(Some(Duration::from_secs(90)))
         .unwrap();
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
     if let Some(token) = token {

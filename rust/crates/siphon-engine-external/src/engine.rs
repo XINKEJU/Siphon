@@ -269,7 +269,7 @@ impl CurlEngine {
             args.push("--netrc".into());
         }
         for (key, value) in &req.headers {
-            if matches!(key.to_ascii_lowercase().as_str(), "dir" | "out") {
+            if siphon_core::options::is_control_option(key) {
                 continue;
             }
             args.push("--header".into());

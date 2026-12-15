@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-15 第 12 轮（站点规则 + 站点登录 Basic 认证）。
+> 更新：2026-12-15 第 13 轮（自定义头进引擎 + 站点凭据不落盘）。
 
 ## 0. 结论
 
@@ -147,11 +147,34 @@
    顺带修一个既有缺陷：`EngineTask::from_record` 原来只按小写键取头，规范大小写的
    `Referer`/`User-Agent`/`Authorization` 存进 options 却到不了引擎（真机抓包暴露），改为
    大小写不敏感。PAC 仍不做（系统只给 PAC 时如实上报 `pacUnevaluated`）
+- [x] C3 站点规则自定义头进引擎（第 13 轮）：第 12 轮留的尾巴 —— `extraHeaders` 里的
+  `X-Token` 之类存进了任务选项，却到不了引擎（`EngineTask::from_record` 只投影 6 类白名单头）。
+  本轮把「什么算请求头」收成**一处**判定（新增 `siphon-core::options`）：控制键名单
+  （`dir`/`out`/`mirrors`/`checksum`/`category`/`queue`/`paused`）与规范头名映射只此一份，
+  协议层 `http_headers`、HTTP 引擎 `is_internal_option`、aria2/yt-dlp/lister 的参数过滤
+  全部改为引用它。`from_record` 改为投影**全部非控制键**为头（六个常见头用规范大小写并排在
+  最前，其余原样保留，大小写不敏感去重、先到先得），自定义头因此真正到达引擎。顺带修掉一个
+  既有隐患：协议层此前只挡 4 个控制键，`category`/`queue`/`paused` 会被当作 HTTP 头发出去。
+  **同时收口秘密落盘**：第 12 轮的站点登录凭据（`Authorization: Basic …`）会随任务选项原样写进
+  `tasks.json`（0644，本机人人可读），等于把 `credentials.json`（0600）里守着的东西复制一份到
+  可读文件里，而 base64 不是加密。本轮改为：**凭据不进任务选项**，改由提交期
+  （`apply_site_credential`）按 `origin`（用户粘的原始链接）从内存凭据表重新推导 —— 预解析抓取
+  仍用带凭据的临时选项，落盘的那份没有它；重启后续传照样能用（`origin` 落盘），且用的是当前
+  凭据。用户**显式**给的 Authorization 照旧随任务落盘（与 macOS 的非私密窗口语义一致）。
+  **真机抓包**：匹配主机的 GET 收到 `Authorization: Basic …` + `Referer` + `User-Agent` +
+  站点规则自定义头 `X-Token`；`tasks.json` 里**没有**凭据；不匹配主机（localhost）全无。
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）
 - [ ] i18n 接入 egui
 - [ ] 事件流、逐连接明细、debrid、link grabber、归档/视频对话框
-- [ ] 站点规则的任意自定义头（`extraHeaders` 里的 `X-Token` 等）进 HTTP 引擎：
-      目前只投影 6 类白名单头（Referer/UA/Authorization/Cookie/Origin/Accept），自定义头存进
-      `options` 但到不了 `EngineTask.headers`；需扩展头投影或给 `EngineTask` 加显式头字段
+- [ ] 私密窗口未接线：`mdm_contract::Command.private_window` 声明了但运行时从不消费，
+      `TaskRecord` 也没有对应字段 —— macOS 侧「私密窗口任务的 cookie/authorization 永不落盘」
+      （`TaskRecord.swift` 按 `isPrivate` 过滤）在 Rust 端没有对应实现。当前 Rust 没有私密窗口
+      这个概念，所以行为等价于「全部任务都保留」，与 macOS 的非私密窗口一致；要严格对齐需要
+      给 `TaskRecord` 加一个**仅内存**的私密标记（不能进磁盘格式，跨端契约受限）
+- [ ] 暂停会等传输线程收尾：`BlockingDriver::pause` 必须 `join` 工作线程（否则上层标了 Paused
+      而线程还在写盘），而线程正卡在 HTTP 请求里时无法被取消 —— 网络不通时「暂停」最多卡
+      20 秒（引擎连接超时）。要根治得让 HTTP 请求可被取消标志打断，或给连接超时设更短的值
+- [ ] `config.json` 是 0644，而站点规则的自定义头可能含 token（防盗链 Cookie / Bearer）。
+      第 12 轮起站点规则落在这个文件里，用户写的敏感值没有像 `credentials.json` 那样被 0600 守着

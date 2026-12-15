@@ -332,8 +332,8 @@ fn arguments(input: &Arguments<'_>) -> Vec<String> {
         args.push(ffmpeg.clone());
     }
     for (key, value) in &req.headers {
-        // `dir` / `out` 是 aria2 风格的内部键，不是 HTTP 头。
-        if matches!(key.to_ascii_lowercase().as_str(), "dir" | "out") {
+        // 控制键（`dir` / `out` / `category`……）不是 HTTP 头。
+        if siphon_core::options::is_control_option(key) {
             continue;
         }
         args.push("--add-header".into());

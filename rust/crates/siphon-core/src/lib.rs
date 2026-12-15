@@ -21,6 +21,7 @@ pub mod engine;
 pub mod local_auth;
 pub mod mdm_contract;
 pub mod model;
+pub mod options;
 pub mod preference_keys;
 pub mod product;
 pub mod scheduler;

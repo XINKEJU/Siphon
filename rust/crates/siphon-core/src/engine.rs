@@ -146,7 +146,7 @@ pub struct EngineTask {
     pub source: String,
     pub destination: PathBuf,
     pub protocol: DownloadProtocol,
-    /// 已解析的请求头（从 `options` 的常见头键推导，见 [`Self::from_record`]）。
+    /// 已解析的请求头（从 `options` 投影，见 [`crate::options::project_headers`]）。
     pub headers: Vec<(String, String)>,
     /// 原始选项，原样留给引擎自行解释（外部工具的 `--format` 之类）。
     pub options: BTreeMap<String, String>,
@@ -171,17 +171,6 @@ pub struct EngineTask {
     pub proxy: Option<String>,
 }
 
-/// `options` 里这些键是「请求头」而不是工具参数。
-/// 键名与 aria2 兼容层使用的一致（小写）。
-const HEADER_OPTIONS: [(&str, &str); 6] = [
-    ("user-agent", "User-Agent"),
-    ("referer", "Referer"),
-    ("cookie", "Cookie"),
-    ("authorization", "Authorization"),
-    ("origin", "Origin"),
-    ("accept", "Accept"),
-];
-
 impl EngineTask {
     /// 与 Swift `DownloadTask.connections` 默认值一致。
     pub const DEFAULT_CONNECTIONS: usize = 8;
@@ -193,20 +182,13 @@ impl EngineTask {
     pub fn from_record(record: &TaskRecord) -> Self {
         let protocol = DownloadProtocol::parse(&record.proto).unwrap_or(DownloadProtocol::Https);
         let options: BTreeMap<String, String> = record.options.clone().unwrap_or_default();
-        // 大小写不敏感地取头：站点规则补的 `Referer`/`User-Agent` 与预置的
+        // 请求头从 `options` 投影：控制键（`out`/`dir`/`category`……）不是头，
+        // 其余都是头 —— 站点规则的自定义头（`X-Token` 等）也在这里一并带上。
+        //
+        // 大小写不敏感：站点规则补的 `Referer`/`User-Agent` 与预置的
         // `Authorization` 用的是规范大小写，而 aria2 层给的是小写键。只按小写
         // 精确匹配会让这些头在 `options` 里存着却到不了引擎（真机抓包才暴露）。
-        let headers = HEADER_OPTIONS
-            .iter()
-            .filter_map(|(key, name)| {
-                options
-                    .iter()
-                    .find(|(option_key, _)| option_key.eq_ignore_ascii_case(key))
-                    .map(|(_, value)| value)
-                    .filter(|value| !value.is_empty())
-                    .map(|value| ((*name).to_owned(), value.clone()))
-            })
-            .collect();
+        let headers = crate::options::project_headers(&options);
         Self {
             id: record.id.clone(),
             name: record.name.clone(),

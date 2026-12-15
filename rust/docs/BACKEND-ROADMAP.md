@@ -365,7 +365,7 @@
 **验证**
 
 - `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings` 干净；
-  `cargo test --workspace` **1283 项全绿**（新增 12：凭据匹配/编码/往返、契约不回显密码、
+  `cargo test --workspace` **1284 项全绿**（新增 13：凭据匹配/编码/往返、契约不回显密码、
   Basic 预置与隔离、站点规则补头改名、UI 头文本往返）。
 - 真机（headless `--port 18941 --no-bt --no-mcp`）：
   - `POST /config` 写站点规则 + 两条站点登录 → `GET /config` 回 host/username/`secretSet`、
@@ -377,8 +377,78 @@
     改投 `localhost`（不匹配主机）三者全无 —— 凭据与规则均未跨站泄露。
 
 **未做（已知边界）**
-- 站点规则的 `extraHeaders` 自定义头（如 `X-Token`）能进 `options`，但 `EngineTask::from_record`
-  只把 6 类白名单头投影进 `headers`，自定义头到不了 HTTP 引擎（Referer/UA/Authorization/Cookie
-  在白名单内、已生效）。要支持任意自定义头需扩展头投影白名单或给 `EngineTask` 加显式头字段，
-  属独立一轮；已记入 GAP §2。
 - PAC 仍不求值、S3 `sessionToken` 仍不暴露（同前）。
+
+---
+
+## 第 13 轮：站点规则自定义头进引擎 + 站点凭据不落盘
+
+上一轮留的尾巴是「站点规则的 `extraHeaders` 自定义头到不了引擎」。本轮把它补上，同时收口
+一个上一轮引入的秘密落盘面。
+
+### 1. 「什么算请求头」收成一处判定
+
+此前这条判定散在四处，各维护一份硬编码名单，边界还各不相同：
+
+| 位置 | 旧名单 | 漏掉的控制键 |
+|---|---|---|
+| 协议层 `http_headers` | `dir` / `out` / `mirrors` / `checksum` | `category` / `queue` / `paused` |
+| HTTP 引擎 `is_internal_option` | `dir` / `out` | 其余五个 |
+| aria2 / yt-dlp / lister 参数过滤 | `dir` / `out` | 其余五个 |
+
+后果：`category` / `queue` / `paused` 是**调度参数**，却会被当成 HTTP 头发到服务器上。
+
+本轮新增 `siphon-core::options`（唯一判定处）：`CONTROL_OPTION_KEYS`（7 个控制键）、
+`KNOWN_HEADER_NAMES`（6 个规范头名）、`is_control_option`、`canonical_header_name`、
+`project_headers`。四处全部改为引用它。`siphon-protocols` 依赖 `siphon-core`，所以常量放 core
+最底层最省依赖。
+
+### 2. 自定义头真正到达引擎
+
+`EngineTask::from_record` 从「只投影 6 类白名单头」改为「投影**全部非控制键**」：
+六个常见头用规范大小写并按原顺序排在最前，其余键（`X-Token` 等）原样保留，
+大小写不敏感去重、先到先得（与旧实现语义一致），空值跳过。
+
+### 3. 站点凭据不落 `tasks.json`
+
+第 12 轮的站点登录凭据（`Authorization: Basic …`）随任务选项写进了 `tasks.json` ——
+而该文件是 **0644**（本机人人可读），`credentials.json` 才是 0600。base64 不是加密，
+等于把守在 0600 文件里的密码复制了一份到可读文件里。
+
+改为：**凭据不进任务选项**，改由提交期（`apply_site_credential`）按 `origin`
+（用户粘的原始链接）从内存里的凭据表重新推导：
+
+- 预解析抓取仍用带凭据的临时选项（只在内存里，不落盘）；
+- 落盘的 `record.options` 里没有凭据；
+- 提交时从凭据表重新推导 → 重启后续传照样能用（`origin` 会落盘），且用的是**当前**凭据；
+- 用户**显式**给的 Authorization 照旧随任务落盘（与 macOS 的非私密窗口语义一致）。
+
+### 验证
+
+- `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings` 干净；
+  `cargo test --workspace` **1291 项全绿**（新增 7：`options` 模块 6 项 + 自定义头到引擎 1 项）。
+- 真机（headless `--port 18961 --no-bt --no-mcp`）：
+  - 匹配主机（`127.0.0.1`）的 GET 与探测 HEAD 都收到
+    `Authorization: Basic YWxpY2U6cEBzcw==` + `Referer` + `User-Agent: SiteUA/1.0` +
+    站点规则自定义头 `X-Token`；任务状态 `completed`；
+  - `tasks.json`（0644）里**没有** `Authorization`、没有 base64 凭据串；凭据仍在 0600 的
+    `credentials.json` 里；
+  - 不匹配主机（`localhost`）只有引擎默认 UA —— 凭据与规则均未跨站泄露；
+  - **重启续传**：任务在传输中被 kill，重启后恢复为 `paused`（`origin` 保留），续传时
+    慢服务器再次收到带 `Authorization` 的请求 —— 凭据是从凭据表重新推导的，不是从落盘记录里
+    读出来的。
+
+### 顺带修一个既有 flake
+
+`control_plane.rs` 的用例打真实外网（`example.com`），而引擎的连接超时是 20 秒、
+`BlockingDriver::pause` 又必须 `join` 工作线程 —— 测试的读超时恰好也取 20 秒，两边赛跑，
+间歇失败（`read_to_string` panic 于 `WouldBlock`）。在回退版上复现确认是既有 flake 后，
+把读超时提到 90 秒（大于引擎的最坏上界：连接 20s + 读 60s）。
+
+### 已知边界（记入 GAP §2 P2）
+
+- 私密窗口未接线：`mdm_contract::Command.private_window` 声明了但运行时从不消费，
+  `TaskRecord` 也没有对应字段 —— macOS 侧「私密窗口任务的 cookie/authorization 永不落盘」
+  在 Rust 端没有对应实现（当前等价于「全部任务都保留」，与 macOS 非私密窗口一致）。
+- 暂停会等传输线程收尾，而 HTTP 请求无法被取消标志打断：网络不通时「暂停」最多卡 20 秒。
+- `config.json` 是 0644，而站点规则的自定义头可能含 token。

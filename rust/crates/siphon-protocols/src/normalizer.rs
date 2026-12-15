@@ -569,15 +569,13 @@ fn expand_metalink(
 }
 
 /// 把 option 转成 HTTP 头，剔除非 HTTP 的控制键。
+///
+/// 控制键名单在 `core::options`（唯一判定处）：`category` / `queue` / `paused`
+/// 是调度参数，**不是**头 —— 此前这里只挡了 4 个键，它们会被当头发出去。
 fn http_headers(options: &BTreeMap<String, String>) -> Vec<(String, String)> {
     options
         .iter()
-        .filter(|(k, _)| {
-            !matches!(
-                k.to_ascii_lowercase().as_str(),
-                "dir" | "out" | "mirrors" | "checksum"
-            )
-        })
+        .filter(|(k, _)| !siphon_core::options::is_control_option(k))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }

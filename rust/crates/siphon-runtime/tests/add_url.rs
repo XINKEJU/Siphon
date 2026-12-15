@@ -117,6 +117,104 @@ fn setup(fetcher: Arc<dyn Fetcher + Send + Sync>) -> (Arc<DownloadManager>, Temp
     (manager, store, downloads)
 }
 
+/// 记录引擎**实际收到**的请求头。
+///
+/// 「头存进了任务选项」不等于「头到了引擎」——中间隔着 `EngineTask` 的投影。
+/// 真机抓包暴露过一次（只按小写键取头），所以这里直接从引擎侧取证。
+type SeenHeaders = Arc<Mutex<Vec<(String, String)>>>;
+
+/// 提交即报完成、并把请求头记下来的引擎。
+struct Capturing {
+    name: &'static str,
+    seen: SeenHeaders,
+}
+
+impl DownloadEngine for Capturing {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn supports(&self, protocol: DownloadProtocol) -> bool {
+        matches!(protocol, DownloadProtocol::Http | DownloadProtocol::Https)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::none()
+    }
+
+    fn submit(
+        &self,
+        task: EngineTask,
+        sink: Arc<dyn EngineSink>,
+    ) -> Result<EngineHandle, EngineError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .extend(task.headers.iter().cloned());
+        let id = task.id.clone();
+        let total = 1;
+        thread::spawn(move || {
+            sink.finished(
+                &id,
+                EngineOutcome {
+                    total,
+                    downloaded: total,
+                    ..Default::default()
+                },
+            );
+        });
+        Ok(EngineHandle::new(self.name, 1))
+    }
+
+    fn pause(&self, _handle: &EngineHandle) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn resume(
+        &self,
+        _handle: &EngineHandle,
+        _sink: Arc<dyn EngineSink>,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn remove(&self, _handle: &EngineHandle, _delete_partial: bool) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
+/// 建一个会记录引擎请求头的管理器。
+fn setup_capturing(fetcher: Arc<dyn Fetcher + Send + Sync>) -> (Arc<DownloadManager>, SeenHeaders) {
+    let store = TempDir::new().unwrap();
+    let downloads = TempDir::new().unwrap();
+    let mut config = ManagerConfig::new(store.path());
+    config.download_dir = downloads.path().to_path_buf();
+    let seen: SeenHeaders = Arc::new(Mutex::new(Vec::new()));
+    let registry = EngineRegistry::new(vec![Arc::new(Capturing {
+        name: "capturing",
+        seen: Arc::clone(&seen),
+    }) as Arc<_>]);
+    let (manager, _report) = DownloadManager::open_with(config, registry, fetcher).unwrap();
+    (manager, seen)
+}
+
+/// 引擎收到的头里有没有这个键。
+fn has_header(seen: &SeenHeaders, name: &str) -> bool {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case(name))
+}
+
+/// 引擎收到的这个头的值。
+fn header_value(seen: &SeenHeaders, name: &str) -> Option<String> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.clone())
+}
+
 fn opts() -> BTreeMap<String, String> {
     BTreeMap::new()
 }
@@ -188,7 +286,7 @@ fn site_adapter_output_drives_name_headers_and_origin() {
     );
     // 原始链接留在 origin：直链过期后要重新解析。
     assert_eq!(record.origin.as_deref(), Some(page));
-    // 适配器给的 Referer 进 option（小写键，供 core 的 HEADER_OPTIONS 识别）。
+    // 适配器给的 Referer 进 option（小写键，供 core::options 识别）。
     let options = record.options.as_ref().expect("options");
     assert_eq!(
         options.get("referer").map(String::as_str),
@@ -570,8 +668,28 @@ fn site_rule_missing_host_is_rejected_by_enrich_helper() {
 }
 
 #[test]
-fn site_login_preloads_basic_authorization_header() {
-    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+fn site_rule_custom_header_reaches_the_engine() {
+    // 站点规则的自定义头（防盗链 token 之类）必须一路到引擎。
+    // 此前 `EngineTask::from_record` 只投影 6 类白名单头，`X-Token` 存进任务
+    // 选项却到不了引擎 —— 「配了不生效」的一类静默缺口。
+    let (manager, seen) = setup_capturing(MapFetcher::new(&[]));
+    let mut rule = siphon_api::control::SiteRule::new("1", "example.com");
+    rule.extra_headers
+        .insert("X-Token".to_string(), "abc".to_string());
+    manager.replace_site_rules(vec![rule]);
+
+    manager
+        .add_url("https://example.com/files/a.zip", &opts())
+        .unwrap();
+
+    assert_eq!(header_value(&seen, "X-Token").as_deref(), Some("abc"));
+}
+
+#[test]
+fn site_login_credential_is_injected_at_submit_time_not_persisted() {
+    // 凭据落在 `credentials.json`（0600）里，不能被复制进 `tasks.json`（0644）。
+    // 所以任务选项里没有它，改由提交期从凭据表重新推导。
+    let (manager, seen) = setup_capturing(MapFetcher::new(&[]));
     manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
         host: "example.com".to_string(),
         username: "alice".to_string(),
@@ -582,17 +700,23 @@ fn site_login_preloads_basic_authorization_header() {
         .add_url("https://example.com/files/a.zip", &opts())
         .unwrap();
     let record = manager.get(&ids[0]).unwrap();
-    let saved = record.options.expect("Basic 头应写进 options");
-    // alice:p@ss 的 base64 = YWxpY2U6cEBzcw==
+    let saved = record.options.unwrap_or_default();
+    assert!(
+        !saved
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case("authorization")),
+        "站点凭据不该写进任务选项（会落进 0644 的 tasks.json）：{saved:?}"
+    );
+    // 但引擎拿得到 —— alice:p@ss 的 base64 = YWxpY2U6cEBzcw==
     assert_eq!(
-        saved.get("Authorization").map(String::as_str),
+        header_value(&seen, "Authorization").as_deref(),
         Some("Basic YWxpY2U6cEBzcw==")
     );
 }
 
 #[test]
 fn explicit_authorization_header_wins_over_site_login() {
-    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    let (manager, seen) = setup_capturing(MapFetcher::new(&[]));
     manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
         host: "example.com".to_string(),
         username: "alice".to_string(),
@@ -611,11 +735,16 @@ fn explicit_authorization_header_wins_over_site_login() {
         Some("Bearer custom"),
         "用户显式的 Authorization 不能被站点登录覆盖"
     );
+    assert_eq!(
+        header_value(&seen, "Authorization").as_deref(),
+        Some("Bearer custom"),
+        "引擎拿到的也应是用户显式给的那一个"
+    );
 }
 
 #[test]
 fn site_login_does_not_leak_to_a_different_host() {
-    let (manager, _store, _downloads) = setup(MapFetcher::new(&[]));
+    let (manager, seen) = setup_capturing(MapFetcher::new(&[]));
     manager.replace_site_logins(vec![siphon_runtime::credentials::SiteLogin {
         host: "secret.example.com".to_string(),
         username: "alice".to_string(),
@@ -629,5 +758,10 @@ fn site_login_does_not_leak_to_a_different_host() {
             .keys()
             .any(|key| key.eq_ignore_ascii_case("authorization")),
         "凭据不能发给不匹配的主机"
+    );
+    assert!(
+        !has_header(&seen, "authorization"),
+        "引擎也不该拿到不匹配主机的凭据：{:?}",
+        seen.lock().unwrap()
     );
 }

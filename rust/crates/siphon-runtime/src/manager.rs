@@ -234,6 +234,57 @@ fn apply_proxy(task: &mut EngineTask, record: &TaskRecord, proxy: Option<&Shared
     }
 }
 
+/// 站点登录凭据在**提交期**注入，而不是躺在任务选项里。
+///
+/// 理由：任务选项会原样写进 `tasks.json`（0644，本机人人可读）。凭据落在
+/// 那里等于把 `credentials.json`（0600）里守着的东西复制一份到可读文件里，
+/// 而且 base64 不是加密。
+///
+/// 提交时按**原始链接**（`origin`，用户粘的那条）从内存里的凭据表重新推导：
+/// - 与添加时匹配的是同一条 URL，语义一致；
+/// - 重启后续传照样能用（`origin` 会落盘）；
+/// - 用的是**当前**凭据 —— 改过密码不必重建任务。
+///
+/// 用户显式给的 Authorization 优先（它已经在 `task.headers` 里）。
+fn apply_site_credential(
+    task: &mut EngineTask,
+    record: &TaskRecord,
+    logins: &[crate::credentials::SiteLogin],
+) {
+    if task
+        .headers
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+    {
+        return;
+    }
+    let url = record.origin.as_deref().unwrap_or(record.source.as_str());
+    let Ok(uri) = siphon_protocols::Uri::parse(url) else {
+        return;
+    };
+    if let Some(basic) = site_basic_authorization(logins, &uri) {
+        task.headers.push(("Authorization".to_string(), basic));
+    }
+}
+
+/// 该 URL 是否命中站点登录凭据，命中则返回 `Authorization: Basic …` 的值。
+///
+/// 只按 host 匹配（精确优先、次之 `*.domain`），与 curl `--netrc` 的预认证同模型。
+fn site_basic_authorization(
+    logins: &[crate::credentials::SiteLogin],
+    url: &siphon_protocols::Uri,
+) -> Option<String> {
+    let host = url.host();
+    let matched = logins
+        .iter()
+        .find(|login| !login.host.trim().starts_with("*.") && login.matches(host))
+        .or_else(|| logins.iter().find(|login| login.matches(host)))?;
+    if matched.username.is_empty() && matched.password.is_empty() {
+        return None;
+    }
+    Some(matched.authorization_header())
+}
+
 struct Inner {
     store: TaskStore,
     scheduler: Scheduler,
@@ -574,6 +625,9 @@ impl DownloadManager {
         // 子进程 + 网络，绝不能持锁。
         let inputs = expand_directory(input, lister.as_deref(), options, proxy.as_ref())?;
         let mut requests = Vec::new();
+        // 注入站点凭据时把值记下来：任务选项会原样写进 `tasks.json`（0644），
+        // 凭据不该落在那里 —— 提交期会从凭据表重新推导（`apply_site_credential`）。
+        let mut injected_auths: Vec<String> = Vec::new();
         for url in &inputs {
             // 站点规则在 normalize 之前补头：站点适配器 / 播放列表抓取页面时也要带
             // 上 Referer / UA / 自定义头，否则第一步就会被防盗链挡掉。
@@ -587,7 +641,8 @@ impl DownloadManager {
                         .keys()
                         .any(|key| key.eq_ignore_ascii_case("authorization"));
                     if !has_auth && let Some(basic) = self.basic_authorization_for(&parsed) {
-                        headers.insert("Authorization".to_string(), basic);
+                        headers.insert("Authorization".to_string(), basic.clone());
+                        injected_auths.push(basic);
                     }
                     headers
                 })
@@ -638,6 +693,21 @@ impl DownloadManager {
         // 这是网络请求，绝不能持锁（与 normalize 同理）。
         if let Some(prober) = prober {
             fill_server_names(&mut requests, prober.as_ref(), options);
+        }
+
+        // 站点凭据不落盘：把「我们注入的那一个」Authorization 从任务选项里摘掉。
+        //
+        // 摘的是**值相等**的那一条 —— 用户显式给的 Authorization 照旧留在选项里
+        // （macOS 也是这么落盘的），只有来自 `credentials.json`（0600）的凭据
+        // 不进 `tasks.json`（0644）。摘掉后由提交期重新推导，见
+        // `apply_site_credential`。
+        if !injected_auths.is_empty() {
+            for req in &mut requests {
+                req.options.retain(|key, value| {
+                    !(key.eq_ignore_ascii_case("authorization")
+                        && injected_auths.iter().any(|injected| injected == value))
+                });
+            }
         }
 
         let mut created = Vec::with_capacity(requests.len());
@@ -872,6 +942,9 @@ impl DownloadManager {
                     let engine = inner.registry.engine_for_task(&task)?;
                     task.speed_limit = inner.cap_for(record);
                     apply_proxy(&mut task, record, inner.proxy.as_ref());
+                    // 站点登录凭据在这里注入：任务选项里没有它（不落盘），
+                    // 每次提交都从内存里的凭据表按原始链接重新推导。
+                    apply_site_credential(&mut task, record, &inner.site_logins);
                     Some((id, task, engine))
                 })
                 .collect();
@@ -1281,21 +1354,13 @@ impl DownloadManager {
 
     /// 该 URL 是否命中站点登录凭据，命中则返回 `Authorization: Basic …` 的值。
     ///
-    /// 只按 host 匹配（精确优先、次之 `*.domain`），与 curl `--netrc` 的预认证同模型：
-    /// 把头预置进 task options，下载引擎 / 探测 / 预解析抓取都会带上，无需各自实现
-    /// 401 挑战状态机。调用方只填空，不会覆盖用户显式给的 Authorization 头。
+    /// 只按 host 匹配（精确优先、次之 `*.domain`），与 curl `--netrc` 的预认证同模型。
+    /// 预解析抓取（站点适配器）需要它，所以添加任务时会临时带上；**落盘的那份
+    /// 任务选项里没有它** —— 凭据在提交期重新推导，见 [`apply_site_credential`]。
+    /// 调用方只填空，不会覆盖用户显式给的 Authorization 头。
     pub fn basic_authorization_for(&self, url: &siphon_protocols::Uri) -> Option<String> {
         let inner = self.lock();
-        let host = url.host();
-        let matched = inner
-            .site_logins
-            .iter()
-            .find(|login| !login.host.trim().starts_with("*.") && login.matches(host))
-            .or_else(|| inner.site_logins.iter().find(|login| login.matches(host)))?;
-        if matched.username.is_empty() && matched.password.is_empty() {
-            return None;
-        }
-        Some(matched.authorization_header())
+        site_basic_authorization(&inner.site_logins, url)
     }
 
     // ------------------------------------------------------ 协议网关 / 代理

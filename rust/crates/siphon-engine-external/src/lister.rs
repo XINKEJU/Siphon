@@ -99,8 +99,8 @@ impl DirLister {
             args.push("--list-only".into());
         }
         for (key, value) in headers {
-            // `dir` / `out` 是 aria2 的内部键，不是请求头。
-            if matches!(key.to_ascii_lowercase().as_str(), "dir" | "out") {
+            // 控制键（`dir` / `out` / `category`……）不是请求头。
+            if siphon_core::options::is_control_option(key) {
                 continue;
             }
             args.push("--header".into());

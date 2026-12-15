@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+### Added（Rust 端：站点规则的自定义头真正到达引擎）
+
+站点规则里配的 `X-Token` 之类自定义头此前存进了任务选项却到不了引擎 ——
+`EngineTask::from_record` 只投影 6 类白名单头（Referer / UA / Authorization / Cookie / Origin /
+Accept），属「配了不生效」的一类静默缺口。现改为投影**全部非控制键**为头：六个常见头用规范
+大小写并排在最前，其余原样保留，大小写不敏感去重、先到先得。
+
+「什么算请求头」此前散在四处、各维护一份硬编码名单，边界还不一致：协议层只挡 4 个控制键，
+HTTP 引擎与 aria2 / yt-dlp / lister 只挡 2 个，于是 `category` / `queue` / `paused` 这些
+**调度参数**会被当成 HTTP 头发给服务器。现收成一处判定（`siphon-core::options`），四处统一引用。
+
+### Security（Rust 端：站点登录凭据不再落进 tasks.json）
+
+第 12 轮引入的站点登录凭据（`Authorization: Basic …`）随任务选项写进了 `tasks.json` ——
+该文件是 0644（本机人人可读），而 `credentials.json` 才是 0600；base64 不是加密，等于把守在
+0600 文件里的密码复制了一份到可读文件里。现改为：**凭据不进任务选项**，改由提交期按 `origin`
+（用户粘的原始链接）从内存里的凭据表重新推导。预解析抓取仍用带凭据的临时选项（只在内存）；
+重启后续传照样能用（`origin` 落盘），且用的是当前凭据。用户**显式**给的 Authorization 照旧
+随任务落盘（与 macOS 的非私密窗口语义一致）。
+
+### Fixed（Rust 端：控制面测试间歇失败）
+
+`control_plane.rs` 的用例打真实外网，而引擎连接超时 20 秒、`BlockingDriver::pause` 又必须
+`join` 工作线程；测试读超时恰好也取 20 秒，两边赛跑导致间歇失败（`read_to_string` panic 于
+`WouldBlock`）。在回退版上复现确认为既有 flake 后，把读超时提到 90 秒（大于引擎最坏上界）。
+
 ### Added（Rust 端「站点规则 + 站点登录」：对齐 macOS 站点与登录页，补 Basic 认证）
 
 macOS 的「站点与登录」页核心是**站点规则**（Referer / UA / 自定义头 / 文件名前后缀），Rust 端此前

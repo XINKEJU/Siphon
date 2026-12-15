@@ -99,7 +99,7 @@ impl AddRequest {
         })
     }
 
-    /// 转成管理器的 option 表：头键小写（与 `HEADER_OPTIONS` 对齐）。
+    /// 转成管理器的 option 表：头键小写（与 `core::options` 的判定对齐）。
     ///
     /// `out` / `mirrors` / `checksum` 不是 HTTP 头，管理器会把它们当调度选项
     /// 消费；`normalizer::http_headers` 已经把这三个键排除在请求头之外。
@@ -1337,7 +1337,7 @@ mod tests {
         assert_eq!(adds[0].url, "https://x/f.zip");
         assert_eq!(adds[0].name.as_deref(), Some("f.zip"));
         assert_eq!(adds[0].checksum.as_deref(), Some("sha-256:abc"));
-        // 头键统一小写，与 core 的 HEADER_OPTIONS 对齐。
+        // 头键统一小写，与 core::options 的判定对齐。
         assert_eq!(
             adds[0].headers.get("cookie").map(String::as_str),
             Some("a=b")

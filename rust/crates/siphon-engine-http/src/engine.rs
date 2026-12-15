@@ -894,7 +894,7 @@ fn unix_now() -> i64 {
 
 /// aria2 内部选项键，不应作为 HTTP 头发送。
 fn is_internal_option(key: &str) -> bool {
-    matches!(key.to_lowercase().as_str(), "dir" | "out")
+    siphon_core::options::is_control_option(key)
 }
 
 /// 短路判定用的期望尺寸：优先任务自身的 total，其次浏览器给的 ExpectedSize。
