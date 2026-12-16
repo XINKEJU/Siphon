@@ -22,7 +22,7 @@ pub fn builtin_tree() -> Vec<CategoryNode> {
     [
         ("all", "全部任务"),
         ("unfinished", "未完成"),
-        ("finished", "已完成"),
+        ("finished", crate::i18n::ts("已完成")),
         ("general", "通用"),
         ("compressed", "压缩包"),
         ("documents", "文档"),
@@ -225,12 +225,12 @@ impl DetailTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Status => "状态",
+            Self::Status => crate::i18n::ts("状态"),
             Self::Files => "文件",
             Self::Peers => "连接",
             Self::Trackers => "追踪器",
-            Self::Limiter => "限速",
-            Self::Completion => "完成",
+            Self::Limiter => crate::i18n::ts("限速"),
+            Self::Completion => crate::i18n::ts("完成"),
             Self::Events => "事件",
         }
     }
@@ -1012,11 +1012,11 @@ pub const PRIORITY_LOW: i32 = -10;
 /// 优先级 → 中文档位。非三档整数的值（CLI 设置过）按方向就近归类。
 pub fn priority_label(priority: i32) -> &'static str {
     if priority >= PRIORITY_HIGH {
-        "高"
+        crate::i18n::ts("高")
     } else if priority <= PRIORITY_LOW {
-        "低"
+        crate::i18n::ts("低")
     } else {
-        "普通"
+        crate::i18n::ts("普通")
     }
 }
 
@@ -1232,6 +1232,8 @@ pub struct UiState {
     pub dark_mode: bool,
     /// 强调色方案（外观偏好，落 ui-preferences.json，不进控制面）。
     pub accent: crate::theme::Accent,
+    /// 界面语言（外观偏好，落 ui-preferences.json）。
+    pub language: crate::i18n::Language,
     pub confirm_remove: bool,
 }
 

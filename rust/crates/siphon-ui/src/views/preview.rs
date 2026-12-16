@@ -194,11 +194,11 @@ fn body(
     }
 
     ui.add_space(8.0);
-    fact(ui, "大小", &format::bytes(task.total), p);
+    fact(ui, crate::i18n::ts("大小"), &format::bytes(task.total), p);
     fact(ui, "已下载", &format::bytes(task.downloaded), p);
     fact(
         ui,
-        "速度",
+        crate::i18n::ts("速度"),
         &if task.speed > 0 {
             format::speed(task.speed)
         } else {

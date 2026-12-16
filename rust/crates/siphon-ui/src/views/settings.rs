@@ -113,7 +113,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     ui.horizontal(|ui| {
                         let save = ui.add(
                             egui::Button::new(
-                                RichText::new("保存")
+                                RichText::new(crate::i18n::ts("保存"))
                                     .font(theme::strong())
                                     .color(p.on_accent),
                             )
@@ -192,7 +192,7 @@ fn general_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
 
 /// 速度：手动限速、乌龟限速、「只在用电脑时」开关，以及实际生效值。
 fn speed_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
-    section(ui, "速度", Some("留空 = 不限速"), p);
+    section(ui, crate::i18n::ts("速度"), Some("留空 = 不限速"), p);
 
     field_label(ui, "全局限速（字节/秒）", p);
     ui.add(
@@ -242,7 +242,10 @@ fn speed_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &t
 /// 否则按扩展名派生、目录名只能是单层）都统一在后端，界面不再抄一份判定。
 fn save_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
     section(ui, "保存与分类", Some("只影响之后的新任务"), p);
-    ui.checkbox(&mut settings.auto_categorize, "按类型自动归类子文件夹");
+    ui.checkbox(
+        &mut settings.auto_categorize,
+        crate::i18n::ts("按类型自动归类子文件夹"),
+    );
     if !settings.auto_categorize {
         ui.label(
             RichText::new("关闭时所有新任务都存到上面「常规」里的下载目录。")
@@ -296,7 +299,7 @@ fn save_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &th
 /// 只画「模式 + 手动代理的四项 + 旁路」：某主机该不该走代理、回环永远直连、
 /// PAC 不求值这些规则全在后端（`ProxySettings::route`），界面不抄第二份判定。
 fn network_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
-    section(ui, "网络代理", Some("改完点下面的保存"), p);
+    section(ui, crate::i18n::ts("网络代理"), Some("改完点下面的保存"), p);
     ui.horizontal(|ui| {
         field_label(ui, "模式", p);
         for (value, label, hint) in [
@@ -318,18 +321,18 @@ fn network_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
 
     if settings.proxy_mode == "manual" {
         ui.horizontal(|ui| {
-            field_label(ui, "类型", p);
+            field_label(ui, crate::i18n::ts("类型"), p);
             ui.selectable_value(&mut settings.proxy_kind, "http".to_string(), "HTTP");
             ui.selectable_value(&mut settings.proxy_kind, "socks5".to_string(), "SOCKS5");
         });
         ui.horizontal(|ui| {
-            field_label(ui, "主机", p);
+            field_label(ui, crate::i18n::ts("主机"), p);
             ui.add(
                 egui::TextEdit::singleline(&mut settings.proxy_host)
                     .hint_text("127.0.0.1")
                     .desired_width(180.0),
             );
-            field_label(ui, "端口", p);
+            field_label(ui, crate::i18n::ts("端口"), p);
             ui.add(
                 egui::TextEdit::singleline(&mut settings.proxy_port)
                     .hint_text("7890")
@@ -381,10 +384,10 @@ fn network_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
 fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: &theme::Palette) {
     section(ui, "协议网关", Some("改完点下面的保存"), p);
 
-    field_label(ui, "IPFS / IPNS 网关", p);
+    field_label(ui, crate::i18n::ts("IPFS / IPNS 网关"), p);
     ui.add(
         egui::TextEdit::singleline(&mut settings.ipfs_gateway)
-            .hint_text("https://ipfs.io 或 http://127.0.0.1:8080")
+            .hint_text(crate::i18n::ts("https://ipfs.io 或 http://127.0.0.1:8080"))
             .desired_width(f32::INFINITY),
     );
     ui.label(
@@ -401,7 +404,7 @@ fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
             .desired_width(f32::INFINITY),
     );
     ui.horizontal(|ui| {
-        field_label(ui, "区域", p);
+        field_label(ui, crate::i18n::ts("区域"), p);
         ui.add(
             egui::TextEdit::singleline(&mut settings.s3_region)
                 .hint_text("us-east-1")
@@ -429,7 +432,7 @@ fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
         if settings.s3_secret_set {
             ui.checkbox(&mut settings.clear_s3_secret, "清除已保存的密钥");
         }
-        ui.checkbox(&mut settings.s3_use_https, "使用 HTTPS");
+        ui.checkbox(&mut settings.s3_use_https, crate::i18n::ts("使用 HTTPS"));
     });
     ui.label(
         RichText::new(
@@ -524,7 +527,7 @@ fn site_rules_section(
                 .color(p.muted),
         );
         ui.add_space(ui.available_width());
-        if ui.button("清空 Cookie 缓存").clicked() {
+        if ui.button(crate::i18n::ts("清空 Cookie 缓存")).clicked() {
             *action = Some(SettingsAction::ClearCookies);
         }
     });
@@ -684,12 +687,12 @@ fn debrid_section(
 
 /// 外观：深浅色与界面缩放。两者都只存在 GUI 自己的偏好文件里，改完即落盘。
 fn appearance_section(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
-    section(ui, "外观", Some("即时生效"), p);
+    section(ui, crate::i18n::ts("外观"), Some("即时生效"), p);
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.dark_mode, "深色外观");
         ui.add_space(16.0);
         ui.label(
-            RichText::new("界面缩放")
+            RichText::new(crate::i18n::ts("界面缩放"))
                 .font(theme::small())
                 .color(p.muted),
         );
@@ -723,6 +726,25 @@ fn appearance_section(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
                 .color(p.faint),
         );
     });
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(crate::i18n::ts("界面语言"))
+                .font(theme::small())
+                .color(p.muted),
+        );
+        egui::ComboBox::from_id_salt("language")
+            .selected_text(state.language.label())
+            .show_ui(ui, |ui| {
+                for lang in crate::i18n::Language::ALL {
+                    ui.selectable_value(&mut state.language, lang, lang.label());
+                }
+            });
+        ui.label(
+            RichText::new("未翻译的文案保持中文原文")
+                .font(theme::small())
+                .color(p.faint),
+        );
+    });
 }
 
 /// 连接：本机回环地址与数据目录。
@@ -736,7 +758,12 @@ fn queues_section(
     action: &mut Option<SettingsAction>,
     p: &theme::Palette,
 ) {
-    section(ui, "队列", Some("改完即生效；全局并发在「常规」里"), p);
+    section(
+        ui,
+        crate::i18n::ts("队列"),
+        Some("改完即生效；全局并发在「常规」里"),
+        p,
+    );
     if state.queues.is_empty() {
         ui.label(
             RichText::new("后端没有返回队列")
@@ -837,7 +864,7 @@ fn connection_section(
                 .font(theme::number())
                 .color(p.muted),
         );
-        if ui.button("打开").clicked() {
+        if ui.button(crate::i18n::ts("打开")).clicked() {
             *action = Some(SettingsAction::OpenDataDir);
         }
     });
@@ -940,7 +967,7 @@ fn update_section(
                         .hint_text("owner/repo")
                         .desired_width(260.0),
                 );
-                if ui.button("应用").clicked() {
+                if ui.button(crate::i18n::ts("应用")).clicked() {
                     *action = Some(SettingsAction::ApplyUpdateSource);
                 }
             });
@@ -949,13 +976,13 @@ fn update_section(
         }
         siphon_update::SourceChoice::Feed => {
             ui.horizontal(|ui| {
-                ui.label("地址");
+                ui.label(crate::i18n::ts("地址"));
                 ui.add(
                     egui::TextEdit::singleline(&mut update.feed_url)
                         .hint_text("https://…/latest.json")
                         .desired_width(260.0),
                 );
-                if ui.button("应用").clicked() {
+                if ui.button(crate::i18n::ts("应用")).clicked() {
                     *action = Some(SettingsAction::ApplyUpdateSource);
                 }
             });
@@ -1058,7 +1085,7 @@ fn update_section(
                 {
                     *action = Some(SettingsAction::InstallUpdate);
                 }
-                if ui.button("取消").clicked() {
+                if ui.button(crate::i18n::ts("取消")).clicked() {
                     *action = Some(SettingsAction::CancelInstall);
                 }
             });

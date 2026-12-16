@@ -128,7 +128,11 @@ impl SiphonApp {
                 while let Ok(request) = request_rx.recv() {
                     let answer: AddAnswer = backend.add(&request);
                     let result = if answer.ok {
-                        AddResult::Ok(answer.id.unwrap_or_else(|| "已加入队列".to_string()))
+                        AddResult::Ok(
+                            answer
+                                .id
+                                .unwrap_or_else(|| crate::i18n::ts("已加入队列").to_string()),
+                        )
                     } else {
                         AddResult::Err(answer.note.unwrap_or_else(|| "添加失败".to_string()))
                     };
@@ -151,6 +155,8 @@ impl SiphonApp {
         state.dark_mode = saved_preferences.dark_mode;
         state.zoom = saved_preferences.zoom;
         state.accent = saved_preferences.accent;
+        state.language = saved_preferences.language;
+        crate::i18n::set_language(saved_preferences.language);
 
         // 更新线程：网络与安装都是阻塞操作，不能放在 UI 帧里做。
         let update_config = siphon_update::Config::detect(data_dir.clone());
@@ -464,6 +470,7 @@ impl SiphonApp {
             dark_mode: self.state.dark_mode,
             zoom: self.state.zoom,
             accent: self.state.accent,
+            language: self.state.language,
         };
         if wanted == self.saved_preferences {
             return;
@@ -920,6 +927,9 @@ impl SiphonApp {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
+        // 语言切换走设置页下拉改 state.language；在这里同步到 i18n 全局，
+        // 下一帧绘制即生效（set_language 幂等，重复调用无副作用）。
+        crate::i18n::set_language(self.state.language);
         let wanted = (self.state.dark_mode, self.state.zoom, self.state.accent);
         if self.applied_theme == Some(wanted) {
             return;
@@ -936,9 +946,9 @@ impl SiphonApp {
 
 fn act_label(act: &str) -> &'static str {
     match act {
-        "pause" => "已暂停",
+        "pause" => crate::i18n::ts("已暂停"),
         "start" | "resume" => "已开始",
-        "remove" | "delete" => "已移除",
+        "remove" | "delete" => crate::i18n::ts("已移除"),
         _ => "已执行",
     }
 }

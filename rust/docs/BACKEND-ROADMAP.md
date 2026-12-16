@@ -626,3 +626,46 @@
 - **link grabber / 扩展生态不做**：macOS 侧是浏览器扩展（CRX）+ 安装/诊断面板，属平台
   集成；剪贴板监听由扩展完成，非 Rust 端能独立补齐。
 - **归档 / 视频对话框不做**：需 unrar/7z/ffmpeg 外部解码器，跨平台重依赖，超出体积优先口径。
+
+---
+
+## 第 21 轮（2026-12-16）：egui i18n 基座
+
+### 交付
+
+- **语言层** `siphon-ui/src/i18n.rs`：`Language {ZhHans, ZhHant, En}` + `from_id` / `label`，
+  偏好文件 `ui-preferences.json` 加 `language` 字段（`serde(default)` 老文件回落简体）。
+  TSV 来自 `macos/Resources/i18n/`，`include_str!` 内嵌，`OnceLock<HashMap>` 惰性解析，
+  零运行时文件 IO、零新依赖（三份共 ~167 KB，与已有图标 152 KB 同量级）。
+- **键口径**：`shared/i18n/keys.txt` 的 697 个目录键里，**544 个是中文原文键**（含 15 个
+  以「1. 」开头、带点号的长提示），153 个是 `menu.tasks` 这类纯 ASCII 语义键。
+  `parse()` **只按「键含 CJK」判定**，不能按点号判定（否则会漏掉那 15 条长提示）；
+  语义键不进表，`t("menu.tasks")` 原样返回。中文原文键在 `en.tsv` 中 100% 命中。
+- **调用形态**：`t()` / `translate()` 返回 `String`；新增 `ts(key: &'static str) -> &'static str`
+  直接返回 TSV 中的静态译文（缺键回退原文），用于替换 `&str` / `&'static str` 位置，
+  不改变既有函数签名、不分配；`t_args()` 按序替换 `%@`（参数先 `String` 化，避开
+  `String(format:)` 把整数当指针的历史崩溃）。90 处已有译文的 UI 字面量改走 `ts()`，
+  覆盖状态标签、列头、按钮、设置页分节、队列与快捷键窗口等。
+- **接线**：启动时从偏好恢复语言并 `set_language`；`apply_theme()` 每帧同步
+  `state.language`（设置页下拉改状态，下一帧绘制即生效）；保存偏好写回 `language`。
+  设置页「界面语言」下拉列三种核心语言，旁注「未翻译的文案保持中文原文」。
+
+### 验证
+
+- 6 项 i18n 单测：语言 id 往返、中文键→英文、缺键回退、`%@` 按序替换、语义键不载入、
+  544 个中文目录键 100% 命中；`siphon-ui` 91 单测 + 2 集成测试全绿。
+- `cargo test --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` /
+  `scripts/verify.sh` 全绿。
+- `cargo test --workspace` 首轮出现一次 debrid 真 socket 测试 `Invalid argument (os error 22)`；
+  同一测试单独重跑 5/5 通过，随后全量重跑通过，判为既有并行时序 flake（与 i18n 无关，
+  记录在此供后续复现）。
+- **GUI 点验边界**：本机无图形会话，语言下拉的实际重绘未做截图点验；已通过代码审查确认
+  `apply_theme()` 每帧同步 + `ts()` 走全局语言，并由单测覆盖翻译表与列头路径。
+
+### 已知边界（记入 GAP §5 / §6）
+
+- 只内嵌 3 核心语言，不是 macOS 的 92 语种；扩语种需复制对应 TSV 并加 `Language` 变体。
+- Rust 端独有的约 484 个中文文案（状态提示、错误说明、debrid / Cookie 等新增分节）不在
+  macOS 目录里，未翻译时保持中文原文。全量英文化须走 `tools/i18n/ui-translations.tsv`
+  → `write_ui_catalogs.py` → `extract.py` → `sync-shared-i18n.py --apply` 的目录流程，
+  会同时影响 macOS 与 Windows 资源，属独立工程。

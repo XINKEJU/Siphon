@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-16 第 20 轮（debrid 解析基座：5 家协议 + 网络层 + 0600 凭据 + 设置页）。第 15–19 轮的完整记录见 `BACKEND-ROADMAP.md` 与 `windows/HANDOFF.md` §9。
+> 更新：2026-12-16 第 21 轮（egui i18n 基座：3 核心语言 + 544 个中文原文键 + 设置页切换；Rust 独有文案仍回退中文）。第 15–20 轮的完整记录见 `BACKEND-ROADMAP.md` 与 `windows/HANDOFF.md` §9。
 
 ## 0. 结论
 
@@ -77,7 +77,7 @@
 | 能力 | macOS | Rust | 结论 |
 |---|---|---|---|
 | 菜单栏状态 / Dock 进度 / 通知 / Quick Look / Services / quarantine / 开机自启 / 全局热键 | 有 | 无 | **不做**（依赖 AppKit，跨平台版不追求），除通知可后续用跨平台 crate 补 |
-| i18n（92 语言 / 697 键） | 有 | ❌ UI 全中文硬编码，Rust 端无 i18n 层 | ⚠️ P2：`rust/keys/` 目录已有，需接 egui 文本 |
+| i18n（92 语言 / 697 键） | 有 | 第 21 轮：内嵌 3 核心语言（`zh-Hans` / `zh-Hant` / `en`）TSV，覆盖 `shared/i18n/keys.txt` 中 **544 个中文原文键**（另 153 个纯 ASCII 语义键不走 `t()`）；设置页「界面语言」下拉即时切换并落 `ui-preferences.json`，90 处已有译文的 UI 字面量改走 `i18n::ts()`，缺键回退中文原文 | ⚠️ P2：仅 3 语言（非 92）、Rust 独有文案（约 484 个唯一字面量）不在 macOS 目录里，未翻译时保持中文 |
 
 ---
 
@@ -209,7 +209,12 @@
 - [ ] link grabber / 扩展生态：macOS 侧是浏览器扩展（CRX）+ 安装/诊断面板，属平台集成，
       Rust 端无对应扩展二进制；剪贴板监听由扩展完成，非 Rust 端能独立补齐
 - [ ] 归档 / 视频对话框：需外部解码器（unrar/7z/ffmpeg），跨平台重依赖，超出体积优先口径
-- [ ] i18n 接入 egui：UI 全中文硬编码，`rust/keys/` 已备但未接（macOS 92 语言 / 697 键）
+- [x] i18n 接入 egui（第 21 轮）：`siphon-ui::i18n` 用 `include_str!` 内嵌 3 核心语言 TSV
+      （~167 KB，不新增依赖 / 不做运行时文件 IO），`ts()` 返回 `&'static str` 以零分配替换
+      `&str` 位置、`t_args()` 按序替换 `%@`（不喂 `String(format:)`）；90 处已有译文的 UI 文案
+      接入，设置页「界面语言」即时切换并持久化。**边界**：只做 3 语言（macOS 92 语种中
+      reviewed 的核心子集）；Rust 端独有的约 484 个中文文案不在 macOS 目录里，按缺键回退
+      原文（设置页已注明），要全量英文化需走 macOS 的 `tools/i18n` Catalog 流程扩三端目录。
 - [ ] D5 远程 HTTPS（已暂缓，先决条件 TOFU 指纹校验 + 安全评审不成立）
 - [ ] 逐连接明细：连接数已在 `TorrentDetail.peers`，逐连接详情的 UI 呈现未做
 - [ ] 暂停会等传输线程收尾：`BlockingDriver::pause` 必须 `join` 工作线程，而线程正卡在 HTTP

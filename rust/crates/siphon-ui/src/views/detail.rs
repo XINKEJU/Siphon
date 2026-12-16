@@ -150,7 +150,11 @@ fn header(ui: &mut Ui, task: &TaskView, p: &theme::Palette) {
                         p.faint
                     }),
             );
-            ui.label(RichText::new("优先级").font(theme::small()).color(p.faint));
+            ui.label(
+                RichText::new(crate::i18n::ts("优先级"))
+                    .font(theme::small())
+                    .color(p.faint),
+            );
         });
     });
     ui.add_space(4.0);
@@ -179,7 +183,7 @@ fn action_row(ui: &mut Ui, state: &mut UiState, task: &TaskView, out: &mut Outco
         if icons::ghost(ui, Icon::Copy, "复制链接", true).clicked() {
             out.actions.push(Action::CopyLink);
         }
-        if icons::ghost(ui, Icon::Trash, "移除", true).clicked() {
+        if icons::ghost(ui, Icon::Trash, crate::i18n::ts("移除"), true).clicked() {
             state.confirm_remove = true;
         }
     });
@@ -255,14 +259,14 @@ fn progress_card(ui: &mut Ui, task: &TaskView, p: &theme::Palette) {
 /// 指标卡：三列网格。数字用等宽体，右对齐的观感比逐个对齐文字更整齐。
 fn stats(ui: &mut Ui, task: &TaskView, p: &theme::Palette) {
     let items: [(&str, String); 6] = [
-        ("大小", format::bytes(task.total)),
+        (crate::i18n::ts("大小"), format::bytes(task.total)),
         ("已下载", format::bytes(task.downloaded)),
-        ("速度", format::speed(task.speed)),
+        (crate::i18n::ts("速度"), format::speed(task.speed)),
         (
-            "剩余时间",
+            crate::i18n::ts("剩余时间"),
             format::eta(task.downloaded, task.total, task.speed),
         ),
-        ("连接数", task.peers.to_string()),
+        (crate::i18n::ts("连接数"), task.peers.to_string()),
         (
             "分类",
             format::category_label(crate::model::category_of(task)).to_string(),
@@ -315,7 +319,13 @@ fn locations(ui: &mut Ui, task: &TaskView, p: &theme::Palette, out: &mut Outcome
                         .color(p.faint),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::ghost(ui, Icon::Folder, "打开", task.destination.is_some()).clicked()
+                    if icons::ghost(
+                        ui,
+                        Icon::Folder,
+                        crate::i18n::ts("打开"),
+                        task.destination.is_some(),
+                    )
+                    .clicked()
                     {
                         out.actions.push(Action::OpenFolder);
                     }
@@ -359,7 +369,12 @@ fn torrent_stats(ui: &mut Ui, torrent: &TorrentDetail, p: &theme::Palette) {
         .num_columns(4)
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
-            bitrate(ui, "下载", format::speed(torrent.download_speed), p);
+            bitrate(
+                ui,
+                crate::i18n::ts("下载"),
+                format::speed(torrent.download_speed),
+                p,
+            );
             bitrate(ui, "上传", format::speed(torrent.upload_speed), p);
             bitrate(ui, "已上传", format::bytes(torrent.uploaded), p);
             bitrate(ui, "分享率", format!("{:.2}", torrent.share_ratio), p);

@@ -127,10 +127,12 @@ const FIXED: [(Col, &str, f32, bool); 10] = [
 /// 而不是把每一列都压扁 —— 压扁后的「速度」列会显示成 `12…`，比不显示更糟。
 /// `hidden` 是用户主动隐藏的列（按 `SortKey` 标识），优先级高于自动丢弃。
 pub fn columns(width: f32, hidden: &BTreeSet<SortKey>) -> Vec<Column> {
+    // FIXED 是常量表，中文原文在排版时按当前语言翻译（ts 无分配）。
     let mut visible: Vec<(Col, &'static str, f32, bool)> = FIXED
         .iter()
         .copied()
         .filter(|(col, _, _, _)| !hidden.contains(&col.sort_key()))
+        .map(|(col, label, w, right)| (col, crate::i18n::ts(label), w, right))
         .collect();
     let fixed_sum = |cols: &[(Col, &'static str, f32, bool)]| -> f32 {
         cols.iter().map(|(_, _, w, _)| w + GAP).sum()
@@ -356,11 +358,11 @@ pub fn columns_menu(ui: &mut Ui, state: &mut UiState) {
     let all = [
         (SortKey::Name, "文件名"),
         (SortKey::Category, "分类"),
-        (SortKey::Queue, "队列"),
-        (SortKey::State, "状态"),
-        (SortKey::Size, "大小"),
-        (SortKey::Progress, "进度"),
-        (SortKey::Speed, "速度"),
+        (SortKey::Queue, crate::i18n::ts("队列")),
+        (SortKey::State, crate::i18n::ts("状态")),
+        (SortKey::Size, crate::i18n::ts("大小")),
+        (SortKey::Progress, crate::i18n::ts("进度")),
+        (SortKey::Speed, crate::i18n::ts("速度")),
         (SortKey::Eta, "剩余"),
         (SortKey::Added, "添加时间"),
         (SortKey::Source, "来源"),
@@ -434,9 +436,9 @@ fn paint_row(ui: &mut Ui, rect: Rect, task: &TaskView, cols: &[Column], p: &them
                 );
                 if priority_chip > 0.0 {
                     let (label, color) = if task.priority > 0 {
-                        ("高", p.accent)
+                        (crate::i18n::ts("高"), p.accent)
                     } else {
-                        ("低", p.faint)
+                        (crate::i18n::ts("低"), p.faint)
                     };
                     icons::pill(
                         ui.painter(),
@@ -654,18 +656,18 @@ fn context_menu(ui: &mut Ui, state: &mut UiState, task: &TaskView, out: &mut Out
         ui.close();
     }
     ui.separator();
-    ui.menu_button("优先级", |ui| {
-        if ui.button("高").clicked() {
+    ui.menu_button(crate::i18n::ts("优先级"), |ui| {
+        if ui.button(crate::i18n::ts("高")).clicked() {
             out.actions
                 .push(Action::SetPriority(crate::model::PRIORITY_HIGH));
             ui.close();
         }
-        if ui.button("普通").clicked() {
+        if ui.button(crate::i18n::ts("普通")).clicked() {
             out.actions
                 .push(Action::SetPriority(crate::model::PRIORITY_NORMAL));
             ui.close();
         }
-        if ui.button("低").clicked() {
+        if ui.button(crate::i18n::ts("低")).clicked() {
             out.actions
                 .push(Action::SetPriority(crate::model::PRIORITY_LOW));
             ui.close();

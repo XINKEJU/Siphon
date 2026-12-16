@@ -45,7 +45,7 @@ pub fn show(ui: &mut Ui, state: &UiState, rest: &str, mcp: Option<&str>) -> Opti
         }
         count(
             ui,
-            "完成",
+            crate::i18n::ts("完成"),
             counts.done,
             if counts.done > 0 {
                 Some(p.success)

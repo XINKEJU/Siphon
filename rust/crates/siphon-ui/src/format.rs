@@ -63,14 +63,14 @@ pub fn eta(downloaded: i64, total: i64, bytes_per_second: i64) -> String {
     // 先判「是否已经下完」：完成的任务速度必然是 0，若先判速度就会显示成
     // `--`，让人以为「剩余时间算不出来」而不是「已经完成」。
     if total > 0 && downloaded >= total {
-        return "已完成".to_string();
+        return crate::i18n::ts("已完成").to_string();
     }
     if bytes_per_second <= 0 || total <= 0 || downloaded < 0 {
         return "--".to_string();
     }
     let remaining = total - downloaded;
     if remaining <= 0 {
-        return "已完成".to_string();
+        return crate::i18n::ts("已完成").to_string();
     }
     duration(remaining / bytes_per_second)
 }
@@ -89,15 +89,15 @@ pub fn state_label(state: &str) -> &'static str {
         // 内部七态（任务表、`/tasks`）。
         "pending" => "等待中",
         "active" => "下载中",
-        "paused" => "已暂停",
-        "completed" => "已完成",
-        "removed" => "已移除",
+        "paused" => crate::i18n::ts("已暂停"),
+        "completed" => crate::i18n::ts("已完成"),
+        "removed" => crate::i18n::ts("已移除"),
         // MDM 五态（`/recent` 的 `DownloadInfo.status`）。两套词汇必须都认：
         // 早先只认 `complete`，于是最近下载里除完成项外全显示「未知状态」。
         "queued" => "等待中",
         "downloading" => "下载中",
-        "stopped" => "已暂停",
-        "complete" => "已完成",
+        "stopped" => crate::i18n::ts("已暂停"),
+        "complete" => crate::i18n::ts("已完成"),
         "error" => "出错",
         _ => "未知状态",
     }
@@ -181,8 +181,8 @@ pub fn category_label(key: &str) -> &str {
     match key {
         "all" => "全部",
         "unfinished" => "未完成",
-        "finished" => "已完成",
-        "queues" => "队列",
+        "finished" => crate::i18n::ts("已完成"),
+        "queues" => crate::i18n::ts("队列"),
         "general" => "通用",
         "compressed" => "压缩包",
         "documents" => "文档",

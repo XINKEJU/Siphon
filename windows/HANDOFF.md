@@ -372,11 +372,15 @@ archive/windows-native（百分号编码成 archive%2Fwindows-native）当成新
 | 19 | — | 纯 GUI 偏好（9 套强调色）落 `ui-preferences.json`，不进控制面 | 无契约变化 |
 | 20 | `GET /config` | `config.debridTokens: [{providerId, secretSet}]`（只读状态，不回显 token） | debrid 服务商 token 是否已配置 |
 | 20 | `POST /config` | 动作键 `debridTokens: {providerId: token}`（空串 = 清除，未知 id 报 `invalid_params`） | token 只进 0600 `credentials.json`；`GET /config` 不能带走明文 |
+| 21 | — | 纯 GUI 偏好：`ui-preferences.json` 新增 `language`（`zh-Hans` / `zh-Hant` / `en`） | 无控制面契约变化；老文件缺字段回落 `zh-Hans` |
 
 落地文件（Rust 侧，供对照）：`rust/crates/siphon-api/src/control.rs`（契约结构）、
 `rust/crates/siphon-runtime/src/{control_backend,manager,task_events,cookie_jar,options,debrid_service}.rs`、
 `rust/crates/siphon-protocols/src/debrid.rs`（5 家协议解析）、
-`rust/crates/siphon-ui/src/views/settings.rs`（Cookie / Debrid / 主题入口）与 `detail_tabs.rs`（事件 tab）。
+`rust/crates/siphon-ui/src/views/settings.rs`（Cookie / Debrid / 主题 / 界面语言入口）与 `detail_tabs.rs`（事件 tab）、
+`rust/crates/siphon-ui/src/i18n.rs` + `assets/i18n/{en,zh-Hans,zh-Hant}.tsv`（第 21 轮内嵌语言表，
+复用 macOS 目录的中文原文键；Rust 独有文案缺键时保持中文）。`language` 只写本地
+`ui-preferences.json`，不进 `config.json`，Windows 端无需读取或同步。
 
 磁盘文件权限口径（三端建议对齐）：`config.json` / `credentials.json` / `cookies.json` /
 `task-events.jsonl` 在 Rust 端均为 **0600 + 原子写 + 拒符号链接**；

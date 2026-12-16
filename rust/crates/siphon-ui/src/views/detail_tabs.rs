@@ -345,8 +345,13 @@ pub fn limiter(ui: &mut Ui, task: &TaskView, p: &theme::Palette, actions: &mut V
         .show(ui, |ui| {
             row(ui, "单任务限速", &limit_text(task.speed_limit), p);
             row(ui, "当前速度", &format::speed(task.speed), p);
-            row(ui, "全局限速", "在设置里统一调整", p);
-            row(ui, "状态", format::state_label(&task.state), p);
+            row(ui, crate::i18n::ts("全局限速"), "在设置里统一调整", p);
+            row(
+                ui,
+                crate::i18n::ts("状态"),
+                format::state_label(&task.state),
+                p,
+            );
         });
 
     ui.add_space(12.0);
@@ -381,7 +386,7 @@ pub fn completion(ui: &mut Ui, task: &TaskView, p: &theme::Palette, actions: &mu
                 .unwrap_or_else(|| "尚未完成".to_string());
             row(ui, "完成时间", &completed, p);
             row(ui, "添加时间", &iso_or_dash(task.added_at.as_deref()), p);
-            row(ui, "大小", &format::bytes(task.total), p);
+            row(ui, crate::i18n::ts("大小"), &format::bytes(task.total), p);
             // 只显示用户写的备注：错误在下面单独用红框显示，别重复两遍。
             let note = task
                 .note

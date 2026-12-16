@@ -30,7 +30,7 @@ pub fn show(
             .auto_shrink([false, false])
             .max_height(nav_height)
             .show(ui, |ui| {
-                theme::section_title(ui, "下载");
+                theme::section_title(ui, crate::i18n::ts("下载"));
                 let counts = state.counts();
                 // 任一分类入口都要退出「最近下载」视图：两个视图共用内容区，
                 // 点了分类却还停在历史页会让人以为点击没生效。
@@ -61,7 +61,7 @@ pub fn show(
                 if nav(
                     ui,
                     Icon::Check,
-                    "已完成",
+                    crate::i18n::ts("已完成"),
                     counts.done,
                     !state.recent_view && state.category == "finished",
                 )
@@ -73,7 +73,7 @@ pub fn show(
                 if nav(
                     ui,
                     Icon::Clock,
-                    "最近下载",
+                    crate::i18n::ts("最近下载"),
                     state.recent.len(),
                     state.recent_view,
                 )
@@ -105,7 +105,7 @@ pub fn show(
                 }
 
                 ui.add_space(10.0);
-                theme::section_title(ui, "队列");
+                theme::section_title(ui, crate::i18n::ts("队列"));
                 queue_section(ui, state, actions);
                 ui.add_space(8.0);
             });

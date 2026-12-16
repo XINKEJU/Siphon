@@ -177,13 +177,13 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
             if item(ui, preview_label, "", !state.recent_view) {
                 actions.push(Action::TogglePreview);
             }
-            if item(ui, "最近下载", "", true) {
+            if item(ui, crate::i18n::ts("最近下载"), "", true) {
                 actions.push(Action::OpenRecent);
             }
         });
 
         ui.menu_button("帮助", |ui| {
-            if item(ui, "键盘快捷键", "", true) {
+            if item(ui, crate::i18n::ts("键盘快捷键"), "", true) {
                 actions.push(Action::OpenShortcuts);
             }
             if item(ui, "关于 Siphon", "", true) {

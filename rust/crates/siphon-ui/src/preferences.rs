@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
 use crate::theme::Accent;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,6 +23,8 @@ pub struct Preferences {
     pub zoom: f32,
     /// 强调色方案。旧偏好文件没有这个键，`serde(default)` 回落到默认蓝。
     pub accent: Accent,
+    /// 界面语言。旧偏好文件没有这个键，`serde(default)` 回落到简体中文。
+    pub language: Language,
 }
 
 impl Default for Preferences {
@@ -30,6 +33,7 @@ impl Default for Preferences {
             dark_mode: false,
             zoom: 1.0,
             accent: Accent::Azure,
+            language: Language::ZhHans,
         }
     }
 }
@@ -126,6 +130,7 @@ mod tests {
             dark_mode: true,
             zoom: 1.25,
             accent: crate::theme::Accent::Emerald,
+            language: crate::i18n::Language::En,
         };
         save(&path, &wanted).unwrap();
         assert_eq!(load(&path), wanted);
@@ -143,7 +148,8 @@ mod tests {
             Preferences {
                 dark_mode: true,
                 zoom: 1.0,
-                accent: crate::theme::Accent::Azure
+                accent: crate::theme::Accent::Azure,
+                language: crate::i18n::Language::ZhHans,
             }
         );
         let _ = std::fs::remove_file(&path);

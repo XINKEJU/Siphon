@@ -54,8 +54,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     let center_y = header.center().y;
     for (title, width) in [
         ("文件名", header.width() - SIZE_W - STATE_W - DATE_W - 28.0),
-        ("大小", SIZE_W),
-        ("状态", STATE_W),
+        (crate::i18n::ts("大小"), SIZE_W),
+        (crate::i18n::ts("状态"), STATE_W),
         ("完成日期", DATE_W),
     ] {
         ui.painter().galley(

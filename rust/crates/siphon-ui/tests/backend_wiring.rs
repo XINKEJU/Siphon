@@ -110,6 +110,7 @@ fn settings_round_trip_reaches_the_real_backend() {
         dark_mode: true,
         zoom: 1.3,
         accent: siphon_ui::theme::Accent::Aqua,
+        language: siphon_ui::i18n::Language::En,
     };
     siphon_ui::preferences::save(&prefs_path, &prefs).unwrap();
     assert_eq!(siphon_ui::preferences::load(&prefs_path), prefs);

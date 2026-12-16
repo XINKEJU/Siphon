@@ -98,7 +98,7 @@ pub fn show_add(ui: &mut Ui, state: &mut UiState) -> Option<()> {
                         }
                     });
                 ui.add_space(20.0);
-                field(ui, "队列", &p);
+                field(ui, crate::i18n::ts("队列"), &p);
                 if queues.is_empty() {
                     ui.add(
                         egui::TextEdit::singleline(&mut dialog.queue)
@@ -150,7 +150,7 @@ pub fn show_add(ui: &mut Ui, state: &mut UiState) -> Option<()> {
             ui.horizontal(|ui| {
                 let add = ui.add(
                     egui::Button::new(
-                        RichText::new("添加")
+                        RichText::new(crate::i18n::ts("添加"))
                             .font(theme::strong())
                             .color(p.on_accent),
                     )
@@ -162,9 +162,11 @@ pub fn show_add(ui: &mut Ui, state: &mut UiState) -> Option<()> {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("取消").font(theme::body()))
-                            .frame(false)
-                            .min_size(egui::vec2(64.0, 30.0)),
+                        egui::Button::new(
+                            RichText::new(crate::i18n::ts("取消")).font(theme::body()),
+                        )
+                        .frame(false)
+                        .min_size(egui::vec2(64.0, 30.0)),
                     )
                     .clicked()
                 {
@@ -211,7 +213,7 @@ pub fn confirm_remove(ui: &mut Ui, state: &mut UiState) -> Option<bool> {
                 if ui.button("确认移除").clicked() {
                     answer = Some(true);
                 }
-                if ui.button("取消").clicked() {
+                if ui.button(crate::i18n::ts("取消")).clicked() {
                     answer = Some(false);
                 }
             });
@@ -301,7 +303,7 @@ fn sequence_panel(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
                 ui.horizontal(|ui| {
                     field(ui, "从", p);
                     ui.add(egui::TextEdit::singleline(&mut seq.start).desired_width(64.0));
-                    field(ui, "到", p);
+                    field(ui, crate::i18n::ts("到"), p);
                     ui.add(egui::TextEdit::singleline(&mut seq.end).desired_width(64.0));
                     field(ui, "步长", p);
                     ui.add(egui::TextEdit::singleline(&mut seq.step).desired_width(48.0));
@@ -313,7 +315,7 @@ fn sequence_panel(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
                 ui.horizontal(|ui| {
                     field(ui, "从", p);
                     ui.add(egui::TextEdit::singleline(&mut seq.letter_start).desired_width(48.0));
-                    field(ui, "到", p);
+                    field(ui, crate::i18n::ts("到"), p);
                     ui.add(egui::TextEdit::singleline(&mut seq.letter_end).desired_width(48.0));
                 });
             }
@@ -380,7 +382,7 @@ pub fn show_batch(ui: &mut Ui, state: &mut UiState, queue_names: &[String]) -> O
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                field(ui, "队列", &p);
+                field(ui, crate::i18n::ts("队列"), &p);
                 if queue_names.is_empty() {
                     ui.add(
                         egui::TextEdit::singleline(&mut state.batch.queue)
@@ -431,7 +433,7 @@ pub fn show_batch(ui: &mut Ui, state: &mut UiState, queue_names: &[String]) -> O
                 if add.clicked() && enabled {
                     submitted = Some(links);
                 }
-                if ui.button("取消").clicked() {
+                if ui.button(crate::i18n::ts("取消")).clicked() {
                     cancel = true;
                 }
             });
@@ -538,7 +540,7 @@ pub fn show_shortcuts(ui: &mut Ui, state: &mut UiState) {
             ],
         ),
     ];
-    egui::Window::new("键盘快捷键")
+    egui::Window::new(crate::i18n::ts("键盘快捷键"))
         .open(&mut open)
         .resizable(false)
         .collapsible(false)

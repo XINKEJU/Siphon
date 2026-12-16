@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod format;
+pub mod i18n;
 pub mod icons;
 pub mod model;
 pub mod preferences;

@@ -18,7 +18,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) -> Vec<Action> {
     let mut actions = Vec::new();
     let p = theme::pal(ui);
     let mut open = true;
-    egui::Window::new("队列")
+    egui::Window::new(crate::i18n::ts("队列"))
         .open(&mut open)
         .collapsible(false)
         .resizable(true)

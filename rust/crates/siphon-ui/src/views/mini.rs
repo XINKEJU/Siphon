@@ -314,10 +314,11 @@ fn overall(ui: &mut Ui, snapshot: &MiniSnapshot, p: &theme::Palette) {
             ("下载中", snapshot.active, p.accent),
             ("等待", snapshot.waiting, p.muted),
             ("暂停", snapshot.paused, p.warning),
-            ("完成", snapshot.done, p.success),
+            (crate::i18n::ts("完成"), snapshot.done, p.success),
             ("出错", snapshot.failed, p.danger),
         ] {
-            if value == 0 && !matches!(label, "下载中" | "完成") {
+            if value == 0 && label != crate::i18n::ts("下载中") && label != crate::i18n::ts("完成")
+            {
                 continue;
             }
             ui.label(
