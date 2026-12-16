@@ -28,6 +28,7 @@
 //! 符号链接一律拒绝覆盖：`credentials.json` 指向别处时写进去等于把秘密写到
 //! 用户没预期的地方（令牌文件 `local_auth::write_token_file` 同一条规则）。
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +54,12 @@ pub struct Credentials {
     /// 那样可以放进 `config.json`。
     #[serde(default)]
     pub site_logins: Vec<SiteLogin>,
+    /// debrid 服务商 API token，键是 `DebridProvider::id()`（如 `real-debrid`）。
+    ///
+    /// token 是秘密，和 S3 Secret / 代理密码一起落在 0600 的 credentials.json，
+    /// 绝不进 config.json 或 tasks.json。空串表示未配置该服务商。
+    #[serde(default)]
+    pub debrid_tokens: BTreeMap<String, String>,
 }
 
 /// 一条 HTTP Basic 站点凭据（落在 0600 的 `credentials.json` 里）。
@@ -95,6 +102,10 @@ impl Credentials {
         self.s3_secret_key.trim().is_empty()
             && self.proxy_password.is_empty()
             && self.site_logins.is_empty()
+            && self
+                .debrid_tokens
+                .values()
+                .all(|token| token.trim().is_empty())
     }
 
     /// 去掉首尾空白后的副本。密码只去掉首尾空白：中间的空格是密码的一部分。
@@ -111,6 +122,12 @@ impl Credentials {
                     password: login.password.clone(),
                 })
                 .filter(|login| !login.host.is_empty())
+                .collect(),
+            debrid_tokens: self
+                .debrid_tokens
+                .iter()
+                .map(|(id, token)| (id.trim().to_string(), token.trim().to_string()))
+                .filter(|(id, _)| !id.is_empty())
                 .collect(),
         }
     }
@@ -336,5 +353,31 @@ mod tests {
         assert_eq!(back.site_logins[0].username, "alice");
         // 密码只去首尾空白，中间空格保留。
         assert_eq!(back.site_logins[0].password, " p@ss word ");
+    }
+
+    #[test]
+    fn debrid_tokens_survive_a_save_load_round_trip() {
+        let dir = temp();
+        let path = path_in(dir.path());
+        let creds = Credentials {
+            debrid_tokens: BTreeMap::from([
+                ("real-debrid".into(), "  tok-abc  ".into()),
+                ("torbox".into(), "tok-xyz".into()),
+            ]),
+            ..Default::default()
+        };
+        save(&path, &creds).expect("save");
+        let back = load(&path);
+        // token 只去首尾空白（中间字符原样）。
+        assert_eq!(back.debrid_tokens.get("real-debrid").unwrap(), "tok-abc");
+        assert_eq!(back.debrid_tokens.get("torbox").unwrap(), "tok-xyz");
+        assert!(!back.is_empty(), "有 token 就不是空凭据");
+        // token 不落进明文 config：这里只看凭据文件本身是 0600（unix）。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "凭据文件必须 0600");
+        }
     }
 }

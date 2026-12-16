@@ -392,6 +392,28 @@ pub struct ConfigView {
     /// `clearCookies` 动作键。只是计数，不含 Cookie 值本身。
     #[serde(default)]
     pub cookie_hosts: usize,
+    /// debrid 服务商 token 配置状态（只报「有没有」，不回显 token）。
+    #[serde(default)]
+    pub debrid_tokens: Vec<DebridTokenView>,
+}
+
+/// 全部 debrid 服务商的 `(id, 展示名, 注册页)`，UI 下拉与凭据校验共用一份名单。
+pub const DEBRID_PROVIDERS: [(&str, &str, &str); 5] = [
+    ("real-debrid", "Real-Debrid", "https://real-debrid.com"),
+    ("alldebrid", "AllDebrid", "https://alldebrid.com"),
+    ("premiumize", "Premiumize", "https://premiumize.me"),
+    ("torbox", "TorBox", "https://torbox.app"),
+    ("mega-debrid", "Mega-Debrid", "https://www.mega-debrid.eu"),
+];
+
+/// `/config` 里的一条 debrid token 状态（不含 token 本身）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DebridTokenView {
+    /// 服务商 id（`real-debrid` / `alldebrid` / `premiumize` / `torbox` / `mega-debrid`）。
+    pub provider_id: String,
+    /// token 是否已保存（token 本身永不回显）。
+    pub secret_set: bool,
 }
 
 /// `/config` 里的一条站点登录（不含密码）。

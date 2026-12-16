@@ -39,6 +39,7 @@ pub mod base64;
 pub mod cn_l;
 pub mod content_disposition;
 pub mod credential_scope;
+pub mod debrid;
 pub mod detect;
 pub mod github_mirror;
 pub mod inflate;

@@ -310,6 +310,9 @@ impl SiphonApp {
                 .collect();
             raw["siteLogins"] = json!(rows);
         }
+        if let Some(debrid) = patch.debrid_tokens {
+            raw["debridTokens"] = json!(debrid);
+        }
         if let Some(gateway) = patch.ipfs_gateway {
             raw["ipfsGateway"] = json!(gateway);
         }

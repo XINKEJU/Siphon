@@ -65,6 +65,7 @@ pub mod bt;
 pub mod control_backend;
 pub mod cookie_jar;
 pub mod credentials;
+pub mod debrid_service;
 pub mod fetch;
 pub mod manager;
 pub mod naming;

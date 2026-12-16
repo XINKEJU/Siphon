@@ -599,6 +599,8 @@ pub struct SettingsDialog {
     pub site_logins: Vec<SiteLoginDraft>,
     /// Cookie 罐已缓存的主机数（只读，后端 `GET /config` 给）。
     pub cookie_hosts: usize,
+    /// debrid token 草稿：键是 provider id，值是密码框文本（空 = 不改动）。
+    pub debrid_tokens: BTreeMap<String, DebridTokenDraft>,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
     pub notes: Vec<String>,
     pub error: String,
@@ -614,6 +616,17 @@ pub struct SiteLoginDraft {
     /// 后端是否已有密码（决定是否显示「清除」勾选框）。
     pub secret_set: bool,
     /// 勾上 = 清掉已保存的密码。
+    pub clear_secret: bool,
+}
+
+/// debrid token 的 UI 草稿：token 框永不回填，只显示「已保存」与清除勾选。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DebridTokenDraft {
+    /// token 输入框：空串 = 保持原值。
+    pub token: String,
+    /// 后端是否已有 token。
+    pub secret_set: bool,
+    /// 勾上 = 清除已保存的 token。
     pub clear_secret: bool,
 }
 
@@ -664,6 +677,25 @@ impl SettingsDialog {
                 clear_secret: false,
             })
             .collect();
+        // debrid：为全部服务商建空草稿，只把后端报告「已保存」的标记出来。
+        // token 永不回填到输入框。
+        self.debrid_tokens = siphon_api::control::DEBRID_PROVIDERS
+            .iter()
+            .map(|(id, _, _)| {
+                let secret_set = config
+                    .debrid_tokens
+                    .iter()
+                    .any(|view| view.provider_id.eq_ignore_ascii_case(id) && view.secret_set);
+                (
+                    (*id).to_string(),
+                    DebridTokenDraft {
+                        token: String::new(),
+                        secret_set,
+                        clear_secret: false,
+                    },
+                )
+            })
+            .collect();
         self.cookie_hosts = config.cookie_hosts;
         self.notes.clear();
         self.error.clear();
@@ -696,6 +728,9 @@ pub struct ConfigPatch {
     pub site_rules: Option<Vec<siphon_api::control::SiteRule>>,
     /// 站点登录整表；每条的 password 只在输入或勾清除时才带。
     pub site_logins: Option<Vec<SiteLoginPatch>>,
+    /// debrid token 增量：键是 provider id，值是 token（空串 = 清除）。
+    /// 只带用户实际输入或勾了清除的服务商。
+    pub debrid_tokens: Option<BTreeMap<String, String>>,
 }
 
 /// `/config` 的一条站点登录增量。
@@ -859,6 +894,20 @@ pub fn build_config_patch(
                 })
                 .collect(),
         );
+    }
+    // ---- debrid token ----
+    // 只带用户输入了新 token 或勾了清除的服务商；空框且没勾清除 = 不碰。
+    let mut debrid = BTreeMap::new();
+    for (id, draft_token) in &draft.debrid_tokens {
+        if !draft_token.token.trim().is_empty() {
+            debrid.insert(id.clone(), draft_token.token.trim().to_string());
+        } else if draft_token.clear_secret && draft_token.secret_set {
+            // 空串 = 后端清除该服务商的 token。
+            debrid.insert(id.clone(), String::new());
+        }
+    }
+    if !debrid.is_empty() {
+        patch.debrid_tokens = Some(debrid);
     }
     // ---- 协议网关 ----
     let ipfs = draft.ipfs_gateway.trim().trim_end_matches('/');
@@ -1908,6 +1957,50 @@ mod tests {
         let mut draft = SettingsDialog::default();
         draft.reload(&current);
         assert_eq!(draft.cookie_hosts, 3);
+    }
+
+    #[test]
+    fn debrid_tokens_are_marked_and_only_changed_ones_are_submitted() {
+        let mut current = config("/d", 2, "");
+        current.debrid_tokens = vec![siphon_api::control::DebridTokenView {
+            provider_id: "real-debrid".into(),
+            secret_set: true,
+        }];
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+
+        // 5 家都有草稿；已配置那家标记 secret_set，token 框永远空。
+        assert_eq!(draft.debrid_tokens.len(), 5);
+        assert!(draft.debrid_tokens["real-debrid"].secret_set);
+        assert!(draft.debrid_tokens["real-debrid"].token.is_empty());
+        assert!(!draft.debrid_tokens["torbox"].secret_set);
+
+        // 没改任何 token → patch 不带 debridTokens。
+        assert!(
+            build_config_patch(&draft, &current)
+                .unwrap()
+                .debrid_tokens
+                .is_none()
+        );
+
+        // 给 torbox 输入 token → 只带它一家。
+        draft.debrid_tokens.get_mut("torbox").unwrap().token = " tok ".into();
+        let patch = build_config_patch(&draft, &current).unwrap();
+        let debrid = patch.debrid_tokens.expect("应下发 debridTokens");
+        assert_eq!(debrid.len(), 1);
+        assert_eq!(debrid.get("torbox").unwrap(), "tok");
+
+        // 勾选清除已保存的 real-debrid → 空串意图也被带上。
+        draft
+            .debrid_tokens
+            .get_mut("real-debrid")
+            .unwrap()
+            .clear_secret = true;
+        let debrid = build_config_patch(&draft, &current)
+            .unwrap()
+            .debrid_tokens
+            .unwrap();
+        assert_eq!(debrid.get("real-debrid").unwrap(), "");
     }
 
     fn update_info(version: &str, sha: Option<String>) -> siphon_update::UpdateInfo {

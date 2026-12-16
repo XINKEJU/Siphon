@@ -108,6 +108,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     gateway_section(ui, &mut state.settings, &p);
                     site_rules_section(ui, &mut state.settings, &mut action, &p);
                     site_logins_section(ui, &mut state.settings, &p);
+                    debrid_section(ui, &mut state.settings, &mut action, &p);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         let save = ui.add(
@@ -622,6 +623,60 @@ fn site_logins_section(
     }
     ui.label(
         RichText::new("命中站点的请求会预置 Authorization: Basic（与 curl --netrc 同模型），密码只存本机 0600 凭据文件。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+}
+
+/// debrid：付费网盘服务商的 API token。token 框永不回填，只显示「已保存」与清除勾选。
+fn debrid_section(
+    ui: &mut Ui,
+    settings: &mut crate::model::SettingsDialog,
+    action: &mut Option<SettingsAction>,
+    p: &theme::Palette,
+) {
+    section(
+        ui,
+        "网盘解析（Debrid）",
+        Some("付费链接转直链 · 改完点保存"),
+        p,
+    );
+    for (id, display, signup) in siphon_api::control::DEBRID_PROVIDERS {
+        // 草稿在 reload 时为全部服务商建档；老快照若缺条目，这里补一个默认值。
+        let draft = settings.debrid_tokens.entry(id.to_string()).or_default();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new((*display).to_string())
+                    .font(theme::strong())
+                    .color(p.text),
+            );
+            if ui.link("获取 Token").clicked() {
+                *action = Some(SettingsAction::OpenUrl(signup.to_string()));
+            }
+            if draft.secret_set {
+                ui.label(
+                    RichText::new("已保存")
+                        .font(theme::small())
+                        .color(p.success),
+                );
+            }
+        });
+        ui.add(
+            egui::TextEdit::singleline(&mut draft.token)
+                .password(true)
+                .hint_text(if draft.secret_set {
+                    "已保存，留空表示不改；勾选清除可移除"
+                } else {
+                    "填入 API Token，写入 0600 凭据文件"
+                })
+                .desired_width(f32::INFINITY),
+        );
+        if draft.secret_set {
+            ui.checkbox(&mut draft.clear_secret, "清除已保存的 Token");
+        }
+    }
+    ui.label(
+        RichText::new("Token 只存本机 0600 凭据文件，GET /config 只回「是否已保存」，不回显明文。")
             .font(theme::small())
             .color(p.faint),
     );

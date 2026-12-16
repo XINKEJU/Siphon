@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-16 第 19 轮（UI 长尾：序列生成器 + 9 套强调色主题）。第 15–18 轮的完整记录见 `BACKEND-ROADMAP.md` 与 `windows/HANDOFF.md` §9。
+> 更新：2026-12-16 第 20 轮（debrid 解析基座：5 家协议 + 网络层 + 0600 凭据 + 设置页）。第 15–19 轮的完整记录见 `BACKEND-ROADMAP.md` 与 `windows/HANDOFF.md` §9。
 
 ## 0. 结论
 
@@ -199,8 +199,16 @@
       落 `ui-preferences.json`、老偏好回落默认蓝；见 C4。自定义配色 / pywal 仍未做
 - [ ] 图片缩略图（第 19 轮评估维持不做）：需 `image` 解码 crate + 纹理缓存，与体积优先冲突；
       macOS 用系统 NSImage 零成本，跨平台无等价 API。当前用分类色类型图标代替
-- [ ] 归档 / 视频对话框、debrid（5 家）、link grabber：需外部解码器（unrar/7z/ffmpeg）与站点
-      API 凭据，跨平台重依赖，超出体积优先口径。见第 20 轮评估
+- [x] debrid 解析基座（第 20 轮）：`siphon-protocols::debrid` 5 家服务商请求构造 + 应答解析
+      （Bearer token + 表单，纯逻辑零新依赖），`siphon-runtime::debrid_service` 用 workspace 已有
+      ureq 发请求（真 socket 测试验 Bearer 头 / 表单编码 / 401→Unauthorized）；token 落 0600
+      `credentials.json` 的 `debridTokens`，`GET /config` 只报 providerId + secretSet 不回显，
+      设置页「网盘解析（Debrid）」5 家密码框 + 获取 Token 链接。协议层/契约层名单一致性有守卫。
+      **未接线**：自动 unrestrict（付费链接提交时自动转直链）需识别托管商并按 token 解析，
+      没有真实 token 无法端到端验证，留待有凭据环境接；`debrid_service` 已备 `unrestrict()`。
+- [ ] link grabber / 扩展生态：macOS 侧是浏览器扩展（CRX）+ 安装/诊断面板，属平台集成，
+      Rust 端无对应扩展二进制；剪贴板监听由扩展完成，非 Rust 端能独立补齐
+- [ ] 归档 / 视频对话框：需外部解码器（unrar/7z/ffmpeg），跨平台重依赖，超出体积优先口径
 - [ ] i18n 接入 egui：UI 全中文硬编码，`rust/keys/` 已备但未接（macOS 92 语言 / 697 键）
 - [ ] D5 远程 HTTPS（已暂缓，先决条件 TOFU 指纹校验 + 安全评审不成立）
 - [ ] 逐连接明细：连接数已在 `TorrentDetail.peers`，逐连接详情的 UI 呈现未做

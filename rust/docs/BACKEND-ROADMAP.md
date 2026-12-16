@@ -584,3 +584,45 @@
 - **评估为不做的项**（记入 GAP）：图片缩略图（`image` crate + 纹理缓存，与「关闭 wgpu 省
   34–73 MB」的体积优先冲突；macOS 用 NSImage 零成本，跨平台无等价 API）；归档/视频对话框、
   debrid、link grabber（外部解码器 unrar/7z/ffmpeg + 站点 API 凭据，重依赖）。
+
+---
+
+## 第 20 轮（2026-12-16）：debrid 解析基座（5 家服务商）
+
+### 交付
+
+- **协议层** `siphon-protocols::debrid`：5 家服务商（Real-Debrid / AllDebrid / Premiumize /
+  TorBox / Mega-Debrid）的 `unrestrict_request` / `account_request` 请求构造与
+  `parse_unrestrict` / `parse_account` 应答解析，纯逻辑、零新依赖。移植自 macOS
+  `Managers/DebridService.swift`（446 行）：各家的端点、Bearer 头、表单字段名、成功判据
+  逐一对齐；表单值先解码再按 RFC3986 编一层，避免双重编码。HTTP 状态映射对齐
+  （401/403→Unauthorized、429→QuotaExceeded）。6 项单测覆盖 id 往返 / 编码 / 5 家成功与
+  错误路径 / 账户 / 路径末段文件名。
+- **网络层** `siphon-runtime::debrid_service`：`unrestrict()` / `account()` 用 workspace
+  已有的 ureq 发请求（不新增 TLS 栈），token 只在内存参数中传给请求头。
+  `target_url` 参数供测试把端点指向本地 mock server。3 项真 socket 测试：Bearer 头与
+  表单体确实发出、401 归类为 Unauthorized、空 token 在联网前拒绝。
+- **凭据**：`credentials.json` 加 `debrid_tokens`（BTreeMap<providerId,token>），沿用 0600 +
+  原子写 + 拒符号链接；`is_empty` / `trimmed` 同步。`POST /config` 的 `debridTokens` 动作键
+  整表增量配置（空串 = 清除，未知 id 报 `invalid_params`），`GET /config` 只回
+  `debridTokens: [{providerId, secretSet}]`，**从不回显 token**（回环控制面同时服务扩展）。
+- **契约层**：`DEBRID_PROVIDERS` 常量（id/展示名/注册页）由 UI 下拉、凭据校验、控制面共用；
+  协议层与契约层名单一致性有守卫测试（防漂移）。
+- **UI**：设置页新增「网盘解析（Debrid）」分节——5 家各一个密码框（永不回填）、
+  「已保存」标记、清除勾选、获取 Token 链接；只提交用户输入或勾选清除的服务商。
+
+### 验证
+
+- fmt / clippy `-D warnings` / `cargo test --workspace` 全绿。
+- 真机（headless 端口 19019）：初始 `debridTokens=[]` → 配置两家后 GET /config 只回两条
+  `{secretSet:true}` 且响应全文无明文 token → `credentials.json` 为 0600 且含真 token →
+  空串清除一家后另一家保留 → 未知 id 返回 `{"ok":false,"code":"invalid_params"}`。
+
+### 已知边界（记入 GAP §6 P2）
+
+- **自动 unrestrict 未接线**：付费链接提交时自动识别托管商并按 token 转直链需要真实
+  token 才能端到端验证，本机不具备。`debrid_service::unrestrict()` 已备好，留待有凭据
+  环境接 `add_url` 预解析路径。
+- **link grabber / 扩展生态不做**：macOS 侧是浏览器扩展（CRX）+ 安装/诊断面板，属平台
+  集成；剪贴板监听由扩展完成，非 Rust 端能独立补齐。
+- **归档 / 视频对话框不做**：需 unrar/7z/ffmpeg 外部解码器，跨平台重依赖，超出体积优先口径。

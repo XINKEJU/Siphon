@@ -511,6 +511,21 @@ impl ControlBackend for ControlFace {
                 })
                 .collect(),
             cookie_hosts: self.manager.cookie_host_count(),
+            // 只报「哪几家配了 token」，绝不回显 token 本身：回环控制面同时
+            // 服务浏览器扩展，GET /config 不该把长期凭据带走。
+            debrid_tokens: siphon_protocols::debrid::DebridProvider::ALL
+                .into_iter()
+                .filter(|provider| {
+                    credentials
+                        .debrid_tokens
+                        .get(provider.id())
+                        .is_some_and(|token| !token.trim().is_empty())
+                })
+                .map(|provider| siphon_api::control::DebridTokenView {
+                    provider_id: provider.id().to_string(),
+                    secret_set: true,
+                })
+                .collect(),
         }
     }
 
@@ -662,6 +677,33 @@ impl ControlBackend for ControlFace {
         let credentials_path = crate::credentials::path_in(&self.manager.directory());
         let mut credentials = crate::credentials::load(&credentials_path);
         let mut secrets_changed = false;
+
+        // ---- debrid token（按服务商整表替换）----
+        // 对象是 {providerId: token}：不给的服务商保持原值，给空串 = 清除该服务商。
+        // token 只进 0600 的 credentials.json，绝不回显、也不下发到 manager 内存表
+        // （解析请求发生时再按需读取，避免长期密钥常驻任务路径）。
+        if let Some(value) = patch.get("debridTokens") {
+            let Some(object) = value.as_object() else {
+                return Err("debridTokens 必须是对象（providerId: token）".to_string());
+            };
+            for (id, token) in object {
+                let provider = siphon_protocols::debrid::DebridProvider::from_id(id)
+                    .ok_or_else(|| format!("未知的 debrid 服务商：{id}"))?;
+                let text = match token {
+                    Value::String(text) => text.trim().to_string(),
+                    Value::Null => String::new(),
+                    _ => return Err(format!("debridTokens.{id} 必须是字符串或 null")),
+                };
+                if text.is_empty() {
+                    credentials.debrid_tokens.remove(provider.id());
+                } else {
+                    credentials
+                        .debrid_tokens
+                        .insert(provider.id().to_string(), text);
+                }
+            }
+            secrets_changed = true;
+        }
 
         // ---- 站点登录（整表替换）----
         // 每条 {host, username, password?}：password 不给 = 保留同 host 旧条目的密码，
@@ -1521,6 +1563,70 @@ mod tests {
             late_finished,
             crate::manager::parse_iso_epoch("2026-06-01T00:00:00Z").unwrap() * 1000
         );
+    }
+
+    /// 协议层的 provider 名单与契约层 DEBRID_PROVIDERS 必须同 id 同序 —— 设置页
+    /// 下拉、凭据校验、网络调用共用这份名单，漂移会让用户配的 token 对不上号。
+    #[test]
+    fn debrid_provider_lists_match_between_protocol_and_contract() {
+        let protocol: Vec<&str> = siphon_protocols::debrid::DebridProvider::ALL
+            .into_iter()
+            .map(|p| p.id())
+            .collect();
+        let contract: Vec<&str> = siphon_api::control::DEBRID_PROVIDERS
+            .iter()
+            .map(|(id, _, _)| *id)
+            .collect();
+        assert_eq!(
+            protocol, contract,
+            "protocol 与 contract 的 debrid 名单漂移了"
+        );
+    }
+
+    /// debrid token 经 POST /config 写进 0600 凭据，GET /config 只报 secretSet 不回显。
+    #[test]
+    fn debrid_tokens_are_persisted_and_never_echoed() {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let config = crate::ManagerConfig::new(dir.clone());
+        let (manager, _) =
+            DownloadManager::open(config, crate::adapters::default_registry(None)).unwrap();
+        let manager = Arc::new(manager);
+        let face = ControlFace::new(Arc::clone(&manager));
+
+        // 初始：没有任何 debrid token。
+        assert!(face.config().debrid_tokens.is_empty());
+
+        // 写入两家 token。
+        let outcome = face
+            .set_config(&serde_json::json!({
+                "debridTokens": {"real-debrid": "  tok-rd  ", "torbox": "tok-tb"}
+            }))
+            .unwrap();
+        let tokens = &outcome.config.debrid_tokens;
+        assert_eq!(tokens.len(), 2, "两家都应报 secretSet");
+        assert!(tokens.iter().all(|view| view.secret_set));
+        assert!(
+            tokens
+                .iter()
+                .all(|view| !format!("{view:?}").contains("tok-rd")
+                    && !format!("{view:?}").contains("tok-tb")),
+            "视图绝不能回显 token"
+        );
+
+        // 0600 凭据文件里有真 token（去首尾空白）。
+        let path = crate::credentials::path_in(&dir);
+        let saved = crate::credentials::load(&path);
+        assert_eq!(saved.debrid_tokens.get("real-debrid").unwrap(), "tok-rd");
+        assert_eq!(saved.debrid_tokens.get("torbox").unwrap(), "tok-tb");
+
+        // 空串清除一家，另一家保留。
+        face.set_config(&serde_json::json!({
+            "debridTokens": {"torbox": ""}
+        }))
+        .unwrap();
+        let after = crate::credentials::load(&path);
+        assert!(!after.debrid_tokens.contains_key("torbox"));
+        assert_eq!(after.debrid_tokens.get("real-debrid").unwrap(), "tok-rd");
     }
 
     /// 生命周期事件只在单条详情带出，列表不带（避免 payload 膨胀）。

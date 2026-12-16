@@ -369,13 +369,18 @@ archive/windows-native（百分号编码成 archive%2Fwindows-native）当成新
 | 16 | `POST /add` | 顶层 `private: true` | 隐私窗口任务：其 Cookie 只留内存、不落盘；`options` 里注入 `siphon.private=1`（控制键，不发成 HTTP 头） |
 | 17 | `GET /tasks/{id}` | `task.events: [{at, text}]`（newest-first，最多 30 条） | 生命周期事件流；**列表 `GET /tasks` 不带此字段**（避免 payload 膨胀） |
 | 18 | `GET /recent` | 排序改为按 `completedAt` 倒序（此前按加入时间）；`finished` 用真实完成时刻而非查询时刻 | 「最近下载」的顺序与时间更准确 |
+| 19 | — | 纯 GUI 偏好（9 套强调色）落 `ui-preferences.json`，不进控制面 | 无契约变化 |
+| 20 | `GET /config` | `config.debridTokens: [{providerId, secretSet}]`（只读状态，不回显 token） | debrid 服务商 token 是否已配置 |
+| 20 | `POST /config` | 动作键 `debridTokens: {providerId: token}`（空串 = 清除，未知 id 报 `invalid_params`） | token 只进 0600 `credentials.json`；`GET /config` 不能带走明文 |
 
 落地文件（Rust 侧，供对照）：`rust/crates/siphon-api/src/control.rs`（契约结构）、
-`rust/crates/siphon-runtime/src/{control_backend,manager,task_events,cookie_jar,options}.rs`、
-`rust/crates/siphon-ui/src/views/settings.rs`（Cookie 页入口）与 `detail_tabs.rs`（事件 tab）。
+`rust/crates/siphon-runtime/src/{control_backend,manager,task_events,cookie_jar,options,debrid_service}.rs`、
+`rust/crates/siphon-protocols/src/debrid.rs`（5 家协议解析）、
+`rust/crates/siphon-ui/src/views/settings.rs`（Cookie / Debrid / 主题入口）与 `detail_tabs.rs`（事件 tab）。
 
 磁盘文件权限口径（三端建议对齐）：`config.json` / `credentials.json` / `cookies.json` /
 `task-events.jsonl` 在 Rust 端均为 **0600 + 原子写 + 拒符号链接**；
 `tasks.json` 保持 0644（不含任何凭据）。私密任务的 `cookie` / `authorization`
 在写 `tasks.json` 前必须剥离（`shared/contracts/task-record.v1.json` 的
-`x-siphon-rules.private-tasks` 已有此约束）。
+`x-siphon-rules.private-tasks` 已有此约束）。debrid token 与站点登录密码同属秘密，
+只进 0600 `credentials.json`；`GET /config` 对这三类秘密一律只回 `secretSet` 布尔值。
