@@ -139,10 +139,40 @@ pub fn load(path: &Path) -> Option<PersistedSettings> {
 }
 
 /// 写设置。临时文件与目标同目录，rename 在同一文件系统内是原子的。
+///
+/// 权限 **0600**：第 12 轮起站点规则的自定义头（`extraHeaders`）落在这个文件里，
+/// 用户写进来的值可能是防盗链 Cookie / Bearer token。0644 会让本机其他用户读到，
+/// 与 `credentials.json` 守秘密的口径不一致，因此这里一并对齐到 0600。
+/// 同时拒符号链接：不跟随别人的链接写到别处。
 pub fn save(path: &Path, settings: &PersistedSettings) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "配置文件是符号链接，拒绝覆盖",
+        ));
+    }
     let bytes = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, bytes)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // 已存在的 `.tmp` 可能带着旧权限：mode() 只对新建文件生效。
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    use std::io::Write as _;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, path)
 }
 
@@ -447,5 +477,34 @@ mod tests {
             "临时文件必须已 rename 掉"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 站点规则自定义头会落进 config.json，权限必须是 0600（第 16 轮）。
+    #[cfg(unix)]
+    #[test]
+    fn saved_config_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = test_path("owner-only");
+        save(&path, &PersistedSettings::default()).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "config.json 必须是 0600，实际 {mode:o}");
+        // 已存在的目标被重新写入后仍是 0600（不能因 truncate 放宽权限）。
+        save(&path, &PersistedSettings::default()).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 符号链接一律拒绝覆盖（与 credentials / cookie_jar 同口径）。
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_a_symlink_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.json");
+        let link = dir.path().join("config.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = save(&link, &PersistedSettings::default()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!target.exists(), "不能跟着符号链接写到别处");
     }
 }

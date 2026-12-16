@@ -13,16 +13,39 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+/// 隐私窗口标记键（来自浏览器扩展的 `private` 字段，与 macOS `Siphon.Private` 同键名）。
+///
+/// 值是 `"1"` 时这条任务来自隐私窗口：它带的 Cookie 永远不进持久 Cookie 罐
+/// （见 `DownloadManager::add_url`），实现 macOS「私密任务的 Cookie 不落盘」的语义。
+/// 这是**控制键**，不会被当作 HTTP 头发出去。
+pub const PRIVATE_OPTION_KEY: &str = "siphon.private";
+
 /// `options` 里属于「工具/调度参数」而非请求头的键。
 ///
 /// - `dir` / `out`：落点与文件名（aria2 兼容层）。
 /// - `mirrors` / `checksum`：额外镜像源与校验和。
 /// - `category` / `queue` / `paused`：调度参数，来自控制面 `/add` 的请求体。
+/// - `siphon.private`：隐私窗口标记（见 [`PRIVATE_OPTION_KEY`]）。
 ///
 /// 判定大小写不敏感：`Out` 与 `out` 都是控制键。
-pub const CONTROL_OPTION_KEYS: [&str; 7] = [
-    "dir", "out", "mirrors", "checksum", "category", "queue", "paused",
+pub const CONTROL_OPTION_KEYS: [&str; 8] = [
+    "dir",
+    "out",
+    "mirrors",
+    "checksum",
+    "category",
+    "queue",
+    "paused",
+    PRIVATE_OPTION_KEY,
 ];
+
+/// 这条任务的 options 是否标记为「隐私窗口」。大小写不敏感（键可能来自
+/// macOS 契约的 `Siphon.Private` 或 Rust 侧写入的小写形式）。
+pub fn is_private(options: &BTreeMap<String, String>) -> bool {
+    options
+        .iter()
+        .any(|(key, value)| key.eq_ignore_ascii_case(PRIVATE_OPTION_KEY) && value == "1")
+}
 
 /// 六个有规范大小写的常见请求头（键为小写，值为对外发送时用的名字）。
 ///

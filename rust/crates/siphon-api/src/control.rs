@@ -133,6 +133,22 @@ impl AddRequest {
         if paused {
             options.insert("paused".to_string(), "1".to_string());
         }
+        // 隐私窗口：扩展把 `private`（macOS 契约里也叫 privateWindow）作为顶层
+        // 布尔字段交上来。写成与 macOS `Siphon.Private` 同名的控制键，manager
+        // 据此让这条任务带的 Cookie 不进持久罐子（不落盘）。它不是 HTTP 头，
+        // 由 siphon-core::options 的 CONTROL_OPTION_KEYS 挡住，不会发给服务器。
+        let private = self
+            .raw
+            .get("private")
+            .or_else(|| self.raw.get("privateWindow"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if private {
+            options.insert(
+                siphon_core::options::PRIVATE_OPTION_KEY.to_string(),
+                "1".to_string(),
+            );
+        }
         if let Some(mirrors) = self
             .raw
             .get("mirrors")

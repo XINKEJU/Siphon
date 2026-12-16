@@ -308,12 +308,19 @@ fn apply_cookie_credential(
     task: &mut EngineTask,
     record: &TaskRecord,
     jar: &crate::cookie_jar::CookieJar,
+    private_cookie: Option<&str>,
 ) {
     if task
         .headers
         .iter()
         .any(|(key, _)| key.eq_ignore_ascii_case("cookie"))
     {
+        return;
+    }
+    // 隐私窗口的 Cookie 只在这张**内存表**里，从不进罐子/磁盘。优先用它。
+    if let Some(cookie) = private_cookie.filter(|value| !value.is_empty()) {
+        task.headers
+            .push(("Cookie".to_string(), cookie.to_string()));
         return;
     }
     let Ok(uri) = siphon_protocols::Uri::parse(&record.source) else {
@@ -372,6 +379,10 @@ struct Inner {
     /// 与实际生效值分开记，是为了「只在真变化时才动手」：UI 滑块拖一次会连发
     /// 十几个全局限速设置，每次都去热改一遍运行中的传输等于反复重置令牌桶。
     applied: BTreeMap<TaskId, Option<i64>>,
+    /// 隐私窗口任务自带的 Cookie，**仅内存**：不进持久罐子、不落 `tasks.json`、
+    /// 不落 `cookies.json`。提交期按任务 id 取出来注入，任务删除即清除。
+    /// 对齐 macOS「私密任务的 Cookie 永不落盘」（`DownloadTask.isPrivate`）。
+    private_cookies: BTreeMap<TaskId, String>,
 }
 
 /// 一次限速热更新的结果。
@@ -485,6 +496,7 @@ impl DownloadManager {
             proxy: config.proxy,
             proxy_configured: false,
             applied: BTreeMap::new(),
+            private_cookies: BTreeMap::new(),
         };
         let manager = Arc::new(Self {
             inner: Mutex::new(inner),
@@ -693,7 +705,14 @@ impl DownloadManager {
             // 的分片、镜像、重定向后的落点），那些请求没有浏览器替它们带
             // Cookie。罐子按**精确主机**存 —— host-only 的 Cookie 不漏给兄弟
             // 子域（与 macOS `CookieJar` 同口径）。
-            if let Some(cookie) = explicit_cookie(options)
+            //
+            // 隐私窗口例外：`Siphon.Private=1` 的任务自带的 Cookie **不进罐子**，
+            // 因此不落 0600 的 cookies.json，也不会被后续同主机的任务复用 ——
+            // 对齐 macOS「私密任务的 Cookie 永不落盘」（DownloadTask.isPrivate）。
+            // 这条任务自己的 Cookie 仍在 `options["cookie"]` 里，随本次请求的
+            // headers 送达，不影响它自己下载。
+            if !siphon_core::options::is_private(options)
+                && let Some(cookie) = explicit_cookie(options)
                 && let Ok(parsed) = siphon_protocols::Uri::parse(url)
             {
                 self.cookie_jar.ingest(cookie, parsed.host());
@@ -826,7 +845,7 @@ impl DownloadManager {
                 .map(|value| value.trim())
                 .filter(|value| !value.is_empty());
 
-            for req in requests {
+            for mut req in requests {
                 let id = fresh_id(&ids);
                 ids.insert(id.clone());
                 let base_name = requested_out
@@ -883,6 +902,21 @@ impl DownloadManager {
                 }
                 // `origin` 是用户粘贴的原文：适配器给的是短命直链，重试要重新解析。
                 record.origin = Some(req.origin);
+                // 隐私窗口：把 Cookie 从任务选项里摘出来存进**仅内存**的表。
+                // 这样它既不落 `tasks.json`（0644），也不进持久 Cookie 罐
+                // （罐子在前面 ingest 时已按私密标记跳过）；提交期按 id 注入。
+                // 任务删除时一并清除，不留隐私残留。
+                if siphon_core::options::is_private(&req.options)
+                    && let Some((key, cookie)) = req
+                        .options
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+                {
+                    let cookie = cookie.clone();
+                    let key = key.clone();
+                    inner.private_cookies.insert(id.clone(), cookie);
+                    req.options.remove(&key);
+                }
                 if !req.options.is_empty() {
                     record.options = Some(req.options);
                 }
@@ -1027,7 +1061,12 @@ impl DownloadManager {
                     apply_site_credential(&mut task, record, &inner.site_logins);
                     // Cookie 罐同理：罐子里的值也不进任务选项（`tasks.json` 是
                     // 0644），提交时按实际下载的主机现查现用。
-                    apply_cookie_credential(&mut task, record, &cookie_jar);
+                    apply_cookie_credential(
+                        &mut task,
+                        record,
+                        &cookie_jar,
+                        inner.private_cookies.get(&id).map(String::as_str),
+                    );
                     Some((id, task, engine))
                 })
                 .collect();
@@ -1224,6 +1263,7 @@ impl DownloadManager {
         inner.store.remove(id);
         inner.handles.remove(id);
         inner.submitted.remove(id);
+        inner.private_cookies.remove(id);
         inner.dirty = true;
         drop(inner);
         self.created.forget(id);
@@ -2128,5 +2168,90 @@ mod tests {
             Some("Bearer mine"),
             "用户显式给的 Authorization 优先"
         );
+    }
+
+    /// 隐私窗口 Cookie 走仅内存的表，优先于持久罐子（罐子里放的是普通任务的 Cookie）。
+    #[test]
+    fn private_cookie_is_injected_from_memory_and_not_from_the_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = crate::cookie_jar::CookieJar::open(dir.path());
+        jar.ingest("shared=jar-value", "example.com");
+        let record = credential_record("https://example.com/a.zip", None);
+
+        // 普通任务：从罐子取。
+        let mut ordinary = EngineTask::from_record(&record);
+        apply_cookie_credential(&mut ordinary, &record, &jar, None);
+        assert!(
+            ordinary
+                .headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("cookie") && v.contains("jar-value"))
+        );
+
+        // 隐私任务：从内存表取，罐子里的值不出现。
+        let mut private = EngineTask::from_record(&record);
+        apply_cookie_credential(&mut private, &record, &jar, Some("secret=private-value"));
+        let cookie = private
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+            .map(|(_, v)| v.as_str());
+        assert_eq!(cookie, Some("secret=private-value"));
+        assert!(!cookie.unwrap().contains("jar-value"));
+    }
+
+    /// 标记识别大小写不敏感，值为 "1" 才算（与 macOS `Siphon.Private=1` 同）。
+    #[test]
+    fn private_marker_is_case_insensitive_and_requires_one() {
+        use siphon_core::options::is_private;
+        assert!(is_private(&BTreeMap::from([(
+            "SIPHON.PRIVATE".to_string(),
+            "1".to_string()
+        )])));
+        assert!(!is_private(&BTreeMap::from([(
+            "siphon.private".to_string(),
+            "0".to_string()
+        )])));
+        assert!(!is_private(&BTreeMap::from([(
+            "cookie".to_string(),
+            "a=1".to_string()
+        )])));
+    }
+
+    /// 隐私窗口任务：Cookie 既不进持久罐子，也不进 `tasks.json` 的 options。
+    /// 这是第 16 轮的核心安全断言（macOS「私密任务 Cookie 永不落盘」）。
+    fn add_with_options(options: BTreeMap<String, String>) -> (TaskRecord, Arc<DownloadManager>) {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let config = crate::ManagerConfig::new(dir.clone());
+        let (manager, _) =
+            DownloadManager::open(config, crate::adapters::default_registry(None)).expect("open");
+        let ids = manager
+            .add_url("https://example.com/private.bin", &options)
+            .expect("add_url");
+        let record = manager.get(&ids[0]).expect("record").clone();
+        (record, manager)
+    }
+
+    #[test]
+    fn private_task_cookie_never_touches_disk_or_the_jar() {
+        let mut options = BTreeMap::new();
+        options.insert("cookie".to_string(), "secret=incognito".to_string());
+        options.insert("siphon.private".to_string(), "1".to_string());
+        let (record, manager) = add_with_options(options);
+
+        // 不进 tasks.json 的 options。
+        let stored = record.options.as_ref();
+        assert!(
+            stored.is_none_or(|opts| !opts.keys().any(|k| k.eq_ignore_ascii_case("cookie"))),
+            "私密 Cookie 不能写进任务选项（会落 0644 tasks.json）：{stored:?}"
+        );
+        // 不进持久罐子。
+        assert_eq!(manager.cookie_host_count(), 0, "私密 Cookie 不能进持久罐子");
+
+        // 对照：普通任务的 Cookie 会进罐子。
+        let mut plain = BTreeMap::new();
+        plain.insert("cookie".to_string(), "normal=ok".to_string());
+        let (_, manager2) = add_with_options(plain);
+        assert_eq!(manager2.cookie_host_count(), 1);
     }
 }

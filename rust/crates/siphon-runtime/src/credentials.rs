@@ -8,8 +8,11 @@
 //!
 //! | 文件 | 内容 | 权限 |
 //! |---|---|---|
-//! | `config.json` | 端点、区域、Access Key、代理主机端口、模式 | 0644 |
+//! | `config.json` | 端点、区域、Access Key、代理主机端口、模式、站点规则自定义头 | **0600** |
 //! | `credentials.json` | S3 Secret Key、代理密码 | **0600** |
+//!
+//! 两个文件都是 0600：站点规则的自定义头可能含防盗链 Cookie / Bearer，所以
+//! `config.json` 不再按 0644 写（第 16 轮起）。密钥类仍只进 `credentials.json`。
 //!
 //! 控制面的应答里只出现 `secretSet: true/false`，从不回显秘密本身；写入是单向的
 //! （`POST /config` 给空串 = 清除，不给该键 = 保持原值）。
