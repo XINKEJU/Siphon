@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-15 第 13 轮（自定义头进引擎 + 站点凭据不落盘）。
+> 更新：2026-12-16 第 14 轮（按主机 Cookie 罐）。
 
 ## 0. 结论
 
@@ -55,6 +55,7 @@
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
 | C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ✅ 已补「队列」「保存与分类」「协议网关」「网络代理」（第 11 轮），第 12 轮补「站点规则」与「站点登录」：站点规则（Referer / UA / 自定义头 / 文件名前后缀）整表落 `config.json`、控制面读写、`add_url` 补头改名；站点登录（HTTP Basic）存 **0600 `credentials.json`**，`GET /config` 只回 host/username/`secretSet`、不回密码，`add_url` 按 URL 预置 `Authorization: Basic`（curl `--netrc` 同模型），按 host 精确/通配匹配且不跨站泄露 | ✅ | P1 | 见 §6 |
 | C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
+| C5 | 按主机 Cookie 罐 | `CookieJar.swift`：浏览器带的 `Cookie` 按精确主机缓存，扇出请求（分片/镜像/重定向）复用；有界 LRU 200 主机 / 100 条，落 `cookies.json`；「站点与登录」页显示已缓存主机数并可清空 | ✅ 第 14 轮：`siphon-runtime::cookie_jar` 移植同款边界（精确主机 / LRU 200×100 / `path`+`secure`+过期匹配 / CRLF 防护），0600 `cookies.json`（比 macOS 严一档）；`add_url` 提交期按 source 主机 ingest，提交/文件名探测按目标主机现查现带、不落 0644 的 `tasks.json` | ✅ | P1 | 引擎能力已对齐；方法 `cookie_host_count()`/`clear_cookies()` 已备，控制面端点 + 设置页显示未接（见 §6 P2） |
 
 ---
 
@@ -165,6 +166,17 @@
   把 URL 改写成 CDN 直链时，原站凭据被发到了 CDN；现在凭据只发给用户为它配过的那台主机。
   **真机抓包**：匹配主机的 GET 收到 `Authorization: Basic …` + `Referer` + `User-Agent` +
   站点规则自定义头 `X-Token`；`tasks.json` 里**没有**凭据；不匹配主机（localhost）全无。
+- [x] C5 按主机 Cookie 罐（第 14 轮）：浏览器扩展提交时带的 `Cookie` 头此前只作用于**第一条**
+  请求，播放列表分片 / 镜像 / 重定向后的落点这些「浏览器没机会带 Cookie」的扇出请求会掉进
+  401/403。新增 `siphon-runtime::cookie_jar`，边界移植自 macOS `CookieJar.swift`：按**精确主机**
+  （host-only，不漏给兄弟子域）、有界 LRU（200 主机 × 100 条）、`path`/`secure`/过期匹配、
+  CRLF 头注入防护；落 `cookies.json` 且 **0600**（比 macOS 落 Application Support 默认 0644 严一档）。
+  `add_url` 提交期从 options 的 `Cookie`（大小写不敏感）按每条输入 URL 的主机 ingest；
+  提交期（`apply_cookie_credential`）与文件名探测（`fill_server_names`）按**实际目标主机**现查现带，
+  与站点凭据同一条理由不落 0644 的 `tasks.json`，显式 Cookie 优先、只填空不覆盖。
+  manager 的 `cookie_jar` 用 `Arc` 放在锁外，避免与管理器的锁嵌套。
+  验证：`cargo test --workspace` 全绿（cookie_jar 14 项：主机隔离 / 覆盖 / 畸形 / secure / 过期 /
+  路径 / LRU / 0600 / 符号链接 / 坏文件 / 往返 / 清空），fmt/clippy 干净。
 
 **P2（长尾/平台）**
 - [ ] D5 远程 HTTPS（已暂缓）
@@ -180,3 +192,8 @@
       20 秒（引擎连接超时）。要根治得让 HTTP 请求可被取消标志打断，或给连接超时设更短的值
 - [ ] `config.json` 是 0644，而站点规则的自定义头可能含 token（防盗链 Cookie / Bearer）。
       第 12 轮起站点规则落在这个文件里，用户写的敏感值没有像 `credentials.json` 那样被 0600 守着
+- [ ] Cookie 罐的控制面与 UI 未接：第 14 轮只做了引擎能力，`DownloadManager` 上
+      `cookie_host_count()` / `clear_cookies()` / `cookie_jar()` 方法已备好，但没有控制面端点
+      （对照 `GET /config`），egui 设置页也没有 macOS `MDMOptionsView+Browser.swift:120-133`
+      那块「已缓存 Cookie 主机：N + 清空」入口。用户当前无法在界面看到缓存了多少台主机，
+      也无法手动清空（只能删 `cookies.json`）

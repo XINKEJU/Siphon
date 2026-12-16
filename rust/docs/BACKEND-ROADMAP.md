@@ -460,3 +460,43 @@
   在 Rust 端没有对应实现（当前等价于「全部任务都保留」，与 macOS 非私密窗口一致）。
 - 暂停会等传输线程收尾，而 HTTP 请求无法被取消标志打断：网络不通时「暂停」最多卡 20 秒。
 - `config.json` 是 0644，而站点规则的自定义头可能含 token。
+
+## 第 14 轮：按主机 Cookie 罐（2026-12-16）
+
+> 对应 GAP C5。上一会话把改动留在快照里未提交、未验证即中断；本轮按纪律先把快照 rsync 到
+> git 副本、跑通门禁与单测，确认闭环后才提交推送（commit `f28abd5`）。
+
+### 交付
+
+- **`siphon-runtime::cookie_jar`（新模块）**：移植 macOS `CookieJar.swift`，按**精确主机**
+  缓存浏览器扩展带来的 `Cookie`（`a=1; b=2`）。边界与 macOS 同款：host-only 不漏给兄弟子域、
+  有界 LRU（200 主机 / 每主机 100 条）、RFC 6265 路径匹配、`secure` 只在 https 发送、过期即丢、
+  CRLF 片段一律拒收（防头注入）。落 `cookies.json`，**0600 + 临时文件 + rename + 拒符号链接**
+  —— 比 macOS 落 Application Support（默认 0644）严一档。读容错：文件缺失 / 坏 JSON / 符号链接
+  都当空罐子，不让一份坏缓存挡住启动。
+- **接线**：`add_url` 提交期从 options 的 `Cookie` 头（键名大小写不敏感）按每条输入 URL 的主机
+  ingest；提交期 `apply_cookie_credential` 与文件名探测 `fill_server_names` 按**实际目标主机**
+  现查现带，走的是与站点凭据同一条理由 —— Cookie 是凭据，不落 0644 的 `tasks.json`，
+  重启后由罐子（0600）而非任务记录供给。用户显式给的 Cookie 优先，注入只填空不覆盖。
+- **锁边界**：罐子用 `Arc` 放在 `DownloadManager` 的 `inner` 锁**外**，读多写少且写盘在锁外做；
+  `start_pending` 在锁内决策时只克隆 `Arc`，提交在锁外查罐子，避免与管理器的锁嵌套
+  （第 4 轮 BT 自死锁的同类教训）。
+
+### 验证
+
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 干净；
+  `cargo test --workspace` 全绿。cookie_jar 14 项单测：同主机命中 / 主机隔离 / 端口不算主机 /
+  同名覆盖 / 畸形与 CRLF 跳过 / secure 不降级 / 过期丢弃 / 路径边界 / 每主机与全局 LRU /
+  0600 / 符号链接不覆盖 / 坏文件容错 / 存读往返 / 清空。
+- 补记时发现快照代码有三处**未经门禁**的欠账，均在本轮修复后才推送：两处单测构造 `Cookie`
+  漏填 `secure`/`expires_at`（E0063 编译错）、`ingest` 在符号链接场景仍写入内存（与
+  `load`/`save_to` 口径不一，抽出 `is_symlink()` 统一判定）、clippy `sort_by` → `sort_by_key`。
+  这正是「快照不经验证不推送」纪律的现实依据。
+
+### 已知边界（记入 GAP §3 C5 / §6 P2）
+
+- 本轮只做了引擎能力：`cookie_host_count()` / `clear_cookies()` / `cookie_jar()` 方法已备，
+  但**控制面无端点、egui 设置页无「已缓存 Cookie 主机 + 清空」入口**（macOS 在
+  `MDMOptionsView+Browser.swift:120-133` 有）。用户暂时看不到缓存主机数，清空只能删文件。
+- 私密窗口（第 13 轮边界）若日后接线，Cookie 罐也要跟着按「仅内存、不落盘」处理 —— 当前
+  罐子一律落盘，与 macOS 非私密窗口语义一致。
