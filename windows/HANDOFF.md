@@ -352,3 +352,30 @@ archive/windows-native（百分号编码成 archive%2Fwindows-native）当成新
 扫描，REST 的 tag_name 同样过闸并降级到 atom。对齐 macOS 0.6.4+ 与 Rust 端。
 ```
 
+
+---
+
+## 9. 追加（2026-12-16）：Rust 控制面 JSON 契约扩展（15–17 轮）
+
+> Windows 端有自己独立的引擎与控制面，不依赖 Rust 后端；本节只是**契约告知**，
+> 不影响 §1–8 的 P0 任务。若将来 Windows 客户端要对接 Rust headless 后端
+> （`siphon-rust` 的 REST），需知悉以下新增字段。全部是 **可选字段**，旧客户端
+> 按 JSON 忽略未知键即可，不破坏兼容。
+
+| 轮 | 路由 | 新增字段 / 行为 | Windows 端含义 |
+|---|---|---|---|
+| 15 | `GET /config` | `config.cookieHosts`（整数，只读） | 已缓存 Cookie 的主机数；不回显 Cookie 值 |
+| 15 | `POST /config` | 动作键 `clearCookies: true` | 清空 Cookie 罐；返回体 `notes` 含说明 |
+| 16 | `POST /add` | 顶层 `private: true` | 隐私窗口任务：其 Cookie 只留内存、不落盘；`options` 里注入 `siphon.private=1`（控制键，不发成 HTTP 头） |
+| 17 | `GET /tasks/{id}` | `task.events: [{at, text}]`（newest-first，最多 30 条） | 生命周期事件流；**列表 `GET /tasks` 不带此字段**（避免 payload 膨胀） |
+| 18 | `GET /recent` | 排序改为按 `completedAt` 倒序（此前按加入时间）；`finished` 用真实完成时刻而非查询时刻 | 「最近下载」的顺序与时间更准确 |
+
+落地文件（Rust 侧，供对照）：`rust/crates/siphon-api/src/control.rs`（契约结构）、
+`rust/crates/siphon-runtime/src/{control_backend,manager,task_events,cookie_jar,options}.rs`、
+`rust/crates/siphon-ui/src/views/settings.rs`（Cookie 页入口）与 `detail_tabs.rs`（事件 tab）。
+
+磁盘文件权限口径（三端建议对齐）：`config.json` / `credentials.json` / `cookies.json` /
+`task-events.jsonl` 在 Rust 端均为 **0600 + 原子写 + 拒符号链接**；
+`tasks.json` 保持 0644（不含任何凭据）。私密任务的 `cookie` / `authorization`
+在写 `tasks.json` 前必须剥离（`shared/contracts/task-record.v1.json` 的
+`x-siphon-rules.private-tasks` 已有此约束）。

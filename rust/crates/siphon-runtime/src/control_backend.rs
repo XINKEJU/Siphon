@@ -233,7 +233,7 @@ impl ControlBackend for ControlFace {
         let created = self.manager.creation_times();
         let categories = CategorySet::with_builtins();
         let now = now_ms();
-        let mut rows: Vec<Info> = self
+        let mut rows: Vec<(Info, i64)> = self
             .manager
             .tasks()
             .iter()
@@ -246,13 +246,30 @@ impl ControlBackend for ControlFace {
                     // 落盘的创建时间优先：内存映射重启即空，只靠它会让
                     // 「最近下载」在重启后全部退化成 0。
                     .unwrap_or_else(|| created.get(&record.id));
-                Info::from_record(record, &categories, added, None, now)
+                let mut info = Info::from_record(record, &categories, added, None, now)?;
+                // 真实完成时刻：`from_record` 只在完成时用「查询时刻」兜底，
+                // 那会让今天查到的昨天完成的任务都显示成"刚刚完成"。有落盘的
+                // completedAt 就换成真值，Recent 也按它排序（macOS 同口径）。
+                let finished_ms = record
+                    .completed_at
+                    .as_deref()
+                    .and_then(crate::manager::parse_iso_epoch)
+                    .map(|seconds| seconds * 1000);
+                if siphon_core::state::DownloadState::parse(&record.state)
+                    == Some(siphon_core::state::DownloadState::Completed)
+                    && let Some(finished) = finished_ms
+                {
+                    info.finished = Some(finished);
+                }
+                // 排序键：完成时间优先（最近下载的本意），没完成的按加入时间。
+                let order = finished_ms.unwrap_or(added);
+                Some((info, order))
             })
             .collect();
-        // 新→旧：没有创建时间的按 0 排最后。
-        rows.sort_by_key(|row| std::cmp::Reverse(row.added));
+        // 新→旧：完成时间（或加入时间）越大越靠前，未知按 0 排最后。
+        rows.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
         rows.truncate(limit.min(60));
-        rows
+        rows.into_iter().map(|(info, _)| info).collect()
     }
 
     fn tasks(&self) -> Vec<TaskView> {
@@ -1458,6 +1475,52 @@ mod tests {
                 .any(|note| note.contains("清空 Cookie"))
         );
         assert_eq!(face.config().cookie_hosts, 0);
+    }
+
+    /// 最近下载按**完成时间**倒序，而不是加入时间；finished 用真实的
+    /// `completedAt` 而不是「查询时刻」（macOS 同口径）。
+    #[test]
+    fn recent_sorts_by_completion_time_and_reports_real_finished() {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let config = crate::ManagerConfig::new(dir.clone());
+        let (manager, _) =
+            DownloadManager::open(config, crate::adapters::default_registry(None)).unwrap();
+        let manager = Arc::new(manager);
+
+        // B 先加入但完成得晚；A 后加入但完成得早。
+        let mut early = siphon_core::model::TaskRecord::new(
+            "early",
+            "early.bin",
+            "https://example.com/early.bin",
+            "/tmp/early.bin",
+            siphon_core::model::DownloadProtocol::Https,
+        );
+        early.state = "completed".to_string();
+        early.completed_at = Some("2026-01-01T00:00:00Z".to_string());
+        manager.add(early).unwrap();
+
+        let mut late = siphon_core::model::TaskRecord::new(
+            "late",
+            "late.bin",
+            "https://example.com/late.bin",
+            "/tmp/late.bin",
+            siphon_core::model::DownloadProtocol::Https,
+        );
+        late.state = "completed".to_string();
+        late.completed_at = Some("2026-06-01T00:00:00Z".to_string());
+        manager.add(late).unwrap();
+
+        let face = ControlFace::new(Arc::clone(&manager));
+        let rows = face.recent(10);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "late", "完成时间晚的应排前面");
+        assert_eq!(rows[1].id, "early");
+        // finished 必须是真实的完成时刻，不能是「现在」。
+        let late_finished = rows[0].finished.expect("已完成要有完成时间");
+        assert_eq!(
+            late_finished,
+            crate::manager::parse_iso_epoch("2026-06-01T00:00:00Z").unwrap() * 1000
+        );
     }
 
     /// 生命周期事件只在单条详情带出，列表不带（避免 payload 膨胀）。
