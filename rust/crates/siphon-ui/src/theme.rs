@@ -226,18 +226,132 @@ pub fn tint(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-/// 取当前主题的配色。`ui.visuals().dark_mode` 由 [`apply`] 写入。
-pub fn pal(ui: &egui::Ui) -> Palette {
-    palette(ui.visuals().dark_mode)
+/// 强调色方案。默认 [`Accent::Azure`] 与历史硬编码完全一致；其余各套对齐
+/// macOS `ThemeSystem.swift` 的 tint 主题（同一套 role，只换 hue/sat）。
+///
+/// 存进 GUI 私有偏好（`ui-preferences.json`），不进控制面、不进跨端契约。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Accent {
+    /// 默认蓝：与历史写死的色值逐位相同，老用户升级后外观零变化。
+    #[default]
+    Azure,
+    /// 青蓝（macOS metro）。
+    Metro,
+    /// 灰蓝（GNOME adwaita）。
+    Adwaita,
+    /// 海蓝（KDE breeze）。
+    Breeze,
+    /// 亮蓝（Windows luna）。
+    Luna,
+    /// 天蓝（Windows aero）。
+    Aero,
+    /// 湖蓝（macOS aqua）。
+    Aqua,
+    /// 翠绿（macOS emerald）。
+    Emerald,
+    /// 琥珀（高对比场景）。
+    Amber,
 }
 
-/// 按模式取配色（不依赖 `Ui` 的地方用，例如窗口创建前）。
+impl Accent {
+    /// 设置页下拉的完整顺序（默认在前）。
+    pub const ALL: [Self; 9] = [
+        Self::Azure,
+        Self::Metro,
+        Self::Adwaita,
+        Self::Breeze,
+        Self::Luna,
+        Self::Aero,
+        Self::Aqua,
+        Self::Emerald,
+        Self::Amber,
+    ];
+
+    /// 中文显示名（设置页下拉用）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Azure => "默认蓝",
+            Self::Metro => "青蓝（Metro）",
+            Self::Adwaita => "灰蓝（Adwaita）",
+            Self::Breeze => "海蓝（Breeze）",
+            Self::Luna => "亮蓝（Luna）",
+            Self::Aero => "天蓝（Aero）",
+            Self::Aqua => "湖蓝（Aqua）",
+            Self::Emerald => "翠绿（Emerald）",
+            Self::Amber => "琥珀（高对比）",
+        }
+    }
+
+    /// `(hue, saturation)`，`v` 由深浅模式决定。数值取自 macOS 的 tint 主题表。
+    fn hue_sat(self) -> (f32, f32) {
+        match self {
+            Self::Azure => (0.61, 0.78),
+            Self::Metro => (0.58, 0.62),
+            Self::Adwaita => (0.60, 0.48),
+            Self::Breeze => (0.56, 0.55),
+            Self::Luna => (0.57, 0.70),
+            Self::Aero => (0.55, 0.58),
+            Self::Aqua => (0.52, 0.66),
+            Self::Emerald => (0.38, 0.55),
+            Self::Amber => (0.10, 0.85),
+        }
+    }
+}
+
+/// egui `Context` 里存当前强调色的槽 id。用 data 槽而不是全局变量：多视口
+/// 场景下每个 Context 可以有自己的外观，`pal()` 只读调用方自己的 ctx。
+fn accent_id() -> egui::Id {
+    egui::Id::unique(egui::IdSalt::new("siphon.accent"))
+}
+
+/// 取当前主题的配色。`ui.visuals().dark_mode` 与强调色槽都由 [`apply`] 写入。
+pub fn pal(ui: &egui::Ui) -> Palette {
+    let accent = ui
+        .ctx()
+        .data(|data| data.get_temp::<Accent>(accent_id()))
+        .unwrap_or_default();
+    palette_with(ui.visuals().dark_mode, accent)
+}
+
+/// 按模式取配色（不依赖 `Ui` 的地方用，例如窗口创建前）。用默认强调色。
 pub fn palette(dark: bool) -> Palette {
-    if dark {
+    palette_with(dark, Accent::Azure)
+}
+
+/// 按模式 + 强调色取配色。默认蓝直接返回历史值，逐位不变。
+pub fn palette_with(dark: bool, accent: Accent) -> Palette {
+    if accent == Accent::Azure {
+        return if dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+    }
+    let mut p = if dark {
         Palette::dark()
     } else {
         Palette::light()
-    }
+    };
+    let (hue, sat) = accent.hue_sat();
+    // 与 macOS `tinted` 同口径：主色明度浅 0.78 / 深 0.95，焦点色压一档。
+    let main = Color32::from(egui::ecolor::HsvaGamma {
+        h: hue,
+        s: sat,
+        v: if dark { 0.95 } else { 0.78 },
+        a: 1.0,
+    });
+    let focus = Color32::from(egui::ecolor::HsvaGamma {
+        h: hue,
+        s: sat,
+        v: if dark { 0.70 } else { 0.55 },
+        a: 1.0,
+    });
+    p.accent = main;
+    p.accent_hover = focus;
+    // 淡底/选中叠加：从主色派生而非写死蓝，保持半透明叠加的观感。
+    p.accent_soft = tint(main, if dark { 0x33 } else { 0x1A });
+    p.selected = tint(main, if dark { 0x2B } else { 0x1F });
+    p
 }
 
 /// 正文字号；表格与卡片里的数字用等宽体，避免跳动。
@@ -280,8 +394,10 @@ pub fn dialog_frame(p: &Palette) -> Frame {
 
 /// 把主题写进 egui 的 `Style` 与缩放。`apply` 必须幂等：每次从默认样式重建，
 /// 否则反复切换深浅色会把上一轮的修改叠加进来（边框越换越粗这种问题）。
-pub fn apply(ctx: &egui::Context, dark: bool, zoom: f32) {
+pub fn apply(ctx: &egui::Context, dark: bool, zoom: f32, accent: Accent) {
     ctx.set_zoom_factor(zoom);
+    // data 槽在样式之前写：`pal()` 在随后同一帧的绘制里读它。
+    ctx.data_mut(|data| data.insert_temp(accent_id(), accent));
 
     let mut style = egui::Style {
         text_styles: [
@@ -312,19 +428,19 @@ pub fn apply(ctx: &egui::Context, dark: bool, zoom: f32) {
     style.spacing.menu_margin = Margin::same(6);
     style.spacing.window_margin = Margin::same(12);
 
-    style.visuals = visuals_for(dark);
+    style.visuals = visuals_for(dark, accent);
 
     // 0.38 的样式按主题分开存：只写「当前主题」会在下一次跟随系统切换时被
     // 另一份默认样式盖回去，所以深浅两份都写上，再指定当前主题。
     let light_style = if dark {
-        light_variant(&style)
+        light_variant(&style, accent)
     } else {
         style.clone()
     };
     let dark_style = if dark {
         style.clone()
     } else {
-        dark_variant(&style)
+        dark_variant(&style, accent)
     };
     ctx.set_style_of(egui::Theme::Light, light_style);
     ctx.set_style_of(egui::Theme::Dark, dark_style);
@@ -336,8 +452,8 @@ pub fn apply(ctx: &egui::Context, dark: bool, zoom: f32) {
 }
 
 /// 构造某一主题的控件配色。
-fn visuals_for(dark: bool) -> egui::Visuals {
-    let p = palette(dark);
+fn visuals_for(dark: bool, accent: Accent) -> egui::Visuals {
+    let p = palette_with(dark, accent);
     let mut visuals = if dark {
         egui::Visuals::dark()
     } else {
@@ -395,15 +511,15 @@ fn visuals_for(dark: bool) -> egui::Visuals {
 }
 
 /// 由当前样式派生出另一主题的样式：只换配色，间距与字号完全一致。
-fn light_variant(style: &egui::Style) -> egui::Style {
+fn light_variant(style: &egui::Style, accent: Accent) -> egui::Style {
     let mut style = style.clone();
-    style.visuals = visuals_for(false);
+    style.visuals = visuals_for(false, accent);
     style
 }
 
-fn dark_variant(style: &egui::Style) -> egui::Style {
+fn dark_variant(style: &egui::Style, accent: Accent) -> egui::Style {
     let mut style = style.clone();
-    style.visuals = visuals_for(true);
+    style.visuals = visuals_for(true, accent);
     style
 }
 
@@ -462,6 +578,76 @@ mod tests {
 
     fn luminance(color: Color32) -> f32 {
         0.2126 * color.r() as f32 + 0.7152 * color.g() as f32 + 0.0722 * color.b() as f32
+    }
+
+    /// 默认蓝必须和历史硬编码逐位相同：老用户升级后外观零变化。
+    #[test]
+    fn azure_matches_legacy_hardcoded_palette() {
+        for dark in [false, true] {
+            assert_eq!(palette_with(dark, Accent::Azure), palette(dark));
+        }
+        assert_eq!(Palette::light().accent, Color32::from_rgb(0x2E, 0x6B, 0xE6));
+        assert_eq!(Palette::dark().accent, Color32::from_rgb(0x5B, 0x8C, 0xFF));
+    }
+
+    /// 每套强调色都要与面板可区分，且前景文字有反差（默认蓝之外的新增套）。
+    #[test]
+    fn every_accent_is_visible_and_readable() {
+        for accent in [
+            Accent::Metro,
+            Accent::Adwaita,
+            Accent::Breeze,
+            Accent::Luna,
+            Accent::Aero,
+            Accent::Aqua,
+            Accent::Emerald,
+            Accent::Amber,
+        ] {
+            for dark in [false, true] {
+                let p = palette_with(dark, accent);
+                assert_ne!(p.accent, p.panel, "{accent:?}（dark={dark}）与面板同色");
+                assert_ne!(p.accent_hover, p.accent, "{accent:?} 悬停态没区分");
+                // `on_accent` 在这套里是白/深字，强调色不能亮到把白字吃掉。
+                let diff = luminance(p.on_accent) - luminance(p.accent);
+                assert!(
+                    diff.abs() > 45.0,
+                    "{accent:?}（dark={dark}）强调色反差不足：{diff}"
+                );
+            }
+        }
+    }
+
+    /// `apply` 把强调色写进 ctx data 槽，`pal()` 随后从同一槽读回 —— 机制往返。
+    /// 用无头 Context 验证，不依赖真实窗口（headless 环境也能跑）。
+    #[test]
+    fn apply_publishes_accent_to_context_data_slot() {
+        let ctx = egui::Context::default();
+        for accent in [Accent::Azure, Accent::Metro, Accent::Emerald] {
+            apply(&ctx, false, 1.0, accent);
+            let read_back = ctx.data(|data| data.get_temp::<Accent>(accent_id()));
+            assert_eq!(read_back, Some(accent), "data 槽没有回读到 {accent:?}");
+        }
+    }
+
+    /// 各套强调色互不相同 —— 切换下拉时肉眼要能看出变化。
+    #[test]
+    fn accents_are_mutually_distinct() {
+        let mut seen = Vec::new();
+        for accent in [
+            Accent::Azure,
+            Accent::Metro,
+            Accent::Adwaita,
+            Accent::Breeze,
+            Accent::Luna,
+            Accent::Aero,
+            Accent::Aqua,
+            Accent::Emerald,
+            Accent::Amber,
+        ] {
+            let c = palette_with(false, accent).accent;
+            assert!(!seen.contains(&c), "{accent:?} 与已有强调色同色");
+            seen.push(c);
+        }
     }
 
     /// 彩色圆钮上的图标恒为白色，所以每种色调的亮度都必须低于阈值，

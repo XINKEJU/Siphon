@@ -109,6 +109,7 @@ fn settings_round_trip_reaches_the_real_backend() {
     let prefs = siphon_ui::preferences::Preferences {
         dark_mode: true,
         zoom: 1.3,
+        accent: siphon_ui::theme::Accent::Aqua,
     };
     siphon_ui::preferences::save(&prefs_path, &prefs).unwrap();
     assert_eq!(siphon_ui::preferences::load(&prefs_path), prefs);

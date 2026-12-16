@@ -98,7 +98,7 @@ pub struct SiphonApp {
     exit_after_install: bool,
     next_refresh: Option<std::time::Instant>,
     /// 上次已应用到 egui 的主题/缩放，避免每帧重设样式（egui 会重建样式）。
-    applied_theme: Option<(bool, f32)>,
+    applied_theme: Option<(bool, f32, crate::theme::Accent)>,
     /// REST 与 MCP 的展示地址（在 creator 里拿到 runtime 后填）。
     rest: String,
     mcp: Option<String>,
@@ -150,6 +150,7 @@ impl SiphonApp {
         let mut state = UiState::new();
         state.dark_mode = saved_preferences.dark_mode;
         state.zoom = saved_preferences.zoom;
+        state.accent = saved_preferences.accent;
 
         // 更新线程：网络与安装都是阻塞操作，不能放在 UI 帧里做。
         let update_config = siphon_update::Config::detect(data_dir.clone());
@@ -459,6 +460,7 @@ impl SiphonApp {
         let wanted = crate::preferences::Preferences {
             dark_mode: self.state.dark_mode,
             zoom: self.state.zoom,
+            accent: self.state.accent,
         };
         if wanted == self.saved_preferences {
             return;
@@ -915,11 +917,16 @@ impl SiphonApp {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        let wanted = (self.state.dark_mode, self.state.zoom);
+        let wanted = (self.state.dark_mode, self.state.zoom, self.state.accent);
         if self.applied_theme == Some(wanted) {
             return;
         }
-        theme::apply(ctx, self.state.dark_mode, self.state.zoom);
+        theme::apply(
+            ctx,
+            self.state.dark_mode,
+            self.state.zoom,
+            self.state.accent,
+        );
         self.applied_theme = Some(wanted);
     }
 }

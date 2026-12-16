@@ -12,12 +12,16 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::theme::Accent;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub dark_mode: bool,
     /// 1.0 = 100%。UI 层已 clamp 到 0.5–2.0，这里再防御一次损坏的手改文件。
     pub zoom: f32,
+    /// 强调色方案。旧偏好文件没有这个键，`serde(default)` 回落到默认蓝。
+    pub accent: Accent,
 }
 
 impl Default for Preferences {
@@ -25,6 +29,7 @@ impl Default for Preferences {
         Self {
             dark_mode: false,
             zoom: 1.0,
+            accent: Accent::Azure,
         }
     }
 }
@@ -75,7 +80,8 @@ mod tests {
         assert_eq!(
             Preferences {
                 dark_mode: true,
-                zoom: 5.0
+                zoom: 5.0,
+                ..Default::default()
             }
             .sanitized()
             .zoom,
@@ -84,7 +90,8 @@ mod tests {
         assert_eq!(
             Preferences {
                 dark_mode: false,
-                zoom: 0.1
+                zoom: 0.1,
+                ..Default::default()
             }
             .sanitized()
             .zoom,
@@ -93,7 +100,8 @@ mod tests {
         assert_eq!(
             Preferences {
                 dark_mode: false,
-                zoom: f32::NAN
+                zoom: f32::NAN,
+                ..Default::default()
             }
             .sanitized()
             .zoom,
@@ -117,6 +125,7 @@ mod tests {
         let wanted = Preferences {
             dark_mode: true,
             zoom: 1.25,
+            accent: crate::theme::Accent::Emerald,
         };
         save(&path, &wanted).unwrap();
         assert_eq!(load(&path), wanted);
@@ -133,9 +142,21 @@ mod tests {
             load(&path),
             Preferences {
                 dark_mode: true,
-                zoom: 1.0
+                zoom: 1.0,
+                accent: crate::theme::Accent::Azure
             }
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 老偏好文件（无 accent 键）必须回落默认蓝，不能把外观读成别的颜色。
+    #[test]
+    fn missing_accent_field_uses_default_azure() {
+        let path = test_path("legacy-no-accent");
+        std::fs::write(&path, br#"{"dark_mode":true,"zoom":1.3}"#).unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.accent, crate::theme::Accent::Azure);
+        assert_eq!(loaded.zoom, 1.3);
         let _ = std::fs::remove_file(&path);
     }
 }

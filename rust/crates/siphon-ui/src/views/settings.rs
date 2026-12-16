@@ -653,6 +653,21 @@ fn appearance_section(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
             state.zoom = 1.0;
         }
     });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("强调色").font(theme::small()).color(p.muted));
+        egui::ComboBox::from_id_salt("accent")
+            .selected_text(state.accent.label())
+            .show_ui(ui, |ui| {
+                for accent in theme::Accent::ALL {
+                    ui.selectable_value(&mut state.accent, accent, accent.label());
+                }
+            });
+        ui.label(
+            RichText::new("只影响强调色，深浅与字号不变")
+                .font(theme::small())
+                .color(p.faint),
+        );
+    });
 }
 
 /// 连接：本机回环地址与数据目录。

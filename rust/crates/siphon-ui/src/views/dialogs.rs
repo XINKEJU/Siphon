@@ -3,7 +3,7 @@
 
 use egui::{CornerRadius, Layout, Margin, RichText, Ui, vec2};
 
-use crate::model::UiState;
+use crate::model::{SequenceKind, UiState};
 use crate::theme;
 
 /// 查找对话框一帧的产出：`next` 表示要选中下一个匹配行，`closed` 表示刚关闭。
@@ -278,6 +278,76 @@ pub fn about(ui: &mut Ui, state: &mut UiState) {
 
 /// 批量添加对话框。返回本帧解析出的链接（`Some` 表示用户点了添加）。
 /// 与单个添加共用「自动识别分类 / 队列 / 保持暂停」语义，逐条交给 app 层提交。
+/// 批量序列生成器：模板里的 `*` 按数字/字母/列表替换，生成的具体链接追加到批量框。
+/// 与 macOS `BatchSequencePanel` 同源；展开上限 1000，与批量框一致。
+fn sequence_panel(ui: &mut Ui, state: &mut UiState, p: &theme::Palette) {
+    ui.collapsing("批量序列（数字 / 字母 / 列表）", |ui| {
+        let seq = &mut state.sequence;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("模板（用 * 占位）")
+                    .font(theme::small())
+                    .color(p.muted),
+            );
+            ui.add(egui::TextEdit::singleline(&mut seq.template).desired_width(f32::INFINITY));
+        });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut seq.kind, SequenceKind::Number, "数字");
+            ui.selectable_value(&mut seq.kind, SequenceKind::Letter, "字母");
+            ui.selectable_value(&mut seq.kind, SequenceKind::List, "列表");
+        });
+        match seq.kind {
+            SequenceKind::Number => {
+                ui.horizontal(|ui| {
+                    field(ui, "从", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.start).desired_width(64.0));
+                    field(ui, "到", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.end).desired_width(64.0));
+                    field(ui, "步长", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.step).desired_width(48.0));
+                    field(ui, "补零", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.width).desired_width(48.0));
+                });
+            }
+            SequenceKind::Letter => {
+                ui.horizontal(|ui| {
+                    field(ui, "从", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.letter_start).desired_width(48.0));
+                    field(ui, "到", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.letter_end).desired_width(48.0));
+                });
+            }
+            SequenceKind::List => {
+                ui.horizontal(|ui| {
+                    field(ui, "值（逗号分隔）", p);
+                    ui.add(egui::TextEdit::singleline(&mut seq.list).desired_width(f32::INFINITY));
+                });
+            }
+        }
+        if ui.button("生成并追加到列表").clicked() {
+            match crate::model::build_sequence(&state.sequence) {
+                Ok(urls) => {
+                    let mut text = state.batch.text.trim_end().to_string();
+                    for url in urls {
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.push_str(&url);
+                    }
+                    state.batch.text = text;
+                    state.batch.error.clear();
+                }
+                Err(error) => state.batch.error = error,
+            }
+        }
+        ui.label(
+            RichText::new("例：模板 https://h/f_*.jpg + 数字 1–10 → f_1.jpg … f_10.jpg。")
+                .font(theme::small())
+                .color(p.faint),
+        );
+    });
+}
+
 pub fn show_batch(ui: &mut Ui, state: &mut UiState, queue_names: &[String]) -> Option<Vec<String>> {
     if !state.batch.open {
         return None;
@@ -299,6 +369,8 @@ pub fn show_batch(ui: &mut Ui, state: &mut UiState, queue_names: &[String]) -> O
                     .font(theme::small())
                     .color(p.muted),
             );
+            ui.add_space(6.0);
+            sequence_panel(ui, state, &p);
             ui.add_space(6.0);
             ui.add(
                 egui::TextEdit::multiline(&mut state.batch.text)

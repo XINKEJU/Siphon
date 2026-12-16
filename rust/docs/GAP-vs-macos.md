@@ -5,7 +5,7 @@
 > 口径：只列**可验证的事实**。每行给出 macOS 侧证据、Rust 侧证据（`crate:file:line` 或实测）。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标 · ❌ 缺失 · 不做（已决策）· — 不适用。
 > 优先级：**P0** 高频且低成本，本轮补 · **P1** 高频需改契约或新增视图 · **P2** 长尾/平台相关。
-> 更新：2026-12-16 第 14 轮（按主机 Cookie 罐）。
+> 更新：2026-12-16 第 19 轮（UI 长尾：序列生成器 + 9 套强调色主题）。第 15–18 轮的完整记录见 `BACKEND-ROADMAP.md` 与 `windows/HANDOFF.md` §9。
 
 ## 0. 结论
 
@@ -24,8 +24,8 @@
 | A2 | 任务表列数 | 14 列可排序/拖宽/显隐/每列过滤（`TaskTableView.swift`） | ✅ 本轮补到 11 列（文件名/分类/队列/状态/大小/进度/速度/剩余/添加时间/来源/备注）。**不做落点列**：`/tasks` 列表按安全契约剥离 `destination`（浏览器扩展可读），落点只在预览窗格与详情页显示。仍缺做种比/上传速度列（`TaskView` 无字段） | ⚠️ | P1 | 见 §6 |
 | A3 | 列显隐 / Columns 窗 | 表头右键过滤 + 14 列显隐窗 | ✅ 本轮补：表头右键「过滤本列 + 显示列」+ 视图菜单「显示的列…」窗；7 列可勾选（文件名恒显） | ✅ | P1 | 已完成，见 §6；列数受 `TaskView` 12 字段限制 |
 | A4 | Find 窗口 | `.searchable` + 查找下一个对话框 | ✅ 本轮补：`dialogs.rs::show_find` 独立查找窗 + 查找下一个（⌘F） | ✅ | P0 | 已完成，见 §6 |
-| A5 | 预览窗格 | 右侧预览（图片缩略图/ Finder 图标 + 大小进度来源） | ✅ 本轮补：视图菜单「显示/隐藏预览窗格」+ 窗格内「隐藏」按钮，右侧可拖宽（240–440），选中单条任务时显示类型图标、文件名、状态胶囊、进度、大小/速度/剩余/添加（完成）时间、来源、落点、备注与错误，出口是 详情/在访达中显示/复制链接。落点来自按 id 单取的完整体（列表不返回 `destination`）。**未做**：图片缩略图（需解码 + 纹理缓存，当前用类型图标代替） | ⚠️ | P1 | 已完成，见 §6 |
-| A6 | 拖放 / 批量 / 剪贴板批量 | 拖放 + ⌘B 剪贴板批量 + 序列生成器（上限 1000） | ✅ 本轮补：`app.rs::logic` 处理 dropped_files + `dialogs.rs::show_batch` 多行粘贴（⌘B，上限 1000、去重、跳过 # 注释）；序列生成器未做 | ⚠️ | P0 | 拖放/批量已完成，序列生成器留 P2，见 §6 |
+| A5 | 预览窗格 | 右侧预览（图片缩略图/ Finder 图标 + 大小进度来源） | ✅ 本轮补：视图菜单「显示/隐藏预览窗格」+ 窗格内「隐藏」按钮，右侧可拖宽（240–440），选中单条任务时显示类型图标、文件名、状态胶囊、进度、大小/速度/剩余/添加（完成）时间、来源、落点、备注与错误，出口是 详情/在访达中显示/复制链接。落点来自按 id 单取的完整体（列表不返回 `destination`）。**未做**：图片缩略图（第 19 轮评估维持不做：需引入 `image` 解码 crate + egui 纹理缓存，与本项目「体积关键、关闭 wgpu 省 34–73 MB」的体积优先口径冲突；macOS 用系统 `NSImage` 零成本，Rust 跨平台无等价 API。当前用按分类着色的类型图标代替） | ⚠️ | P1 | 已完成（缩略图属已决策不做），见 §6 |
+| A6 | 拖放 / 批量 / 剪贴板批量 | 拖放 + ⌘B 剪贴板批量 + 序列生成器（上限 1000） | ✅ 第 19 轮补齐序列生成器：`model.rs::build_sequence`（数字区间/步长/补零、字母区间、逗号列表，上限 1000、`*` 占位），批量对话框内折叠面板「批量序列」生成即追加到列表；单测覆盖展开/补零/反向/上限。拖放与批量此前已完成 | ✅ | P0 | 已完成，见 §6 |
 | A7 | Recent 视图 | 下载 → 最近下载…按 completedAt 倒序 | ✅ 本轮补：侧栏「最近下载」+ 视图菜单入口，`dialogs.rs::show_recent` 展示已完成历史 | ⚠️ | P1 | 已完成 UI；后端 `/recent` 按 `added` 排序且 `finished` 取当前时间（非真实完成时刻），无法严格按 completedAt 倒序 |
 | A8 | 完成分组通知 | 1.2 秒窗口合并 + 动作 | ❌ Rust 无通知系统（平台相关） | — | P2 | 需平台通知桥 |
 | A9 | 菜单结构 | 五菜单全动作 + 快捷键 | 四菜单（文件/任务/视图/帮助），本轮文件菜单补「添加种子（磁力链接）」；命令面板 10 动作中 8 项已有菜单入口，grabber 无后端、toggleSidebar 无状态（均不做） | ⚠️ | P2 | 已够用；非高频项不做 |
@@ -54,7 +54,7 @@
 | C1 | 设置页数 | 18 页 | `views/settings.rs` 单窗口 8 分节（常规 / 限速 / 保存与分类 / 队列 / 网络代理 / 协议网关 / **站点规则** / **站点登录**）+ 更新分节 | ⚠️ | P1 | 仍少于 macOS 18 页；差的是归档、通知、远程等整页功能，不是排版 |
 | C2 | 下载目录/并发/限速/冲突策略 | 齐全 | ✅ 4 项均可编辑并写回后端 | ✅ | — | — |
 | C3 | 协议网关/站点登录/队列/保存与分类等 | 齐全 | ✅ 已补「队列」「保存与分类」「协议网关」「网络代理」（第 11 轮），第 12 轮补「站点规则」与「站点登录」：站点规则（Referer / UA / 自定义头 / 文件名前后缀）整表落 `config.json`、控制面读写、`add_url` 补头改名；站点登录（HTTP Basic）存 **0600 `credentials.json`**，`GET /config` 只回 host/username/`secretSet`、不回密码，`add_url` 按 URL 预置 `Authorization: Basic`（curl `--netrc` 同模型），按 host 精确/通配匹配且不跨站泄露 | ✅ | P1 | 见 §6 |
-| C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 内置亮/暗 2 套（`theme.rs`），无自定义主题导入 | ⚠️ | P2 | UI + 格式解析 |
+| C4 | 主题外观（10 套 + 自定义 + pywal） | 齐全 | 第 19 轮：亮/暗 × **9 套强调色**（默认蓝 + metro/adwaita/breeze/luna/aero/aqua/emerald/琥珀，`theme.rs::Accent`），设置页「外观」即时切换并落 `ui-preferences.json`，老偏好无 accent 键回落默认蓝；仍无自定义配色导入 / pywal | ⚠️ | P2 | 自定义 + pywal 需格式解析 |
 | C5 | 按主机 Cookie 罐 | `CookieJar.swift`：浏览器带的 `Cookie` 按精确主机缓存，扇出请求（分片/镜像/重定向）复用；有界 LRU 200 主机 / 100 条，落 `cookies.json`；「站点与登录」页显示已缓存主机数并可清空 | ✅ 第 14 轮：`siphon-runtime::cookie_jar` 移植同款边界（精确主机 / LRU 200×100 / `path`+`secure`+过期匹配 / CRLF 防护），0600 `cookies.json`（比 macOS 严一档）；`add_url` 提交期按 source 主机 ingest，提交/文件名探测按目标主机现查现带、不落 0644 的 `tasks.json` | ✅ | P1 | 引擎能力已对齐；方法 `cookie_host_count()`/`clear_cookies()` 已备，控制面端点 + 设置页显示未接（见 §6 P2） |
 
 ---
@@ -179,21 +179,31 @@
   路径 / LRU / 0600 / 符号链接 / 坏文件 / 往返 / 清空），fmt/clippy 干净。
 
 **P2（长尾/平台）**
-- [ ] D5 远程 HTTPS（已暂缓）
-- [ ] i18n 接入 egui
-- [ ] 事件流、逐连接明细、debrid、link grabber、归档/视频对话框
-- [ ] 私密窗口未接线：`mdm_contract::Command.private_window` 声明了但运行时从不消费，
-      `TaskRecord` 也没有对应字段 —— macOS 侧「私密窗口任务的 cookie/authorization 永不落盘」
-      （`TaskRecord.swift` 按 `isPrivate` 过滤）在 Rust 端没有对应实现。当前 Rust 没有私密窗口
-      这个概念，所以行为等价于「全部任务都保留」，与 macOS 的非私密窗口一致；要严格对齐需要
-      给 `TaskRecord` 加一个**仅内存**的私密标记（不能进磁盘格式，跨端契约受限）
-- [ ] 暂停会等传输线程收尾：`BlockingDriver::pause` 必须 `join` 工作线程（否则上层标了 Paused
-      而线程还在写盘），而线程正卡在 HTTP 请求里时无法被取消 —— 网络不通时「暂停」最多卡
-      20 秒（引擎连接超时）。要根治得让 HTTP 请求可被取消标志打断，或给连接超时设更短的值
-- [ ] `config.json` 是 0644，而站点规则的自定义头可能含 token（防盗链 Cookie / Bearer）。
-      第 12 轮起站点规则落在这个文件里，用户写的敏感值没有像 `credentials.json` 那样被 0600 守着
-- [ ] Cookie 罐的控制面与 UI 未接：第 14 轮只做了引擎能力，`DownloadManager` 上
-      `cookie_host_count()` / `clear_cookies()` / `cookie_jar()` 方法已备好，但没有控制面端点
-      （对照 `GET /config`），egui 设置页也没有 macOS `MDMOptionsView+Browser.swift:120-133`
-      那块「已缓存 Cookie 主机：N + 清空」入口。用户当前无法在界面看到缓存了多少台主机，
-      也无法手动清空（只能删 `cookies.json`）
+- [x] Cookie 罐控制面与 UI（第 15 轮）：`ConfigView.cookie_hosts` 经 `GET /config` 暴露主机数，
+      `ControlBackend::clear_cookies` + `POST /config` 动作键 `clearCookies` 清空（不新增路由），
+      egui「站点规则」分节显示「已缓存 Cookie 主机：N + 清空」。真机：/add 带 cookies 后 0→1，
+      cookies.json 0600，clearCookies 归零
+- [x] 安全契约（第 16 轮）：`config.json` 从 0644 改 0600 + 原子写 + 拒符号链接（站点规则自定义头
+      可能含 token）；私密窗口 `/add` 的 `private:true` 注入 `Siphon.Private` 控制键，其 Cookie
+      摘到**仅内存**表、不进持久罐 / 不落 0644 的 `tasks.json`，提交期按 id 注入、删除即清除。
+      真机：私密任务 cookieHosts=0 且 tasks.json 无 Cookie，普通任务=1
+- [x] 事件流（第 17 轮）：`siphon-runtime::task_events`（容量 200 环形、`task-events.jsonl` 0600、
+      坏行跳过、按任务 newest-first），在 加入队列/开始下载/暂停/继续/完成/失败/移除 处记录；
+      `TaskView.events` 仅单条详情带出、列表不带；egui 详情新增「事件」tab。真机：详情含三条且
+      顺序正确，列表无 events，重启后仍读到（JSONL 持久化）
+- [x] 最近下载排序（第 18 轮）：`GET /recent` 从按 added 改为按真实 `completedAt` 倒序，
+      `finished` 用落盘完成时刻而非查询时刻（对齐 macOS）
+- [x] 序列生成器（第 19 轮）：`model.rs::build_sequence`（数字/字母/列表，上限 1000），
+      批量对话框折叠面板即时生成追加；见 A6
+- [x] 主题扩展（第 19 轮）：9 套强调色（默认蓝逐位不变 + 8 套 tint），设置页即时切换、
+      落 `ui-preferences.json`、老偏好回落默认蓝；见 C4。自定义配色 / pywal 仍未做
+- [ ] 图片缩略图（第 19 轮评估维持不做）：需 `image` 解码 crate + 纹理缓存，与体积优先冲突；
+      macOS 用系统 NSImage 零成本，跨平台无等价 API。当前用分类色类型图标代替
+- [ ] 归档 / 视频对话框、debrid（5 家）、link grabber：需外部解码器（unrar/7z/ffmpeg）与站点
+      API 凭据，跨平台重依赖，超出体积优先口径。见第 20 轮评估
+- [ ] i18n 接入 egui：UI 全中文硬编码，`rust/keys/` 已备但未接（macOS 92 语言 / 697 键）
+- [ ] D5 远程 HTTPS（已暂缓，先决条件 TOFU 指纹校验 + 安全评审不成立）
+- [ ] 逐连接明细：连接数已在 `TorrentDetail.peers`，逐连接详情的 UI 呈现未做
+- [ ] 暂停会等传输线程收尾：`BlockingDriver::pause` 必须 `join` 工作线程，而线程正卡在 HTTP
+      请求里时无法被取消 —— 网络不通时「暂停」最多卡 20 秒（引擎连接超时）。要根治得让
+      HTTP 请求可被取消标志打断，或给连接超时设更短的值

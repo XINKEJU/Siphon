@@ -394,6 +394,151 @@ impl BatchDialog {
     }
 }
 
+/// 批量序列的类型（对齐 macOS `BatchSequencePanel.Mode`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SequenceKind {
+    #[default]
+    Number,
+    Letter,
+    List,
+}
+
+/// 序列生成器的输入。模板里必须含一个 `*`，生成时逐项替换。
+///
+/// 数字/字母字段用字符串存，直接绑 egui 输入框——用户在框里输入的中间态
+/// （空串、"1x"）也要能表达，解析放到 [`build_sequence`] 里做并给出具体错误。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SequenceSpec {
+    pub kind: SequenceKind,
+    pub template: String,
+    /// 数字模式的起止/步长/补零宽度（字符串形式，解析时校验）。
+    pub start: String,
+    pub end: String,
+    pub step: String,
+    pub width: String,
+    /// 字母模式的起止字符（单字符字符串）。
+    pub letter_start: String,
+    pub letter_end: String,
+    /// 列表模式：逗号分隔的 token。
+    pub list: String,
+}
+
+impl Default for SequenceSpec {
+    fn default() -> Self {
+        Self {
+            kind: SequenceKind::Number,
+            template: "https://example.com/file_*.jpg".to_string(),
+            start: "1".into(),
+            end: "10".into(),
+            step: "1".into(),
+            width: String::new(),
+            letter_start: "a".into(),
+            letter_end: "z".into(),
+            list: String::new(),
+        }
+    }
+}
+
+/// 序列项上限：与批量对话框的 1000 上限一致，防止一次误生成几千条。
+pub const SEQUENCE_LIMIT: usize = 1000;
+
+/// 把序列模板展开成具体的 URL 列表。错误只来自用户输入，文案可直接显示。
+///
+/// 输出是**具体链接**（不是花括号模板），追加到批量框后由用户确认——所见即所得，
+/// 也绕开"生成器语法"和 normalizer 花括号语法两套规则并存造成的困惑。
+pub fn build_sequence(spec: &SequenceSpec) -> Result<Vec<String>, String> {
+    if !spec.template.contains('*') {
+        return Err("模板里要有一个 * 作为占位符".to_string());
+    }
+    let tokens: Vec<String> = match spec.kind {
+        SequenceKind::Number => {
+            let parse = |field: &str, raw: &str| -> Result<i64, String> {
+                raw.trim()
+                    .parse::<i64>()
+                    .map_err(|_| format!("数字序列的{field}不是整数：{raw}"))
+            };
+            let start = parse("起点", &spec.start)?;
+            let end = parse("终点", &spec.end)?;
+            let step = if spec.step.trim().is_empty() {
+                1
+            } else {
+                parse("步长", &spec.step)?
+            };
+            if step == 0 {
+                return Err("步长不能为 0".to_string());
+            }
+            let width = if spec.width.trim().is_empty() {
+                0
+            } else {
+                parse("补零", &spec.width)?.clamp(0, 16) as usize
+            };
+            if (end - start).signum() != step.signum() && start != end {
+                return Err("数字区间的方向与步长不一致".to_string());
+            }
+            let mut out = Vec::new();
+            let mut n = start;
+            loop {
+                if (step > 0 && n > end) || (step < 0 && n < end) {
+                    break;
+                }
+                let token = if width > 0 {
+                    format!("{n:0width$}", width = width)
+                } else {
+                    n.to_string()
+                };
+                out.push(token);
+                if out.len() >= SEQUENCE_LIMIT {
+                    break;
+                }
+                n = n.saturating_add(step);
+            }
+            out
+        }
+        SequenceKind::Letter => {
+            let one = |raw: &str| -> Result<char, String> {
+                let mut chars = raw.trim().chars();
+                let ch = chars
+                    .next()
+                    .ok_or_else(|| "字母起点/终点不能为空".to_string())?;
+                if chars.next().is_some() {
+                    return Err("字母起点/终点必须恰好一个字符".to_string());
+                }
+                Ok(ch)
+            };
+            let a = one(&spec.letter_start)? as u32;
+            let b = one(&spec.letter_end)? as u32;
+            let step = if a <= b { 1i64 } else { -1i64 };
+            let mut out = Vec::new();
+            let mut c = a as i64;
+            loop {
+                if let Some(ch) = char::from_u32(c as u32) {
+                    out.push(ch.to_string());
+                }
+                if out.len() >= SEQUENCE_LIMIT || c == b as i64 {
+                    break;
+                }
+                c += step;
+            }
+            out
+        }
+        SequenceKind::List => spec
+            .list
+            .split(',')
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .take(SEQUENCE_LIMIT)
+            .map(str::to_string)
+            .collect(),
+    };
+    if tokens.is_empty() {
+        return Err("序列没有有效项".to_string());
+    }
+    Ok(tokens
+        .into_iter()
+        .map(|token| spec.template.replace('*', &token))
+        .collect())
+}
+
 /// 设置窗口的编辑草稿。字段与后端 `ConfigView` 一一对应，但用 `String` 存数字，
 /// 这样用户输入到一半（`""` / `"abc"`）也能留在框里，点保存时才校验。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1012,6 +1157,8 @@ pub struct UiState {
     pub find: FindDialog,
     /// 「批量添加」对话框：一次粘贴多行链接。
     pub batch: BatchDialog,
+    /// 批量序列生成器的草稿（在批量对话框里展开成多条链接）。
+    pub sequence: SequenceSpec,
     /// 被隐藏的列（表头右键「列」菜单控制）。文件名列永不隐藏。
     pub hidden_cols: BTreeSet<SortKey>,
     /// 每列过滤词（表头右键输入）。按列标识存，空值视为无过滤。
@@ -1034,6 +1181,8 @@ pub struct UiState {
     /// 缩放系数（1.0 = 100%）。
     pub zoom: f32,
     pub dark_mode: bool,
+    /// 强调色方案（外观偏好，落 ui-preferences.json，不进控制面）。
+    pub accent: crate::theme::Accent,
     pub confirm_remove: bool,
 }
 
@@ -1109,6 +1258,87 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequence_number_letter_and_list_expand() {
+        let spec = SequenceSpec {
+            template: "https://h/f_*.bin".into(),
+            start: "1".into(),
+            end: "3".into(),
+            step: "1".into(),
+            width: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            build_sequence(&spec).unwrap(),
+            vec![
+                "https://h/f_1.bin".to_string(),
+                "https://h/f_2.bin".to_string(),
+                "https://h/f_3.bin".to_string(),
+            ]
+        );
+
+        let padded = SequenceSpec {
+            end: "2".into(),
+            width: "3".into(),
+            ..spec.clone()
+        };
+        assert_eq!(
+            build_sequence(&padded).unwrap(),
+            vec![
+                "https://h/f_001.bin".to_string(),
+                "https://h/f_002.bin".to_string(),
+            ]
+        );
+
+        let letters = SequenceSpec {
+            kind: SequenceKind::Letter,
+            template: "https://h/*/x.iso".into(),
+            letter_start: "a".into(),
+            letter_end: "c".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            build_sequence(&letters).unwrap(),
+            vec![
+                "https://h/a/x.iso".to_string(),
+                "https://h/b/x.iso".to_string(),
+                "https://h/c/x.iso".to_string(),
+            ]
+        );
+
+        let list = SequenceSpec {
+            kind: SequenceKind::List,
+            template: "https://h/*.zip".into(),
+            list: "alpha, beta, gamma".into(),
+            ..Default::default()
+        };
+        assert_eq!(build_sequence(&list).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn sequence_rejects_bad_templates_and_is_bounded() {
+        let no_star = SequenceSpec {
+            template: "https://h/a.bin".into(),
+            ..Default::default()
+        };
+        assert!(build_sequence(&no_star).is_err());
+
+        let backwards = SequenceSpec {
+            start: "10".into(),
+            end: "1".into(),
+            step: "1".into(),
+            ..Default::default()
+        };
+        assert!(build_sequence(&backwards).is_err());
+
+        // 单字符字母表不会超过 1000；数字区间到极限会截断而非爆量。
+        let huge = SequenceSpec {
+            end: "5000".into(),
+            ..Default::default()
+        };
+        assert_eq!(build_sequence(&huge).unwrap().len(), SEQUENCE_LIMIT);
+    }
 
     #[test]
     fn column_filters_are_case_insensitive_and_anded() {

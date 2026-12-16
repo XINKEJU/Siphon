@@ -500,3 +500,87 @@
   `MDMOptionsView+Browser.swift:120-133` 有）。用户暂时看不到缓存主机数，清空只能删文件。
 - 私密窗口（第 13 轮边界）若日后接线，Cookie 罐也要跟着按「仅内存、不落盘」处理 —— 当前
   罐子一律落盘，与 macOS 非私密窗口语义一致。
+
+---
+
+## 第 15–19 轮（2026-12-16）：补齐 GAP 的实现层欠账
+
+> 这几轮把 GAP §6 P2 里「实现层可补」的项逐轮落地。每轮独立 fmt/clippy/test 门禁 + 真机验证后
+> 推送；跨端契约变化记在 `windows/HANDOFF.md` §9。轮次与提交对应关系：
+> 15 → Cookie 罐控制面 + UI（`77907fa..3448dbd`）、16 → 安全契约（`3448dbd..a417a74`）、
+> 17 → 事件流（`a417a74..2d28f91`）、18 → Recent 排序（`2d28f91..4990921`）、19 → UI 长尾。
+
+### 第 15 轮：Cookie 罐接入控制面与设置页
+
+- `ConfigView.cookie_hosts`（只读）经 `GET /config` 暴露缓存主机数；`ControlBackend::clear_cookies`
+  默认方法 + `set_config` 的动作键 `clearCookies` 清空 —— 动作键走既有 `POST /config`，
+  **不新增路由**，OpenAPI 25 路径计数不变。
+- egui「站点规则」分节显示「已缓存 Cookie 主机：N」与清空按钮，对齐 macOS
+  `MDMOptionsView+Browser.swift:120-133`。`SettingsDialog.cookie_hosts` 只读字段，`reload` 填充，
+  `build_config_patch` 天然不下发（不在 ConfigPatch 里）。
+- 真机（headless `siphon-rust`，端口 19015）：`/add` 带 `cookies` 后 `cookieHosts` 0→1，
+  `cookies.json` 0600，`POST /config {clearCookies:true}` 归零且 notes 正确。
+
+### 第 16 轮：安全契约——config.json 0600 + 私密窗口 Cookie 永不落盘
+
+- `settings::save` 从 `std::fs::write` 改为 0600 临时文件 + rename + 拒符号链接（对齐
+  `credentials.rs`）；更新其顶部权限表注释。单测 `#[cfg(unix)]` 验权限与符号链接。
+- 私密窗口此前只是 `mdm_contract::Command` 里声明但运行时不消费。本轮：`AddRequest::options`
+  读 `raw["private"]`，为真注入控制键 `Siphon.Private=1`；`siphon-core::options` 的
+  `CONTROL_OPTION_KEYS` 从 7 扩到 8（该键不会被当 HTTP 头发出）；`add_url` 建 record 时把
+  `cookie` 从 `req.options` 摘到 `Inner.private_cookies`（**仅内存，不落盘**），提交期
+  `apply_cookie_credential` 按 id 优先注入内存 Cookie，`remove` 即清除。
+- **对齐边界**：私密 Cookie 不进持久罐、不落 0644 `tasks.json`（真机验证 cookieHosts=0、
+  tasks.json 无 Cookie；普通任务=1）。私密任务的文件名探测不带 Cookie（罐里没有），
+  可能拿不到真实文件名，但不会泄露 —— 记为已知边界。
+- clippy 修 `tempdir::into_path` 弃用 → `keep()`。
+
+### 第 17 轮：任务生命周期事件流 + 详情事件 tab
+
+- 新增 `siphon-runtime::task_events::TaskEventLog`：容量 200 环形缓冲、`task-events.jsonl`
+  **0600 + 拒符号链接**、坏行跳过、按 task 过滤、newest-first。事件形状 `{at, text}` 复用
+  `siphon_api::control::EventView`（与 macOS `ProductContract.Event` 同形）。
+- `DownloadManager` 持 `Arc<TaskEventLog>`（锁外），在 加入队列 / 开始下载 / 暂停 / 继续 /
+  完成 / 失败 / 移除 处 `record_event`。**锁边界**：所有 record 都在 `inner` 锁释放后调用，
+  避免与管理器锁嵌套。`stopped` 回调刻意不记（避免与 `pause()` 重复）。
+- `TaskView.events: Option<Vec<EventView>>` 仅 `ControlFace::task(id)` 填充，列表 `tasks()`
+  为 `None`（避免 payload 膨胀），`view_of` 显式补 `events: None`。egui 详情新增「事件」tab。
+- 真机（端口 19017/19018）：详情含「已加入队列 / 开始下载 / 失败」三条且 newest-first，
+  列表无 events，重启后仍读到 3 条。**排查记录**：曾误判「重启后丢失」，根因是验证脚本
+  取错层级（响应是 `{"ok":true,"task":{...}}`），功能本身正常；期间用真实 JSONL 文件的
+  临时集成测试证伪了「open 读取失败」假设，测完即删。
+
+### 第 18 轮：最近下载按完成时间排序 + Windows 契约告知
+
+- 勘察发现做种比 / 上传速度 / 逐连接明细**已在 `TorrentDetail` 契约**（BT 详情），
+  任务列表 `TaskView` 不带是设计选择（BT 数据是快照级、不落 TaskRecord），强行塞进列表
+  需在 `tasks()` 里逐个查 BT 快照，改动大且语义不佳 —— 不做，记为「逐连接 UI 呈现未做」。
+- 真正的缺陷是 `GET /recent`：按 `added` 排序、`finished` 用 `now_ms()`（查询时刻）而非真实
+  完成时间。改为按 `completedAt` 倒序、`finished` 用落盘完成时刻（对齐 macOS），
+  无完成时间的退回 added。单测构造两条 completedAt 交错记录验证顺序。
+- `windows/HANDOFF.md` 追加 §9：15–18 轮控制面 JSON 契约扩展告知（cookieHosts / clearCookies /
+  private / events / recent 排序），全部可选字段、旧客户端忽略未知键即可，不阻塞 Windows
+  现有开发。
+
+### 第 19 轮：UI 长尾——序列生成器 + 9 套强调色主题
+
+- **序列生成器**（`model.rs::build_sequence`）：模板里 `*` 占位，三种模式 —— 数字
+  （起止/步长/补零，方向校验，`saturating_add` 防溢出）、字母（单字符起止）、逗号列表；
+  上限 1000。批量对话框加折叠面板「批量序列」，生成即追加到多行列表，所见即所得。
+  改为**直接展开成具体链接**（而非花括号模板），绕开生成器语法与 normalizer `{}` 语法并存
+  的困惑。`SequenceSpec` 字段用 `String` 存以承载输入中间态（空串 / `"1x"`），解析放
+  `build_sequence` 并给具体错误文案。单测 2 项：展开/补零/字母/列表 + 坏模板/反向/上限。
+- **主题扩展**（`theme.rs::Accent`）：默认蓝 + 8 套 tint（metro/adwaita/breeze/luna/aero/
+  aqua/emerald/琥珀），hue/sat 取自 macOS `ThemeSystem.swift`。强调色系列（accent/hover/
+  soft/selected）由 `HsvaGamma` 派生，与 macOS `tinted` 同口径（明度浅 0.78 / 深 0.95）。
+  **零侵入接线**：用 egui `Context` 的 data 槽（`Id::unique(IdSalt::new(...))`）传 accent，
+  `apply` 写入、`pal()` 读回派生 —— 不改 35 处 `pal()` 调用点。`Accent::Azure` 直接返回
+  历史硬编码，老用户升级外观**逐位不变**。偏好 `ui-preferences.json` 加 `accent` 字段，
+  `serde(default)` 让老文件回落默认蓝。设置页「外观」加下拉，即时生效 + 落盘。
+- **验证**：fmt/clippy/test 全绿（siphon-ui 84 单测）。主题单测：默认蓝逐位一致、每套
+  强调色与面板可区分且文字有反差、9 套互不相同、`apply` 写 data 槽能被 `pal` 机制读回
+  （无头 `egui::Context`）。**GUI 点验边界**：本机只有 headless 服务，egui 窗口无法在无头
+  环境点击，主题切换与序列面板的视觉渲染未做真机截图（如实记录）。
+- **评估为不做的项**（记入 GAP）：图片缩略图（`image` crate + 纹理缓存，与「关闭 wgpu 省
+  34–73 MB」的体积优先冲突；macOS 用 NSImage 零成本，跨平台无等价 API）；归档/视频对话框、
+  debrid、link grabber（外部解码器 unrar/7z/ffmpeg + 站点 API 凭据，重依赖）。
