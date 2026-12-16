@@ -436,6 +436,44 @@ pub fn completion(ui: &mut Ui, task: &TaskView, p: &theme::Palette, actions: &mu
     );
 }
 
+/// 事件页：最近的状态变化（newest-first），与 macOS 详情「事件」tab 同形。
+/// 事件由后端 `task(id)` 单条详情带出（列表刻意不带），重启后仍可查。
+pub fn events(ui: &mut Ui, task: &TaskView, p: &theme::Palette) {
+    ui.add_space(10.0);
+    let Some(events) = task.events.as_ref() else {
+        empty(ui, p, "这条任务没有事件记录");
+        return;
+    };
+    if events.is_empty() {
+        empty(ui, p, "还没有状态变化");
+        return;
+    }
+    note(ui, p, "最近的生命周期事件（新 → 旧），重启后仍可查。");
+    ui.add_space(6.0);
+    egui::ScrollArea::vertical()
+        .max_height(360.0)
+        .show(ui, |ui| {
+            for event in events {
+                card(ui, p, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format::iso_datetime(&event.at))
+                                .font(theme::small())
+                                .color(p.faint),
+                        );
+                        ui.add_space(ui.available_width());
+                    });
+                    ui.label(
+                        RichText::new(&event.text)
+                            .font(theme::small())
+                            .color(p.text),
+                    );
+                });
+                ui.add_space(4.0);
+            }
+        });
+}
+
 fn row(ui: &mut Ui, label: &str, value: &str, p: &theme::Palette) {
     ui.label(RichText::new(label).font(theme::small()).color(p.faint));
     ui.label(RichText::new(value).font(theme::number()).color(p.text));
@@ -498,8 +536,13 @@ mod tests {
             assert_eq!(tab.resolved(false), DetailTab::Status);
             assert_eq!(tab.resolved(true), tab, "有种子数据时不该被改写");
         }
-        // 限速/完成/状态对每种任务都成立，不参与回退。
-        for tab in [DetailTab::Status, DetailTab::Limiter, DetailTab::Completion] {
+        // 限速/完成/状态/事件对每种任务都成立，不参与回退。
+        for tab in [
+            DetailTab::Status,
+            DetailTab::Limiter,
+            DetailTab::Completion,
+            DetailTab::Events,
+        ] {
             assert!(!tab.torrent_only());
             assert_eq!(tab.resolved(false), tab);
         }

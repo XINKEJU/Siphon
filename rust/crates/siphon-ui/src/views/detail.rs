@@ -115,6 +115,9 @@ pub fn show(ui: &mut Ui, state: &mut UiState, data: Option<DetailData<'_>>) -> O
                 crate::model::DetailTab::Completion => {
                     detail_tabs::completion(ui, task, &p, &mut outcome.actions);
                 }
+                crate::model::DetailTab::Events => {
+                    detail_tabs::events(ui, task, &p);
+                }
             }
         });
     if !open {

@@ -194,16 +194,19 @@ pub enum DetailTab {
     Trackers,
     Limiter,
     Completion,
+    /// 生命周期事件（已加入队列 / 开始下载 / 已暂停 / 下载完成 / 失败 …）。
+    Events,
 }
 
 impl DetailTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Status,
         Self::Files,
         Self::Peers,
         Self::Trackers,
         Self::Limiter,
         Self::Completion,
+        Self::Events,
     ];
 
     /// 只对种子任务出现的分页。
@@ -228,6 +231,7 @@ impl DetailTab {
             Self::Trackers => "追踪器",
             Self::Limiter => "限速",
             Self::Completion => "完成",
+            Self::Events => "事件",
         }
     }
 
@@ -240,6 +244,7 @@ impl DetailTab {
             Self::Trackers => "种子声明的 tracker（不报 announce 状态）",
             Self::Limiter => "单任务限速（只读，见页内说明）",
             Self::Completion => "完成时间、保存位置与备注",
+            Self::Events => "最近 30 条状态变化（重启后仍可查）",
         }
     }
 }

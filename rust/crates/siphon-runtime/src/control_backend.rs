@@ -274,7 +274,11 @@ impl ControlBackend for ControlFace {
         self.manager.get(id).map(|record| {
             let active = record.state == "active";
             let speed = self.speeds.sample(&record.id, record.downloaded, active);
-            view_of(&record, true, speed)
+            let mut view = view_of(&record, true, speed);
+            // 事件只在单条详情里带（与 macOS `MDMProgressPanel` 的事件 tab 同源），
+            // 列表不填以免每行的 payload 都膨胀 30 条事件。
+            view.events = Some(self.manager.task_events(id, 30));
+            view
         })
     }
 
@@ -1343,6 +1347,7 @@ fn view_of(
         note: record.note.clone(),
         completed_at: record.completed_at.clone(),
         added_at: record.created_at.clone(),
+        events: None, // 列表/基础视图不带事件；只有 `task(id)` 单条详情填。
     }
 }
 
@@ -1453,6 +1458,33 @@ mod tests {
                 .any(|note| note.contains("清空 Cookie"))
         );
         assert_eq!(face.config().cookie_hosts, 0);
+    }
+
+    /// 生命周期事件只在单条详情带出，列表不带（避免 payload 膨胀）。
+    #[test]
+    fn lifecycle_events_are_carried_only_in_single_task_detail() {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let config = crate::ManagerConfig::new(dir.clone());
+        let (manager, _) =
+            DownloadManager::open(config, crate::adapters::default_registry(None)).unwrap();
+        let manager = Arc::new(manager);
+        let face = ControlFace::new(Arc::clone(&manager));
+
+        let ids = manager
+            .add_url("https://example.com/a.bin", &BTreeMap::new())
+            .unwrap();
+        let id = &ids[0];
+
+        // 单条详情：有「已加入队列」等事件。
+        let detail = face.task(id).expect("detail");
+        let events = detail.events.expect("detail 应带事件");
+        assert!(events.iter().any(|event| event.text.contains("已加入队列")));
+        assert!(!events.is_empty());
+
+        // 列表：events 为 None。
+        let listed = face.tasks();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].events.is_none(), "列表不应带事件数组");
     }
 
     #[test]

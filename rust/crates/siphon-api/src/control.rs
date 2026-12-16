@@ -265,6 +265,21 @@ pub struct TaskView {
     /// 现在它跟着记录落盘，重启后仍在。旧记录没有该字段，读到 `null`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<String>,
+    /// 最近 30 条生命周期事件（newest-first），**只在单条详情 `/tasks/{id}` 填**。
+    ///
+    /// 列表 `/tasks` 刻意留空（None）：事件是每任务最多 30 条的数组，塞进列表
+    /// 会让 payload 膨胀；且与 `destination` 一样，列表的契约保持精简。
+    /// 形状对齐 macOS `ProductContract.Event`（at + text）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<EventView>>,
+}
+
+/// 单条事件的最小视图（macOS `ProductContract.Event`：at + text）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventView {
+    pub at: String,
+    pub text: String,
 }
 
 /// `/queues` 里的一行队列。

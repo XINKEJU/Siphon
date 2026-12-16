@@ -420,6 +420,9 @@ pub struct DownloadManager {
     /// 放在锁**外**：取 Cookie 是读多写少的路径，不该占着管理器的锁；而写罐子
     /// 要落盘，更不该占着。
     cookie_jar: Arc<crate::cookie_jar::CookieJar>,
+    /// 任务生命周期事件流（内存环 + JSONL 落盘）。锁外持有：它自己有锁，
+    /// 引擎回调与管理器回调都不该嵌套锁（第 4 轮 BT 自死锁的教训）。
+    events: Arc<crate::task_events::TaskEventLog>,
 }
 
 impl DownloadManager {
@@ -503,6 +506,7 @@ impl DownloadManager {
             writes: AtomicI64::new(0),
             created: crate::control_backend::CreationTimes::default(),
             cookie_jar: Arc::new(crate::cookie_jar::CookieJar::open(&config.directory)),
+            events: Arc::new(crate::task_events::TaskEventLog::open(&config.directory)),
         });
         Ok((manager, report))
     }
@@ -589,6 +593,16 @@ impl DownloadManager {
     /// 清空 Cookie 缓存。
     pub fn clear_cookies(&self) {
         self.cookie_jar.clear();
+    }
+
+    /// 记一条任务事件（状态转换点调用）。文案已本地化，本方法不碰 i18n。
+    pub fn record_event(&self, task_id: &str, text: impl Into<String>) {
+        self.events.record(text, Some(task_id));
+    }
+
+    /// 某任务最近 `limit` 条事件（newest-first），供单条详情返回。
+    pub fn task_events(&self, task_id: &str, limit: usize) -> Vec<siphon_api::control::EventView> {
+        self.events.recent(Some(task_id), limit)
     }
 
     /// 按对方给定的 URL 补上站点规则要求的请求头（只填空，不覆盖已给的键）。
@@ -941,6 +955,11 @@ impl DownloadManager {
             }
             inner.dirty = true;
         }
+        // 先记「已加入队列」再调度：start_pending 会紧接着记「开始下载」，
+        // 顺序不能反，否则事件流里「开始」会排在「加入」前面。
+        for id in &created {
+            self.record_event(id, "已加入队列");
+        }
         self.start_pending();
         Ok(created)
     }
@@ -1136,6 +1155,9 @@ impl DownloadManager {
                 }
             }
         }
+        for id in &started {
+            self.record_event(id, "开始下载");
+        }
         started
     }
 
@@ -1157,11 +1179,14 @@ impl DownloadManager {
         if let (Some(handle), Some(engine)) = (handle, engine) {
             engine.pause(&handle)?;
         }
-        let mut inner = self.lock();
-        if let Some(record) = inner.store.get_mut(id) {
-            record.state = DownloadState::Paused.as_str().to_owned();
+        {
+            let mut inner = self.lock();
+            if let Some(record) = inner.store.get_mut(id) {
+                record.state = DownloadState::Paused.as_str().to_owned();
+            }
+            inner.dirty = true;
         }
-        inner.dirty = true;
+        self.record_event(id, "已暂停");
         Ok(())
     }
 
@@ -1181,12 +1206,15 @@ impl DownloadManager {
         match (handle, engine) {
             (Some(handle), Some(engine)) => {
                 engine.resume(&handle, sink)?;
-                let mut inner = self.lock();
-                if let Some(record) = inner.store.get_mut(id) {
-                    record.state = DownloadState::Active.as_str().to_owned();
-                    record.error = None;
+                {
+                    let mut inner = self.lock();
+                    if let Some(record) = inner.store.get_mut(id) {
+                        record.state = DownloadState::Active.as_str().to_owned();
+                        record.error = None;
+                    }
+                    inner.dirty = true;
                 }
-                inner.dirty = true;
+                self.record_event(id, "继续下载");
             }
             _ => {
                 let mut inner = self.lock();
@@ -1267,6 +1295,7 @@ impl DownloadManager {
         inner.dirty = true;
         drop(inner);
         self.created.forget(id);
+        self.record_event(id, "已移除");
         Ok(())
     }
 
@@ -1645,26 +1674,37 @@ impl EngineSink for DownloadManager {
     }
 
     fn finished(&self, task: &TaskId, outcome: EngineOutcome) {
-        let mut inner = self.lock();
-        inner.finish(task, outcome);
+        {
+            let mut inner = self.lock();
+            inner.finish(task, outcome);
+        }
+        self.record_event(task, "下载完成");
     }
 
     fn failed(&self, task: &TaskId, error: EngineError) {
-        let mut inner = self.lock();
-        if error.is_cancelled() {
-            inner.stop(task);
-            return;
+        let cancelled = error.is_cancelled();
+        let reason = error.to_string();
+        {
+            let mut inner = self.lock();
+            if cancelled {
+                inner.stop(task);
+                // 取消是用户暂停引发的，pause 已经记过「已暂停」，这里不重复记。
+                return;
+            }
+            if let Some(record) = inner.store.get_mut(task) {
+                record.state = DownloadState::Error.as_str().to_owned();
+                record.error = Some(reason.clone());
+            }
+            inner.handles.remove(task);
+            inner.submitted.remove(task);
+            inner.dirty = true;
         }
-        if let Some(record) = inner.store.get_mut(task) {
-            record.state = DownloadState::Error.as_str().to_owned();
-            record.error = Some(error.to_string());
-        }
-        inner.handles.remove(task);
-        inner.submitted.remove(task);
-        inner.dirty = true;
+        self.record_event(task, format!("失败：{reason}"));
     }
 
     fn stopped(&self, task: &TaskId) {
+        // 暂停事件由 `pause()` 在发起处记一次；引擎回调可能重复上报 stopped，
+        // 在这里记会造成「已暂停」刷屏，故只回写状态。
         let mut inner = self.lock();
         inner.stop(task);
     }

@@ -72,6 +72,7 @@ pub mod probe;
 pub mod proxy;
 pub mod settings;
 pub mod system_proxy;
+pub mod task_events;
 pub mod task_store;
 
 pub use adapters::{
