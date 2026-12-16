@@ -285,6 +285,45 @@ fn site_basic_authorization(
     Some(matched.authorization_header())
 }
 
+/// 选项里的显式 `Cookie`（键名大小写不敏感）。
+///
+/// 调用方（浏览器扩展 / REST `/add`）可能用 `Cookie`、`cookie` 或 `cookies`
+/// 交过来，统一在这里收敛成一处判定。
+fn explicit_cookie(options: &BTreeMap<String, String>) -> Option<&str> {
+    options
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+}
+
+/// Cookie 罐里的 Cookie 在**提交期**注入，而不是躺在任务选项里。
+///
+/// 与站点凭据同一条理由：任务选项原样写进 `tasks.json`（0644），而 Cookie 是
+/// 凭据。罐子里的值由系统管理（浏览器带来的），不该复制一份到人人可读的文件里。
+///
+/// 按**实际要下载的主机**（`source`）取：罐子按精确主机存，命中不了就是没有。
+/// 任务显式带的 Cookie 优先（它已经在 `task.headers` 里）。
+fn apply_cookie_credential(
+    task: &mut EngineTask,
+    record: &TaskRecord,
+    jar: &crate::cookie_jar::CookieJar,
+) {
+    if task
+        .headers
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("cookie"))
+    {
+        return;
+    }
+    let Ok(uri) = siphon_protocols::Uri::parse(&record.source) else {
+        return;
+    };
+    if let Some(cookie) = jar.header_for(&uri) {
+        task.headers.push(("Cookie".to_string(), cookie));
+    }
+}
+
 struct Inner {
     store: TaskStore,
     scheduler: Scheduler,
@@ -365,6 +404,11 @@ pub struct DownloadManager {
     /// 本次会话的「创建时间」。`tasks.json` 里没有这个字段（与 Swift
     /// `TaskRecord` 一致），控制面 `/recent` 又需要它，所以在这里记一份。
     created: crate::control_backend::CreationTimes,
+    /// 按主机缓存的 Cookie 罐。
+    ///
+    /// 放在锁**外**：取 Cookie 是读多写少的路径，不该占着管理器的锁；而写罐子
+    /// 要落盘，更不该占着。
+    cookie_jar: Arc<crate::cookie_jar::CookieJar>,
 }
 
 impl DownloadManager {
@@ -446,6 +490,7 @@ impl DownloadManager {
             inner: Mutex::new(inner),
             writes: AtomicI64::new(0),
             created: crate::control_backend::CreationTimes::default(),
+            cookie_jar: Arc::new(crate::cookie_jar::CookieJar::open(&config.directory)),
         });
         Ok((manager, report))
     }
@@ -517,6 +562,21 @@ impl DownloadManager {
     /// 站点规则整表（Referer / UA / 自定义头 / 文件名前后缀）。
     pub fn site_rules(&self) -> Vec<siphon_protocols::site_rules::SiteRule> {
         self.lock().site_rules.rules().to_vec()
+    }
+
+    /// 按主机缓存的 Cookie 罐（设置页显示主机数 / 清空缓存用）。
+    pub fn cookie_jar(&self) -> Arc<crate::cookie_jar::CookieJar> {
+        Arc::clone(&self.cookie_jar)
+    }
+
+    /// 已缓存 Cookie 的主机数。
+    pub fn cookie_host_count(&self) -> usize {
+        self.cookie_jar.host_count()
+    }
+
+    /// 清空 Cookie 缓存。
+    pub fn clear_cookies(&self) {
+        self.cookie_jar.clear();
     }
 
     /// 按对方给定的 URL 补上站点规则要求的请求头（只填空，不覆盖已给的键）。
@@ -629,6 +689,15 @@ impl DownloadManager {
         // 凭据不该落在那里 —— 提交期会从凭据表重新推导（`apply_site_credential`）。
         let mut injected_auths: Vec<String> = Vec::new();
         for url in &inputs {
+            // 浏览器带来的 Cookie 记进罐子：一次提交会扇出成多个请求（播放列表
+            // 的分片、镜像、重定向后的落点），那些请求没有浏览器替它们带
+            // Cookie。罐子按**精确主机**存 —— host-only 的 Cookie 不漏给兄弟
+            // 子域（与 macOS `CookieJar` 同口径）。
+            if let Some(cookie) = explicit_cookie(options)
+                && let Ok(parsed) = siphon_protocols::Uri::parse(url)
+            {
+                self.cookie_jar.ingest(cookie, parsed.host());
+            }
             // 站点规则在 normalize 之前补头：站点适配器 / 播放列表抓取页面时也要带
             // 上 Referer / UA / 自定义头，否则第一步就会被防盗链挡掉。
             let enriched = siphon_protocols::Uri::parse(url)
@@ -709,7 +778,13 @@ impl DownloadManager {
         // 这是网络请求，绝不能持锁（与 normalize 同理）。
         if let Some(prober) = prober {
             let logins = self.lock().site_logins.clone();
-            fill_server_names(&mut requests, prober.as_ref(), options, &logins);
+            fill_server_names(
+                &mut requests,
+                prober.as_ref(),
+                options,
+                &logins,
+                &self.cookie_jar,
+            );
         }
 
         let mut created = Vec::with_capacity(requests.len());
@@ -920,6 +995,9 @@ impl DownloadManager {
 
     /// 调度一轮：把能启动的 pending 任务交出去。
     pub fn start_pending(self: &Arc<Self>) -> Vec<TaskId> {
+        // Cookie 罐在锁外取一份 `Arc`：提交期要用它查 Cookie，而查 Cookie
+        // 会拿罐子自己的锁 —— 不该与管理器的锁嵌套。
+        let cookie_jar = Arc::clone(&self.cookie_jar);
         // 第一段：锁内决策 + **认领**。
         let plan: Vec<(TaskId, EngineTask, Arc<dyn DownloadEngine>)> = {
             let mut inner = self.lock();
@@ -947,6 +1025,9 @@ impl DownloadManager {
                     // 站点登录凭据在这里注入：任务选项里没有它（不落盘），
                     // 每次提交都从内存里的凭据表按原始链接重新推导。
                     apply_site_credential(&mut task, record, &inner.site_logins);
+                    // Cookie 罐同理：罐子里的值也不进任务选项（`tasks.json` 是
+                    // 0644），提交时按实际下载的主机现查现用。
+                    apply_cookie_credential(&mut task, record, &cookie_jar);
                     Some((id, task, engine))
                 })
                 .collect();
@@ -1655,6 +1736,7 @@ fn fill_server_names(
     prober: &dyn siphon_protocols::remote_filename::RangeProbe,
     options: &BTreeMap<String, String>,
     logins: &[crate::credentials::SiteLogin],
+    jar: &crate::cookie_jar::CookieJar,
 ) {
     for req in requests.iter_mut() {
         if req.suggested_name.is_some() {
@@ -1683,6 +1765,15 @@ fn fill_server_names(
             && let Some(basic) = site_basic_authorization(logins, &req.url)
         {
             headers.push(("Authorization".to_string(), basic));
+        }
+        // Cookie 罐：同样按**这次探测要连的主机**算。探测的是真实服务器，
+        // 少了 Cookie 常常只拿到一个 302 或一段登录页 HTML，名字就废了。
+        if !headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("cookie"))
+            && let Some(cookie) = jar.header_for(&req.url)
+        {
+            headers.push(("Cookie".to_string(), cookie));
         }
         if let Some(name) =
             siphon_protocols::remote_filename::suggested_name(prober, &url, &headers)
