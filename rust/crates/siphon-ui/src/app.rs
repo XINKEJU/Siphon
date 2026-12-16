@@ -1108,6 +1108,13 @@ impl eframe::App for SiphonApp {
             match action {
                 settings::SettingsAction::Reload => self.reload_settings(),
                 settings::SettingsAction::Save => self.save_settings(),
+                settings::SettingsAction::ClearCookies => match self.runtime.face.clear_cookies() {
+                    Ok(outcome) => {
+                        self.state.settings.reload(&outcome.config);
+                        self.state.notice = "已清空 Cookie 缓存".to_string();
+                    }
+                    Err(error) => self.state.notice = error,
+                },
                 settings::SettingsAction::CheckUpdate => self.request_check(),
                 settings::SettingsAction::ApplyUpdateSource => self.apply_update_source(),
                 settings::SettingsAction::SetAutoCheck(enabled) => self.set_auto_check(enabled),

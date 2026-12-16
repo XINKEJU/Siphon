@@ -354,6 +354,13 @@ pub struct ConfigView {
     /// 用户名是账号名（与代理用户名一样），明文回显供设置页编辑。
     #[serde(default)]
     pub site_logins: Vec<SiteLoginView>,
+    /// Cookie 罐当前缓存的主机数（只读）。
+    ///
+    /// 与 macOS `MDMOptionsView+Browser.swift` 的「已缓存 Cookie 主机：N」同源：
+    /// 让用户看得见浏览器带的 Cookie 是否被复用；清空走 `POST /config` 的
+    /// `clearCookies` 动作键。只是计数，不含 Cookie 值本身。
+    #[serde(default)]
+    pub cookie_hosts: usize,
 }
 
 /// `/config` 里的一条站点登录（不含密码）。
@@ -692,6 +699,14 @@ pub trait ControlBackend: Send + Sync {
     fn set_config(&self, patch: &Value) -> Result<ConfigOutcome, String> {
         let _ = patch;
         Err("该服务端不支持修改配置".to_string())
+    }
+
+    /// 清空按主机 Cookie 罐。默认不做（老后端没有 Cookie 罐）。
+    ///
+    /// 返回清空后的完整配置，供 UI 直接刷新「已缓存 Cookie 主机」计数，
+    /// 不必再发一次 `GET /config`。
+    fn clear_cookies(&self) -> Result<ConfigOutcome, String> {
+        Err("该服务端不支持清空 Cookie 缓存".to_string())
     }
 
     /// `/queues`：全局并发上限 + 队列表。

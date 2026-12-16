@@ -489,11 +489,24 @@ impl ControlBackend for ControlFace {
                     secret_set: !login.password.is_empty(),
                 })
                 .collect(),
+            cookie_hosts: self.manager.cookie_host_count(),
         }
+    }
+
+    fn clear_cookies(&self) -> Result<ConfigOutcome, String> {
+        self.manager.clear_cookies();
+        Ok(ConfigOutcome::only(self.config()))
     }
 
     fn set_config(&self, patch: &Value) -> Result<ConfigOutcome, String> {
         let mut notes = Vec::new();
+        // 动作键（非持久配置）：清空 Cookie 罐。清空是幂等的，且罐子自己落盘，
+        // 这里不把它写进 config.json；末尾照常保存其它配置，不受影响。
+        // UI 通过 `ControlBackend::clear_cookies` 直接调用；HTTP/CLI 走这个键。
+        if patch.get("clearCookies").and_then(Value::as_bool) == Some(true) {
+            self.manager.clear_cookies();
+            notes.push("已清空 Cookie 缓存".to_string());
+        }
         if let Some(raw) = patch
             .get("downloadDirectory")
             .and_then(Value::as_str)
@@ -1399,6 +1412,48 @@ pub(crate) fn video_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cookie 罐计数经 `GET /config` 暴露，清空（trait 方法与动作键）真的把罐子清空。
+    /// 覆盖第 15 轮「控制面 + UI 最后一公里」的后半段（前半段是 UI 显示，见 siphon-ui）。
+    #[test]
+    fn cookie_host_count_is_exposed_and_clear_empties_the_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::ManagerConfig::new(dir.path().to_path_buf());
+        let (manager, _report) =
+            DownloadManager::open(config, crate::adapters::default_registry(None)).unwrap();
+        let manager = Arc::new(manager);
+        let face = ControlFace::new(Arc::clone(&manager));
+
+        // 初始为空。
+        assert_eq!(face.config().cookie_hosts, 0);
+
+        // 按两台主机 ingest，计数反映到 /config。
+        let jar = manager.cookie_jar();
+        jar.ingest("a=1", "one.example");
+        jar.ingest("b=2", "two.example");
+        assert_eq!(face.config().cookie_hosts, 2);
+
+        // trait 方法清空，返回的配置立刻反映为 0（UI 据此直接刷新，不必再拉一次）。
+        let outcome = face.clear_cookies().unwrap();
+        assert_eq!(outcome.config.cookie_hosts, 0);
+        assert_eq!(face.config().cookie_hosts, 0);
+        assert_eq!(jar.host_count(), 0);
+
+        // HTTP/CLI 路径：POST /config 的 clearCookies 动作键同样清空。
+        jar.ingest("c=3", "three.example");
+        assert_eq!(face.config().cookie_hosts, 1);
+        let outcome = face
+            .set_config(&serde_json::json!({"clearCookies": true}))
+            .unwrap();
+        assert_eq!(outcome.config.cookie_hosts, 0);
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("清空 Cookie"))
+        );
+        assert_eq!(face.config().cookie_hosts, 0);
+    }
 
     #[test]
     fn torrent_notes_explain_why_file_selection_is_unavailable() {

@@ -447,6 +447,8 @@ pub struct SettingsDialog {
     pub site_rules: Vec<siphon_api::control::SiteRule>,
     /// 站点登录草稿（密码输入框不回填，勾「清除」才发空串）。
     pub site_logins: Vec<SiteLoginDraft>,
+    /// Cookie 罐已缓存的主机数（只读，后端 `GET /config` 给）。
+    pub cookie_hosts: usize,
     /// 上次保存后端如实回执的「没照做」说明；重新打开时清空。
     pub notes: Vec<String>,
     pub error: String,
@@ -512,6 +514,7 @@ impl SettingsDialog {
                 clear_secret: false,
             })
             .collect();
+        self.cookie_hosts = config.cookie_hosts;
         self.notes.clear();
         self.error.clear();
     }
@@ -1661,6 +1664,15 @@ mod tests {
         assert!(draft.notes.is_empty());
         assert!(draft.error.is_empty());
         assert_eq!(draft.speed_limit, "2048");
+    }
+
+    #[test]
+    fn settings_reload_carries_cookie_host_count() {
+        let mut current = config("/d", 2, "");
+        current.cookie_hosts = 3;
+        let mut draft = SettingsDialog::default();
+        draft.reload(&current);
+        assert_eq!(draft.cookie_hosts, 3);
     }
 
     fn update_info(version: &str, sha: Option<String>) -> siphon_update::UpdateInfo {

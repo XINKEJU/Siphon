@@ -70,6 +70,8 @@ pub enum SettingsAction {
     CopyText(String),
     /// 在浏览器里打开链接。
     OpenUrl(String),
+    /// 清空按主机 Cookie 罐（ destructive 动作，需二次确认前的直接触发）。
+    ClearCookies,
     /// 改队列参数（并发 ± / 启停）。`None` 的字段表示这一项不动。
     UpdateQueue {
         name: String,
@@ -104,7 +106,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState, info: &AppInfo) -> Option<Settings
                     save_section(ui, &mut state.settings, &p);
                     network_section(ui, &mut state.settings, &p);
                     gateway_section(ui, &mut state.settings, &p);
-                    site_rules_section(ui, &mut state.settings, &p);
+                    site_rules_section(ui, &mut state.settings, &mut action, &p);
                     site_logins_section(ui, &mut state.settings, &p);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
@@ -444,6 +446,7 @@ fn gateway_section(ui: &mut Ui, settings: &mut crate::model::SettingsDialog, p: 
 fn site_rules_section(
     ui: &mut Ui,
     settings: &mut crate::model::SettingsDialog,
+    action: &mut Option<SettingsAction>,
     p: &theme::Palette,
 ) {
     section(ui, "站点规则", Some("防盗链头 / 文件名 · 改完点保存"), p);
@@ -505,6 +508,27 @@ fn site_rules_section(
     }
     ui.label(
         RichText::new("规则只填补调用方没显式提供的请求头；通配主机用 *.example.com。")
+            .font(theme::small())
+            .color(p.faint),
+    );
+
+    // 按主机 Cookie 罐：与 macOS「站点与登录」页同块。浏览器扩展带来的 Cookie
+    // 按精确主机缓存，分片/镜像/重定向后的扇出请求会复用；这里显示缓存了多少台
+    // 主机，并提供清空入口（macOS MDMOptionsView+Browser.swift:118-125 同形）。
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("已缓存 Cookie 主机：{}", settings.cookie_hosts))
+                .font(theme::small())
+                .color(p.muted),
+        );
+        ui.add_space(ui.available_width());
+        if ui.button("清空 Cookie 缓存").clicked() {
+            *action = Some(SettingsAction::ClearCookies);
+        }
+    });
+    ui.label(
+        RichText::new("Cookie 由扩展随链接透传并按主机缓存复用，只存本机 0600 文件。")
             .font(theme::small())
             .color(p.faint),
     );
