@@ -266,7 +266,14 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
     private static void ApplyHeaders(HttpRequestMessage request, DownloadTask task)
     {
-        request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
+        // E16：任务头里带了 User-Agent（默认浏览器 UA）就用它，否则补 Siphon 默认值。
+        var hasUserAgent = task.Headers.Keys.Any(key =>
+            string.Equals(key, "User-Agent", StringComparison.OrdinalIgnoreCase));
+        if (!hasUserAgent)
+        {
+            request.Headers.UserAgent.ParseAdd("Siphon/0.6.2 (Windows)");
+        }
+
         foreach (var header in task.Headers)
         {
             if (string.IsNullOrWhiteSpace(header.Key))

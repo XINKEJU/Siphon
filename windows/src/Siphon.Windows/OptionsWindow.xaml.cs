@@ -104,6 +104,15 @@ public sealed partial class OptionsWindow : Window
             case "filetypes":
                 BuildFileTypesPage();
                 break;
+            case "debrid":
+                BuildDebridPage();
+                break;
+            case "archives":
+                BuildArchivesPage();
+                break;
+            case "sites":
+                BuildSitesPage();
+                break;
             case "api":
                 BuildApiPage();
                 break;
@@ -662,6 +671,79 @@ public sealed partial class OptionsWindow : Window
             mapStatus,
             InfoLine("先试 NAT-PMP（UDP 5351），再试 UPnP IGD；没有可用网关时明确报错，不会伪造成功。"),
             InfoLine("映射只对当前路由器有效，租期 2 小时；重启后请重新添加。")));
+
+        // ---------------- H6 / H10 / H13 / E16：BT 与全局上传 ----------------
+        var uploadBox = new TextBox
+        {
+            Text = _manager.Config.GlobalUploadLimit,
+            PlaceholderText = "留空或 0 表示不限上传"
+        };
+        var uploadApply = new Button { Content = "应用上传限速" };
+        uploadApply.Click += (_, _) =>
+        {
+            _manager.SetGlobalUploadLimit(uploadBox.Text.Trim());
+            StatusText.Text = string.IsNullOrWhiteSpace(uploadBox.Text)
+                ? "已切换为不限上传"
+                : $"已应用上传限速：{uploadBox.Text.Trim()}";
+        };
+
+        var sequentialToggle = new ToggleSwitch
+        {
+            Header = "新种子任务顺序下载（H10）",
+            IsOn = _manager.Config.SequentialDownload,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        sequentialToggle.Toggled += (_, _) => _manager.SetSequentialDownload(sequentialToggle.IsOn);
+
+        var dhtToggle = new ToggleSwitch
+        {
+            Header = "DHT",
+            IsOn = _manager.Config.BtDhtEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var lsdToggle = new ToggleSwitch
+        {
+            Header = "LSD（本地节点发现）",
+            IsOn = _manager.Config.BtLsdEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var pexToggle = new ToggleSwitch
+        {
+            Header = "PEX（节点交换）",
+            IsOn = _manager.Config.BtPexEnabled,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var btApply = new Button { Content = "应用 BT 安全开关" };
+        btApply.Click += (_, _) =>
+        {
+            _manager.SetBtSecurity(dhtToggle.IsOn, lsdToggle.IsOn, pexToggle.IsOn);
+            StatusText.Text = "BT 安全开关已保存；改动在 aria2 下次启动时生效";
+        };
+
+        var uaToggle = new ToggleSwitch
+        {
+            Header = "新建任务使用默认浏览器 User-Agent（E16）",
+            IsOn = _manager.Config.DefaultBrowserUserAgent,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        uaToggle.Toggled += (_, _) => _manager.SetDefaultBrowserUserAgent(uaToggle.IsOn);
+
+        PagePanel.Children.Add(Card(
+            Field("全局上传限速", uploadBox, "只作用于 aria2 / BT 做种（max-overall-upload-limit）；aria2 运行中立即生效。"),
+            uploadApply,
+            sequentialToggle,
+            InfoLine("顺序下载按分片顺序连续落盘，边下边看更流畅；对机械硬盘可能略微增加碎片。"),
+            dhtToggle,
+            lsdToggle,
+            pexToggle,
+            btApply,
+            InfoLine("DHT / LSD / PEX 通过 aria2 启动参数生效，改动后需重启 aria2（重启应用即可）。"),
+            uaToggle));
 
         RefreshMappings();
     }
@@ -1874,6 +1956,386 @@ public sealed partial class OptionsWindow : Window
             Field("最小体积（KB，0 表示不限制）", minBox),
             applyRules,
             InfoLine("命中排除站点时网关返回 403 site_excluded，扩展不会把下载交过来。")));
+    }
+
+    // ------------------------------------------------------------------
+    // 网盘解锁（Debrid / C20 · I1）
+    // ------------------------------------------------------------------
+
+    private void BuildDebridPage()
+    {
+        AddHeader("网盘解锁（Debrid）",
+            "保存 API Key 后可查询账户状态；开启自动解锁后，磁力任务开始时会先用网盘换成直链再下载。" +
+            "Key 保存在 %LOCALAPPDATA%\\Siphon\\debrid-keys.json（仅当前用户可读写）。");
+
+        var autoToggle = new ToggleSwitch
+        {
+            Header = "磁力任务自动解锁（I1）",
+            IsOn = _manager.Config.DebridAutoUnlock,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var applyToggle = new Button { Content = "应用" };
+        applyToggle.Click += (_, _) =>
+        {
+            _manager.SetDebridAutoUnlock(autoToggle.IsOn);
+            StatusText.Text = autoToggle.IsOn ? "已开启磁力自动解锁" : "已关闭磁力自动解锁";
+        };
+
+        PagePanel.Children.Add(Card(autoToggle, applyToggle,
+            InfoLine("对每个已配置 Key 的提供商依次尝试，第一个成功即采纳；" +
+                     "全部失败或未配置 Key 时按原磁力链接继续，不会阻塞任务。")));
+
+        var service = new DebridService();
+        foreach (var provider in DebridService.Providers)
+        {
+            var keyBox = new PasswordBox
+            {
+                PlaceholderText = $"粘贴 {provider.DisplayName} 的 API Key"
+            };
+            var saved = DebridService.ReadKey(provider.Id);
+            if (!string.IsNullOrWhiteSpace(saved))
+            {
+                keyBox.Password = saved;
+            }
+
+            var hint = InfoLine(saved is null ? "未配置 Key" : "已保存 Key");
+            var save = new Button { Content = "保存" };
+            var remove = new Button { Content = "删除" };
+            var test = new Button
+            {
+                Content = "测试账户",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            };
+
+            save.Click += (_, _) =>
+            {
+                try
+                {
+                    service.SetKey(provider.Id, keyBox.Password.Trim());
+                    hint.Text = "已保存 Key";
+                    StatusText.Text = $"{provider.DisplayName} Key 已保存";
+                }
+                catch (Exception ex)
+                {
+                    hint.Text = "保存失败：" + ex.Message;
+                }
+            };
+            remove.Click += (_, _) =>
+            {
+                try
+                {
+                    var ok = service.RemoveKey(provider.Id);
+                    if (ok)
+                    {
+                        keyBox.Password = "";
+                    }
+
+                    hint.Text = ok ? "已删除 Key" : "本来就没有保存 Key";
+                    StatusText.Text = $"{provider.DisplayName} Key 已删除";
+                }
+                catch (Exception ex)
+                {
+                    hint.Text = "删除失败：" + ex.Message;
+                }
+            };
+            test.Click += async (_, _) =>
+            {
+                test.IsEnabled = false;
+                hint.Text = "正在查询账户状态…";
+                try
+                {
+                    var account = await service.StatusAsync(provider.Id, null, CancellationToken.None);
+                    hint.Text = $"账户 {account.Username} · {(account.IsPremium ? "Premium" : "免费")}" +
+                                (string.IsNullOrWhiteSpace(account.Expires) ? "" : $" · 到期 {account.Expires}");
+                    StatusText.Text = $"{provider.DisplayName} 账户查询成功";
+                }
+                catch (Exception ex)
+                {
+                    hint.Text = "查询失败：" + ex.Message;
+                }
+                finally
+                {
+                    test.IsEnabled = true;
+                }
+            };
+
+            PagePanel.Children.Add(Card(
+                new TextBlock
+                {
+                    Text = provider.DisplayName,
+                    FontSize = 14,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                },
+                Field("API Key", keyBox, $"注册 / 获取 Key：{provider.SignupUrl}"),
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, remove, test } },
+                hint));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 归档（D11）
+    // ------------------------------------------------------------------
+
+    private void BuildArchivesPage()
+    {
+        AddHeader("归档",
+            "zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现；" +
+            "7z 与 rar 需要 7z.exe（留空则从 PATH 与 Program Files 自动查找）。");
+
+        var autoToggle = new ToggleSwitch
+        {
+            Header = "下载完成后自动解压（D11）",
+            IsOn = _manager.Config.AutoExtractArchives,
+            OnContent = "开启",
+            OffContent = "关闭"
+        };
+        var passwordBox = new TextBox
+        {
+            Text = _manager.Config.ArchivePassword,
+            PlaceholderText = "归档密码（无密码可留空）"
+        };
+        var sevenZipBox = new TextBox
+        {
+            Text = _manager.Config.SevenZipPath,
+            PlaceholderText = "7z.exe 路径，留空自动查找"
+        };
+        var apply = new Button
+        {
+            Content = "应用设置",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        apply.Click += (_, _) =>
+        {
+            _manager.SetArchiveSettings(autoToggle.IsOn, passwordBox.Text, sevenZipBox.Text.Trim());
+            StatusText.Text = "归档设置已保存并生效";
+        };
+
+        var sevenZip = ArchiveManager.Resolve7z();
+        PagePanel.Children.Add(Card(
+            autoToggle,
+            Field("归档密码", passwordBox),
+            Field("7z 路径", sevenZipBox),
+            apply,
+            InfoLine(sevenZip is null
+                ? "未找到 7z.exe：7z / rar 解压与校验会明确报错。"
+                : $"检测到 7z：{sevenZip}"),
+            InfoLine("自动解压会把归档解压到同名子目录（例如 pack.7z → pack\\）；失败只记日志，不影响任务状态。")));
+
+        // ---------------- 归档工具：校验 / 解压 / 修复 ----------------
+        var pathBox = new TextBox { PlaceholderText = "归档完整路径，例如 D:\\Downloads\\pack.7z" };
+        var toolPassword = new TextBox { PlaceholderText = "归档密码（可留空）" };
+        var toolStatus = InfoLine("");
+
+        async Task<string?> ToolTargetAsync()
+        {
+            var path = pathBox.Text.Trim();
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                toolStatus.Text = "文件不存在，请先填写完整路径。";
+                return null;
+            }
+
+            return path;
+        }
+
+        var testButton = new Button { Content = "校验完整性" };
+        testButton.Click += async (_, _) =>
+        {
+            var path = await ToolTargetAsync();
+            if (path is null)
+            {
+                return;
+            }
+
+            testButton.IsEnabled = false;
+            toolStatus.Text = "正在校验…";
+            try
+            {
+                var report = await ArchiveManager.TestAsync(path,
+                    string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
+                toolStatus.Text = report.Ok
+                    ? $"校验通过：{report.Passed.Count} 项全部完好。"
+                    : $"校验失败：{report.Errors.Count} 项损坏 —— " + string.Join("; ", report.Errors.Take(3));
+            }
+            catch (Exception ex)
+            {
+                toolStatus.Text = "校验出错：" + ex.Message;
+            }
+            finally
+            {
+                testButton.IsEnabled = true;
+            }
+        };
+
+        var extractButton = new Button { Content = "解压到同名子目录" };
+        extractButton.Click += async (_, _) =>
+        {
+            var path = await ToolTargetAsync();
+            if (path is null)
+            {
+                return;
+            }
+
+            extractButton.IsEnabled = false;
+            toolStatus.Text = "正在解压…";
+            try
+            {
+                var output = Path.Combine(
+                    Path.GetDirectoryName(path) ?? ".",
+                    ArchiveManager.OutputDirectoryName(path));
+                var written = await ArchiveManager.ExtractAsync(path, output,
+                    string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
+                toolStatus.Text = $"已解压 {written.Count} 个文件到 {output}";
+            }
+            catch (Exception ex)
+            {
+                toolStatus.Text = "解压失败：" + ex.Message;
+            }
+            finally
+            {
+                extractButton.IsEnabled = true;
+            }
+        };
+
+        var repairButton = new Button { Content = "修复归档" };
+        repairButton.Click += async (_, _) =>
+        {
+            var path = await ToolTargetAsync();
+            if (path is null)
+            {
+                return;
+            }
+
+            repairButton.IsEnabled = false;
+            toolStatus.Text = "正在修复…";
+            try
+            {
+                var output = Path.Combine(
+                    Path.GetDirectoryName(path) ?? ".",
+                    Path.GetFileNameWithoutExtension(path) + ".repair");
+                var destination = await ArchiveManager.RepairAsync(path, output,
+                    string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
+                toolStatus.Text = $"已重建完好归档：{destination}";
+            }
+            catch (Exception ex)
+            {
+                toolStatus.Text = "修复失败：" + ex.Message;
+            }
+            finally
+            {
+                repairButton.IsEnabled = true;
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            new TextBlock
+            {
+                Text = "归档工具",
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            },
+            Field("归档路径", pathBox),
+            Field("密码", toolPassword),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { testButton, extractButton, repairButton }
+            },
+            toolStatus));
+    }
+
+    // ------------------------------------------------------------------
+    // 站点登录（D7）
+    // ------------------------------------------------------------------
+
+    private void BuildSitesPage()
+    {
+        AddHeader("站点登录",
+            "为需要 HTTP Basic 认证的站点保存凭据。下载请求命中主机时自动附加 Authorization 头" +
+            "（原生引擎逐请求附带，aria2 任务通过 http-user / http-passwd 下发）。" +
+            "存储在 %LOCALAPPDATA%\\Siphon\\site-logins.json（仅当前用户可读写）。");
+
+        var hostBox = new TextBox { PlaceholderText = "例如 example.com 或 *.example.com" };
+        var userBox = new TextBox { PlaceholderText = "用户名" };
+        var passBox = new PasswordBox { PlaceholderText = "密码" };
+        var listPanel = new StackPanel { Spacing = 6 };
+        var listStatus = InfoLine("");
+
+        void RefreshList()
+        {
+            listPanel.Children.Clear();
+            var logins = SiteLogins.All();
+            if (logins.Count == 0)
+            {
+                listPanel.Children.Add(InfoLine("还没有保存任何站点登录。"));
+                return;
+            }
+
+            foreach (var login in logins)
+            {
+                var remove = new Button { Content = "删除", FontSize = 11 };
+                var host = login.Host;
+                remove.Click += (_, _) =>
+                {
+                    SiteLogins.Remove(host);
+                    StatusText.Text = $"已删除站点登录：{host}";
+                    RefreshList();
+                };
+
+                listPanel.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 10,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = $"{login.Host} · {login.Username}" +
+                                   (string.IsNullOrEmpty(login.Password) ? "（无密码）" : ""),
+                            FontSize = 12,
+                            VerticalAlignment = VerticalAlignment.Center
+                        },
+                        remove
+                    }
+                });
+            }
+        }
+
+        var add = new Button
+        {
+            Content = "保存登录",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        add.Click += (_, _) =>
+        {
+            try
+            {
+                var normalized = SiteLogins.Set(hostBox.Text, userBox.Text.Trim(), passBox.Password);
+                StatusText.Text = $"已保存站点登录：{normalized}";
+                hostBox.Text = "";
+                userBox.Text = "";
+                passBox.Password = "";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "保存失败：" + ex.Message;
+                return;
+            }
+
+            RefreshList();
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("主机", hostBox, "支持 *.example.com 通配子域。"),
+            Field("用户名", userBox),
+            Field("密码", passBox),
+            add,
+            listPanel,
+            InfoLine("下一次下载请求即生效（凭据表按文件修改时间自动刷新），无需重启应用。")));
+
+        RefreshList();
     }
 
     private void BuildBrowserPage()

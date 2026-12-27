@@ -138,14 +138,7 @@ public sealed partial class PreviewWindow : Window
             return;
         }
 
-        try
-        {
-            Process.Start(new ProcessStartInfo { FileName = _path, UseShellExecute = true });
-        }
-        catch
-        {
-            // 没有关联程序时保持预览窗。
-        }
+        Interop.ShellLauncher.OpenPath(_path, out _);
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

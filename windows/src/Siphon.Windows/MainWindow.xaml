@@ -410,6 +410,7 @@
                           SelectionMode="Extended"
                           IsItemClickEnabled="False"
                           RightTapped="TaskList_RightTapped"
+                          DoubleTapped="TaskList_DoubleTapped"
                           Background="{ThemeResource SiphonSurfaceBrush}"
                           BorderThickness="0"
                           Padding="0"

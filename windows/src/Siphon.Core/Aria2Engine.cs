@@ -40,7 +40,8 @@ public sealed class Aria2Engine : IDownloadEngine
 
         if (string.IsNullOrWhiteSpace(gid))
         {
-            gid = await AddAsync(task, client, cancellationToken).ConfigureAwait(false);
+            gid = await AddAsync(task, client, _bootstrap.SequentialDownload, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         task.EngineGid = gid;
@@ -60,7 +61,8 @@ public sealed class Aria2Engine : IDownloadEngine
                 {
                     // GID 丢失时重新添加一次，避免任务永远卡住。
                     task.EngineGid = null;
-                    gid = await AddAsync(task, client, cancellationToken).ConfigureAwait(false);
+                    gid = await AddAsync(task, client, _bootstrap.SequentialDownload, cancellationToken)
+                        .ConfigureAwait(false);
                     task.EngineGid = gid;
                     continue;
                 }
@@ -236,7 +238,7 @@ public sealed class Aria2Engine : IDownloadEngine
     public Task SetUploadLimitAsync(DownloadTask task, long? bytesPerSec, CancellationToken cancellationToken = default)
         => SetTaskOptionAsync(task, "max-upload-limit", (bytesPerSec ?? 0).ToString(), cancellationToken);
 
-    private static async Task<string> AddAsync(DownloadTask task, Aria2RpcClient client,
+    private static async Task<string> AddAsync(DownloadTask task, Aria2RpcClient client, bool sequential,
         CancellationToken cancellationToken)
     {
         var directory = Path.GetDirectoryName(task.Destination);
@@ -290,6 +292,20 @@ public sealed class Aria2Engine : IDownloadEngine
         if (task.Headers.TryGetValue("User-Agent", out var userAgent) && !string.IsNullOrWhiteSpace(userAgent))
         {
             options["user-agent"] = userAgent;
+        }
+
+        // H10：顺序下载只对种子任务生效；magnet 由 aria2 跟随解析后同样按该选项执行。
+        if (sequential && task.Protocol is "torrent" or "bittorrent" or "magnet")
+        {
+            options["stream-piece-selector"] = "inorder";
+        }
+
+        // D7：来源主机在站点登录表里时，给 aria2 任务带上 HTTP Basic 认证。
+        if (Uri.TryCreate(task.Source, UriKind.Absolute, out var siteUri) &&
+            SiteLogins.Find(siteUri.Host) is { } login)
+        {
+            options["http-user"] = login.Username;
+            options["http-passwd"] = login.Password;
         }
 
         // 0.6.0：siphon.* 是交接控制键，aria2 会静默接受未知选项，必须翻译后剥离。

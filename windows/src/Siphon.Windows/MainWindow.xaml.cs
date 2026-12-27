@@ -177,12 +177,49 @@ public sealed partial class MainWindow : Window
 
         var titleBar = AppWindow.TitleBar;
         titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        titleBar.ButtonBackgroundColor = Colors.Transparent;
-        titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        ApplyTitleBarColors(ThemeManager.ResolveDark(RootLayout, SiphonConfig.Load().ThemeMode));
 
         // 默认尺寸按 DIP 给（WindowSizing 会换算物理像素并夹进工作区）；
         // 有上次保存的矩形时优先恢复，详见 ApplyWindowPlacement。
         ApplyWindowPlacement();
+    }
+
+    /// <summary>
+    /// 自定义标题栏（ExtendsContentIntoTitleBar）下，标题栏区域显示的是深色主题背景，
+    /// 但系统绘制的「最小化 / 最大化 / 关闭」按钮默认跟随系统主题：系统浅色 + 应用深色时
+    /// 三个按钮仍是黑色字形，落在深色标题栏上几乎看不见。这里按应用实际深浅显式配色。
+    /// </summary>
+    private void ApplyTitleBarColors(bool dark)
+    {
+        try
+        {
+            var titleBar = AppWindow.TitleBar;
+            var foreground = dark
+                ? global::Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)
+                : global::Windows.UI.Color.FromArgb(0xFF, 0x1F, 0x29, 0x37);
+            var inactive = dark
+                ? global::Windows.UI.Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)
+                : global::Windows.UI.Color.FromArgb(0x8C, 0x1F, 0x29, 0x37);
+            var hover = dark
+                ? global::Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)
+                : global::Windows.UI.Color.FromArgb(0x14, 0x00, 0x00, 0x00);
+            var pressed = dark
+                ? global::Windows.UI.Color.FromArgb(0x3D, 0xFF, 0xFF, 0xFF)
+                : global::Windows.UI.Color.FromArgb(0x29, 0x00, 0x00, 0x00);
+
+            titleBar.ButtonBackgroundColor = Colors.Transparent;
+            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            titleBar.ButtonForegroundColor = foreground;
+            titleBar.ButtonHoverForegroundColor = foreground;
+            titleBar.ButtonPressedForegroundColor = foreground;
+            titleBar.ButtonInactiveForegroundColor = inactive;
+            titleBar.ButtonHoverBackgroundColor = hover;
+            titleBar.ButtonPressedBackgroundColor = pressed;
+        }
+        catch
+        {
+            // 标题栏按钮配色失败不影响窗口其余功能。
+        }
     }
 
     /// <summary>
@@ -877,6 +914,7 @@ public sealed partial class MainWindow : Window
 
         var completed = 0;
         var failed = 0;
+        var completedNames = new List<string>();
         DownloadTask? lastCompleted = null;
         foreach (var task in snapshots)
         {
@@ -884,6 +922,7 @@ public sealed partial class MainWindow : Window
             if (task.State == DownloadState.Complete && previous != DownloadState.Complete)
             {
                 completed++;
+                completedNames.Add(task.Name);
                 lastCompleted = task;
                 // A17：完成后写入来源 ADS 与 Zone.Identifier，资源管理器会显示“来自 Internet”。
                 SourceTagging.Apply(task);
@@ -904,8 +943,11 @@ public sealed partial class MainWindow : Window
         var notify = _manager?.Config.NotificationsEnabled ?? true;
         if (notify && completed > 0)
         {
+            var preview = string.Join("、", completedNames.Take(3));
             _tray?.ShowNotification("Siphon 下载完成",
-                completed == 1 ? "1 个任务已完成" : $"{completed} 个任务已完成");
+                completed == 1
+                    ? $"已完成：{preview}"
+                    : $"已完成 {completed} 个任务：{preview}{(completed > 3 ? " 等" : "")}");
         }
 
         if (notify && failed > 0)
@@ -965,15 +1007,7 @@ public sealed partial class MainWindow : Window
             switch (_manager?.Config.CompletionAction)
             {
                 case "openFile":
-                    if (File.Exists(task.Destination))
-                    {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = task.Destination,
-                            UseShellExecute = true
-                        });
-                    }
-
+                    ShellLauncher.OpenPath(task.Destination, out _);
                     break;
                 case "openFolder":
                     OpenFolderFor(task.Destination);
@@ -1024,23 +1058,9 @@ public sealed partial class MainWindow : Window
 
     private void OpenFolderFor(string path)
     {
-        try
+        if (!ShellLauncher.RevealInExplorer(path, out var error))
         {
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
-                return;
-            }
-
-            var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
-            }
-        }
-        catch (Exception ex)
-        {
-            SiphonLog.Exception("打开文件夹失败", ex);
+            SiphonLog.Warn($"打开文件夹失败：{error}");
         }
     }
 
@@ -2108,6 +2128,7 @@ public sealed partial class MainWindow : Window
         // E10：动态字号与界面缩放相乘，收敛到 1.0–2.0（与设置窗口共用同一算法）。
         var combined = AccessibilityFont.Combine(scale);
         ThemeManager.Apply(RootLayout, themeId, mode, combined);
+        ApplyTitleBarColors(ThemeManager.ResolveDark(RootLayout, mode));
         ThemeLabel.Text = $"{ThemeManager.Find(themeId).DisplayName} · " + (mode switch
         {
             "light" => "浅色",
@@ -2748,20 +2769,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var path = _selected.Snapshot.Destination;
+        var path = SiphonPaths.NormalizePath(_selected.Snapshot.Destination, "");
         if (!File.Exists(path))
         {
             CommandHint.Text = "文件尚未下载完成或已被移动";
             return;
         }
 
-        try
+        if (!ShellLauncher.OpenPath(path, out var error))
         {
-            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            CommandHint.Text = $"无法打开文件：{ex.Message}";
+            CommandHint.Text = $"无法打开文件：{error}";
         }
     }
 
@@ -2774,25 +2791,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var path = _selected.Snapshot.Destination;
-        try
+        if (!ShellLauncher.RevealInExplorer(_selected.Snapshot.Destination, out var error) &&
+            !string.IsNullOrEmpty(error))
         {
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
-            }
-            else
-            {
-                var directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
-                }
-            }
+            CommandHint.Text = $"无法打开文件夹：{error}";
         }
-        catch (Exception ex)
+        else if (!string.IsNullOrEmpty(error))
         {
-            CommandHint.Text = $"无法打开文件夹：{ex.Message}";
+            CommandHint.Text = error;
         }
     }
 
@@ -3123,11 +3129,6 @@ public sealed partial class MainWindow : Window
 
         var text = await ReadClipboardTextAsync();
         var links = ExtractLinks(text);
-        if (links.Count == 0)
-        {
-            await ShowMessageAsync("Link Grabber", "剪贴板中没有找到 http/https/ftp/sftp/magnet 链接。");
-            return;
-        }
 
         var list = new ListView
         {
@@ -3139,15 +3140,85 @@ public sealed partial class MainWindow : Window
             list.Items.Add(link);
         }
 
-        list.SelectAll();
+        if (links.Count > 0)
+        {
+            list.SelectAll();
+        }
+
+        var hintText = new TextBlock
+        {
+            Text = links.Count == 0
+                ? "剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。"
+                : $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        // F1：网页链接抓取——粘贴页面 URL，用 HtmlLinkExtractor 解析 href / src / meta refresh。
+        var urlBox = new TextBox
+        {
+            PlaceholderText = "粘贴网页 URL（http/https），抓取页面中的链接",
+            Width = 470
+        };
+        var fetchButton = new Button { Content = "抓取网页链接" };
+        fetchButton.Click += async (_, _) =>
+        {
+            if (!Uri.TryCreate(urlBox.Text.Trim(), UriKind.Absolute, out var pageUri) ||
+                pageUri.Scheme is not ("http" or "https"))
+            {
+                hintText.Text = "请输入有效的 http/https 网页地址。";
+                return;
+            }
+
+            fetchButton.IsEnabled = false;
+            hintText.Text = "正在抓取网页…";
+            try
+            {
+                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Siphon");
+                using var response = await client.GetAsync(pageUri, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                using var content = new MemoryStream();
+                await (await response.Content.ReadAsStreamAsync()).CopyToAsync(content);
+                var html = System.Text.Encoding.UTF8.GetString(content.ToArray(), 0,
+                    (int)Math.Min(content.Length, 2 * 1024 * 1024));
+                var baseUrl = response.RequestMessage?.RequestUri?.ToString() ?? pageUri.ToString();
+                var found = HtmlLinkExtractor.Extract(html, baseUrl);
+                var existing = new HashSet<string>(list.Items.OfType<string>(), StringComparer.Ordinal);
+                var added = 0;
+                foreach (var link in found)
+                {
+                    if (existing.Add(link))
+                    {
+                        list.Items.Add(link);
+                        added++;
+                    }
+                }
+
+                hintText.Text = found.Count == 0
+                    ? "网页中没有解析到链接。"
+                    : $"网页解析到 {found.Count} 个链接，新增 {added} 个，共 {list.Items.Count} 个。";
+            }
+            catch (Exception ex)
+            {
+                hintText.Text = "抓取失败：" + ex.Message;
+            }
+            finally
+            {
+                fetchButton.IsEnabled = true;
+            }
+        };
 
         var panel = new StackPanel { Spacing = 8, Width = 580 };
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
-            FontSize = 12
-        });
+        panel.Children.Add(hintText);
         panel.Children.Add(list);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { urlBox, fetchButton }
+        });
 
         var dialog = new ContentDialog
         {
@@ -3606,7 +3677,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var path = _selected.Snapshot.Destination;
+        var path = SiphonPaths.NormalizePath(_selected.Snapshot.Destination, "");
         if (!File.Exists(path) && !Directory.Exists(path))
         {
             CommandHint.Text = "文件尚未下载完成或已被移动";
@@ -3615,6 +3686,41 @@ public sealed partial class MainWindow : Window
 
         var preview = new PreviewWindow(this);
         preview.ShowFor(path);
+    }
+
+    /// <summary>双击任务行：已完成的文件直接打开，未完成/目录打开每任务进度窗口。</summary>
+    private void TaskList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        // 双击列头、滚动条等空白处不算。
+        var node = e.OriginalSource as DependencyObject;
+        while (node is not null && node is not ListViewItem)
+        {
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        if (node is not ListViewItem || _selected is null)
+        {
+            return;
+        }
+
+        var task = _selected.Snapshot;
+        if (task.State == DownloadState.Complete && !string.IsNullOrWhiteSpace(task.Destination))
+        {
+            var path = SiphonPaths.NormalizePath(task.Destination, "");
+            if (File.Exists(path) || Directory.Exists(path))
+            {
+                if (!ShellLauncher.OpenPath(path, out var error) && !string.IsNullOrEmpty(error))
+                {
+                    CommandHint.Text = $"无法打开文件：{error}";
+                }
+
+                e.Handled = true;
+                return;
+            }
+        }
+
+        ProgressWindow_Click(this, new RoutedEventArgs());
+        e.Handled = true;
     }
 
     /// <summary>
@@ -4162,23 +4268,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        try
+        if (!ShellLauncher.RevealInExplorer(task.Destination, out var error) &&
+            !string.IsNullOrEmpty(error))
         {
-            if (File.Exists(task.Destination))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{task.Destination}\""));
-                return;
-            }
-
-            var directory = Path.GetDirectoryName(task.Destination);
-            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
-            }
-        }
-        catch (Exception ex)
-        {
-            CommandHint.Text = $"无法打开文件夹：{ex.Message}";
+            CommandHint.Text = $"无法打开文件夹：{error}";
         }
     }
 

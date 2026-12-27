@@ -83,6 +83,15 @@ public sealed class DownloadManager : IAsyncDisposable
         _aria2Bootstrap.MaxOverallDownloadLimitBytes = _effectiveLimitBytes;
         _aria2Bootstrap.MaxTries = Math.Clamp(Config.MaxTries, 1, 100);
         _aria2Bootstrap.RetryWaitSeconds = Math.Clamp(Config.RetryWaitSeconds, 0, 600);
+        // H6 / H10 / H13 / D11：新配置在启动时同步到 aria2 引导与归档组件。
+        _aria2Bootstrap.MaxOverallUploadLimitBytes = SiphonConfig.ParseSpeedLimit(Config.GlobalUploadLimit);
+        _aria2Bootstrap.SequentialDownload = Config.SequentialDownload;
+        _aria2Bootstrap.EnableDht = Config.BtDhtEnabled;
+        _aria2Bootstrap.EnableLsd = Config.BtLsdEnabled;
+        _aria2Bootstrap.EnablePex = Config.BtPexEnabled;
+        ArchiveManager.ConfiguredSevenZipPath = string.IsNullOrWhiteSpace(Config.SevenZipPath)
+            ? null
+            : Config.SevenZipPath.Trim();
         _aria2 = new Aria2Engine(_aria2Bootstrap);
         _router = new EngineRouter(_native, _aria2, _streaming, _external,
             segmentEnabled: () => Config.SegmentDownloadEnabled,
@@ -126,6 +135,17 @@ public sealed class DownloadManager : IAsyncDisposable
         {
             foreach (var task in loaded)
             {
+                // 旧任务/外部写入的落点可能带正斜杠：进内存前归一化，打开文件与定位目录才可靠。
+                if (!string.IsNullOrWhiteSpace(task.Destination))
+                {
+                    var normalized = SiphonPaths.NormalizePath(task.Destination, task.Destination);
+                    if (!string.Equals(normalized, task.Destination, StringComparison.Ordinal))
+                    {
+                        task.Destination = normalized;
+                        _dirty = true;
+                    }
+                }
+
                 _tasks[task.Id] = task;
                 _lastBytes[task.Id] = task.Downloaded;
                 _quotaBytes[task.Id] = task.Downloaded;
@@ -178,7 +198,7 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         var protocol = TaskNaming.DetectProtocol(source);
-        var directory = ExpandDirectory(options.Directory) ?? Config.DownloadDirectory;
+        var directory = ExpandDirectory(options.Directory) ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
         var name = TaskNaming.SanitizeFileName(
             string.IsNullOrWhiteSpace(options.Name) ? InferTaskName(source, protocol) : options.Name.Trim());
         var policy = NormalizeConflictPolicy(Config.ConflictPolicy);
@@ -207,6 +227,10 @@ public sealed class DownloadManager : IAsyncDisposable
                 .ToList()
         };
 
+        // E16 / D7：新建任务补默认浏览器 UA 与站点登录预认证头。
+        ApplyDefaultUserAgent(task);
+        ApplySiteLogin(task);
+
         AddTaskInternal(task, options.Later);
         return task.Clone();
     }
@@ -226,7 +250,7 @@ public sealed class DownloadManager : IAsyncDisposable
         var torrentPath = Path.Combine(SiphonPaths.TorrentDir, $"{taskId:N}.torrent");
         File.WriteAllBytes(torrentPath, torrent);
 
-        var directory = ExpandDirectory(options.Directory) ?? Config.DownloadDirectory;
+        var directory = ExpandDirectory(options.Directory) ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
         var rawName = string.IsNullOrWhiteSpace(options.Name)
             ? Path.GetFileNameWithoutExtension(fileName)
             : options.Name.Trim();
@@ -277,7 +301,7 @@ public sealed class DownloadManager : IAsyncDisposable
         var metalinkPath = Path.Combine(SiphonPaths.TorrentDir, $"{taskId:N}.metalink");
         File.WriteAllBytes(metalinkPath, metalink);
 
-        var directory = ExpandDirectory(options.Directory) ?? Config.DownloadDirectory;
+        var directory = ExpandDirectory(options.Directory) ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
         var rawName = string.IsNullOrWhiteSpace(options.Name)
             ? Path.GetFileNameWithoutExtension(fileName)
             : options.Name.Trim();
@@ -628,6 +652,110 @@ public sealed class DownloadManager : IAsyncDisposable
                 }
             });
         }
+    }
+
+    /// <summary>H6：全局上传限速（aria2 max-overall-upload-limit）。空 / 0 表示不限速。</summary>
+    public void SetGlobalUploadLimit(string limit)
+    {
+        long bytes;
+        lock (_gate)
+        {
+            Config.GlobalUploadLimit = limit ?? "";
+            Config.Save();
+            bytes = SiphonConfig.ParseSpeedLimit(Config.GlobalUploadLimit);
+        }
+
+        _aria2Bootstrap.MaxOverallUploadLimitBytes = bytes;
+        if (_aria2Bootstrap.Client is { } client)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await client.ChangeGlobalOptionAsync(
+                        new Dictionary<string, string> { ["max-overall-upload-limit"] = bytes.ToString() },
+                        timeout.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // aria2 未运行或正在退出；下次启动会带上新参数。
+                }
+            });
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>H10：新种子任务默认顺序下载（aria2 stream-piece-selector=inorder）。</summary>
+    public void SetSequentialDownload(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.SequentialDownload = enabled;
+            Config.Save();
+        }
+
+        _aria2Bootstrap.SequentialDownload = enabled;
+        RaiseChanged();
+    }
+
+    /// <summary>H13：BT 安全开关（DHT / LSD / PEX）。aria2 启动参数生效，改动后下次启动 aria2 时生效。</summary>
+    public void SetBtSecurity(bool dht, bool lsd, bool pex)
+    {
+        lock (_gate)
+        {
+            Config.BtDhtEnabled = dht;
+            Config.BtLsdEnabled = lsd;
+            Config.BtPexEnabled = pex;
+            Config.Save();
+        }
+
+        _aria2Bootstrap.EnableDht = dht;
+        _aria2Bootstrap.EnableLsd = lsd;
+        _aria2Bootstrap.EnablePex = pex;
+        RaiseChanged();
+    }
+
+    /// <summary>E16：新建任务默认使用系统默认浏览器的 User-Agent。</summary>
+    public void SetDefaultBrowserUserAgent(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.DefaultBrowserUserAgent = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>D11：归档自动解压、密码与自定义 7z 路径。</summary>
+    public void SetArchiveSettings(bool autoExtract, string? password, string? sevenZipPath)
+    {
+        lock (_gate)
+        {
+            Config.AutoExtractArchives = autoExtract;
+            Config.ArchivePassword = password ?? "";
+            Config.SevenZipPath = (sevenZipPath ?? "").Trim();
+            Config.Save();
+        }
+
+        ArchiveManager.ConfiguredSevenZipPath = string.IsNullOrWhiteSpace(Config.SevenZipPath)
+            ? null
+            : Config.SevenZipPath;
+        RaiseChanged();
+    }
+
+    /// <summary>I1：Debrid 自动解锁磁力链接（对每个已配置 Key 的提供商依次尝试）。</summary>
+    public void SetDebridAutoUnlock(bool enabled)
+    {
+        lock (_gate)
+        {
+            Config.DebridAutoUnlock = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
     }
 
     public void SetDownloadDirectory(string directory)
@@ -1622,6 +1750,129 @@ public sealed class DownloadManager : IAsyncDisposable
     }
 
     /// <summary>G09：按站点适配器解析直链；结果写回任务，其余候选进 Mirrors。</summary>
+    /// <summary>E16：开启后新建任务默认带系统默认浏览器的 User-Agent（任务已显式带 UA 时不覆盖）。</summary>
+    private void ApplyDefaultUserAgent(DownloadTask task)
+    {
+        if (!Config.DefaultBrowserUserAgent ||
+            task.Headers.Keys.Any(key => string.Equals(key, "User-Agent", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var ua = OperatingSystem.IsWindows() ? BrowserUserAgent.Detect().Ua : "";
+        if (!string.IsNullOrWhiteSpace(ua))
+        {
+            task.Headers["User-Agent"] = ua;
+        }
+    }
+
+    /// <summary>D7：为任务来源主机附加站点登录的 HTTP Basic 预认证头（已有 Authorization 时不覆盖）。</summary>
+    private static void ApplySiteLogin(DownloadTask task)
+    {
+        if (string.IsNullOrWhiteSpace(task.Source) ||
+            !Uri.TryCreate(task.Source, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https"))
+        {
+            return;
+        }
+
+        if (task.Headers.Keys.Any(key => string.Equals(key, "Authorization", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (SiteLogins.TryGetAuthorization(uri.Host, out var authorization) &&
+            !string.IsNullOrWhiteSpace(authorization))
+        {
+            task.Headers["Authorization"] = authorization;
+        }
+    }
+
+    /// <summary>
+    /// I1：磁力 → 直链。对每个已配置 API Key 的 Debrid 提供商依次尝试，第一个成功即采纳；
+    /// 全部失败或未配置 Key 时保留原磁力链接，交给 aria2 直接处理，不阻塞任务。
+    /// </summary>
+    private async Task TryUnlockMagnetAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        foreach (var provider in DebridService.Providers)
+        {
+            if (string.IsNullOrWhiteSpace(DebridService.ReadKey(provider.Id)))
+            {
+                continue;
+            }
+
+            try
+            {
+                var links = await new DebridService()
+                    .UnlockAsync(provider.Id, task.Source, null, cancellationToken)
+                    .ConfigureAwait(false);
+                if (links.Count == 0)
+                {
+                    continue;
+                }
+
+                var primary = links[0];
+                lock (_gate)
+                {
+                    task.Source = primary.Url;
+                    task.Protocol = TaskNaming.DetectProtocol(primary.Url);
+                    foreach (var link in links.Skip(1))
+                    {
+                        if (!task.Mirrors.Contains(link.Url, StringComparer.OrdinalIgnoreCase))
+                        {
+                            task.Mirrors.Add(link.Url);
+                        }
+                    }
+
+                    _dirty = true;
+                }
+
+                SiphonLog.Info($"Debrid 解锁成功（{provider.DisplayName}）：{task.Name} → {primary.Url}");
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                SiphonLog.Warn($"Debrid 解锁失败（{provider.DisplayName}）：{ex.Message}，尝试下一个提供商");
+            }
+        }
+
+        SiphonLog.Info("Debrid 自动解锁未得到直链（未配置 Key 或全部失败），按原磁力链接继续");
+    }
+
+    /// <summary>D11：下载完成后自动解压归档到同名子目录；任何失败只记日志，不影响任务状态。</summary>
+    private async Task TryAutoExtractAsync(DownloadTask task)
+    {
+        try
+        {
+            var path = task.Destination;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) ||
+                ArchiveManager.KindOf(path) == ArchiveKind.Unknown)
+            {
+                return;
+            }
+
+            var parent = Path.GetDirectoryName(path);
+            if (string.IsNullOrWhiteSpace(parent))
+            {
+                return;
+            }
+
+            var output = Path.Combine(parent, ArchiveManager.OutputDirectoryName(path));
+            var password = string.IsNullOrWhiteSpace(Config.ArchivePassword) ? null : Config.ArchivePassword;
+            var written = await ArchiveManager.ExtractAsync(path, output, password, CancellationToken.None)
+                .ConfigureAwait(false);
+            SiphonLog.Info($"自动解压完成：{Path.GetFileName(path)} → {output}（{written.Count} 个文件）");
+        }
+        catch (Exception ex)
+        {
+            SiphonLog.Warn($"自动解压失败：{Path.GetFileName(task.Destination)}：{ex.Message}");
+        }
+    }
+
     private async Task ResolveSiteLinkAsync(DownloadTask task, CancellationToken cancellationToken)
     {
         if (task.Protocol is not ("http" or "https") ||
@@ -1673,6 +1924,18 @@ public sealed class DownloadManager : IAsyncDisposable
 
         try
         {
+            // D7：从站点登录表补 HTTP Basic 预认证头（旧任务 / 重解析后的来源主机也可能命中）。
+            lock (_gate)
+            {
+                ApplySiteLogin(task);
+            }
+
+            // I1：开启 Debrid 自动解锁时，磁力任务先用已配置 Key 的网盘换成直链再交给下载引擎。
+            if (Config.DebridAutoUnlock && task.Protocol is "magnet")
+            {
+                await TryUnlockMagnetAsync(task, token).ConfigureAwait(false);
+            }
+
             // G09：具体站点（GDrive / Mediafire / Rapidgator / Dropbox / OneDrive）先把页面解析成直链。
             // 放在 Resolve 之前，这样引擎看到的是真实文件地址；解析失败保留原地址，不阻塞任务。
             if (Config.ResolveSiteLinks)
@@ -1766,6 +2029,12 @@ public sealed class DownloadManager : IAsyncDisposable
             if (Config.AutoCategorize)
             {
                 TryAutoCategorize(task);
+            }
+
+            // D11：开启自动解压时，下载完成的归档解压到同名子目录；失败只记日志，不改任务状态。
+            if (Config.AutoExtractArchives)
+            {
+                await TryAutoExtractAsync(task).ConfigureAwait(false);
             }
 
             // F3：.siphon.json 元数据 sidecar（在 AutoCategorize 之后写，路径为最终落点）。
@@ -2697,16 +2966,9 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         var expanded = Environment.ExpandEnvironmentVariables(directory.Trim());
-        if (expanded == "~" || expanded.StartsWith("~/") || expanded.StartsWith("~\\"))
-        {
-            expanded = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                expanded.Length > 2 ? expanded[2..] : "");
-        }
-
         try
         {
-            return Path.GetFullPath(expanded);
+            return SiphonPaths.NormalizePath(expanded, Config.DownloadDirectory);
         }
         catch
         {

@@ -50,6 +50,47 @@ public static class SiphonPaths
     public static string DefaultDownloadDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
+    /// <summary>
+    /// 归一化 Windows 路径：正斜杠 / 反斜杠统一成反斜杠，展开环境变量与 <c>~</c>，
+    /// 并转成绝对路径。config.json 里的下载目录可能来自手工编辑、CLI 或测试脚本
+    /// （例如 <c>C:/Users/.../dl</c>），混用分隔符会让 <c>explorer /select,</c> 解析失败
+    /// 并回退到「文档」目录，也会让 ShellExecute 找不到文件，所以入口统一收口到这里。
+    /// </summary>
+    public static string NormalizePath(string? path, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return fallback;
+        }
+
+        var expanded = Environment.ExpandEnvironmentVariables(path.Trim());
+        if (expanded == "~" || expanded.StartsWith("~/") || expanded.StartsWith("~\\"))
+        {
+            expanded = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                expanded.Length > 2 ? expanded[2..] : "");
+        }
+
+        try
+        {
+            var unified = expanded
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar);
+            var full = Path.GetFullPath(unified);
+            // 目录末尾的分隔符在比较与 explorer 参数里没有意义（盘符根 C:\ 除外）。
+            if (full.Length > 3 && full.EndsWith(Path.DirectorySeparatorChar))
+            {
+                full = full.TrimEnd(Path.DirectorySeparatorChar);
+            }
+
+            return full;
+        }
+        catch
+        {
+            return expanded;
+        }
+    }
+
     private static bool _aclApplied;
 
     public static void EnsureCreated()

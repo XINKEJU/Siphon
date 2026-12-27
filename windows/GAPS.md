@@ -159,3 +159,32 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | 远程控制 | feature remote-start + OpenSSL 客户端 | TLSv1.3 握手成功、首页 200；配对返回 token；带 token 访问 /api/tasks 200 |
 | 启动 | 部署后启动 | 进程存活，日志无异常 |
 
+---
+
+## 9. 实测记录（2026-12-28：Dark 标题栏 / 打开文件 / MDM 差距补齐）
+
+本轮修复（用户报告三项）：
+
+| 项 | 问题 | 修复 |
+| --- | --- | --- |
+| Dark 标题栏 | 深色主题下最小化/最大化/关闭按钮黑底黑字 | `MainWindow.ApplyTitleBarColors`：按 `ThemeManager.ResolveDark` 显式设置 `AppWindow.TitleBar.ButtonForeground*` / `ButtonHoverBackground*`，随主题切换即时刷新 |
+| 打开文件失败 | 路径混用 `/` 与 `\`（config.json / tasks.json 外部写入），`UseShellExecute` 找不到文件 | 新增 `SiphonPaths.NormalizePath`；`SiphonConfig.Load` / `DownloadManager.Initialize` / `ExpandDirectory` 统一归一化；所有打开/定位入口走 `Interop.ShellLauncher`（打开失败有明确提示，reveal 失败回退打开所在目录并提示） |
+| 所在文件夹跳到文档目录 | `explorer /select,` 收到混用分隔符路径时解析失败 | 同上：`ShellLauncher.RevealInExplorer` 先归一化再 select，文件已不存在时向上找第一个存在的目录 |
+
+本轮 MDM 差距补齐（对齐「有消费点 + 有入口 + 有效果」口径）：
+
+| 项 | 内容 | 入口 / 效果 |
+| --- | --- | --- |
+| I1 Debrid 自动解锁 | `DownloadManager.TryUnlockMagnetAsync`：磁力任务开始时对已存 Key 的提供商依次 `UnlockAsync`，成功即换直链并记镜像 | 新设置页「网盘解锁」：5 家 Key 保存/删除/测试账户 + 自动解锁开关 |
+| D7 站点登录 | `SiteLogins`（site-logins.json，owner-only ACL）+ 原生/分段引擎请求头自动附带 Authorization；aria2 走 http-user/http-passwd | 新设置页「站点登录」增删（支持 `*.example.com` 通配）；CLI/REST `feature site-logins`（实测 set/list/remove PASS） |
+| D11 归档 | `Config.AutoExtractArchives` 完成后自动解压到同名子目录；7z 路径/密码配置化（`ArchiveManager.ConfiguredSevenZipPath`） | 新设置页「归档」：开关 + 密码 + 7z 路径 + 校验/解压/修复工具 |
+| H6 全局上传限速 | `SetGlobalUploadLimit` → aria2 `--max-overall-upload-limit` + 运行中 `changeGlobalOption` 热改 | 设置页「网络与限速」新卡片 |
+| H10 顺序下载 | aria2 新任务 `stream-piece-selector=inorder`（torrent/bittorrent/magnet） | 网络页开关，即时生效（新任务） |
+| H13 BT 安全开关 | DHT / LSD / PEX 映射为 aria2 启动参数（原为写死开启） | 网络页三个开关 |
+| E16 浏览器 UA | 新建任务写入 `BrowserUserAgent.Detect().Ua`（探测失败回退 Siphon UA）；`NativeHttpEngine.ApplyHeaders` 不再覆盖任务自带 UA | 网络页开关 |
+| F1 网页链接抓取 | `HtmlLinkExtractor` / `HtmlLinksService`（`feature html-links`，实测 GitHub releases 页解析 446 条） | Link Grabber 对话框新增「粘贴网页 URL 抓取」，结果并入候选列表 |
+| BT 文件选择 | `GetTorrentFilesAsync` / `SelectTorrentFilesAsync`（已有）接 UI | 任务进度窗口新「文件」页：加载列表 / 勾选 / 应用所选 |
+| 分组完成通知 | 托盘气泡列出已完成任务名（前 3 个 + 「等 N 个」） | `NotifyCompletions` |
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64 -c Debug` 0 警告 0 错误；CLI `feature` 共 77 项（新增 site-logins / html-links）；Debug 实测 site-logins CRUD 与 html-links 抓取 PASS。设置页从 16 页扩到 19 页（网盘解锁 / 归档 / 站点登录）。
+

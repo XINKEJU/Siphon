@@ -34,6 +34,17 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
     /// <summary>全局下载限速（字节/秒，0 表示不限速）；由 DownloadManager 在配置变化时更新。</summary>
     public long MaxOverallDownloadLimitBytes { get; set; }
 
+    /// <summary>H6：全局上传限速（字节/秒，0 表示不限速）；运行时通过 changeGlobalOption 热改。</summary>
+    public long MaxOverallUploadLimitBytes { get; set; }
+
+    /// <summary>H10：新种子任务默认顺序下载（stream-piece-selector=inorder）。</summary>
+    public bool SequentialDownload { get; set; }
+
+    /// <summary>H13：BT 安全开关（DHT / LSD / PEX）；启动参数生效，改动后下次启动 aria2 生效。</summary>
+    public bool EnableDht { get; set; } = true;
+    public bool EnableLsd { get; set; } = true;
+    public bool EnablePex { get; set; } = true;
+
     /// <summary>aria2 --max-tries，由 0.6.0 的可配置重试策略注入。</summary>
     public int MaxTries { get; set; } = 5;
 
@@ -145,6 +156,8 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
         }
     }
 
+    private static string LowerBool(bool value) => value ? "true" : "false";
+
     private List<string> BuildArguments(int port, string secret)
     {
         var args = new List<string>
@@ -169,8 +182,10 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
             "--bt-detach-seed-only=true",
             "--seed-time=0",
             "--bt-remove-unselected-file=true",
-            "--bt-enable-lpd=true",
-            "--enable-dht6=true",
+            $"--bt-enable-lpd={LowerBool(EnableLsd)}",
+            $"--enable-dht={LowerBool(EnableDht)}",
+            $"--enable-dht6={LowerBool(EnableDht)}",
+            $"--enable-peer-exchange={LowerBool(EnablePex)}",
             "--bt-max-peers=100",
             "--content-disposition-default-utf8=true",
             "--peer-agent=Transmission/3.00",
@@ -184,6 +199,11 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
         if (MaxOverallDownloadLimitBytes > 0)
         {
             args.Add($"--max-overall-download-limit={MaxOverallDownloadLimitBytes}");
+        }
+
+        if (MaxOverallUploadLimitBytes > 0)
+        {
+            args.Add($"--max-overall-upload-limit={MaxOverallUploadLimitBytes}");
         }
 
         // 会话文件存在时恢复未完成任务；GID 会随会话一起恢复，便于重启后认领。

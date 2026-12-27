@@ -20,7 +20,7 @@
 
             <StackPanel Spacing="2">
                 <TextBlock Text="Siphon 设置" Style="{StaticResource SiphonTitleTextStyle}" />
-                <TextBlock Text="16 个页面 · 只展示真实生效的设置；未实现的页面会明确列出"
+                <TextBlock Text="19 个页面 · 只展示真实生效的设置；未实现的页面会明确列出"
                            Style="{StaticResource SiphonCaptionTextStyle}" />
             </StackPanel>
 
@@ -66,6 +66,15 @@
                 </NavigationViewItem>
                 <NavigationViewItem Content="文件类型" Tag="filetypes">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="网盘解锁" Tag="debrid">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F4;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="归档" Tag="archives">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B5;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="站点登录" Tag="sites">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="本地接口" Tag="api">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE968;" /></NavigationViewItem.Icon>

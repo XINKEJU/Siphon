@@ -894,3 +894,12 @@ GAPS.md 第 8 节已从「一次性手工记录」固化为可重复执行的两
 & "$env:LOCALAPPDATA\Programs\Siphon\Siphon.exe"
 powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 ```
+### 2026-12-28 Dark 标题栏 / 打开文件 / MDM 差距补齐实测
+
+- `dotnet build windows/Siphon.sln -p:Platform=x64 -c Debug`：0 警告 0 错误。
+- Dark 主题下标题栏最小化/最大化/关闭按钮为白色可见（`ApplyTitleBarColors`），随主题切换即时刷新。
+- `SiphonPaths.NormalizePath` 统一归一化 config/tasks 里的混用分隔符路径；打开文件与「所在文件夹」全部走 `Interop.ShellLauncher`（reveal 失败回退打开所在目录）。
+- 设置页 16 → 19 页：网盘解锁（Debrid Key 管理 + 磁力自动解锁）、归档（自动解压/密码/7z + 校验/解压/修复）、站点登录（HTTP Basic 预认证）。
+- CLI `feature` 共 77 项；实测 `site-logins` set/list/remove PASS、`html-links` 对 GitHub releases 页解析 446 条链接 PASS。
+- Link Grabber 新增网页 URL 抓取；任务进度窗口新增「文件」页（BT 文件勾选下载）；托盘完成通知列出任务名。
+- 明细见 `GAPS.md` 第 9 节。

@@ -58,16 +58,19 @@ public static class ThemeManager
         return Themes.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Themes[0];
     }
 
+    /// <summary>按主题模式与系统外观解析当前是否为深色；主窗口标题栏按钮配色也复用同一判定。</summary>
+    public static bool ResolveDark(FrameworkElement root, string? mode) => mode switch
+    {
+        "dark" => true,
+        "light" => false,
+        _ => ActualIsDark(root)
+    };
+
     /// <summary>应用主题与缩放；root 通常是窗口的根 Grid。</summary>
     public static void Apply(FrameworkElement root, string? themeId, string? mode, double uiScale)
     {
         var theme = Find(themeId);
-        var dark = mode switch
-        {
-            "dark" => true,
-            "light" => false,
-            _ => ActualIsDark(root)
-        };
+        var dark = ResolveDark(root, mode);
 
         var colors = BuildRoles(theme, dark);
         foreach (var (key, color) in colors)

@@ -397,9 +397,54 @@ public sealed class ArchiveManager
         return "其它";
     }
 
+    /// <summary>设置页配置的 7z 路径（由 DownloadManager 从 config.SevenZipPath 同步）。</summary>
+    public static string? ConfiguredSevenZipPath { get; set; }
+
+    /// <summary>自动解压的目标子目录名：去掉归档扩展名（.tar.gz / .tar.bz2 / .tar.xz 等复合后缀整体去掉）。</summary>
+    public static string OutputDirectoryName(string archivePath)
+    {
+        var name = Path.GetFileName(archivePath);
+        foreach (var suffix in new[]
+                 {
+                     ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".txz"
+                 })
+        {
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return name[..^suffix.Length];
+            }
+        }
+
+        foreach (var suffix in new[] { ".zip", ".7z", ".rar", ".tar" })
+        {
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return name[..^suffix.Length];
+            }
+        }
+
+        return Path.GetFileNameWithoutExtension(name);
+    }
+
     /// <summary>查找 7z；找不到返回 null，由调用方给出明确错误。</summary>
     public static string? Resolve7z()
     {
+        // 设置页显式配置的路径优先（必须真实存在，否则忽略并继续自动探测）。
+        if (!string.IsNullOrWhiteSpace(ConfiguredSevenZipPath))
+        {
+            var configured = ConfiguredSevenZipPath.Trim().Trim('"');
+            if (File.Exists(configured))
+            {
+                return configured;
+            }
+        }
+
+        var envPath = Environment.GetEnvironmentVariable("SIPHON_7Z");
+        if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath.Trim().Trim('"')))
+        {
+            return envPath.Trim().Trim('"');
+        }
+
         var names = OperatingSystem.IsWindows()
             ? new[] { "7z.exe", "7za.exe", "7z" }
             : new[] { "7z", "7za" };

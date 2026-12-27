@@ -156,6 +156,82 @@ public sealed partial class TaskProgressWindow : Window
         }
     }
 
+    private sealed record TorrentFileRow(int Index, string FilePath, long Length, bool Selected)
+    {
+        public override string ToString() =>
+            $"{Index}. {Path.GetFileName(FilePath)}（{TaskNaming.FormatBytes(Length)}）" +
+            (Selected ? " · 已选中" : "");
+    }
+
+    private async void LoadFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null)
+        {
+            FilesInfoText.Text = "请先选择一个任务。";
+            return;
+        }
+
+        LoadFilesButton.IsEnabled = false;
+        try
+        {
+            var files = await _manager.GetTorrentFilesAsync(_current.Id);
+            FilesList.Items.Clear();
+            foreach (var file in files)
+            {
+                FilesList.Items.Add(new TorrentFileRow(
+                    Convert.ToInt32(file["index"]),
+                    file["path"]?.ToString() ?? "",
+                    Convert.ToInt64(file["length"]),
+                    string.Equals(file["selected"]?.ToString(), "true", StringComparison.OrdinalIgnoreCase)));
+            }
+
+            FilesInfoText.Text = files.Count == 0
+                ? "aria2 中没有该任务的文件列表（任务可能尚未启动，或 GID 已失效）。"
+                : $"共 {files.Count} 个文件；勾选要保留下载的文件后点「应用所选」。";
+        }
+        catch (Exception ex)
+        {
+            FilesInfoText.Text = "加载失败：" + ex.Message;
+        }
+        finally
+        {
+            LoadFilesButton.IsEnabled = true;
+        }
+    }
+
+    private async void ApplyFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null)
+        {
+            FilesInfoText.Text = "请先选择一个任务。";
+            return;
+        }
+
+        var indexes = FilesList.SelectedItems.OfType<TorrentFileRow>()
+            .Select(file => file.Index)
+            .ToList();
+        if (indexes.Count == 0)
+        {
+            FilesInfoText.Text = "请先勾选至少一个文件。";
+            return;
+        }
+
+        ApplyFilesButton.IsEnabled = false;
+        try
+        {
+            await _manager.SelectTorrentFilesAsync(_current.Id, indexes);
+            FilesInfoText.Text = $"已应用：保留 {indexes.Count} 个文件的下载。";
+        }
+        catch (Exception ex)
+        {
+            FilesInfoText.Text = "应用失败：" + ex.Message;
+        }
+        finally
+        {
+            ApplyFilesButton.IsEnabled = true;
+        }
+    }
+
     private void Refresh()
     {
         var task = _manager.Find(_taskId);
@@ -270,19 +346,12 @@ public sealed partial class TaskProgressWindow : Window
     private void OpenFile_Click(object sender, RoutedEventArgs e)
     {
         var path = _current?.Destination;
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        if (string.IsNullOrEmpty(path))
         {
             return;
         }
 
-        try
-        {
-            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
-        }
-        catch
-        {
-            // 没有关联程序时忽略。
-        }
+        Interop.ShellLauncher.OpenPath(path, out _);
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -293,24 +362,6 @@ public sealed partial class TaskProgressWindow : Window
             return;
         }
 
-        try
-        {
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
-            }
-            else
-            {
-                var directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\""));
-                }
-            }
-        }
-        catch
-        {
-            // 忽略资源管理器启动失败。
-        }
+        Interop.ShellLauncher.RevealInExplorer(path, out _);
     }
 }

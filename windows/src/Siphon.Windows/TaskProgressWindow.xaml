@@ -71,6 +71,22 @@
                 </ScrollViewer>
             </PivotItem>
 
+            <PivotItem Header="文件">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="FilesInfoText"
+                                   Text="BT 任务可在 aria2 中选择要下载的文件；加载列表后勾选要保留的文件再应用。"
+                                   TextWrapping="Wrap"
+                                   Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="LoadFilesButton" Content="加载文件列表" Click="LoadFiles_Click" />
+                            <Button x:Name="ApplyFilesButton" Content="应用所选" Click="ApplyFiles_Click" />
+                        </StackPanel>
+                        <ListView x:Name="FilesList" SelectionMode="Multiple" Height="320" />
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
             <PivotItem Header="做种">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">

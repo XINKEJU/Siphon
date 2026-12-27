@@ -453,6 +453,32 @@ public sealed class SiphonConfig
     /// <summary>B7：gallery-dl 可执行文件路径；为空时尝试从 PATH 查找。</summary>
     public string GalleryDlPath { get; set; } = "";
 
+    /// <summary>D8/I1：磁力任务开始时用已配置的 Debrid 账号解锁成直链（需同时保存 provider 的 API Key）。</summary>
+    public bool DebridAutoUnlock { get; set; }
+
+    /// <summary>D11：完成后自动解压 zip/tar/7z/rar 归档到同名子目录。</summary>
+    public bool AutoExtractArchives { get; set; }
+
+    /// <summary>D11：自动解压/校验归档时使用的密码（可留空）。</summary>
+    public string ArchivePassword { get; set; } = "";
+
+    /// <summary>D11：自定义 7z.exe 路径；留空则从 PATH 与 Program Files 自动查找。</summary>
+    public string SevenZipPath { get; set; } = "";
+
+    /// <summary>H6：全局上传限速（字节/秒或 1M 这类写法，空/0 不限）。只作用于 aria2 / BT 做种。</summary>
+    public string GlobalUploadLimit { get; set; } = "";
+
+    /// <summary>H10：新种子任务默认顺序下载（aria2 stream-piece-selector=inorder）。</summary>
+    public bool SequentialDownload { get; set; }
+
+    /// <summary>H13：BT 安全开关——DHT / LSD / PEX（关闭后只靠 tracker 与已交换到的 peer）。</summary>
+    public bool BtDhtEnabled { get; set; } = true;
+    public bool BtLsdEnabled { get; set; } = true;
+    public bool BtPexEnabled { get; set; } = true;
+
+    /// <summary>E16：新建任务默认使用系统默认浏览器的 User-Agent（探测失败回退 Siphon UA）。</summary>
+    public bool DefaultBrowserUserAgent { get; set; }
+
     /// <summary>把 "1048576" / "1M" / "512K" / "0" 解析成字节/秒；0 表示不限速。</summary>
     public static long ParseSpeedLimit(string? text)
     {
@@ -494,6 +520,12 @@ public sealed class SiphonConfig
                     if (string.IsNullOrWhiteSpace(loaded.DownloadDirectory))
                     {
                         loaded.DownloadDirectory = SiphonPaths.DefaultDownloadDirectory;
+                    }
+                    else
+                    {
+                        // 手工编辑/测试脚本写入的正斜杠路径统一成反斜杠绝对路径。
+                        loaded.DownloadDirectory = SiphonPaths.NormalizePath(
+                            loaded.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
                     }
 
                     loaded.GlobalConcurrent = Math.Clamp(loaded.GlobalConcurrent, 1, 32);

@@ -80,6 +80,31 @@ public sealed class DebridService
         }
     }
 
+    /// <summary>删除某家 provider 的已存 API Key；返回是否确实删除了条目。</summary>
+    public bool RemoveKey(string provider)
+    {
+        var normalized = NormalizeProvider(provider)
+            ?? throw new ArgumentException($"未知 Debrid 服务提供商：{provider}");
+        SiphonPaths.EnsureCreated();
+        if (!File.Exists(KeysPath))
+        {
+            return false;
+        }
+
+        LocalAuthToken.RestrictToCurrentUser(KeysPath);
+        if (JsonNode.Parse(File.ReadAllText(KeysPath)) is not JsonObject keys ||
+            !keys.Remove(normalized))
+        {
+            return false;
+        }
+
+        var temp = KeysPath + ".tmp";
+        File.WriteAllText(temp, keys.ToJsonString(), new UTF8Encoding(false));
+        File.Move(temp, KeysPath, overwrite: true);
+        LocalAuthToken.RestrictToCurrentUser(KeysPath);
+        return true;
+    }
+
     /// <summary>把 key 写入 owner-only 文件，便于 CLI 首次配置与本地自测。</summary>
     public void SetKey(string provider, string apiKey)
     {
