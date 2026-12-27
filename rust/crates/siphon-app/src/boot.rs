@@ -310,14 +310,25 @@ pub fn start(options: Options) -> io::Result<Runtime> {
                     eprintln!("MCP 服务退出：{error}");
                 }
             })?;
-        eprintln!("MCP:   http://{addr}/mcp");
         mcp_addr = Some(addr);
     }
 
-    eprintln!("REST:  http://{rest_addr}");
-    eprintln!("TOKEN: {token}");
-    eprintln!("CLI:   SIPHON_TOKEN={token} siphon-cli status");
-    eprintln!("数据：{}", options.data_dir.display());
+    // 启动信息：无界面宿主靠 stderr 交给调用方；GUI 在 Windows 下是 windows
+    // 子系统（无控制台），所以同一份信息也落盘到 startup.txt，需要时打开文件看。
+    // 写文件失败不能让整个启动失败——令牌本身已在 0600 文件里，CLI 自动读它。
+    let startup = format!(
+        "Siphon Rust {}{}\nREST:  http://{rest_addr}\nTOKEN: {token}\nCLI:   SIPHON_TOKEN={token} siphon-cli status\n数据：{}\n",
+        identity::VERSION,
+        mcp_addr
+            .map(|addr| format!("\nMCP:   http://{addr}/mcp"))
+            .unwrap_or_default(),
+        options.data_dir.display(),
+    );
+    eprint!("{startup}");
+    let startup_path = options.data_dir.join("startup.txt");
+    if let Err(error) = std::fs::write(&startup_path, startup.as_bytes()) {
+        eprintln!("无法写入 {}: {error}", startup_path.display());
+    }
 
     Ok(Runtime {
         manager,

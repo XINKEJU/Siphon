@@ -13,10 +13,8 @@ use crate::theme;
 /// 界面动作。新增动作时**必须**同时在 `app` 层实现，否则点了没反应比没有按钮更糟。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// 添加任务：链接 / 磁力 / 本地路径共用同一个对话框，打开即聚焦链接框。
     Add,
-    /// 添加种子：打开添加对话框并把链接框聚焦，提示粘贴 magnet。
-    /// 完整的 .torrent 文件导入需要后端字节路由 + 文件对话框，属契约级欠账。
-    AddTorrent,
     Pause,
     Resume,
     Start,
@@ -71,11 +69,8 @@ pub fn menu(ui: &mut Ui, state: &UiState, actions: &mut Vec<Action>) {
         );
         ui.add_space(2.0);
         ui.menu_button("文件", |ui| {
-            if item(ui, "添加任务", "⌘N", true) {
+            if item(ui, "添加任务…（链接 / 磁力）", "⌘N", true) {
                 actions.push(Action::Add);
-            }
-            if item(ui, "添加种子（磁力链接）", "", true) {
-                actions.push(Action::AddTorrent);
             }
             if item(ui, "批量添加…", "", true) {
                 actions.push(Action::OpenBatch);
@@ -229,24 +224,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState, actions: &mut Vec<Action>) {
         if icons::round_toned(
             ui,
             Icon::Add,
-            "添加链接、磁力或本地路径（⌘N）",
+            "添加任务：链接、磁力或本地路径（⌘N）",
             true,
             theme::Tone::Info,
         )
         .clicked()
         {
             actions.push(Action::Add);
-        }
-        if icons::round_toned(
-            ui,
-            Icon::Magnet,
-            "添加种子：粘贴磁力链接（magnet:）",
-            true,
-            theme::Tone::Torrent,
-        )
-        .clicked()
-        {
-            actions.push(Action::AddTorrent);
         }
         ui.add_space(4.0);
         separator(ui, &p);

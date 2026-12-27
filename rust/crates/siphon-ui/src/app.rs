@@ -509,8 +509,9 @@ impl SiphonApp {
         if std::env::var_os("SIPHON_UI_OPEN_ADD").is_some() {
             self.state.add.open();
         }
+        // 兼容旧的环境变量：磁力直达与添加任务现在是同一个入口。
         if std::env::var_os("SIPHON_UI_OPEN_TORRENT").is_some() {
-            self.state.add.open_torrent();
+            self.state.add.open();
         }
         if std::env::var_os("SIPHON_UI_OPEN_COLUMNS").is_some() {
             self.state.columns_open = true;
@@ -852,7 +853,6 @@ impl SiphonApp {
     fn apply_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Add => self.state.add.open(),
-            Action::AddTorrent => self.state.add.open_torrent(),
             Action::Pause => self.act("pause"),
             Action::Resume | Action::Start => self.act("start"),
             Action::Remove => {

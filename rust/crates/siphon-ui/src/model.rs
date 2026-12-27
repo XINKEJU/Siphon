@@ -316,21 +316,17 @@ pub struct AddDialog {
     pub queue: String,
     pub start_paused: bool,
     pub error: String,
-    /// 由「添加种子」直达入口置位：绘制时把焦点交给链接框，用户粘贴
-    /// magnet 链接后可直接回车提交。普通「添加任务」入口不置位。
+    /// 打开时请求把焦点交给链接框：粘贴链接/magnet 后可直接回车提交。
+    /// 只抢一帧，绘制时消费标记，避免后续每帧都打断用户输入。
     pub focus_url: bool,
 }
 
 impl AddDialog {
-    /// 打开对话框（保留上次填的目录/类别，但清掉上次的错误）。
+    /// 打开对话框（保留上次填的目录/类别，清掉上次的错误），并聚焦链接框。
+    /// 链接 / 磁力 / 本地路径共用这一个入口，无需区分。
     pub fn open(&mut self) {
         self.open = true;
         self.error.clear();
-    }
-
-    /// 添加种子直达：打开对话框并请求聚焦链接框，便于直接粘贴 magnet。
-    pub fn open_torrent(&mut self) {
-        self.open();
         self.focus_url = true;
     }
 
@@ -1424,14 +1420,14 @@ mod tests {
     }
 
     #[test]
-    fn add_torrent_opens_dialog_and_requests_url_focus() {
+    fn add_opens_dialog_and_requests_url_focus() {
         let mut dialog = AddDialog {
             error: "上次的错误".to_string(),
             ..Default::default()
         };
-        dialog.open_torrent();
+        dialog.open();
         assert!(dialog.open);
-        assert!(dialog.focus_url);
+        assert!(dialog.focus_url, "唯一的添加入口应聚焦链接框（链接/磁力通用）");
         assert!(dialog.error.is_empty(), "打开对话框应清掉上次错误");
     }
 

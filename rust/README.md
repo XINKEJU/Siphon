@@ -186,6 +186,36 @@ cd rust
   `GET http://127.0.0.1:18801/ping` 返回 `{"app":"Siphon","ok":true}`；
   `/tasks` 无鉴权 401、带令牌 `{"ok":true,"tasks":[]}`；`siphon-cli status` 能自动读 0600 令牌。
 
+## 打包与安装（Windows）
+
+```powershell
+# 编译三个真实二进制 + 生成 MSI（一条命令）
+.\installer\build-installer.ps1
+
+# 指定架构/版本，或跳过编译复用已就绪的二进制
+.\installer\build-installer.ps1 -Arch x64 -Version 0.1.0
+.\installer\build-installer.ps1 -SkipBuild
+```
+
+- **产物**：`build/rust-installer/output/SiphonRust-<版本>-<架构>.msi`（0.1.0 x64 约 5.4 MB），
+  内含 `siphon.exe`（GUI）、`siphon-cli.exe`、`siphon-nm.exe`；更新公钥由
+  `siphon-update/build.rs` 在编译时从 `keys/update-public-key.txt` 烘焙。
+- **安装**：per-user，无需管理员权限，默认落到 `%LOCALAPPDATA%\Programs\SiphonRust`；
+  创建开始菜单与桌面快捷方式（`DESKTOP_SHORTCUT=0` 可关），并注册 App Paths
+  （`Win+R → siphon`）。静默安装：`msiexec /i SiphonRust-0.1.0-x64.msi /qn`。
+- **无黑窗**：release GUI 用 windows 子系统（debug 保留控制台便于 `cargo run` 看日志），
+  从快捷方式启动不会弹黑洞控制台。连接信息写到 `%APPDATA%\SiphonRust\startup.txt`
+  （TOKEN / REST / MCP / 数据目录），需要时打开文件看；`siphon-cli` 自动读 0600 令牌文件。
+- **添加入口**：工具栏/菜单只有一个「添加任务」，链接、磁力链接、本地路径共用同一对话框，
+  打开即聚焦链接框，粘贴后回车提交。
+- **依赖**：Rust 1.95+（siphon-ui 的 MSRV）、WiX 5 全局工具 + UI 扩展
+  （`dotnet tool install --global wix --version 5.0.2`、`wix extension add -g WixToolset.UI.wixext/5.0.2`）。
+- **与 C# 版隔离**：独立 UpgradeCode、独立安装目录 `SiphonRust`、独立注册表键
+  `Software\XINKEJU\SiphonRust`；数据目录 `%APPDATA%\SiphonRust` 由程序自身解析。
+  浏览器桥主机名沿用 `com.xinkeju.siphon`（与 C# 版替代关系，扩展零改动复用），
+  卸载时由 `siphon-nm-install` 负责清理宿主注册（MSI 只兜底清 HKCU 键）。
+- **卸载**：`msiexec /x SiphonRust-0.1.0-x64.msi /qn`，或「设置 → 应用」里卸载。
+
 ## 自更新
 
 应用能自己检查并安装新版本，语义固化在
