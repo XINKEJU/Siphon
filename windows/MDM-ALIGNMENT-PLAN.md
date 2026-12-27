@@ -1,0 +1,244 @@
+# Windows 版 MDM 契约对齐开发计划
+
+> 建立日期：2026-12-28
+> 依据：`MDM-GAP.md`（A–P 共 16 组契约矩阵）+ `windows/GAPS.md` + 2026-12-28 全量源码核对
+> 口径：沿用 GAPS.md 三条件 —— **有消费点（引擎/管理器真实读取）+ 有入口（主界面/设置页可触发）+ 有效果**，缺一不算对齐。
+> 状态图例：`✅` 已对齐 / `⚠️` 部分（半实现或缺入口）/ `❌` 缺失 / `不做` 与 macOS 同决策
+
+---
+
+## 0. 结论（先看这里）
+
+- Windows 版核心下载能力（引擎矩阵、分段、aria2/BT、限速、队列/调度、浏览器扩展、本地接口/CLI/REST、远程 HTTPS、更新器、主题）已与 macOS 同构，**约七成契约项已对齐**。
+- 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
+- 剩余差距集中在四块：**进度窗口深化（事件流/多实例/Peers/Trackers/Pieces）**、**包式抓取（HuggingFace / GitHub release / FTP 目录 / 远程 ZIP UI）**、**视频图库对话框（播放列表选集 / 图库）**、**i18n 覆盖与 CLI 长尾**。
+- 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
+
+---
+
+## 1. 差距清单（按 MDM-GAP 分组）
+
+> 「现状」栏为 2026-12-28 对 Windows 源码的实际核对结果，不是沿用 macOS 的矩阵描述。
+
+### A. 主窗口与列表
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| A8 | 分组完成通知带「在资源管理器中显示全部」动作 | 本轮已做通知文案分组（列出任务名）；托盘气泡无点击动作 | ⚠️ | P1 | 一 |
+| A11 | 工具栏动作直达（MDM 无「更多」） | 8 槽工具栏 + ellipsis「更多」，与 macOS 同口径差异 | ⚠️ | P2 | 三 |
+
+### B. 进度窗口
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| B1 | 每任务独立进度窗口 | `TaskProgressWindow` 为单例复用（`MainWindow._progressWindow` + `ShowFor`） | ⚠️ | P1 | 一 |
+| B3 | 连接表 geo 国家 / RTT | 只显示连接/做种计数，无逐连接地址（aria2 `getPeers` 可给 ip/speed，未消费） | ⚠️ | P2 | 三 |
+| B4 | 任务事件流 | 无事件记录与事件页（macOS 有 `TaskEventLog` JSONL + 事件 tab） | ❌ | P1 | 一 |
+| B5 | Stop and keep（直播保流，保留已收字节） | 无对应语义 | ❌ | P1 | 二 |
+| B7 | Torrent 五 tab（Files/Peers/Trackers/Pieces/General） | 本轮已加「文件」页；另有 概览/分段/做种/连接；**缺 Peers / Trackers / Pieces**（aria2 `getPeers` / `tellStatus.tracker` / `bitfield` 均可取数） | ⚠️ | P1 | 一 |
+
+### D. Options 页
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| D4 | Downloads 页：重试/UA/连接数 UI | Core 有 `MaxTries`/`RetryWaitSeconds`/`AutoRetryEnabled` 并已生效；无对应设置控件 | ⚠️ | P0 | 一 |
+| D9 | Sounds：逐事件音效 + 自定义文件 | 四事件音效 + 独立开关（`EventSoundPlayer`）；无自定义音频文件、不足六事件 | ⚠️ | P2 | 三 |
+| D10 | Regional 语言切换页 | `Localization`（TSV，对齐 macOS MDMI18n）已接入主窗口与 RTL；**Options 无语言切换页** | ⚠️ | P0 | 一 |
+| D12 | 远程设备管理 UI | HTTPS 远程服务 + 配对已有（remote-start 实测 TLS 握手 PASS）；设备列表/撤销 UI 不全 | ⚠️ | P2 | 三 |
+
+### E. 下载核心
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| E2 | FTP/FTPS | curl 外部工具承担（curl-download/curl-probe feature） | ⚠️ | P2 | 三 |
+| E3 | 探测 + 单连接起步语义 | 有 Range/HEAD 探测；首连接策略与 MDM 不同 | ⚠️ | P2 | 三 |
+| E5 | 稀疏 part 文件 | `sparse-preallocate` feature 已有，分段引擎未接入 | ⚠️ | P2 | 三 |
+| E6 | 续传状态 `.json` 侧车 | `.siphon-parts` 段级续传 + 远端指纹已可靠；无状态侧车文件 | ⚠️ | P1 | 二 |
+| E7 | CRC32 校验 + 服务器 Digest 头 | `checksum-verify` 有 MD5/SHA 系列；缺 CRC32 与 Digest/Content-MD5 头消费 | ⚠️ | P0 | 一 |
+| E9 | 每主机学习上限（观察→限流→衰减） | 有每主机静态规则 + HostHealth；无学习上限 | ❌ | P1 | 二 |
+| E11 | 连接数解锁至 128 | `SetSegmentConcurrency` clamp 1–32 | ⚠️ | P2 | 三 |
+| E15 | 根证书（Mozilla 包） | 系统根 | ⚠️ | P2 | 三 |
+| E17 | browser-like TLS 指纹重试 | 无 | ❌ | P2 | 三 |
+| E18 | 站点适配 | gdrive / mediafire / rapidgator / dropbox / onedrive（`SiteLinkResolver`）；缺 lulustream / gofile / archive.org | ⚠️ | P1 | 二 |
+
+### F. Link grabber / 包抓取 / 归档
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| F1 | 页面链接抓取 | ✅ 本轮（`HtmlLinkExtractor` + Link Grabber 网页抓取） | — | — | — |
+| F2 | FTP /「Index of」目录包 | 有 FTP/WebDAV 列目录 feature，无包式抓取 | ❌ | P1 | 二 |
+| F3 | Hugging Face 仓库/目录包 | 无 | ❌ | P1 | 二 |
+| F4 | GitHub release/tag 包 | 无 | ❌ | P1 | 二 |
+| F5 | 远程 ZIP 预览 | `remote-zip-list` / `remote-zip-extract` feature 已实测（Range 读中央目录、防 zip slip）；**无 UI 入口** | ⚠️ | P1 | 一 |
+| F6 | 选择性解包下载（只取所选文件） | feature 支持按条目提取；无 UI | ⚠️ | P1 | 一 |
+| F7 | 归档测试 | ✅ 本轮（归档页「校验完整性」，zip CRC / 7z t） | — | — | — |
+| F8 | 损坏归档修复 | ✅ 本轮（7z 提取重建 `.repair`；macOS 仅重下，Windows 已超出） | — | — | — |
+| F9 | Click'n'Load 2 | 本地网关 + `SetClickNLoad` 已有 | ✅ | — | — |
+| F10 | 包 / 勾选 / 保存目录树 | Link Grabber 仅平铺链接列表 | ⚠️ | P1 | 二 |
+| F11 | HatchZip 就地解压 | 无 | 不做 | — | — |
+
+### G. 视频与图库
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| G1/G5/G8 | yt-dlp 链路 / 工具管理 / 原生 HLS·DASH | 已有（ExternalToolEngine + StreamingEngine + DashSupport） | ✅ | — | — |
+| G2 | 章节 / 片段选择 | 画质与字幕档位已有；章节/片段缺 | ❌ | P2 | 三 |
+| G3 | 播放列表 / 频道选集 | `playlist-parse` feature 有；无选集对话框（上限/去重/状态筛选） | ⚠️ | P1 | 二 |
+| G4 | yt-dlp 直播录制 | HLS live 有；yt-dlp live 未接 | ⚠️ | P2 | 三 |
+| G6 | 图库并发/站点适配 | gallery-dl 引擎 + 域名识别已有 | ⚠️ | P2 | 三 |
+| G7 | 图库对话框（标签/范围/预览） | 无 | ❌ | P1 | 二 |
+
+### H. Torrent
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| H3/H4 | 文件选择 / 五 tab | 文件页本轮已加；Peers/Trackers/Pieces 缺（同 B7） | ⚠️ | P1 | 一 |
+| H5/H6/H7/H10/H11/H13 | 做种目标 / 全局与每任务上传限速 / 顺序下载 / Recheck / DHT·LSD·PEX·UPnP | ✅（本轮补齐 H6/H10/H13 的 UI 与参数；每任务限速与 Recheck 原有） | — | — | — |
+| H8 | Blocklist | aria2 无对应 RPC | 不做 | — | — |
+| H12 | 多文件重命名 | aria2 无单文件重命名 RPC | 不做 | — | — |
+| H14 | RSS 订阅规则 | 无（macOS 为 ⚠️，Windows 为 ❌） | ❌ | P1 | 二 |
+| H15 | 监视文件夹 | MDM 也没有 | 不做 | — | — |
+
+### I. Debrid 与账号
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| I1 | 5 家 debrid 登录 + 自动解锁 | ✅ 本轮（网盘解锁页 + 磁力自动解锁） | — | — | — |
+| I2 | 直链解锁不下泄（不进列表/日志） | **本轮 `TryUnlockMagnetAsync` 的日志输出了直链 URL，需收敛**（只记 provider 与文件名） | ⚠️ | P0 | 一 |
+| I3 | debrid torrents 列表 | `DebridService.ListAsync` 有；无 UI | ⚠️ | P1 | 二 |
+
+### J. 队列 / 调度 / 完成动作
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| J2 | Scheduler 两页窗口 | 简化对话框 | ⚠️ | P2 | 三 |
+| J3 | 一次性 / 启动时启动 | Core `SetScheduler(mode)` 支持 once；UI 口径待核实补齐 | ⚠️ | P1 | 二 |
+| J6 | 完成动作：休眠 / 挂断 / 倒计时 | 有 openFile / openFolder / exit / sleep / shutdown；缺休眠与倒计时确认 | ⚠️ | P1 | 一 |
+| 其余 J 组（J1/J5/J7/J8/J9） | 队列树 / RTC 唤醒评估 / 每时限额 / 分组通知 / 使用时限速 | ✅（J8 本轮完成文案分组，动作项归 A8） | — | — | — |
+
+### K. 浏览器集成
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| K1–K14 / K16–K18 | MV3 双内核 / popup / 浮钮 / 拦截 / 媒体嗅探 / 网关自愈 / 交接字段 | ✅（BrowserHost + gateway + 扩展页） | — | — | — |
+| K15 | 安装器自动绑定网关 | 手动 + 启动自愈 | ⚠️ | P2 | 三 |
+
+### L. 自动化与远程
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| L1 | CLI 子命令（gallery-* 等） | `siphon.exe` feature 化（77 项）；缺 gallery-* 直达命令 | ❌ | P2 | 三 |
+| L2 | IDM 式启动开关 `/d /p /f /a /n /s` | 无解析 | ❌ | P1 | 二 |
+| L3/L4/L5 | REST + schema + MCP + server card | ✅（LoopbackApiServer `/schema`、McpServer） | — | — | — |
+| L6 | 远程 HTTPS 控制 | ✅（自签证书 + 配对码，实测 PASS） | — | — | — |
+| L7 | headless / Docker | 无 | ❌ | P2 | 三 |
+| L9 | 手机 / 远程 Web 页面 | 远程服务已有，无内置 Web app | ⚠️ | P1 | 二 |
+
+### M. 系统集成
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| M1–M12 大部分 | 托盘/面板/任务栏进度/音效/通知/Quick Look/回收站/MotW/scheme/netwatch/自启 | ✅（TrayIcon、MiniWindow、TaskbarProgress、EventSoundPlayer、PreviewWindow、ShellFileOperations、SourceTagging） | — | — | — |
+| M3 | 全局热键 | 关于页声称 Ctrl+Alt+S，源码未见 `RegisterHotKey` 实现 | ⚠️ | P0 | 一 |
+| M6 | 任务栏进度 | ✅（Windows 特有，超出 MDM） | — | — | — |
+
+### N. 主题 / 缩放 / i18n
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| N1–N5 | 主题 / 覆盖 / 自定义 / 缩放 | ✅（ThemeManager 10 套 + MaterialManager + UiScale） | — | — | — |
+| N6 | 语言覆盖 / 字面量棘轮 | Localization 已接；硬编码中文未走棘轮基线 | ⚠️ | P1 | 二 |
+| N8 | CLDR 数字/日期细化 | 系统默认 | ⚠️ | P2 | 三 |
+| N10 | 图标集 4 尺寸 | 系统 Segoe 图标 | ⚠️ | P2 | 三 |
+
+### O. 崩溃 / 更新 / 发布
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| O1/O2 | minidump + 符号化 | 未捕获异常日志；无 minidump | ⚠️ | P2 | 三 |
+| O5/O7/O8/O10 | 更新器 / 单实例 / MSI / 版本线 | ✅（AutoUpdater + releases.atom + 签名校验 + MSI） | — | — | — |
+| O6 | 便携 zip | 无 | ❌ | P2 | 三 |
+| O9 | 代码签名 | 无证书 | ⚠️ | P1 | 三（依赖证书） |
+
+### P. 生态层
+
+| # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
+|---|---|---|---|---|---|
+| P1 | 帮助文档 | 仅 README/GAPS/HANDOFF | ❌ | P2 | 三 |
+
+---
+
+## 2. 分阶段开发计划
+
+每阶段一个 PR / 一批提交；每项完成即在 `windows/GAPS.md` 追加实测记录（构建 0 警告 0 错误 + CLI 冒烟 + UI 实测路径）。
+
+### 阶段一：快赢与核心体验（P0 全部 + B 组 P1）
+
+目标：全部是「Core 已有基础，补接线/补 UI」或小改动，1 个迭代内可完成。
+
+1. **I2 直链不下泄**：`TryUnlockMagnetAsync` 日志去掉 URL（只记 provider + 文件名 + 字节数）；审查 `DebridService`/`SiphonLog` 其余落盘点。
+2. **E7**：`checksum-verify` 加 CRC32；`NativeHttpEngine` 消费 `Digest` / `Content-MD5` 响应头即时校验。
+3. **M3**：实现 `RegisterHotKey`（Ctrl+Alt+S 可配置），与关于页口径一致。
+4. **D4**：Downloads/网络页补 重试次数 / 重试间隔 / 解锁连接数（1–32，预留 128）。
+5. **D10**：Options 增「区域与语言」页：语言 Picker（`Localization.Available`）+ RTL 预览 + 缩放入口。
+6. **B4**：Core 新增 `TaskEventLog`（JSONL 落盘，状态跃迁写入）；任务进度窗加「事件」tab（倒序 ≤30 条）。
+7. **B1**：`TaskProgressWindow` 支持多实例（`Dictionary<Guid, Window>`），每任务独立窗口；行为与托盘/列表双击联动。
+8. **B7/H4**：进度窗补 Peers（`aria2.getPeers`：ip/speed/client）/ Trackers（`tellStatus.tracker`）/ Pieces（`bitfield` 位图）三个 tab。
+9. **J6**：完成动作补 休眠（Hibernate）/ 挂断（Disconnect）/ 倒计时确认框。
+10. **F5/F6**：Link Grabber / 工具菜单加「远程 ZIP…」：输入 URL → 列条目 → 勾选 → 选择性解包下载（复用 remote-zip-* feature）。
+11. **A8**：完成通知加动作「在资源管理器中显示全部」（托盘气泡点击打开最后完成任务的目录；分组时打开并多选）。
+
+验收：`dotnet build … -c Debug` 0/0；`siphon feature` 全量冒烟；进度窗五 tab 在真实 BT 任务上有数据；事件页在重启后仍可查看。
+
+### 阶段二：能力新建（P1 缺失项）
+
+目标：新建 Core 能力并接 UI，每项独立可验收。
+
+1. **F3 Hugging Face 包**：`hub.rs` 行为 clean-room 重写（仓库树 API → 文件清单 → SHA-256 校验 → 批量入队）。
+2. **F4 GitHub release 包**：releases/latest 资产清单 → 勾选下载（复用 html-links/REST，注意 API 配额）。
+3. **F2 FTP / Index of 目录包**：递归列目录（上限 10k/500MB 策略对齐）→ 包式批量入队。
+4. **F10 包/勾选/保存树**：Link Grabber 结果支持按域名/扩展名分组、勾选与「保存到」子目录树。
+5. **H14 RSS 规则**：订阅源管理 + 剧集正则 + 上限 + 队列/子目录；轮询入队（Core + 设置页 + 任务列表标记）。
+6. **E18**：`SiteLinkResolver` 增 lulustream / gofile / archive.org 三家适配。
+7. **E9**：每主机学习上限（连续 2 次超时→限流，10 分钟衰减），接 HostHealth。
+8. **E6**：续传状态 `.siphon.json` 侧车（对齐 macOS 语义：partURL/etag/last-modified/total）。
+9. **G3/G7**：播放列表选集对话框（playlist-parse 结果 → 勾选/范围/上限 20000）与图库对话框（gallery-dl 标签/范围/预览）。
+10. **I3**：网盘解锁页加「任务列表」区（`ListAsync` 渲染各家 transfer/torrents + 刷新）。
+11. **L2**：`Siphon.exe` 启动参数解析 `/d /p /f /a /n /s /exit`（IDM 兼容，大小写与 `-` 等价）。
+12. **L9**：远程服务内置 Web 页面（单页任务列表/暂停/恢复，token 鉴权）。
+13. **J3**：调度器 UI 补「一次性 / 启动时」两模式（Core 已支持 once）。
+14. **N6**：抽取 Windows 字面量基线（对齐 macOS `literal-baseline.txt` 棘轮），接入 `tools/i18n/audit.py`。
+
+验收：每项一条 `feature` CLI 冒烟 + UI 实测记录；RSS 轮询在调度器 tick 内真实触发。
+
+### 阶段三：长尾与工程化（P2）
+
+1. **E17**：browser-like TLS 评估（curl-impersonate helper 或放弃，写决策记录）。
+2. **B3**：连接表 geo/RTT（离线 IP 表 + `aria2.getPeers` 速度列先行）。
+3. **E2/E3/E5/E11/E15**：FTP 补强、首连接语义、稀疏预分配接入分段引擎、128 连接解锁、Mozilla 根证书。
+4. **G2/G4/G6**：yt-dlp 章节/片段、live 录制、图库并发。
+5. **uTP/SOCKS-only**（aria2 能力上限评估，必要时标注差异）。
+6. **K15** 安装器自动绑定；**D9** 自定义音效文件（六事件）；**D12** 远程设备管理 UI；**A11** 工具栏直达口径决策。
+7. **O1** minidump（`MiniDumpWriteDump`）+ **O9** 签名（需证书）+ **O6** 便携 zip + **L7** headless/Docker。
+8. **L1** CLI gallery-* 命令；**N8/N10** CLDR 细化与图标集；**P1** 帮助文档工程（34 篇迁移）。
+
+验收：各 P2 项完成或写明「不做/差异保留」决策，进入 `GAPS.md` 的 WONTFIX/差异表。
+
+---
+
+## 3. 明确不做（与 macOS 同决策）
+
+| 项 | 理由 |
+|---|---|
+| H8 Blocklist | aria2 无对应 RPC，需换内核 |
+| H12 种子内单文件重命名 | aria2 无单文件重命名 RPC |
+| H15 监视文件夹 | MDM 也没有 |
+| F11 HatchZip | 低频，按需再议 |
+| Safari 包装 | 平台不适用 |
+
+---
+
+## 4. 度量
+
+- 完成定义：三条件（消费点/入口/效果）全满足，且在 `GAPS.md` 有实测记录行。
+- 每阶段结束时统计：`对齐 / 部分 / 缺失 / 不做` 四档计数变化，更新本文件第 0 节结论。
