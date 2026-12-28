@@ -73,6 +73,9 @@ public sealed class ExternalToolEngine : IDownloadEngine
             task.Source
         };
 
+        // G2/G4：画质档位、字幕、章节/片段、直播录制——展开任务上带的扩展选项。
+        baseArguments.AddRange(YtDlpOptionsBuilder.BuildArguments(YtDlpTaskOptions.FromJson(task.YtDlpOptions)));
+
         // B13：全局代理也要覆盖 yt-dlp，否则系统代理只对 aria2 / 原生引擎生效。
         if (await ResolveProxyForTaskAsync(task, cancellationToken).ConfigureAwait(false) is { } proxy)
         {
@@ -188,6 +191,28 @@ public sealed class ExternalToolEngine : IDownloadEngine
             arguments.Add(proxy);
         }
 
+        // G6：MDM 契约是图库下载并发 4——这里用进程闸控制同时跑的 gallery-dl
+        // 数量（内部下载仍由工具自己按站点限速）。任务级 GlobalConcurrent 之上
+        // 再收紧一层，避免图库站点被本地 IP 打爆。
+        await GalleryGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await RunGalleryDlCoreAsync(task, exe, arguments, directory, before, progress, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            GalleryGate.Release();
+        }
+    }
+
+    /// <summary>G6：图库进程并发闸（MDM 事实 = 4）。</summary>
+    private static readonly SemaphoreSlim GalleryGate = new(4, 4);
+
+    private async Task RunGalleryDlCoreAsync(DownloadTask task, string exe, List<string> arguments,
+        string directory, HashSet<string> before,
+        IProgress<TransferProgress> progress, CancellationToken cancellationToken)
+    {
         using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var monitor = Task.Run(async () =>
         {

@@ -3607,6 +3607,123 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>G3：播放列表 / 频道选集——yt-dlp flat 枚举 → 勾选/范围 → 逐条入队。</summary>
+    /// <summary>
+    /// G2/G4：视频选项下载——画质档位、字幕、章节/片段、直播录制，
+    /// 选项随任务存 JSON，由 yt-dlp 引擎展开为命令行参数。
+    /// </summary>
+    private async void VideoOptions_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var urlBox = new TextBox { PlaceholderText = "视频页地址（走 yt-dlp 引擎）", Width = 420 };
+
+        var qualityBox = new ComboBox { Width = 160, Header = "画质档位", SelectedIndex = 1 };
+        foreach (var (label, value) in new[]
+                 {
+                     ("最佳", "best"), ("4K（2160p）", "2160p"), ("2K（1440p）", "1440p"),
+                     ("1080p", "1080p"), ("720p", "720p"), ("480p", "480p")
+                 })
+        {
+            qualityBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        }
+
+        var subsBox = new ComboBox { Width = 160, Header = "字幕", SelectedIndex = 0 };
+        foreach (var (label, value) in new[]
+                 {
+                     ("不下载", ""), ("全部语言", "all"), ("简体中文", "zh-Hans,zh-CN"),
+                     ("简中+英文", "zh-Hans,zh-CN,en"), ("自定义…", "__custom__")
+                 })
+        {
+            subsBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        }
+
+        var subsCustom = new TextBox { PlaceholderText = "语言码（逗号分隔，如 zh-Hans,en）", Width = 220, Visibility = Visibility.Collapsed };
+        subsBox.SelectionChanged += (_, _) =>
+            subsCustom.Visibility = (subsBox.SelectedItem as ComboBoxItem)?.Tag as string == "__custom__"
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        var embedSubs = new CheckBox { Content = "字幕嵌入视频（需 ffmpeg）", VerticalAlignment = VerticalAlignment.Center };
+
+        var chaptersBox = new TextBox { PlaceholderText = "章节关键字（逗号分隔，可空）" };
+        var startBox = new TextBox { PlaceholderText = "片段起点（如 00:01:30 或 90，可空）", Width = 260 };
+        var endBox = new TextBox { PlaceholderText = "片段终点（同上，可空）", Width = 260 };
+        var liveBox = new CheckBox { Content = "直播录制（--hls-use-mpegts，live-from-start）" };
+
+        var panel = new StackPanel { Spacing = 10, Width = 580 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            Children = { qualityBox, subsBox, embedSubs }
+        });
+        panel.Children.Add(subsCustom);
+        panel.Children.Add(chaptersBox);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { startBox, endBox }
+        });
+        panel.Children.Add(liveBox);
+
+        var dialog = new ContentDialog
+        {
+            Title = "视频选项下载",
+            Content = panel,
+            PrimaryButtonText = "添加任务",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var url = urlBox.Text.Trim();
+        if (url.Length == 0)
+        {
+            CommandHint.Text = "视频选项：地址为空";
+            return;
+        }
+
+        var subsTag = (subsBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        var subsLang = subsTag == "__custom__" ? subsCustom.Text.Trim() : subsTag;
+        var options = new YtDlpTaskOptions
+        {
+            Quality = (qualityBox.SelectedItem as ComboBoxItem)?.Tag as string,
+            SubsLang = subsLang.Length > 0 ? subsLang : null,
+            EmbedSubs = embedSubs.IsChecked == true && subsLang.Length > 0,
+            Chapters = chaptersBox.Text.Trim() is { Length: > 0 } chapters ? chapters : null,
+            SectionStart = startBox.Text.Trim() is { Length: > 0 } start ? start : null,
+            SectionEnd = endBox.Text.Trim() is { Length: > 0 } end ? end : null,
+            Live = liveBox.IsChecked == true
+        };
+
+        try
+        {
+            _manager.Add(url, new AddOptions
+            {
+                Engine = "ytdlp",
+                Note = "视频选项下载",
+                YtDlpOptions = options.ToJson()
+            });
+            CommandHint.Text = options.Live
+                ? "视频选项任务已添加（直播录制模式）"
+                : $"视频选项任务已添加（{options.Quality ?? "最佳"}{(options.SubsLang is not null ? " · 带字幕" : "")}{(options.Chapters is not null ? " · 章节" : "")}）";
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = "添加失败：" + ex.Message;
+        }
+    }
+
     private async void Playlist_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)

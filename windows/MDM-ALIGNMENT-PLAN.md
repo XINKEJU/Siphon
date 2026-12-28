@@ -13,7 +13,7 @@
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
 - 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
-- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根），详见 GAPS.md 第 12 节。剩余差距集中在 P2 长尾：G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根）、G 组完成（G2 视频选项对话框：画质/字幕/章节/片段 + G4 直播录制 + G6 图库并发闸 4），详见 GAPS.md 第 12 节。剩余差距集中在 P2 长尾：K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -84,10 +84,10 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | G1/G5/G8 | yt-dlp 链路 / 工具管理 / 原生 HLS·DASH | 已有（ExternalToolEngine + StreamingEngine + DashSupport） | ✅ | — | — |
-| G2 | 章节 / 片段选择 | 画质与字幕档位已有；章节/片段缺 | ❌ | P2 | 三 |
+| G2 | 章节 / 片段选择 | ⚠️→✅：核实画质/字幕档位此前在 Windows 侧也缺失（计划初版现状列系 macOS 抄写）；本轮一并落地——工具菜单「视频选项下载」对话框（画质 6 档 -f 选择器、字幕语言+嵌入、章节关键字、片段起止 HH:MM:SS/秒数），选项 JSON 随任务存储、yt-dlp 引擎展开为命令行；`feature ytdlp-options` 可预览生成的参数 | ✅ | P2 | 三 |
 | G3 | 播放列表 / 频道选集 | ✅ 阶段二完成（`PlaylistSupport.ListOnlineAsync`：yt-dlp --flat-playlist -J 枚举，上限 20000；工具菜单「播放列表选集」对话框：勾选 + 范围选择；依赖本机 yt-dlp，未实测真实列表） | ✅ | P1 | 二 |
-| G4 | yt-dlp 直播录制 | HLS live 有；yt-dlp live 未接 | ⚠️ | P2 | 三 |
-| G6 | 图库并发/站点适配 | gallery-dl 引擎 + 域名识别已有 | ⚠️ | P2 | 三 |
+| G4 | yt-dlp 直播录制 | ✅ 阶段三完成：对话框「直播录制」开关 → `--hls-use-mpegts --live-from-start`；yt-dlp 引擎统一补 `--concurrent-fragments 8`（与 rust DEFAULT_FRAGMENTS 对齐） | ✅ | P2 | 三 |
+| G6 | 图库并发/站点适配 | ✅ 阶段三完成：gallery-dl 进程并发闸（SemaphoreSlim=4，对齐 MDM「4 并发」事实）；gallery-dl 引擎 + 域名识别已有 | ✅ | P2 | 三 |
 | G7 | 图库对话框（标签/范围/预览） | ✅ 阶段二完成（`gallery-dl -g --range` 枚举直链 ≤5000；工具菜单「图库抓取」对话框：范围 + 勾选 + 入队；依赖本机 gallery-dl，未实测真实图库） | ✅ | P1 | 二 |
 
 ### H. Torrent
@@ -222,9 +222,7 @@
 1. **E17**：✅ 2026-12-28 完成——决策：不内置 curl-impersonate（多 10–20MB 分发体积 + 一份签名与许可，且 .NET SslStream 无法定制 ClientHello）；改为借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）做一次性反爬重试，与 macOS / rust 三端同构。落地：`TlsFingerprintSupport`（`--list-impersonate-targets` 探测按二进制路径+修改时间缓存，取最新 Chrome 指纹）、`ExternalToolEngine`/`PlaylistSupport` 失败且 `LooksBlocked`（403/429/cloudflare/captcha/challenge 等模式，与 rust 端一致）时重试一次、设置页高级区说明 + `feature tls-fingerprint` 查询。直链引擎的 TLS 指纹伪装记入 GAPS.md 差异表。
 2. **B3**：✅ 2026-12-28 完成——`PeerGeo.cs`（geo 三层数据源 + ICMP RTT）接 Peers tab 两列 + `feature peer-geo`；实测见 GAPS.md 第 12 节。与 macOS「空字段宁可移除」的决策不同，Windows 用真实数据源补齐了 MDM 的 geo/RTT 契约（geo 为在线批量解析 + 本地缓存，RTT 为 ICMP 实测，均如实标注来源与失败态）。
 3. **E2/E3/E5/E11/E15**：✅ 2026-12-28 完成——E2 核实 curl 路由已覆盖（真机 FTP 待复测）；E3 单连接起步渐进加连；E5 稀疏预分配接入分段引擎（分段 + 单流两路径）；E11 连接数解锁 128；E15 决策「与 macOS 同口径不做（系统根）」。实测见 GAPS.md 第 12.2 节。
-2. **B3**：连接表 geo/RTT（离线 IP 表 + `aria2.getPeers` 速度列先行）。
-3. **E2/E3/E5/E11/E15**：FTP 补强、首连接语义、稀疏预分配接入分段引擎、128 连接解锁、Mozilla 根证书。
-4. **G2/G4/G6**：yt-dlp 章节/片段、live 录制、图库并发。
+4. **G2/G4/G6**：✅ 2026-12-28 完成——G2 视频/字幕/章节/片段选项对话框（核实 Windows 侧画质/字幕此前也缺，一并落地）；G4 直播录制开关（--hls-use-mpegts --live-from-start）+ 引擎统一 --concurrent-fragments 8；G6 gallery-dl 进程并发闸 = 4。见 GAPS.md 第 12.3 节。
 5. **uTP/SOCKS-only**（aria2 能力上限评估，必要时标注差异）。
 6. **K15** 安装器自动绑定；**D9** 自定义音效文件（六事件）；**D12** 远程设备管理 UI；**A11** 工具栏直达口径决策。
 7. **O1** minidump（`MiniDumpWriteDump`）+ **O9** 签名（需证书）+ **O6** 便携 zip + **L7** headless/Docker。

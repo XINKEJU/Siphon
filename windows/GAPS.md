@@ -282,3 +282,22 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | E15 根证书 | 决策：**与 macOS 同口径不做**——系统根（Schannel）已覆盖主流 CA；MDM 矩阵中 macOS 亦为系统根、Mozilla 包标注「可选」；未来私有 CA 场景可走 curl `--cacert` 扩展 | 决策记录 |
 
 外部源实测备注：公网多连接测试源在沙箱内不可用（Hetzner 对并行 Range 严格 429、OVH SSL 被代理拦截、thinkbroadband HTTP 502 / HTTPS SSL 失败、GitHub latest/download 资产名 404），改用本地 Range HTTP 服务器完成端到端验证（40MB 随机文件，源哈希 b29aaa…cddde）。构建 Debug 0 警告 0 错误；i18n 基线 2225 条 / 81 文件，双平台 `--check` **PASS**。
+
+### 12.3 G2 / G4 / G6 视频与图库（2026-12-28，阶段三第 4 项）
+
+**现状修正**：计划初版 G2 的「画质与字幕档位已有」系从 macOS 抄写——Windows 源码核实**从未实现**（全源码无 subtitle/quality/-f 相关代码）。本轮把画质/字幕与章节/片段一并落地。
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| G2 画质 | 6 档下拉（最佳/4K/2K/1080p/720p/480p）→ bestvideo[height<=H]+bestaudio 兜底 best；非档位输入视为手写 -f 表达式原样透传 | `feature ytdlp-options quality=1080p` 生成正确选择器 **PASS** |
+| G2 字幕 | 语言下拉（不下载/全部/简中/简中+英/自定义）+ 嵌入开关 → --write-subs --sub-langs [--embed-subs] | `subs=all embed-subs=true` **PASS** |
+| G2 章节 | 章节关键字（逗号分隔）→ 每个关键字一条 --download-sections 章节匹配 | `chapters=intro,OP` → 两条 sections **PASS** |
+| G2 片段 | 起止时间（HH:MM:SS / 秒数两种写法，非法输入拒绝不猜）→ --download-sections 区间选择；只有起点为 start-inf | `start=90 end=150` → `*00:01:30-00:02:30` **PASS**；`start=00:01:30` → `*00:01:30-inf` **PASS** |
+| G4 直播录制 | 对话框开关 → --hls-use-mpegts --live-from-start（mpegts 断流不丢已录内容）；yt-dlp 引擎统一补 --concurrent-fragments 8（对齐 rust DEFAULT_FRAGMENTS） | `live=true quality=720p` **PASS** |
+| G6 图库并发 | GalleryGate SemaphoreSlim(4)：同时最多 4 个 gallery-dl 进程（任务级 GlobalConcurrent 之上再收紧一层，对齐 MDM「4 并发」事实） | 闸逻辑编译验证；真实 4 进程并发待装 gallery-dl 后复测 |
+| 选项存储 | YtDlpTaskOptions JSON 存 DownloadTask.YtDlpOptions（AddOptions/Clone 全链路透传），引擎启动时 BuildArguments 展开 | 全组合冒烟 PASS；空选项只产出 --concurrent-fragments 8（不加噪音参数） |
+
+- **UI 入口**：工具菜单「视频选项下载（画质/字幕/章节/直播）…」对话框 → AddOptions.Engine=ytdlp + YtDlpOptions=JSON 入队。
+- **feature**：`ytdlp-options`（quality/subs/embed-subs/start/end/chapters/live → options JSON + args 预览），CLI 与 UI 联调用；兼容数值/字符串两种入参（CLI 把 90 解析成 Int64 的坑已修）。
+- **已知限制**：真实站点端到端（含直播）依赖本机 yt-dlp，与阶段二 G3/G7 同口径记录「依赖外部工具，未实测真实下载」；字幕嵌入需 ffmpeg。
+- 验证：Siphon.Core / Siphon.Windows / Siphon.Cli 三项目构建 0 警告 0 错误；i18n 基线 2247 条 / 82 文件，双平台 --check **PASS**。

@@ -220,6 +220,7 @@ public sealed class DownloadManager : IAsyncDisposable
             Checksum = string.IsNullOrWhiteSpace(options.Checksum) ? null : options.Checksum.Trim(),
             Note = options.Note,
             PreferredEngine = options.Engine,
+            YtDlpOptions = options.YtDlpOptions,
             ConflictPolicy = policy,
             SpeedLimitBytes = _effectiveLimitBytes,
             Headers = SanitizeHeaders(options.Headers),

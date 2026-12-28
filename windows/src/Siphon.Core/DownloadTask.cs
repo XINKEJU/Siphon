@@ -103,6 +103,12 @@ public sealed class DownloadTask
     /// <summary>按任务代理：direct / system / auto_detect / http(s) URL / host:port。</summary>
     public string? Proxy { get; set; }
 
+    /// <summary>
+    /// G2/G4：视频扩展选项（画质/字幕/章节片段/直播），JSON 序列化的
+    /// <see cref="YtDlpTaskOptions"/>；由 yt-dlp 引擎展开为命令行参数。
+    /// </summary>
+    public string? YtDlpOptions { get; set; }
+
     public bool IsComplete => State == DownloadState.Complete;
 
     public double ProgressPercent => Total > 0
@@ -139,6 +145,7 @@ public sealed class DownloadTask
         EngineGid = EngineGid,
         RetryCount = RetryCount,
         Proxy = Proxy,
+        YtDlpOptions = YtDlpOptions,
         Mirrors = new List<string>(Mirrors)
     };
 }
@@ -164,6 +171,9 @@ public sealed class AddOptions
 
     /// <summary>强制指定引擎（native / aria2）；为空时按协议自动选择。</summary>
     public string? Engine { get; set; }
+
+    /// <summary>G2/G4：视频扩展选项 JSON（yt-dlp 引擎消费）；为空表示默认参数。</summary>
+    public string? YtDlpOptions { get; set; }
 }
 
 /// <summary>全局配置，持久化到 %LOCALAPPDATA%\Siphon\config.json。</summary>

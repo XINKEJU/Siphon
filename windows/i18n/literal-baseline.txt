@@ -1,6 +1,6 @@
-2225
+2247
 684	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
-391	windows\src\Siphon.Windows\MainWindow.xaml.cs
+412	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
 52	windows\src\Siphon.Core\AutoUpdater.cs
 48	windows\src\Siphon.Core\ProtocolSupport.cs
@@ -80,3 +80,4 @@
 1	windows\src\Siphon.Core\QueueTree.cs
 1	windows\src\Siphon.Core\ResumeValidator.cs
 1	windows\src\Siphon.Core\SiteLinkResolver.cs
+1	windows\src\Siphon.Core\YtDlpOptions.cs
