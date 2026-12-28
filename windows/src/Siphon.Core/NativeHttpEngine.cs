@@ -271,7 +271,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
             string.Equals(key, "User-Agent", StringComparison.OrdinalIgnoreCase));
         if (!hasUserAgent)
         {
-            request.Headers.UserAgent.ParseAdd("Siphon/0.6.3 (Windows)");
+            request.Headers.UserAgent.ParseAdd("Siphon/0.6.4 (Windows)");
         }
 
         foreach (var header in task.Headers)

@@ -17,7 +17,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
 
         if (request.Method == "GET" && request.Path == "/ping")
         {
-            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.6.3", port = Port }));
+            return ("200 OK", Json.ToJson(new { ok = true, app = "Siphon", version = "0.6.4", port = Port }));
         }
 
         if (!request.Headers.TryGetValue("Authorization", out var authorization) || !LocalAuthToken.Verify(authorization))
@@ -847,7 +847,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
             return Ok(new
             {
                 ok = true,
-                version = "0.6.3",
+                version = "0.6.4",
                 types = string.Join(" ", whitelist.Select(t => t.Trim().TrimStart('.').ToUpperInvariant())),
                 capture = true,
                 excludedSites,

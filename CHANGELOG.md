@@ -290,6 +290,21 @@ Rust 版此前所有新任务都平铺在下载根目录，macOS 版的「按类
 - **全局限速对运行中的任务无效**：curl、scp/rsync、gallery-dl 的 `setGlobalSpeedLimit` 过去只存值不推送，改完之后老进程仍按旧速度跑。现在逐任务重算并立即应用。
 - **「全局限速对所有下载方式都生效」是假话**：eD2K 的 `setGlobalSpeedLimit` 是空实现。新增 `EngineCapabilities.globalLimit` 能力位，速度页文案由能力矩阵生成，明确写出 eD2K 不受限。
 
+### Windows（2026-12-28 随 Windows 包发布追加）
+
+#### Added
+
+- **Authenticode 签名链路（O9）**：打包脚本支持 `-SignPfxPath` / `-SignThumbprint` / `-AllowUntrustedRoot`，CI 经 `SIPHON_SIGN_PFX` / `_PASSWORD` / `_THUMBPRINT` / `_TIMESTAMP_URL` 环境变量凭据注入；RFC3161 时间戳，产物以 `signtool verify /pa` 收尾。凭据未配置时打未签名包，构建不再因缺证书中断。
+- **本地 API 新能力**：gallery-add / gallery-check 端点与 CLI 同名命令（配合 `/serve` 无头模式）；CLI 新增 `serve`（headless 托管回环 API）。
+- **帮助文档中心**：`HelpDocs`（按 `<exe>\Resources\docs` → 数据目录 → 开发树回溯定位）+ `MarkdownLite`（零依赖 Markdown → HTML：标题/列表/表格/代码块/行内样式/链接）+ 帮助窗口（左目录右内容，深浅色跟随主题，Ctrl+F1 快捷键），打包时把 docs/*.md 复制进 `Resources\docs`。
+- **纯逻辑测试网（177 例，零依赖反射运行器，退出码可接 CI）**：三层覆盖——纯算法（MD4 全 RFC 向量、ed2k、播放列表、DataURI、校验和、PAC 迷你运行时）；DownloadManager 状态机（队列层级/配额/退避调度/持久化往返，真实管理器 + 临时存储）；LoopbackApiServer 契约（真实回环服务器端到端：鉴权、DNS rebinding 防护、五态投影、幂等重放/冲突）。
+
+#### Changed
+
+- **维护性重构（行为零变化）**：三个 4400+ 行的巨型文件按功能域拆分（MainWindow 6 个 partial、OptionsWindow 5 个、DownloadManager 6 个），杂烩文件按职责二次归位（NetworkSupport/IntegritySupport/Ed2kSupport/PacResolver/SystemProxy/AutoUpdater 等），终态单文件不超过 1257 行。
+- **code-behind 纯逻辑下沉 Core**：`LinkScanner`（自由文本链接提取 + URL 识别提示）；文件类型分组目录并入 `BrowserCaptureTypes.Groups` 成为单一事实来源（`Default` 白名单由分组平铺生成，删除运行时一致性校验）；`AutomationStatus.Describe()` 承接自动化状态摘要文案。
+- **Windows 版本号追平 v0.6.4 tag**：csproj + CLI banner + REST /ping + 全部出站 User-Agent 共 8 处 0.6.3 → 0.6.4。
+
 ## [0.6.3] - 2026-12-08
 
 ### Added

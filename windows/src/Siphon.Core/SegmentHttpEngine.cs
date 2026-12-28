@@ -734,7 +734,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     /// 请求直接返回 403：旧实现只在单流回退里设 UA，探测与分段 Range 请求都是空 UA，
     /// 于是「分段任务一建就 403、日志报 Range 探测失败」，看起来像引擎不能用。
     /// </summary>
-    private const string DefaultUserAgent = "Siphon/0.6.3 (Windows)";
+    private const string DefaultUserAgent = "Siphon/0.6.4 (Windows)";
 
     private static void ApplyHeaders(HttpRequestMessage request, IReadOnlyDictionary<string, string>? headers)
     {

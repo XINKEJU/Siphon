@@ -198,7 +198,7 @@ public sealed class WebhookNotifier : IDisposable
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
         request.Headers.TryAddWithoutValidation("X-Siphon-Event", eventName);
-        request.Headers.TryAddWithoutValidation("User-Agent", "Siphon/0.6.3 (Windows)");
+        request.Headers.TryAddWithoutValidation("User-Agent", "Siphon/0.6.4 (Windows)");
         request.Headers.TryAddWithoutValidation("X-Siphon-Signature",
             "sha256=" + Sign(body, secret ?? ""));
 

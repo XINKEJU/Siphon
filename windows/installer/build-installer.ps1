@@ -14,7 +14,7 @@
     目标架构，默认 x64。
 
 .PARAMETER Version
-    产品版本号，默认 0.6.2，直接写进 MSI 的 ProductVersion。
+    产品版本号，默认 0.6.4，直接写进 MSI 的 ProductVersion。
 
 .PARAMETER SkipPublish
     跳过 dotnet publish，直接复用 build/installer/app 中已就绪的文件。
@@ -33,9 +33,12 @@ param(
     [ValidateSet('x64', 'x86', 'arm64')]
     [string]$Arch = 'x64',
 
-    [string]$Version = '0.6.2',
+    [string]$Version = '0.6.4',
 
     [switch]$SkipPublish,
+
+    # 跳过 publish 内的隐式 restore（离线环境 / 包已在本地缓存时使用）。
+    [switch]$NoRestore,
 
     # 瘦身：删除自包含发布里带进来、但 Siphon 完全没用的 Windows App SDK 组件。
     [switch]$NoSlim,
@@ -242,7 +245,8 @@ if (-not $SkipPublish) {
     New-Item -ItemType Directory -Force $stageDir | Out-Null
 
     # 1) 主程序：.NET 自包含 + Windows App SDK 自包含，unpackaged。
-    Invoke-DotNet @(
+    # -NoRestore：跳过 publish 的隐式 restore（离线环境 / 本地缓存已就绪时使用）。
+    $publishArgs = @(
         'publish', (Join-Path $windowsDir 'src\Siphon.Windows\Siphon.Windows.csproj'),
         '-c', 'Release',
         '-r', $rid,
@@ -253,6 +257,8 @@ if (-not $SkipPublish) {
         '-p:DebugSymbols=false',
         '-o', $stageDir
     )
+    if ($NoRestore) { $publishArgs += '--no-restore' }
+    Invoke-DotNet $publishArgs
 
     # dotnet publish -o 不会复制 WinUI 的 PRI 资源；缺了它主程序启动即崩溃。
     # bin 下同时存在普通 build 与 win-x64 publish 两份 PRI，必须取最新的那份：
@@ -267,7 +273,7 @@ if (-not $SkipPublish) {
     Write-Host "已补入 $($pri.FullName)"
 
     # 2) 浏览器网关：与主程序共用同一目录和运行时。
-    Invoke-DotNet @(
+    $gatewayArgs = @(
         'publish', (Join-Path $windowsDir 'src\Siphon.BrowserHost\Siphon.BrowserHost.csproj'),
         '-c', 'Release',
         '-r', $rid,
@@ -276,6 +282,8 @@ if (-not $SkipPublish) {
         '-p:DebugSymbols=false',
         '-o', $stageDir
     )
+    if ($NoRestore) { $gatewayArgs += '--no-restore' }
+    Invoke-DotNet $gatewayArgs
 
     # 3) aria2 便携包：主程序会在 <安装目录>\tools\aria2 下查找。
     $aria2Stage = Join-Path $stageDir 'tools\aria2'
