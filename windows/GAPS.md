@@ -409,7 +409,7 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 **工程**：`windows/tests/Siphon.Core.Tests`（net8.0 控制台，零外部依赖）。
 沙箱环境 NuGet 不可达，xUnit/NUnit/MSTest 均无法还原——测试写成框架无关的 `[Fact]` 方法 + 反射运行器（`Program.cs`：发现/执行/计数/退出码 0-1），断言集合 `TestSupport.cs`（Equal/True/Throws/Null/Contains，byte[] 与异常消息友好格式）。**NuGet 可用时迁移 xUnit 只需换 csproj 包引用，测试代码零改动。**
 
-**运行**：`dotnet run --project windows/tests/Siphon.Core.Tests`（退出码即 CI 结果）。当前 **53/53 PASS**。
+**运行**：`dotnet run --project windows/tests/Siphon.Core.Tests`（退出码即 CI 结果）。三层齐备，当前 **151/151 PASS**（连跑两遍确认确定性）。
 
 **覆盖范围**（7 个纯逻辑域，全部确定性、无网络）：
 
@@ -423,4 +423,32 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 | UpdateChecker 纯函数 | IsNewer 数值比较/缺失段补 0/null 语义 + IsValidSha256 + ParseFeed 平铺/包装/缺字段抛错 | null current = 首装语义，任何候选即新 |
 | PacMiniRuntime | 字面返回/isPlainHostName/dnsDomainIs（domain 不带前导点）/字符串拼接变量/缺 FindProxyForURL 或缺 return 抛错 | internal 类型经 Core 的 `InternalsVisibleTo` 直测 |
 
-**对后续层的铺垫**：第二层（DownloadManager 队列/配额/调度状态机）与第三层（LoopbackApiServer REST 对齐 shared/contracts 契约测试）复用本工程的运行器与断言集。
+### 14.1 P0 第二层：DownloadManager 队列/配额/调度状态机（2026-12-28）
+
+**文件**：`QueueTreeTests.cs` + `QuotaParsingTests`（队列层级与配额解析，27 例）、`SchedulingMathTests.cs`（调度数学，22 例）、`DownloadManagerStateTests.cs`（真实状态机，19 例）。
+
+| 域 | 用例 | 要点 |
+| --- | --- | --- |
+| QueueTree | Normalize 归一/自指与空父/ChildrenOf 排序去自指/DepthOf 链与环防护（环上节点深度封 1）/All 父队列无任务也出现（大小写不敏感去重保留首写法）/Flatten 父在子前、环上节点按根各出现一次/Subtree 配额覆盖整棵子树/IsSelfOrDescendantOf 祖先拦子树、大小写不敏感/DisplayPath 根先拼接/Normalize(config) 清自指+空值+环（成环边按写入序只删环上的） | 队列层级是纯状态机，全部无 IO |
+| QuotaParsing（ParseSpeedLimit） | 空/非法/负数/0 → 0；kb/k/mb/m/gb/g ×1024 逐级；纯字节透传 | 全局配额与队列配额共用 |
+| RetryPolicy | NominalDelay 0.5s 指数翻倍 30s 封顶、负 attempt 夹回 0；DelayFor 固定 Random 抖动带内、零抖动等于标称、下限 10ms | 指数退避防重试风暴 |
+| SpeedEstimator | 首采样直取；EWMA 0.75/0.25；>5s 陈旧采样重置不混合；NaN/负采样忽略；Decay 半衰期 3s（3s→一半、长闲置→0）；ETA 完成→0、速度或总量未知→null | 与 Tick 的调度采样语义一致 |
+| DownloadTask | ProgressPercent 夹 100、total=0 时 complete→100 否则 0；Clone 深隔离（Headers/Mirrors 独立） | |
+| DownloadManager 真实状态机 | Add→Queued（含迅雷链接还原、名称推断、目标目录）、空 URL 抛 ArgumentException、Pause→Stopped（幂等）、Resume→Queued（QueueRunning=false 不拉起引擎）、PauseAll/ResumeAll 批量、Remove 后快照空、未知 id 全部 no-throw、GetTotals（waiting=queued+stopped）、快照按 CreatedAt 排序、Find 返回独立 Clone、TaskStore 往返保状态、SetQueuePolicy/SetQueueParent（自指上提为根）| 构造器传临时 TaskStore + QueueRunning=false + 关通知，无 Initialize、无引擎启动、不碰网络与真实配置；迅雷还原依赖 SpecialLinkResolver 的 base64 AA/ZZ 语义 |
+
+### 14.2 P0 第三层：LoopbackApiServer REST 契约（2026-12-28）
+
+**文件**：`LoopbackApiPayloadTests.cs`（载荷纯函数 21 例，反射调私有静态，生产零改动）、`LoopbackApiContractTests.cs`（真实回环服务器端到端 15 例）。
+
+| 契约面 | 验证 |
+| --- | --- |
+| 五态投影 | StateText 全映射 + 未知回落 "unknown"；/schema 的 states 严格等于 queued,downloading,stopped,complete,error（对齐 state-machine.v1.md 的 MDMStatus） |
+| 错误封套 | `{ok:false, code, error}`：401 unauthorized、403 invalid_host、400 invalid_params、404 not_found、409 idempotency_conflict |
+| 载荷形状 | TaskSummary 键集 id/name/url/state/priority/downloaded/total/speed/etaSeconds/queue（etaSeconds 未知时省略——WhenWritingNull，为发现的真实契约行为）；TaskDetail 含 destination/createdAt（ISO 8601）/completedAt null 时省略；id 均为 GUID 字符串 |
+| 安全 | /ping 免鉴权；/tasks 无/错 token 均 401；Host 头非本机（evil.example.com）→ 403 invalid_host（DNS rebinding 防护） |
+| 端到端流转 | POST /add（单/多 URL/缺 url 400）→ GET /tasks（形状+state 过滤）→ POST /pause→stopped → /resume→queued → /remove→GET 404；未知路由 404 not_found |
+| 幂等 | 同键同体重放返回同一响应且不重复建任务；同键异体 409 |
+
+**端到端测试基建**：令牌经 `SIPHON_LOCAL_API_TOKEN` 进程环境变量注入（LocalAuthToken 首选来源，全程不碰真实用户文件）；端口用 TcpListener(0) 探测空闲端口；管理器用临时 TaskStore + QueueRunning=false。私有函数经反射调用（HttpRequest 嵌套 record 亦由反射构造），生产代码零改动。
+
+**教训沉淀**：params 形参传字面量 `null` 会绑定到数组本身而非单参数（反射助手需归一）；STJ `WhenWritingNull` 会把匿名对象里的 null 属性整个省掉——REST 契约里 etaSeconds/completedAt 是「未知即省略」而非「恒存在」；Assert.Equal 对数组是引用比较，序列断言一律用字符串拼接。

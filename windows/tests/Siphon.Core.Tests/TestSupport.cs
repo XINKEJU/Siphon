@@ -77,6 +77,68 @@ public static class Assert
         }
     }
 
+    public static void Contains<T>(T expected, IEnumerable<T> items, string? message = null)
+    {
+        if (!items.Contains(expected))
+        {
+            throw new AssertionException(
+                message ?? $"期望集合包含 {Format(expected)}，实际 [{string.Join(", ", items.Select(i => Format(i)))}]");
+        }
+    }
+
+    public static void DoesNotContain(string unexpectedSubstring, string actual, string? message = null)
+    {
+        if (actual.Contains(unexpectedSubstring, StringComparison.Ordinal))
+        {
+            throw new AssertionException(
+                message ?? $"期望不包含 \"{unexpectedSubstring}\"，实际 \"{actual}\"");
+        }
+    }
+
+    public static void StartsWith(string prefix, string actual, string? message = null)
+    {
+        if (!actual.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AssertionException(message ?? $"期望以 \"{prefix}\" 开头，实际 \"{actual}\"");
+        }
+    }
+
+    public static void Empty<T>(IEnumerable<T> items, string? message = null)
+    {
+        var list = items.ToList();
+        if (list.Count != 0)
+        {
+            throw new AssertionException(
+                message ?? $"期望空集合，实际 {list.Count} 项：[{string.Join(", ", list.Take(5).Select(i => Format(i)))}]");
+        }
+    }
+
+    public static void Single<T>(IEnumerable<T> items, string? message = null)
+        => Equal(1, items.Count(), message ?? "期望集合恰好 1 项");
+
+    public static T Single<T>(IEnumerable<T> items, Func<T, bool> predicate)
+    {
+        var matches = items.Where(predicate).ToList();
+        Equal(1, matches.Count, $"期望恰好 1 项命中谓词，实际 {matches.Count}");
+        return matches[0];
+    }
+
+    public static void All<T>(IEnumerable<T> items, Action<T> check)
+    {
+        foreach (var item in items)
+        {
+            check(item);
+        }
+    }
+
+    public static void NotEqual<T>(T expected, T actual, string? message = null)
+    {
+        if (Equals(expected, actual))
+        {
+            throw new AssertionException(message ?? $"期望不等于 {Format(expected)}，实际相等");
+        }
+    }
+
     public static T Throws<T>(Action action, string? message = null) where T : Exception
     {
         try

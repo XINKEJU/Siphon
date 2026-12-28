@@ -30,6 +30,7 @@ public static class Program
                 var reason = ex is TargetInvocationException tie ? tie.InnerException : ex;
                 failures.Add($"{type.Name}.{method.Name}: {reason?.Message}");
                 Console.WriteLine($"FAIL {type.Name}.{method.Name}: {reason?.Message}");
+                Console.WriteLine(reason?.StackTrace);
             }
         }
 
