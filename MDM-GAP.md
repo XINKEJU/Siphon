@@ -125,7 +125,7 @@
 
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
-| F1 | 页面链接抓取 | HTML 链接/媒体/refresh（`html.rs`） | 无 HTML 页面解析 | 无 HTML 页面解析 | ❌ | P1 | Swift 原生 |
+| F1 | 页面链接抓取 | HTML 链接/媒体/refresh（`html.rs`） | 无 HTML 页面解析 | `HtmlLinkExtractor`（href/src/action/poster/data-*/srcset/meta refresh，`<base>` 重定向基准、实体解码、去 fragment 去重、注释/脚本剥离，正则 500ms 超时）——超出 macOS「不做/缺失」状态：Link Grabber 对话框「粘贴网页 URL 抓取」入口 + `html-links` CLI/REST feature + `PackageGrabber` Index-of 目录页复用；实测 GitHub releases 页解析 446 条 | ❌ | P1 | Swift 原生 |
 | F2 | FTP/“Index of” 文件夹包 | `folder.rs`，递归、上限 10k/500 | 有 FTP/WebDAV 列目录，非包式抓取 | `PackageGrabber.ListIndexAsync`（「Index of」BFS 递归 ≤3 层，实测 PASS）+ `ListFtpAsync`（curl LIST，UNIX/DOS 双格式）；工具菜单「包抓取」UI | ⚠️ | P1 | Swift 原生 |
 | F3 | Hugging Face 仓库/目录包 | `hub.rs` + SHA-256 | 无 | `package-grab hf-list`：仓库树 API → 通配过滤 → LFS SHA-256 随任务校验 → 批量入队（实测 tiny-random-bert 10 条 PASS） | ❌ | P1 | Swift 原生 |
 | F4 | GitHub release/tag 包 | `hub.rs` | 无 | `gh-release`：releases/latest 或 /tags/{tag} → 资产清单 + digest → 勾选入队；`SIPHON_GITHUB_TOKEN` 支持 | ❌ | P1 | Swift 原生 |

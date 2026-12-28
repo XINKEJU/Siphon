@@ -22,11 +22,11 @@ public static class HtmlLinkExtractor
         RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex MetaRefreshRegex = new(
-        @"<meta\b[^>]*http-equiv\s*=\s*[""']?refresh[""']?[^>]*content\s*=\s*[""'][^""']*?url\s*=\s*(?<v>[^""';]+)",
+        @"<meta\b[^>]*http-equiv\s*=\s*[""']?refresh[""']?[^>]*content\s*=\s*[""'][^""']*?url\s*=\s*(?<v>[^""';]+|'[^']*')",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline, RegexTimeout);
 
     private static readonly Regex MetaRefreshReverseRegex = new(
-        @"<meta\b[^>]*content\s*=\s*[""'][^""']*?url\s*=\s*(?<v>[^""';]+)[^>]*http-equiv\s*=\s*[""']?refresh[""']?",
+        @"<meta\b[^>]*content\s*=\s*[""'][^""']*?url\s*=\s*(?<v>[^""';]+|'[^']*')[^>]*http-equiv\s*=\s*[""']?refresh[""']?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline, RegexTimeout);
 
     private static readonly Regex CommentRegex = new(
@@ -35,6 +35,11 @@ public static class HtmlLinkExtractor
     private static readonly Regex ScriptStyleRegex = new(
         @"<(script|style)\b[^>]*>.*?</\1\s*>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline, RegexTimeout);
+
+    // <base href="..."> 是相对地址的基准元数据，不是可下载链接，属性扫描前整段剥离。
+    private static readonly Regex BaseTagRemoveRegex = new(
+        @"<base\b[^>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexTimeout);
 
     public static IReadOnlyList<string> Extract(string html, string baseUrl)
     {
@@ -52,7 +57,8 @@ public static class HtmlLinkExtractor
 
         // 注释、脚本与样式里的 URL 不是可点击链接，先剥离避免噪音。
         var cleaned = ScriptStyleRegex.Replace(CommentRegex.Replace(html, " "), " ");
-        // <base href="..."> 优先决定相对地址基准。
+        // <base href="..."> 优先决定相对地址基准；随后整段剥离，避免 base 自身的
+        // href 被属性扫描当成下载链接混入候选。
         var baseTag = Regex.Match(cleaned,
             @"<base\b[^>]*href\s*=\s*(?:""(?<v>[^""]*)""|'(?<v>[^']*)')",
             RegexOptions.IgnoreCase, RegexTimeout);
@@ -68,6 +74,8 @@ public static class HtmlLinkExtractor
                 baseUri = combined;
             }
         }
+
+        cleaned = BaseTagRemoveRegex.Replace(cleaned, " ");
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(string? raw)
