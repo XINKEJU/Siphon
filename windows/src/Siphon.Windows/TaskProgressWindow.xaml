@@ -115,6 +115,117 @@
                     </StackPanel>
                 </ScrollViewer>
             </PivotItem>
+
+            <PivotItem Header="Peers">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="PeersInfoText"
+                                   Text="BT 任务的逐连接明细（aria2 getPeers）；非 aria2 或未启动时为空。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <ListView x:Name="PeersList" Height="360" SelectionMode="None">
+                            <ListView.HeaderTemplate>
+                                <DataTemplate>
+                                    <Grid Padding="8,4" ColumnSpacing="8" Background="{ThemeResource SiphonSurfaceAltBrush}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="110" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="远端" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="1" Text="客户端" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="2" Text="下载/s" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="3" Text="上传/s" FontSize="11" Opacity="0.65" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.HeaderTemplate>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Padding="8,4" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="110" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Peer}" FontSize="12" IsTextSelectionEnabled="True" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Client}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Down}" FontSize="12" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Up}" FontSize="12" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <PivotItem Header="Trackers">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="TrackersInfoText"
+                                   Text="任务上报的 tracker 状态（aria2 tellStatus.tracker）；magnet 解析后才会有值。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <ListView x:Name="TrackersList" Height="360" SelectionMode="None">
+                            <ListView.HeaderTemplate>
+                                <DataTemplate>
+                                    <Grid Padding="8,4" ColumnSpacing="8" Background="{ThemeResource SiphonSurfaceAltBrush}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Announce" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="1" Text="状态" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="2" Text="做种" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="3" Text="下载" FontSize="11" Opacity="0.65" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.HeaderTemplate>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Padding="8,4" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Url}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="12" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Seeds}" FontSize="12" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Leeches}" FontSize="12" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <PivotItem Header="分片">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="PiecesInfoText"
+                                   Text="分片完成位图（aria2 bitfield）；每格一个分片，深色为已完成。"
+                                   TextWrapping="Wrap" Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <Border Style="{StaticResource SiphonCardBorderStyle}">
+                            <StackPanel x:Name="PiecesStack" Spacing="3" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <PivotItem Header="事件">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="任务事件流（JSONL 持久化，重启后仍可回看）：最新在前。"
+                                   Style="{StaticResource SiphonCaptionTextStyle}" />
+                        <StackPanel x:Name="EventsStack" Spacing="6" />
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
         </Pivot>
 
         <Border Grid.Row="2" Padding="16,8"

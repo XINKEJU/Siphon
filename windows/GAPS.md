@@ -188,3 +188,25 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 
 验证：`dotnet build windows/Siphon.sln -p:Platform=x64 -c Debug` 0 警告 0 错误；CLI `feature` 共 77 项（新增 site-logins / html-links）；Debug 实测 site-logins CRUD 与 html-links 抓取 PASS。设置页从 16 页扩到 19 页（网盘解锁 / 归档 / 站点登录）。
 
+---
+
+## 10. 实测记录（2026-12-28：对齐计划阶段一 11 项全部完成）
+
+对应 `MDM-ALIGNMENT-PLAN.md` 阶段一。构建 0 警告 0 错误；CRC32 往返 CLI 实测 PASS；Debug 版启动运行正常。
+
+| 项 | 内容 | 入口 / 效果 |
+| --- | --- | --- |
+| I2 直链不下泄 | `TryUnlockMagnetAsync` 日志只记 provider + 文件名 + 字节数；事件流同口径；`DebridService` 全文审查无 URL 落盘点 | 解锁成功日志不再包含直链 |
+| E7 CRC32/Digest | **核实为已实现**（计划初版「现状」过时）：`ChecksumVerifier` crc32（8 位 hex）、`NativeHttpEngine` RFC 3230 Digest、分段引擎全文件校验均在 | CLI `integrity-digest algorithm=crc32` → `checksum-verify spec=crc32:78cf4b96` 往返 PASS |
+| M3 全局热键 | 新增 `Interop.GlobalHotkey`：HWND_MESSAGE 消息窗 + RegisterHotKey + WndProc 子类化；`GlobalHotkeyEnabled` / `GlobalHotkeyGesture` 配置 | 常规页「热键」卡（开关 + 手势）；Ctrl+Alt+S 唤起主窗口；占用时报「已被其他程序占用」 |
+| D4 重试 UI | 常规页新增「重试设置」卡（开关 + 次数 1–20 + 间隔 1–3600s） | 走 `SetAutoRetry`，aria2 侧 MaxTries/retry-wait 同步生效 |
+| D10 区域语言页 | 设置页新增「区域与语言」（现 20 页）：92 语言 Picker + RTL 预览 + 方向状态 | 外观页原有切换保留；切换即持久化 localization.json |
+| B4 任务事件流 | Core 新增 `TaskEventLog`：JSONL 落 `events\<taskId>.jsonl`；创建/开始/完成/失败/取消/解锁/自动解压 7 个记录点 | 进度窗「事件」tab：最新在前 ≤30 条，重启后可回看 |
+| B1 多实例进度窗 | `TaskProgressWindow` 改为 `Dictionary<Guid, Window>`：每任务独立窗口，同任务复用，主窗口退出统一关闭 | 列表/托盘双击均走 `ShowProgressWindow(taskId)` |
+| B7/H4 五 tab | 新增 Peers（getPeers 逐连接 ip/客户端/上下行速度）/ Trackers（tellStatus.tracker）/ 分片（bitfield → 128 格位图聚合渲染）/ 事件 四个 tab（进度窗现 9 tab） | 数据全部来自 aria2 真实 RPC；非 BT 任务明确提示 |
+| J6 完成动作 | `SystemIntegration.HibernateNow`（SetSuspendState hibernate）、`DisconnectRas`（rasdial /disconnect）；睡眠/休眠/关机前 10 秒倒计时确认框（可取消，超时自动执行） | 完成动作下拉新增「休眠」「挂断拨号/VPN」两项 |
+| F5/F6 远程 ZIP | **UI 已有**（工具菜单「打开远程 ZIP…」，计划初版漏核），升级为：多选条目批量提取 + 自定义目的目录（默认 下载目录\ZIP 名）+ 逐条进度 | store/deflate + CRC32 逐条校验 + zip-slip 防御不变 |
+| A8 气泡动作 | `TrayIcon.BalloonClicked`（NIN_BALLOONUSERCLICK）；完成气泡点击 → 打开最近完成文件所在目录（多目录上限 3 个，优先 select 具体文件） | 气泡文案加「点击气泡可在资源管理器中查看」 |
+
+文档同步：`MDM-ALIGNMENT-PLAN.md` 第 1 节 13 行状态更新 + 第 0 节结论更新 + 阶段一标注完成；E7/F5/F6/D10 的「现状」过时点已在文中更正。
+

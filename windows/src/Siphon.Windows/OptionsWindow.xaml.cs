@@ -83,6 +83,9 @@ public sealed partial class OptionsWindow : Window
             case "appearance":
                 BuildAppearancePage();
                 break;
+            case "regional":
+                BuildRegionalPage();
+                break;
             case "notifications":
                 BuildNotificationsPage();
                 break;
@@ -308,8 +311,93 @@ public sealed partial class OptionsWindow : Window
             apply,
             InfoLine($"当前下载目录：{_manager.Config.DownloadDirectory}")));
 
+        BuildRetryCard();
+        BuildGlobalHotkeyCard();
         BuildCustomCategoriesCard();
         BuildMiniWindowCard();
+    }
+
+    // ------------------------------------------------------------------
+    // D4：自动重试（Core 的 SetAutoRetry 已生效，此前没有 UI 入口）
+    // ------------------------------------------------------------------
+
+    private void BuildRetryCard()
+    {
+        var enabled = new CheckBox
+        {
+            Content = "下载失败后自动重试",
+            IsChecked = _manager.Config.AutoRetryEnabled
+        };
+
+        var maxRetries = new NumberBox
+        {
+            Value = _manager.Config.AutoRetryMax,
+            Minimum = 1,
+            Maximum = 20,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 140
+        };
+
+        var delay = new NumberBox
+        {
+            Value = _manager.Config.AutoRetryDelaySeconds,
+            Minimum = 1,
+            Maximum = 3600,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 140
+        };
+
+        var apply = new Button { Content = "应用重试设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) =>
+        {
+            _manager.SetAutoRetry(
+                enabled.IsChecked == true,
+                double.IsNaN(maxRetries.Value) ? 3 : (int)maxRetries.Value,
+                double.IsNaN(delay.Value) ? 5 : (int)delay.Value);
+            StatusText.Text = "重试设置已保存并生效";
+        };
+
+        PagePanel.Children.Add(Card(
+            enabled,
+            Field("最大重试次数", maxRetries, "1–20 次（aria2 侧 MaxTries 同步生效）。"),
+            Field("重试间隔（秒）", delay, "1–3600 秒，aria2 retry-wait 同步生效。"),
+            apply));
+    }
+
+    // ------------------------------------------------------------------
+    // M3：全局热键（默认 Ctrl+Alt+S，与「关于」页口径一致）
+    // ------------------------------------------------------------------
+
+    private void BuildGlobalHotkeyCard()
+    {
+        var enabled = new CheckBox
+        {
+            Content = "启用全局热键（任意界面唤起 Siphon 主窗口）",
+            IsChecked = _manager.Config.GlobalHotkeyEnabled
+        };
+
+        var gesture = new TextBox
+        {
+            Text = _manager.Config.GlobalHotkeyGesture,
+            Width = 200,
+            PlaceholderText = "Ctrl+Alt+S"
+        };
+
+        var apply = new Button { Content = "应用热键", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) =>
+        {
+            _manager.Config.GlobalHotkeyEnabled = enabled.IsChecked == true;
+            _manager.Config.GlobalHotkeyGesture = gesture.Text.Trim();
+            SaveConfig();
+            App.Active?.ApplyGlobalHotkeyConfig();
+            StatusText.Text = "热键设置已保存并即时生效";
+        };
+
+        PagePanel.Children.Add(Card(
+            enabled,
+            Field("热键手势", gesture, "修饰键（Ctrl/Alt/Shift/Win）+ 单个主键，如 Ctrl+Alt+S、Win+Shift+D；被占用时会明确报错。"),
+            apply,
+            InfoLine("热键注册失败（被其他程序占用等）只记录日志，不影响应用启动。")));
     }
 
     // ------------------------------------------------------------------
@@ -1186,6 +1274,67 @@ public sealed partial class OptionsWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // D10：区域与语言——独立页（外观页也保留语言切换）；RTL 预览与方向状态一目了然
+    // ------------------------------------------------------------------
+
+    private void BuildRegionalPage()
+    {
+        AddHeader("区域与语言", "92 个 TSV 语言目录（对齐 macOS MDMI18n）；切换立即生效并持久化到 localization.json。");
+
+        var locale = Localization.Shared;
+
+        var language = new ComboBox { Width = 260, Header = "界面语言" };
+        foreach (var code in locale.Languages)
+        {
+            language.Items.Add(new ComboBoxItem { Content = code, Tag = code });
+        }
+
+        language.SelectedItem = language.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => string.Equals(item.Tag as string, locale.Current, StringComparison.OrdinalIgnoreCase));
+
+        var rtlPreview = new TextBlock
+        {
+            Text = "RTL 预览 Sample · المعاينة — 0123456789",
+            FontSize = 14,
+            Padding = new Thickness(10, 6, 10, 6)
+        };
+        var rtlCard = new Border
+        {
+            Child = rtlPreview,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1)
+        };
+
+        var directionText = new TextBlock { FontSize = 12, Opacity = 0.8 };
+        var refreshDirection = new Action(() =>
+        {
+            var rtl = locale.IsRtl;
+            rtlCard.FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            directionText.Text = $"当前语言 {locale.Current} · 布局方向 {(rtl ? "RightToLeft（从右到左）" : "LeftToRight")} · 目录 {locale.Languages.Count} 个";
+        });
+        refreshDirection();
+
+        language.SelectionChanged += (_, _) =>
+        {
+            if (language.SelectedItem is ComboBoxItem { Tag: string code })
+            {
+                locale.SetLanguage(code);
+                locale.SaveLanguage();
+                refreshDirection();
+                StatusText.Text = $"界面语言已切换：{locale.Current}{(locale.IsRtl ? "（RTL）" : "")}";
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            language,
+            Field("方向预览", rtlCard, "切换 RTL 语言（如 ar、he、fa）时整窗布局随之镜像。"),
+            directionText,
+            InfoLine("界面缩放（50%–200%）与动态字号在「外观」页调整，两者与语言独立组合。"),
+            InfoLine("缺失键会回退英文基线；翻译文件与 macOS 共享同一份 manifest.tsv。")));
+    }
+
+    // ------------------------------------------------------------------
     // E10：动态字号（跟随系统 / 独立微调），与界面缩放组合生效
     // ------------------------------------------------------------------
 
@@ -1473,15 +1622,19 @@ public sealed partial class OptionsWindow : Window
         action.Items.Add(new ComboBoxItem { Content = "打开下载的文件", Tag = "openFile" });
         action.Items.Add(new ComboBoxItem { Content = "打开所在文件夹", Tag = "openFolder" });
         action.Items.Add(new ComboBoxItem { Content = "完成后退出 Siphon", Tag = "exit" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后睡眠（C8）", Tag = "sleep" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后关机（30 秒延迟）", Tag = "shutdown" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后睡眠（10 秒倒计时确认）", Tag = "sleep" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后休眠（10 秒倒计时确认）", Tag = "hibernate" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后挂断拨号/VPN（J6）", Tag = "disconnect" });
+        action.Items.Add(new ComboBoxItem { Content = "完成后关机（倒计时 + 30 秒延迟）", Tag = "shutdown" });
         action.SelectedIndex = _manager.Config.CompletionAction switch
         {
             "openFile" => 1,
             "openFolder" => 2,
             "exit" => 3,
             "sleep" => 4,
-            "shutdown" => 5,
+            "hibernate" => 5,
+            "disconnect" => 6,
+            "shutdown" => 7,
             _ => 0
         };
 

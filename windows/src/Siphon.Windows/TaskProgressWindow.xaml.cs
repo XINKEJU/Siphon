@@ -39,6 +39,7 @@ public sealed partial class TaskProgressWindow : Window
 
     private Guid _taskId;
     private DownloadTask? _current;
+    private int _tick;
 
     public TaskProgressWindow(DownloadManager manager, Guid taskId, Window? owner = null)
     {
@@ -52,6 +53,7 @@ public sealed partial class TaskProgressWindow : Window
         BuildInfoRows(OverviewInfo, OverviewLabels, _overviewValues);
         BuildInfoRows(ConnectionInfo, ConnectionLabels, _connectionValues);
         BuildSegments();
+        BuildPiecesGrid();
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _timer.Tick += (_, _) => Refresh();
@@ -232,6 +234,164 @@ public sealed partial class TaskProgressWindow : Window
         }
     }
 
+    private sealed record PeerRow(string Peer, string Client, string Down, string Up);
+    private sealed record TrackerRow(string Url, string Status, string Seeds, string Leeches);
+
+    /// <summary>B7：分片位图单元格。每个 UI 格聚合若干真实分片，≥50% 完成视为填充。</summary>
+    private List<Rectangle> _pieceCells = new();
+
+    private void BuildPiecesGrid()
+    {
+        // 预置 16 列 × 8 行 = 128 格；真实分片数超过 128 时按区间聚合。
+        for (var row = 0; row < 8; row++)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+            for (var column = 0; column < 16; column++)
+            {
+                var cell = new Rectangle
+                {
+                    Width = 22,
+                    Height = 12,
+                    RadiusX = 2,
+                    RadiusY = 2,
+                    Fill = EmptyBrush
+                };
+                _pieceCells.Add(cell);
+                line.Children.Add(cell);
+            }
+
+            PiecesStack.Children.Add(line);
+        }
+    }
+
+    private async void RefreshTorrentDetail()
+    {
+        var task = _current;
+        if (task is null)
+        {
+            return;
+        }
+
+        var isAria2 = string.Equals(task.Engine, "aria2", StringComparison.OrdinalIgnoreCase);
+        var isTorrent = task.Protocol is "torrent" or "bittorrent" or "magnet";
+
+        // Peers / Trackers：仅 aria2 + BT 任务；每 4 秒（8 个 tick）刷新一次。
+        if (isAria2 && isTorrent)
+        {
+            try
+            {
+                var peers = await _manager.GetTorrentPeersAsync(task.Id);
+                PeersList.Items.Clear();
+                foreach (var peer in peers)
+                {
+                    PeersList.Items.Add(new PeerRow(
+                        peer["peer"]?.ToString() ?? "",
+                        peer["client"]?.ToString() ?? "",
+                        TaskNaming.FormatBytes(Convert.ToInt64(peer["downloadSpeed"])) + "/s",
+                        TaskNaming.FormatBytes(Convert.ToInt64(peer["uploadSpeed"])) + "/s"));
+                }
+
+                PeersInfoText.Text = peers.Count == 0
+                    ? "aria2 暂未报告任何连接（可能尚未解析出 peer）。"
+                    : $"共 {peers.Count} 个连接（每 4 秒刷新）。";
+
+                var trackers = await _manager.GetTorrentTrackersAsync(task.Id);
+                TrackersList.Items.Clear();
+                foreach (var tracker in trackers)
+                {
+                    TrackersList.Items.Add(new TrackerRow(
+                        tracker["url"]?.ToString() ?? "",
+                        tracker["status"]?.ToString() ?? "",
+                        tracker["seeds"]?.ToString() ?? "0",
+                        tracker["leeches"]?.ToString() ?? "0"));
+                }
+
+                TrackersInfoText.Text = trackers.Count == 0
+                    ? "tracker 列表为空（magnet 可能尚未解析完成）。"
+                    : $"共 {trackers.Count} 个 tracker。";
+            }
+            catch (Exception ex)
+            {
+                PeersInfoText.Text = "Peers 加载失败：" + ex.Message;
+            }
+
+            // 分片位图。
+            try
+            {
+                var pieces = await _manager.GetTorrentBitfieldAsync(task.Id);
+                if (pieces is null)
+                {
+                    PiecesInfoText.Text = "aria2 暂未报告分片位图（任务未启动或 GID 已失效）。";
+                }
+                else
+                {
+                    PiecesInfoText.Text = $"共 {pieces.Length} 个分片，已完成 {pieces.Count(p => p)} 个。";
+                    var cellCount = _pieceCells.Count;
+                    var groupSize = Math.Max(1, (int)Math.Ceiling(pieces.Length / (double)cellCount));
+                    for (var i = 0; i < cellCount; i++)
+                    {
+                        var start = i * groupSize;
+                        if (start >= pieces.Length)
+                        {
+                            _pieceCells[i].Fill = EmptyBrush;
+                            continue;
+                        }
+
+                        var done = 0;
+                        var total = 0;
+                        for (var p = start; p < Math.Min(start + groupSize, pieces.Length); p++)
+                        {
+                            total++;
+                            if (pieces[p])
+                            {
+                                done++;
+                            }
+                        }
+
+                        _pieceCells[i].Fill = done >= total / 2.0 ? FilledBrush : EmptyBrush;
+                    }
+                }
+            }
+            catch
+            {
+                // 位图失败不阻塞其他 tab。
+            }
+        }
+        else
+        {
+            PeersInfoText.Text = isTorrent
+                ? "Peers 明细只有 aria2 引擎的 BT 任务可用。"
+                : "非 BT 任务没有 Peers / Trackers / 分片数据。";
+            TrackersInfoText.Text = PeersInfoText.Text;
+            PiecesInfoText.Text = PeersInfoText.Text;
+        }
+
+        // 事件流：每 4 秒重读 JSONL。
+        EventsStack.Children.Clear();
+        var events = TaskEventLog.ReadRecent(_taskId, 30);
+        if (events.Count == 0)
+        {
+            EventsStack.Children.Add(new TextBlock
+            {
+                Text = "暂无事件记录。",
+                Style = (Style)Application.Current.Resources["SiphonCaptionTextStyle"]
+            });
+        }
+        else
+        {
+            foreach (var (ts, kind, message) in events)
+            {
+                EventsStack.Children.Add(new TextBlock
+                {
+                    Text = $"{ts}  [{kind}]  {message}",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                });
+            }
+        }
+    }
+
     private void Refresh()
     {
         var task = _manager.Find(_taskId);
@@ -312,6 +472,12 @@ public sealed partial class TaskProgressWindow : Window
         }
 
         PathText.Text = task.Destination;
+
+        _tick++;
+        if (_tick % 8 == 1)
+        {
+            RefreshTorrentDetail();
+        }
     }
 
     private static string StateText(DownloadState state) => state switch

@@ -348,6 +348,8 @@ public sealed class DownloadManager : IAsyncDisposable
             _dirty = true;
         }
 
+        TaskEventLog.Append(task.Id, "created",
+            $"任务已创建：{task.Name}（{task.Protocol}，{(later ? "已排队" : "已加入队列")}）");
         SaveNow();
         RaiseChanged();
 
@@ -1664,6 +1666,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 task.SpeedLimitBytes = _effectiveLimitBytes;
                 _lastBytes[task.Id] = task.Downloaded;
                 _dirty = true;
+                TaskEventLog.Append(task.Id, "start", $"开始下载（引擎 {task.Engine ?? "待定"}，第 {task.RetryCount + 1} 次尝试）");
                 toStart.Add(task);
             }
         }
@@ -1827,7 +1830,12 @@ public sealed class DownloadManager : IAsyncDisposable
                     _dirty = true;
                 }
 
-                SiphonLog.Info($"Debrid 解锁成功（{provider.DisplayName}）：{task.Name} → {primary.Url}");
+                // I2：直链不下泄——日志只记提供商、任务名与文件名（含字节数），绝不落 URL。
+                SiphonLog.Info($"Debrid 解锁成功（{provider.DisplayName}）：{task.Name} → {primary.FileName ?? "(未命名)"}" +
+                    (primary.Size > 0 ? $"，{primary.Size} 字节" : ""));
+                TaskEventLog.Append(task.Id, "unlock",
+                    $"磁力已通过 {provider.DisplayName} 解锁为直链（{primary.FileName ?? "(未命名)"}，"
+                    + (primary.Size > 0 ? $"{primary.Size} 字节" : "大小未知") + "），其余链接并入镜像");
                 return;
             }
             catch (OperationCanceledException)
@@ -1866,10 +1874,14 @@ public sealed class DownloadManager : IAsyncDisposable
             var written = await ArchiveManager.ExtractAsync(path, output, password, CancellationToken.None)
                 .ConfigureAwait(false);
             SiphonLog.Info($"自动解压完成：{Path.GetFileName(path)} → {output}（{written.Count} 个文件）");
+            TaskEventLog.Append(task.Id, "extract",
+                $"自动解压完成：{Path.GetFileName(path)} → {ArchiveManager.OutputDirectoryName(path)}（{written.Count} 个文件）");
         }
         catch (Exception ex)
         {
             SiphonLog.Warn($"自动解压失败：{Path.GetFileName(task.Destination)}：{ex.Message}");
+            TaskEventLog.Append(task.Id, "extract",
+                $"自动解压失败：{Path.GetFileName(task.Destination)}：{ex.Message}");
         }
     }
 
@@ -2016,6 +2028,8 @@ public sealed class DownloadManager : IAsyncDisposable
                 task.Speed = 0;
                 task.Peers = 0;
                 task.Error = null;
+                TaskEventLog.Append(task.Id, "complete",
+                    $"下载完成：{task.Name}（{TaskNaming.FormatBytes(task.Total > 0 ? task.Total : task.Downloaded)}）");
                 if (task.Total > 0)
                 {
                     task.Downloaded = task.Total;
@@ -2052,6 +2066,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 if (!_removed.Contains(task.Id) && task.State == DownloadState.Downloading)
                 {
                     task.State = DownloadState.Stopped;
+                    TaskEventLog.Append(task.Id, "stopped", "下载被取消/暂停，已停止");
                 }
 
                 task.Speed = 0;
@@ -2066,6 +2081,7 @@ public sealed class DownloadManager : IAsyncDisposable
                 {
                     task.State = DownloadState.Error;
                     task.Error = ex.Message;
+                    TaskEventLog.Append(task.Id, "error", $"下载失败：{ex.Message}");
                 }
 
                 task.Speed = 0;
@@ -2890,6 +2906,189 @@ public sealed class DownloadManager : IAsyncDisposable
         }
 
         return result;
+    }
+
+    /// <summary>B7：aria2 getPeers——逐连接 ip:port / 上下行速度 / 客户端 / flags。</summary>
+    public async Task<IReadOnlyList<Dictionary<string, object?>>> GetTorrentPeersAsync(Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<Dictionary<string, object?>>();
+        DownloadTask? task;
+        string? gid;
+        lock (_gate)
+        {
+            _tasks.TryGetValue(id, out task);
+            gid = task?.EngineGid;
+        }
+
+        if (task is null || string.IsNullOrWhiteSpace(gid) || _aria2Bootstrap.Client is not { } client)
+        {
+            return result;
+        }
+
+        JsonNode? response;
+        try
+        {
+            response = await client.CallAsync("aria2.getPeers", new object[] { gid }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Aria2Exception)
+        {
+            return result;
+        }
+
+        if (response is not JsonArray peers)
+        {
+            return result;
+        }
+
+        foreach (var peer in peers)
+        {
+            if (peer is null)
+            {
+                continue;
+            }
+
+            result.Add(new Dictionary<string, object?>
+            {
+                ["peer"] = peer["ip"]?.GetValue<string>() is { } ip ? $"{ip}:{peer["port"]?.GetValue<string>()}" : "",
+                ["client"] = peer["clientVersion"] is { } clientVersion && clientVersion.GetValueKind() == System.Text.Json.JsonValueKind.String
+                    ? $"{peer["client"]?.GetValue<string>() ?? ""} {clientVersion.GetValue<string>()}".Trim()
+                    : peer["client"]?.GetValue<string>() ?? "",
+                ["downloadSpeed"] = ParseLong(peer["downloadSpeed"]),
+                ["uploadSpeed"] = ParseLong(peer["uploadSpeed"]),
+                ["seeder"] = string.Equals(peer["seeder"]?.ToString(), "true", StringComparison.OrdinalIgnoreCase),
+                ["flags"] = peer["flags"]?.GetValue<string>() ?? ""
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>B7：aria2 tellStatus 的 tracker 列表（announce URL / 状态 / 延迟）。</summary>
+    public async Task<IReadOnlyList<Dictionary<string, object?>>> GetTorrentTrackersAsync(Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<Dictionary<string, object?>>();
+        DownloadTask? task;
+        string? gid;
+        lock (_gate)
+        {
+            _tasks.TryGetValue(id, out task);
+            gid = task?.EngineGid;
+        }
+
+        if (task is null || string.IsNullOrWhiteSpace(gid) || _aria2Bootstrap.Client is not { } client)
+        {
+            return result;
+        }
+
+        JsonNode? status;
+        try
+        {
+            status = await client.TellStatusAsync(gid, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Aria2Exception)
+        {
+            return result;
+        }
+
+        if (status?["tracker"] is not JsonArray trackers)
+        {
+            return result;
+        }
+
+        foreach (var tracker in trackers)
+        {
+            if (tracker is null)
+            {
+                continue;
+            }
+
+            result.Add(new Dictionary<string, object?>
+            {
+                ["url"] = tracker["announceList"] is JsonArray announce && announce.Count > 0
+                    ? announce[0]?.GetValue<string>() ?? ""
+                    : "",
+                ["status"] = tracker["status"]?.GetValue<string>() ?? "",
+                ["seeds"] = ParseLong(tracker["seeder"]),
+                ["leeches"] = ParseLong(tracker["completed"]),
+                ["nextAnnounce"] = tracker["nextAnnounce"]?.GetValue<string>() ?? ""
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// B7：分片位图——TellStatus.bitfield（十六进制，高位在前）+ numPieces。
+    /// 返回 bool[numPieces]，true 表示该分片已完成；非 aria2 / 无 GID 返回 null。
+    /// </summary>
+    public async Task<bool[]?> GetTorrentBitfieldAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        DownloadTask? task;
+        string? gid;
+        lock (_gate)
+        {
+            _tasks.TryGetValue(id, out task);
+            gid = task?.EngineGid;
+        }
+
+        if (task is null || string.IsNullOrWhiteSpace(gid) || _aria2Bootstrap.Client is not { } client)
+        {
+            return null;
+        }
+
+        JsonNode? status;
+        try
+        {
+            status = await client.TellStatusAsync(gid, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Aria2Exception)
+        {
+            return null;
+        }
+
+        var bitfield = status?["bitfield"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(bitfield) ||
+            status?["numPieces"] is null ||
+            !long.TryParse(status["numPieces"]?.ToString(), out var numPieces) ||
+            numPieces <= 0)
+        {
+            return null;
+        }
+
+        var pieces = new bool[numPieces];
+        var pieceIndex = 0;
+        foreach (var hexPair in EnumerateBitfieldBits(bitfield))
+        {
+            if (pieceIndex >= numPieces)
+            {
+                break;
+            }
+
+            pieces[pieceIndex++] = hexPair;
+        }
+
+        return pieces;
+    }
+
+    /// <summary>按位展开十六进制 bitfield（每个字节高位在前），逐位产出 true/false。</summary>
+    private static IEnumerable<bool> EnumerateBitfieldBits(string bitfield)
+    {
+        for (var i = 0; i < bitfield.Length; i += 2)
+        {
+            var hex = bitfield.Substring(i, Math.Min(2, bitfield.Length - i));
+            if (!byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var value))
+            {
+                continue;
+            }
+
+            for (var bit = 7; bit >= 0; bit--)
+            {
+                yield return (value & (1 << bit)) != 0;
+            }
+        }
     }
 
     private static long ParseLong(JsonNode? node)

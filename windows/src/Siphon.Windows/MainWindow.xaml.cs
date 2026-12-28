@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private ClickNLoadServer? _clickNLoad;
     private TrayIcon? _tray;
     private MiniWindow? _mini;
+    private Interop.GlobalHotkey? _hotkey;
     private TaskbarProgress? _taskbar;
     private TaskbarThumbBar? _thumbBar;
     private WindowSubclass? _subclass;
@@ -70,6 +71,9 @@ public sealed partial class MainWindow : Window
     private readonly List<(LaunchRequest Request, bool Initial)> _pendingRequests = new();
     private readonly Dictionary<Guid, DownloadState> _lastStates = new();
 
+    /// <summary>A8：最近一批完成任务的落盘路径；点击托盘气泡时在资源管理器中显示。</summary>
+    private readonly List<string> _completedForReveal = new();
+
     /// <summary>14 列的逻辑列名，供列设置对话框使用。</summary>
     private static readonly string[] ColumnNames =
     {
@@ -85,7 +89,7 @@ public sealed partial class MainWindow : Window
         + @"|magnet:\?[^\s""'<>，。、；：！？（）【】《》」』]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private TaskProgressWindow? _progressWindow;
+    private readonly Dictionary<Guid, TaskProgressWindow> _progressWindows = new();
 
     /// <summary>断网时被自动暂停的任务，恢复联网后逐个继续（C14）。</summary>
     private readonly HashSet<Guid> _networkPaused = new();
@@ -182,6 +186,30 @@ public sealed partial class MainWindow : Window
         // 默认尺寸按 DIP 给（WindowSizing 会换算物理像素并夹进工作区）；
         // 有上次保存的矩形时优先恢复，详见 ApplyWindowPlacement。
         ApplyWindowPlacement();
+
+        ApplyGlobalHotkeyConfig();
+    }
+
+    /// <summary>M3：按当前配置（重）注册全局热键；设置页改动手势后也会调用。失败只记日志，不阻塞。</summary>
+    public void ApplyGlobalHotkeyConfig()
+    {
+        _hotkey?.Dispose();
+        _hotkey = null;
+
+        var config = SiphonConfig.Load();
+        if (!config.GlobalHotkeyEnabled)
+        {
+            return;
+        }
+
+        _hotkey = new Interop.GlobalHotkey();
+        _hotkey.Pressed += _ => DispatcherQueue.TryEnqueue(BringToFront);
+        if (!_hotkey.Register(config.GlobalHotkeyGesture, out var error))
+        {
+            SiphonLog.Warn($"全局热键未启用：{error}");
+            _hotkey.Dispose();
+            _hotkey = null;
+        }
     }
 
     /// <summary>
@@ -915,6 +943,7 @@ public sealed partial class MainWindow : Window
         var completed = 0;
         var failed = 0;
         var completedNames = new List<string>();
+        var completedDestinations = new List<string>();
         DownloadTask? lastCompleted = null;
         foreach (var task in snapshots)
         {
@@ -923,6 +952,11 @@ public sealed partial class MainWindow : Window
             {
                 completed++;
                 completedNames.Add(task.Name);
+                if (!string.IsNullOrWhiteSpace(task.Destination))
+                {
+                    completedDestinations.Add(task.Destination);
+                }
+
                 lastCompleted = task;
                 // A17：完成后写入来源 ADS 与 Zone.Identifier，资源管理器会显示“来自 Internet”。
                 SourceTagging.Apply(task);
@@ -943,11 +977,15 @@ public sealed partial class MainWindow : Window
         var notify = _manager?.Config.NotificationsEnabled ?? true;
         if (notify && completed > 0)
         {
+            // A8：记住本批完成的文件；点击气泡 → 在资源管理器中显示全部。
+            _completedForReveal.Clear();
+            _completedForReveal.AddRange(completedDestinations);
             var preview = string.Join("、", completedNames.Take(3));
             _tray?.ShowNotification("Siphon 下载完成",
-                completed == 1
+                (completed == 1
                     ? $"已完成：{preview}"
-                    : $"已完成 {completed} 个任务：{preview}{(completed > 3 ? " 等" : "")}");
+                    : $"已完成 {completed} 个任务：{preview}{(completed > 3 ? " 等" : "")}")
+                + "\n点击气泡可在资源管理器中查看");
         }
 
         if (notify && failed > 0)
@@ -984,7 +1022,8 @@ public sealed partial class MainWindow : Window
 
         if (completed > 0 && lastCompleted is not null)
         {
-            RunCompletionAction(lastCompleted);
+            // 状态刷新链是同步事件路径；完成动作可能含 10 秒倒计时确认，交给后台执行（内部自带异常捕获）。
+            _ = RunCompletionActionAsync(lastCompleted);
         }
 
         if (_quitWhenIdle && snapshots.All(task => task.State is DownloadState.Complete or DownloadState.Error))
@@ -994,8 +1033,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>C8/C9：完成动作与事件音效；sleep/shutdown 为真实实现。</summary>
-    private void RunCompletionAction(DownloadTask task)
+    /// <summary>C8/C9：完成动作与事件音效；sleep/hibernate/shutdown 为真实实现并带倒计时确认。</summary>
+    private async Task RunCompletionActionAsync(DownloadTask task)
     {
         try
         {
@@ -1016,22 +1055,57 @@ public sealed partial class MainWindow : Window
                     _quitWhenIdle = true;
                     break;
                 case "sleep":
-                    // C8/F10：SetSuspendState 请求睡眠；失败时把具体原因（特权/策略）如实报告。
-                    if (!SystemIntegration.SleepNow())
+                case "hibernate":
+                {
+                    // J6：睡眠/休眠带 10 秒倒计时确认，倒计时内可取消，超时自动执行。
+                    var label = _manager.Config.CompletionAction == "hibernate" ? "休眠" : "睡眠";
+                    if (!await ConfirmWithCountdownAsync($"全部任务完成：{label}",
+                            $"所有下载已结束，{label}将在倒计时结束后执行。", 10))
+                    {
+                        CommandHint.Text = $"{label}动作已取消";
+                        break;
+                    }
+
+                    var request = _manager.Config.CompletionAction == "hibernate"
+                        ? SystemIntegration.HibernateNow()
+                        : SystemIntegration.SleepNow();
+                    if (!request)
                     {
                         var reason = SystemIntegration.LastPowerError;
                         CommandHint.Text = string.IsNullOrEmpty(reason)
-                            ? "睡眠请求未成功（可能被系统策略拒绝）"
-                            : $"睡眠请求未成功：{reason}";
+                            ? $"{label}请求未成功（可能被系统策略拒绝）"
+                            : $"{label}请求未成功：{reason}";
                     }
                     else
                     {
-                        CommandHint.Text = "全部任务完成，系统已进入睡眠";
+                        CommandHint.Text = $"全部任务完成，系统已进入{label}";
+                    }
+
+                    break;
+                }
+                case "disconnect":
+                    // J6：挂断——断开 RAS 拨号/VPN 连接（以太网/Wi-Fi 不属于 RAS，不干预）。
+                    if (SystemIntegration.DisconnectRas())
+                    {
+                        CommandHint.Text = SystemIntegration.LastPowerError.Length == 0
+                            ? "全部任务完成，已断开拨号/VPN 连接"
+                            : SystemIntegration.LastPowerError;
+                    }
+                    else
+                    {
+                        CommandHint.Text = $"挂断失败：{SystemIntegration.LastPowerError}";
                     }
 
                     break;
                 case "shutdown":
-                    // C8/F10：30 秒宽限期关机，期间可用 shutdown /a 取消。
+                    // C8/F10：30 秒宽限期关机，期间可用 shutdown /a 取消；叠加 10 秒倒计时确认。
+                    if (!await ConfirmWithCountdownAsync("全部任务完成：关机",
+                            "所有下载已结束，30 秒后关机（可运行 shutdown /a 取消）。", 10))
+                    {
+                        CommandHint.Text = "关机动作已取消";
+                        break;
+                    }
+
                     if (SystemIntegration.BeginShutdown())
                     {
                         CommandHint.Text = "全部任务完成：30 秒后关机，可运行 shutdown /a 取消";
@@ -1054,6 +1128,69 @@ public sealed partial class MainWindow : Window
         {
             SiphonLog.Exception("完成动作执行失败", ex);
         }
+    }
+
+    /// <summary>
+    /// J6：倒计时确认框。默认按钮显示剩余秒数并每秒刷新，超时自动返回 true（执行），
+    /// 「取消」或关闭窗口返回 false。用于睡眠/休眠/关机前给用户最后反悔的机会。
+    /// </summary>
+    private async Task<bool> ConfirmWithCountdownAsync(string title, string message, int seconds)
+    {
+        var confirm = new Button { Content = $"执行（{seconds}）" };
+        var cancel = new Button { Content = "取消" };
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var panel = new StackPanel { Spacing = 14, Width = 380, Margin = new Thickness(0, 8, 0, 0) };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 13 });
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 10,
+            Children = { cancel, confirm }
+        });
+
+        var dialog = new Window
+        {
+            Title = title,
+            Content = new Grid
+            {
+                Padding = new Thickness(20, 16, 20, 16),
+                Children = { panel }
+            }
+        };
+
+        confirm.Click += (_, _) =>
+        {
+            result.TrySetResult(true);
+            dialog.Close();
+        };
+        cancel.Click += (_, _) =>
+        {
+            result.TrySetResult(false);
+            dialog.Close();
+        };
+        dialog.Closed += (_, _) => result.TrySetResult(false);
+
+        var remaining = seconds;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(1);
+        timer.Tick += (_, _) =>
+        {
+            remaining--;
+            if (remaining <= 0)
+            {
+                result.TrySetResult(true);
+                dialog.Close();
+                return;
+            }
+
+            confirm.Content = $"执行（{remaining}）";
+        };
+        timer.Start();
+
+        dialog.Activate();
+        return await result.Task;
     }
 
     private void OpenFolderFor(string path)
@@ -3545,6 +3682,198 @@ public sealed partial class MainWindow : Window
 
     private readonly record struct HashResult(string Md5, string Sha1, string Sha256, string Sha512);
 
+    /// <summary>远程 ZIP 条目行（F5/F6）。</summary>
+    private sealed record RemoteZipRow(string EntryPath, string Length, bool Supported)
+    {
+        public override string ToString() => $"{EntryPath}（{Length}）";
+    }
+
+    /// <summary>
+    /// G10/F5/F6：远端 ZIP。用 HTTP Range 读中央目录列条目（不下载整包），
+    /// 多选条目后批量解压到目标目录（逐条 CRC32 校验 + 防 zip slip）。
+    /// </summary>
+    private async void RemoteZip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var urlBox = new TextBox
+        {
+            Header = "ZIP 地址（HTTP/HTTPS）",
+            PlaceholderText = "https://example.com/archive.zip",
+            Width = 480
+        };
+        var listButton = new Button { Content = "列条目", Margin = new Thickness(0, 4, 0, 0) };
+        var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 320, Visibility = Visibility.Collapsed };
+
+        var destBox = new TextBox
+        {
+            Header = "解压到（留空 = 下载目录\\ZIP 名）",
+            Text = "",
+            PlaceholderText = _manager.Config.DownloadDirectory,
+            Width = 480
+        };
+        var browse = new Button { Content = "浏览…", VerticalAlignment = VerticalAlignment.Bottom };
+        browse.Click += async (_, _) =>
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                destBox.Text = folder.Path;
+            }
+        };
+
+        var destRow = new Grid { ColumnSpacing = 8 };
+        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        destRow.Children.Add(destBox);
+        Grid.SetColumn(browse, 1);
+        destRow.Children.Add(browse);
+
+        var panel = new StackPanel { Spacing = 8, Width = 560 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(listButton);
+        panel.Children.Add(destRow);
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+
+        var dialog = new ContentDialog
+        {
+            Title = "远程 ZIP",
+            Content = panel,
+            PrimaryButtonText = "下载所选",
+            PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"],
+            IsPrimaryButtonEnabled = false,
+            CloseButtonText = "关闭",
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        var loadCts = new CancellationTokenSource();
+        dialog.Closed += (_, _) => loadCts.Cancel();
+
+        listButton.Click += async (_, _) =>
+        {
+            var url = urlBox.Text.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            {
+                status.Text = "请输入合法的 http/https 地址。";
+                return;
+            }
+
+            listButton.IsEnabled = false;
+            status.Text = "正在用 Range 读取中央目录（不下载整包）…";
+            try
+            {
+                var archive = await RemoteZipReader.OpenAsync(url, null, loadCts.Token);
+                list.Items.Clear();
+                foreach (var entry in archive.Entries)
+                {
+                    list.Items.Add(new RemoteZipRow(
+                        entry.Path,
+                        TaskNaming.FormatBytes(entry.UncompressedSize),
+                        entry.IsSupported));
+                }
+
+                list.Visibility = Visibility.Visible;
+                status.Text = $"共 {archive.Entries.Count} 个条目（归档 {TaskNaming.FormatBytes(archive.Size)}）；"
+                              + "勾选要下载的条目后点「下载所选」。不支持的压缩方法条目已标出。";
+                dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
+            }
+            catch (Exception ex)
+            {
+                status.Text = "读取失败：" + ex.Message;
+            }
+            finally
+            {
+                listButton.IsEnabled = true;
+            }
+        };
+
+        list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
+
+        var extractCts = new CancellationTokenSource();
+        dialog.Closed += (_, _) => extractCts.Cancel();
+
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            var url = urlBox.Text.Trim();
+            var entries = list.SelectedItems.OfType<RemoteZipRow>()
+                .Where(row => row.Supported)
+                .Select(row => row.EntryPath)
+                .ToList();
+            if (entries.Count == 0)
+            {
+                args.Cancel = true;
+                status.Text = "请勾选至少一个支持的条目。";
+                return;
+            }
+
+            var target = destBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                var zipName = Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+                    ? Path.GetFileName(parsed.LocalPath)
+                    : "";
+                if (string.IsNullOrWhiteSpace(zipName))
+                {
+                    zipName = "remote-zip";
+                }
+
+                if (zipName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    zipName = zipName[..^4];
+                }
+
+                target = Path.Combine(_manager.Config.DownloadDirectory, zipName);
+            }
+
+            var dest = SiphonPaths.NormalizePath(target, _manager.Config.DownloadDirectory);
+            Directory.CreateDirectory(dest);
+
+            args.Cancel = true; // 提取完成后再手动关闭
+            dialog.IsPrimaryButtonEnabled = false;
+            try
+            {
+                var reader = new RemoteZipReader(url);
+                var archive = await RemoteZipReader.OpenAsync(url, null, extractCts.Token);
+                var done = 0;
+                foreach (var wanted in entries)
+                {
+                    extractCts.Token.ThrowIfCancellationRequested();
+                    var entry = archive.Entries.FirstOrDefault(e2 => string.Equals(e2.Path, wanted, StringComparison.Ordinal));
+                    if (entry is null)
+                    {
+                        continue;
+                    }
+
+                    status.Text = $"正在提取 {++done}/{entries.Count}：{wanted}";
+                    await reader.ExtractAsync(entry, dest, extractCts.Token);
+                }
+
+                status.Text = $"完成：{entries.Count} 个条目已写入 {dest}";
+                await Task.Delay(400, CancellationToken.None);
+                dialog.Hide();
+            }
+            catch (OperationCanceledException)
+            {
+                // 对话框已关闭。
+            }
+            catch (Exception ex)
+            {
+                status.Text = "提取失败：" + ex.Message;
+                dialog.IsPrimaryButtonEnabled = true;
+            }
+        };
+
+        await dialog.ShowAsync();
+    }
+
     private static HashResult ComputeHashes(string path, CancellationToken token, IProgress<double> progress)
     {
         using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
@@ -3785,167 +4114,6 @@ public sealed partial class MainWindow : Window
         CommandHint.Text = $"已停止 {count} 个预览服务";
     }
 
-    /// <summary>
-    /// G10：远端 ZIP 内单文件。用 HTTP Range 读中央目录，选一个条目只拉它的压缩数据，
-    /// 不下载整个包（100 MB 的包里拿一个 1 MB 的文件就只传 1 MB）。
-    /// </summary>
-    private async void RemoteZip_Click(object sender, RoutedEventArgs e)
-    {
-        var urlBox = new TextBox
-        {
-            Header = "ZIP 地址",
-            PlaceholderText = "https://example.com/archive.zip",
-            Width = 560
-        };
-        var status = new TextBlock { Text = "", FontSize = 11, TextWrapping = TextWrapping.Wrap };
-        var entryList = new ListView { Height = 240, SelectionMode = ListViewSelectionMode.Single };
-        var destBox = new TextBox
-        {
-            Header = "解压到（留空 = 下载目录）",
-            Text = "",
-            PlaceholderText = _manager?.Config.DownloadDirectory ?? "",
-            Width = 470
-        };
-        var browse = new Button { Content = "浏览…", VerticalAlignment = VerticalAlignment.Bottom };
-        browse.Click += async (_, _) =>
-        {
-            var picker = new FolderPicker();
-            picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder is not null)
-            {
-                destBox.Text = folder.Path;
-            }
-        };
-
-        var destRow = new Grid { ColumnSpacing = 8 };
-        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        destRow.Children.Add(destBox);
-        Grid.SetColumn(browse, 1);
-        destRow.Children.Add(browse);
-
-        var list = new Button { Content = "列出条目" };
-        var reader = new RemoteZipReader[1];
-
-        list.Click += async (_, _) =>
-        {
-            var url = urlBox.Text.Trim();
-            if (url.Length == 0)
-            {
-                status.Text = "先填 ZIP 地址";
-                return;
-            }
-
-            list.IsEnabled = false;
-            status.Text = "正在读取中央目录（只取尾部与目录区）…";
-            try
-            {
-                reader[0] = new RemoteZipReader(url);
-                var archive = await reader[0].ReadArchiveAsync(CancellationToken.None);
-                entryList.Items.Clear();
-                foreach (var entry in archive.Entries.Where(en => !en.IsDirectory))
-                {
-                    entryList.Items.Add(new ListViewItem
-                    {
-                        Content = $"{entry.Path}  ·  {TaskNaming.FormatBytes(entry.UncompressedSize)}" +
-                                  (entry.IsSupported ? "" : "（压缩方式不支持）"),
-                        Tag = entry
-                    });
-                }
-
-                status.Text = $"共 {archive.Entries.Count} 个条目 · 归档 {TaskNaming.FormatBytes(archive.Size)}" +
-                               (archive.Etag is null ? "" : $" · ETag {archive.Etag}");
-            }
-            catch (Exception ex)
-            {
-                status.Text = $"读取失败：{ex.Message}";
-            }
-            finally
-            {
-                list.IsEnabled = true;
-            }
-        };
-
-        var extract = new Button
-        {
-            Content = "解出所选条目",
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
-        };
-        extract.Click += async (_, _) =>
-        {
-            if (entryList.SelectedItem is not ListViewItem { Tag: RemoteZipEntry entry })
-            {
-                status.Text = "先选一个条目";
-                return;
-            }
-
-            if (reader[0] is null)
-            {
-                status.Text = "先点「列出条目」";
-                return;
-            }
-
-            var destination = destBox.Text.Trim();
-            if (destination.Length == 0)
-            {
-                destination = _manager?.Config.DownloadDirectory ?? Path.GetTempPath();
-            }
-
-            extract.IsEnabled = false;
-            status.Text = $"正在解出 {entry.Path}…";
-            try
-            {
-                var result = await reader[0].ExtractAsync(entry, destination);
-                status.Text = $"已解出：{result.Path}（{TaskNaming.FormatBytes(result.Bytes)}，CRC32 已校验）";
-                CommandHint.Text = $"远端 ZIP 条目已解出：{Path.GetFileName(result.Path)}";
-            }
-            catch (Exception ex)
-            {
-                status.Text = $"解出失败：{ex.Message}";
-            }
-            finally
-            {
-                extract.IsEnabled = true;
-            }
-        };
-
-        var panel = new StackPanel { Spacing = 8, Width = 600 };
-        panel.Children.Add(urlBox);
-        panel.Children.Add(new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children = { list, extract }
-        });
-        panel.Children.Add(entryList);
-        panel.Children.Add(destRow);
-        panel.Children.Add(status);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "只支持方法 0（存储）与 8（Deflate）；需要服务器支持 Range。CPU 与磁盘写入都在后台线程，条目路径做了 zip-slip 校验。",
-            FontSize = 11,
-            Opacity = 0.65,
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        var dialog = new ContentDialog
-        {
-            Title = "打开远程 ZIP",
-            Content = new ScrollViewer
-            {
-                Content = panel,
-                MaxHeight = 560,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-            },
-            CloseButtonText = "关闭",
-            XamlRoot = RootLayout.XamlRoot
-        };
-
-        await dialog.ShowAsync();
-    }
-
     private void ProgressWindow_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null || _selected is null)
@@ -3954,13 +4122,30 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_progressWindow is null)
+        ShowProgressWindow(_selected.Id);
+    }
+
+    /// <summary>
+    /// B1：每任务独立进度窗口（Dictionary&lt;Guid, Window&gt;）。
+    /// 同一任务复用已有窗口（切到该任务），不同任务各开各的；托盘/列表双击也走这里。
+    /// </summary>
+    private void ShowProgressWindow(Guid taskId)
+    {
+        if (_manager is null)
         {
-            _progressWindow = new TaskProgressWindow(_manager, _selected.Id, this);
-            _progressWindow.Closed += (_, _) => _progressWindow = null;
+            return;
         }
 
-        _progressWindow.ShowFor(_selected.Id);
+        if (_progressWindows.TryGetValue(taskId, out var existing))
+        {
+            existing.ShowFor(taskId);
+            return;
+        }
+
+        var window = new TaskProgressWindow(_manager, taskId, this);
+        window.Closed += (_, _) => _progressWindows.Remove(taskId);
+        _progressWindows[taskId] = window;
+        window.ShowFor(taskId);
     }
 
     private async void DeleteToRecycle_Click(object sender, RoutedEventArgs e)
@@ -4110,6 +4295,37 @@ public sealed partial class MainWindow : Window
         await ShowMessageAsync("关于 Siphon", text);
     }
 
+    /// <summary>A8：点击完成气泡 → 打开最近完成文件所在目录；多个目录时逐个打开（上限 3 个）。</summary>
+    private void RevealCompletedBatch()
+    {
+        if (_completedForReveal.Count == 0)
+        {
+            return;
+        }
+
+        var directories = _completedForReveal
+            .Select(path => Path.GetDirectoryName(path) ?? path)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .ToList();
+
+        foreach (var directory in directories)
+        {
+            // 选中该目录里最近完成的第一个文件；没有具体文件时直接打开目录。
+            var file = _completedForReveal.FirstOrDefault(path =>
+                string.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase));
+            if (file is not null && Interop.ShellLauncher.RevealInExplorer(file, out _))
+            {
+                continue;
+            }
+
+            Interop.ShellLauncher.OpenPath(directory, out _);
+        }
+
+        CommandHint.Text = $"已在资源管理器中显示 {Math.Min(_completedForReveal.Count, 3)} 个完成的文件";
+        _completedForReveal.Clear();
+    }
+
     private void CreateTrayIcon()
     {
         try
@@ -4138,6 +4354,7 @@ public sealed partial class MainWindow : Window
                         : $"已限速到 {(limit == "1M" ? "1 MB/s" : "256 KB/s")}";
                 });
             _tray.Show();
+            _tray.BalloonClicked += RevealCompletedBatch;
         }
         catch (Exception ex)
         {
@@ -4413,8 +4630,19 @@ public sealed partial class MainWindow : Window
         _tray?.Dispose();
         _tray = null;
 
+        _hotkey?.Dispose();
+        _hotkey = null;
+
         _mini?.Close();
         _mini = null;
+
+        // B1：主窗口退出时关闭所有独立任务进度窗口。
+        foreach (var progress in _progressWindows.Values.ToList())
+        {
+            progress.Close();
+        }
+
+        _progressWindows.Clear();
 
         _thumbBar?.Dispose();
         _thumbBar = null;

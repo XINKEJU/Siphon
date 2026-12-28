@@ -49,6 +49,9 @@
                 <NavigationViewItem Content="外观" Tag="appearance">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE790;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="区域与语言" Tag="regional">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xF2B7;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="通知" Tag="notifications">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7E7;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

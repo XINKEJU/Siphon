@@ -22,6 +22,7 @@ internal sealed class TrayIcon : IDisposable
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_DISPLAYCHANGE = 0x007E;
     private const int WM_CONTEXTMENU = 0x007B;
+    private const int NIN_BALLOONUSERCLICK = 0x0406;
     private const int WM_HOTKEY = 0x0312;
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_LBUTTONDBLCLK = 0x0203;
@@ -79,6 +80,9 @@ internal sealed class TrayIcon : IDisposable
     private readonly Action _pauseAll;
     private readonly Action _resumeAll;
     private readonly Action _exit;
+
+    /// <summary>A8：用户点击了气泡通知本体（非图标）。宿主可在此打开资源管理器等。</summary>
+    public event Action? BalloonClicked;
     private readonly Func<bool> _isWindowVisible;
     private readonly Func<bool> _isStartupEnabled;
     private readonly Action _toggleStartup;
@@ -221,6 +225,10 @@ internal sealed class TrayIcon : IDisposable
                 case WM_CONTEXTMENU:
                 case WM_RBUTTONUP:
                     ShowMenu();
+                    return IntPtr.Zero;
+                case NIN_BALLOONUSERCLICK:
+                    // A8：用户点击了气泡本体——交给宿主处理（如「在资源管理器中显示全部」）。
+                    BalloonClicked?.Invoke();
                     return IntPtr.Zero;
             }
         }

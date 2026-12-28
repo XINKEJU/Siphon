@@ -11,7 +11,8 @@
 
 - Windows 版核心下载能力（引擎矩阵、分段、aria2/BT、限速、队列/调度、浏览器扩展、本地接口/CLI/REST、远程 HTTPS、更新器、主题）已与 macOS 同构，**约七成契约项已对齐**。
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
-- 剩余差距集中在四块：**进度窗口深化（事件流/多实例/Peers/Trackers/Pieces）**、**包式抓取（HuggingFace / GitHub release / FTP 目录 / 远程 ZIP UI）**、**视频图库对话框（播放列表选集 / 图库）**、**i18n 覆盖与 CLI 长尾**。
+- 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
+- 剩余差距集中在**阶段二**：包式抓取（HuggingFace / GitHub release / FTP 目录）、视频图库对话框、RSS 规则、每主机学习上限、站点适配补 3 家、远程 Web 页面、IDM 启动参数等。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -24,26 +25,26 @@
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| A8 | 分组完成通知带「在资源管理器中显示全部」动作 | 本轮已做通知文案分组（列出任务名）；托盘气泡无点击动作 | ⚠️ | P1 | 一 |
+| A8 | 分组完成通知带「在资源管理器中显示全部」动作 | ✅ 阶段一完成（TrayIcon.BalloonClicked=NIN_BALLOONUSERCLICK；气泡点击打开最近完成文件所在目录，多目录上限 3 个） | ✅ | P1 | 一 |
 | A11 | 工具栏动作直达（MDM 无「更多」） | 8 槽工具栏 + ellipsis「更多」，与 macOS 同口径差异 | ⚠️ | P2 | 三 |
 
 ### B. 进度窗口
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| B1 | 每任务独立进度窗口 | `TaskProgressWindow` 为单例复用（`MainWindow._progressWindow` + `ShowFor`） | ⚠️ | P1 | 一 |
+| B1 | 每任务独立进度窗口 | ✅ 阶段一完成（`_progressWindows: Dictionary<Guid, TaskProgressWindow>`，同任务复用、不同任务各开各的，主窗口退出统一关闭） | ✅ | P1 | 一 |
 | B3 | 连接表 geo 国家 / RTT | 只显示连接/做种计数，无逐连接地址（aria2 `getPeers` 可给 ip/speed，未消费） | ⚠️ | P2 | 三 |
-| B4 | 任务事件流 | 无事件记录与事件页（macOS 有 `TaskEventLog` JSONL + 事件 tab） | ❌ | P1 | 一 |
+| B4 | 任务事件流 | ✅ 阶段一完成（Core `TaskEventLog` JSONL 落 `%LOCALAPPDATA%\Siphon\events\`；创建/开始/完成/失败/取消/解锁/自动解压七个记录点；进度窗「事件」tab 倒序 ≤30 条，重启可回看） | ✅ | P1 | 一 |
 | B5 | Stop and keep（直播保流，保留已收字节） | 无对应语义 | ❌ | P1 | 二 |
-| B7 | Torrent 五 tab（Files/Peers/Trackers/Pieces/General） | 本轮已加「文件」页；另有 概览/分段/做种/连接；**缺 Peers / Trackers / Pieces**（aria2 `getPeers` / `tellStatus.tracker` / `bitfield` 均可取数） | ⚠️ | P1 | 一 |
+| B7 | Torrent 五 tab（Files/Peers/Trackers/Pieces/General） | ✅ 阶段一完成（Peers=getPeers 逐连接 ip/客户端/上下行；Trackers=tellStatus.tracker；分片=bitfield 位图按 128 格聚合渲染；进度窗现 9 个 tab） | ✅ | P1 | 一 |
 
 ### D. Options 页
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| D4 | Downloads 页：重试/UA/连接数 UI | Core 有 `MaxTries`/`RetryWaitSeconds`/`AutoRetryEnabled` 并已生效；无对应设置控件 | ⚠️ | P0 | 一 |
+| D4 | Downloads 页：重试/UA/连接数 UI | ✅ 阶段一完成（常规页「重试设置」卡：开关+次数 1–20+间隔 1–3600s，走 `SetAutoRetry`；连接数原已可调 1–32；UA 开关原已就位） | ✅ | P0 | 一 |
 | D9 | Sounds：逐事件音效 + 自定义文件 | 四事件音效 + 独立开关（`EventSoundPlayer`）；无自定义音频文件、不足六事件 | ⚠️ | P2 | 三 |
-| D10 | Regional 语言切换页 | `Localization`（TSV，对齐 macOS MDMI18n）已接入主窗口与 RTL；**Options 无语言切换页** | ⚠️ | P0 | 一 |
+| D10 | Regional 语言切换页 | ✅ 阶段一完成（新增「区域与语言」页：92 语言 Picker + RTL 预览与方向状态；外观页原有切换保留。注：初版「现状」过时——外观页 E6 已有语言切换） | ✅ | P0 | 一 |
 | D12 | 远程设备管理 UI | HTTPS 远程服务 + 配对已有（remote-start 实测 TLS 握手 PASS）；设备列表/撤销 UI 不全 | ⚠️ | P2 | 三 |
 
 ### E. 下载核心
@@ -54,7 +55,7 @@
 | E3 | 探测 + 单连接起步语义 | 有 Range/HEAD 探测；首连接策略与 MDM 不同 | ⚠️ | P2 | 三 |
 | E5 | 稀疏 part 文件 | `sparse-preallocate` feature 已有，分段引擎未接入 | ⚠️ | P2 | 三 |
 | E6 | 续传状态 `.json` 侧车 | `.siphon-parts` 段级续传 + 远端指纹已可靠；无状态侧车文件 | ⚠️ | P1 | 二 |
-| E7 | CRC32 校验 + 服务器 Digest 头 | `checksum-verify` 有 MD5/SHA 系列；缺 CRC32 与 Digest/Content-MD5 头消费 | ⚠️ | P0 | 一 |
+| E7 | CRC32 校验 + 服务器 Digest 头 | ✅ **核实为已实现**（计划初版「现状」过时）：`ChecksumVerifier` 支持 crc32（8 位 hex 归一化）；`NativeHttpEngine` 消费 RFC 3230 `Digest` 头（sha-256/1/md5/crc32）；分段引擎全文件校验。CLI 实测 crc32 往返 PASS | ✅ | P0 | 一 |
 | E9 | 每主机学习上限（观察→限流→衰减） | 有每主机静态规则 + HostHealth；无学习上限 | ❌ | P1 | 二 |
 | E11 | 连接数解锁至 128 | `SetSegmentConcurrency` clamp 1–32 | ⚠️ | P2 | 三 |
 | E15 | 根证书（Mozilla 包） | 系统根 | ⚠️ | P2 | 三 |
@@ -69,8 +70,8 @@
 | F2 | FTP /「Index of」目录包 | 有 FTP/WebDAV 列目录 feature，无包式抓取 | ❌ | P1 | 二 |
 | F3 | Hugging Face 仓库/目录包 | 无 | ❌ | P1 | 二 |
 | F4 | GitHub release/tag 包 | 无 | ❌ | P1 | 二 |
-| F5 | 远程 ZIP 预览 | `remote-zip-list` / `remote-zip-extract` feature 已实测（Range 读中央目录、防 zip slip）；**无 UI 入口** | ⚠️ | P1 | 一 |
-| F6 | 选择性解包下载（只取所选文件） | feature 支持按条目提取；无 UI | ⚠️ | P1 | 一 |
+| F5 | 远程 ZIP 预览 | ✅ **UI 已有，阶段一升级**（初版「现状」过时——工具菜单已有单条目版）：现为多选条目 + 自定义目的目录（默认 下载目录\ZIP 名）+ 逐条进度 | ✅ | P1 | 一 |
+| F6 | 选择性解包下载（只取所选文件） | ✅ 同 F5：多选批量提取（store/deflate，CRC32 逐条校验，zip-slip 防御） | ✅ | P1 | 一 |
 | F7 | 归档测试 | ✅ 本轮（归档页「校验完整性」，zip CRC / 7z t） | — | — | — |
 | F8 | 损坏归档修复 | ✅ 本轮（7z 提取重建 `.repair`；macOS 仅重下，Windows 已超出） | — | — | — |
 | F9 | Click'n'Load 2 | 本地网关 + `SetClickNLoad` 已有 | ✅ | — | — |
@@ -92,7 +93,7 @@
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| H3/H4 | 文件选择 / 五 tab | 文件页本轮已加；Peers/Trackers/Pieces 缺（同 B7） | ⚠️ | P1 | 一 |
+| H3/H4 | 文件选择 / 五 tab | ✅ 同 B7：五 tab 齐了（概览/分段/文件/做种/连接 + Peers/Trackers/分片/事件） | ✅ | P1 | 一 |
 | H5/H6/H7/H10/H11/H13 | 做种目标 / 全局与每任务上传限速 / 顺序下载 / Recheck / DHT·LSD·PEX·UPnP | ✅（本轮补齐 H6/H10/H13 的 UI 与参数；每任务限速与 Recheck 原有） | — | — | — |
 | H8 | Blocklist | aria2 无对应 RPC | 不做 | — | — |
 | H12 | 多文件重命名 | aria2 无单文件重命名 RPC | 不做 | — | — |
@@ -104,7 +105,7 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | I1 | 5 家 debrid 登录 + 自动解锁 | ✅ 本轮（网盘解锁页 + 磁力自动解锁） | — | — | — |
-| I2 | 直链解锁不下泄（不进列表/日志） | **本轮 `TryUnlockMagnetAsync` 的日志输出了直链 URL，需收敛**（只记 provider 与文件名） | ⚠️ | P0 | 一 |
+| I2 | 直链解锁不下泄（不进列表/日志） | ✅ 阶段一完成（`TryUnlockMagnetAsync` 日志只记 provider+文件名+字节数；事件流同口径；`DebridService` 全文审查无 URL 落盘点） | ✅ | P0 | 一 |
 | I3 | debrid torrents 列表 | `DebridService.ListAsync` 有；无 UI | ⚠️ | P1 | 二 |
 
 ### J. 队列 / 调度 / 完成动作
@@ -113,7 +114,7 @@
 |---|---|---|---|---|---|
 | J2 | Scheduler 两页窗口 | 简化对话框 | ⚠️ | P2 | 三 |
 | J3 | 一次性 / 启动时启动 | Core `SetScheduler(mode)` 支持 once；UI 口径待核实补齐 | ⚠️ | P1 | 二 |
-| J6 | 完成动作：休眠 / 挂断 / 倒计时 | 有 openFile / openFolder / exit / sleep / shutdown；缺休眠与倒计时确认 | ⚠️ | P1 | 一 |
+| J6 | 完成动作：休眠 / 挂断 / 倒计时 | ✅ 阶段一完成（新增 hibernate=SetSuspendState(true)、disconnect=rasdial /disconnect 挂断 RAS；睡眠/休眠/关机前 10 秒倒计时确认框，可取消） | ✅ | P1 | 一 |
 | 其余 J 组（J1/J5/J7/J8/J9） | 队列树 / RTC 唤醒评估 / 每时限额 / 分组通知 / 使用时限速 | ✅（J8 本轮完成文案分组，动作项归 A8） | — | — | — |
 
 ### K. 浏览器集成
@@ -139,7 +140,7 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | M1–M12 大部分 | 托盘/面板/任务栏进度/音效/通知/Quick Look/回收站/MotW/scheme/netwatch/自启 | ✅（TrayIcon、MiniWindow、TaskbarProgress、EventSoundPlayer、PreviewWindow、ShellFileOperations、SourceTagging） | — | — | — |
-| M3 | 全局热键 | 关于页声称 Ctrl+Alt+S，源码未见 `RegisterHotKey` 实现 | ⚠️ | P0 | 一 |
+| M3 | 全局热键 | ✅ 阶段一完成（`Interop.GlobalHotkey`：HWND_MESSAGE 消息窗 + RegisterHotKey + 子类化 WndProc；默认 Ctrl+Alt+S，手势可配置，被占用明确报错；常规页新增开关与手势输入） | ✅ | P0 | 一 |
 | M6 | 任务栏进度 | ✅（Windows 特有，超出 MDM） | — | — | — |
 
 ### N. 主题 / 缩放 / i18n
@@ -172,7 +173,9 @@
 
 每阶段一个 PR / 一批提交；每项完成即在 `windows/GAPS.md` 追加实测记录（构建 0 警告 0 错误 + CLI 冒烟 + UI 实测路径）。
 
-### 阶段一：快赢与核心体验（P0 全部 + B 组 P1）
+### 阶段一：快赢与核心体验（P0 全部 + B 组 P1）——✅ 2026-12-28 全部完成
+
+> 完成记录与验收结果见 `GAPS.md` 第 10 节。E7 与 F5/F6 经源码核实为「计划初版现状描述过时」：能力早已落地，本轮做的是补记 + 增强（F5/F6 升级为多选批量）。
 
 目标：全部是「Core 已有基础，补接线/补 UI」或小改动，1 个迭代内可完成。
 

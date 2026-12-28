@@ -10,6 +10,9 @@ public partial class App : Application
     private SingleInstance? _singleInstance;
     private UiWatchdog? _watchdog;
 
+    /// <summary>当前主窗口引用；供设置页等跨窗口调用（如热键重注册）。</summary>
+    public static MainWindow? Active { get; private set; }
+
     public App()
     {
         InitializeComponent();
@@ -78,6 +81,7 @@ public partial class App : Application
 
         var window = new MainWindow();
         _window = window;
+        Active = window;
 
         // C15：UI 心跳 + 后台冻结监控；日志与诊断报告落在 logs 目录。
         _watchdog = new UiWatchdog(window.DispatcherQueue);

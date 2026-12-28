@@ -164,6 +164,122 @@ internal static class SystemIntegration
         }
     }
 
+    /// <summary>
+    /// J6：休眠（Hibernate，等效「开始 → 休眠」）。与 SleepNow 同一 API，仅 hibernate=true；
+    /// 系统未启用休眠（无 hiberfil.sys）时会失败并记录原因。
+    /// </summary>
+    public static bool HibernateNow()
+    {
+        LastPowerError = "";
+        try
+        {
+            if (!TryEnablePrivilege("SeShutdownPrivilege"))
+            {
+                LastPowerError = "无法启用 SeShutdownPrivilege（可能被组策略禁用）";
+            }
+
+            if (SetSuspendState(true, false, false))
+            {
+                return true;
+            }
+
+            var error = Marshal.GetLastWin32Error();
+            LastPowerError = DescribeWin32(error, "SetSuspendState(hibernate)");
+            Debug.WriteLine($"请求休眠失败：{LastPowerError}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LastPowerError = ex.Message;
+            Debug.WriteLine($"请求休眠失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// J6：挂断（Disconnect）——断开本机所有活动的 RAS 拨号/VPN 连接
+    /// （rasdial 无参列出连接名，逐个 /disconnect）。没有活动连接时返回 true 并把提示写入 LastPowerError。
+    /// 现代网络（以太网/Wi-Fi）不属于 RAS，不做干预；失败原因写进 <see cref="LastPowerError"/>。
+    /// </summary>
+    public static bool DisconnectRas()
+    {
+        LastPowerError = "";
+        try
+        {
+            var names = ListRasConnections();
+            if (names.Count == 0)
+            {
+                LastPowerError = "没有活动的拨号/VPN 连接";
+                return true;
+            }
+
+            var ok = true;
+            foreach (var name in names)
+            {
+                var startInfo = new ProcessStartInfo("rasdial.exe")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                startInfo.ArgumentList.Add(name);
+                startInfo.ArgumentList.Add("/disconnect");
+                using var process = Process.Start(startInfo);
+                if (process is null || (process.WaitForExit(5000) && process.ExitCode != 0))
+                {
+                    ok = false;
+                    LastPowerError = $"断开 {name} 失败（退出码 {process?.ExitCode}）";
+                }
+            }
+
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            LastPowerError = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>rasdial 无参运行时按行列出活动连接名（首行为标题，空行结束）。</summary>
+    private static List<string> ListRasConnections()
+    {
+        var result = new List<string>();
+        try
+        {
+            var startInfo = new ProcessStartInfo("rasdial.exe")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true
+            };
+            using var process = Process.Start(startInfo);
+            if (process is null || !process.WaitForExit(3000))
+            {
+                return result;
+            }
+
+            var lines = process.StandardOutput.ReadToEnd().Split('\n');
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var name = lines[i].Trim();
+                if (name.Length == 0 || name.Contains("命令已完成", StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                result.Add(name);
+            }
+        }
+        catch
+        {
+            // rasdial 不存在或无 RAS 服务时视为无连接。
+        }
+
+        return result;
+    }
+
     private static string DescribeWin32(int error, string api) => error switch
     {
         0 => $"{api} 返回失败但没有错误码（可能被电源策略拦截）",

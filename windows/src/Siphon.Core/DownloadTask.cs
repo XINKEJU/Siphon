@@ -203,6 +203,12 @@ public sealed class SiphonConfig
     /// <summary>完成/失败的托盘气泡通知开关。</summary>
     public bool NotificationsEnabled { get; set; } = true;
 
+    /// <summary>M3：全局热键开关（默认 Ctrl+Alt+S 唤起主窗口）。</summary>
+    public bool GlobalHotkeyEnabled { get; set; } = true;
+
+    /// <summary>M3：全局热键手势，形如 Ctrl+Alt+S / Win+Shift+D。</summary>
+    public string GlobalHotkeyGesture { get; set; } = "Ctrl+Alt+S";
+
     /// <summary>C7：完成后按文件类型自动归档到下载目录下的分类子目录。</summary>
     public bool AutoCategorize { get; set; }
 
