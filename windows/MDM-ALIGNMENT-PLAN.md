@@ -13,7 +13,7 @@
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
 - 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
-- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根）、G 组完成（G2 视频选项对话框：画质/字幕/章节/片段 + G4 直播录制 + G6 图库并发闸 4）、K15/D9/D12/A11 完成（三项核实补记 + D9 逐事件开关），详见 GAPS.md 第 12 节）、O1 minidump 完成（dbghelp 小型 dump + feature crash-dump 自检 magic=MDMP PASS）。剩余差距集中在 P2 长尾：O9/O6/L7、L1/N8/N10/P1。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根）、G 组完成（G2 视频选项对话框：画质/字幕/章节/片段 + G4 直播录制 + G6 图库并发闸 4）、K15/D9/D12/A11 完成（三项核实补记 + D9 逐事件开关），详见 GAPS.md 第 12 节）、O1 minidump 完成（dbghelp 小型 dump + feature crash-dump 自检 magic=MDMP PASS）、O6 便携模式完成（portable.flag 数据根切换 + -PortableZip 打包）。剩余差距集中在 P2 长尾：O9/L7、L1/N8/N10/P1。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -159,7 +159,7 @@
 |---|---|---|---|---|---|
 | O1/O2 | minidump + 符号化 | ✅ 阶段三完成：`MiniDumper`（dbghelp `MiniDumpWriteDump`，小型 dump = 数据段+句柄+卸载模块+线程信息，约 2.2MB）挂 AppDomain 致命异常（IsTerminating），落 `logs\crash-*.dmp`；`feature crash-dump`（status/test/clear），自检实测 magic=MDMP PASS。O2 符号化：dump 内含模块与线程信息，用 WinDbg/VS 加载时按需取符号（构建不带 PDB 分发，与 MDM 口径一致） | ✅ | P2 | 三 |
 | O5/O7/O8/O10 | 更新器 / 单实例 / MSI / 版本线 | ✅（AutoUpdater + releases.atom + 签名校验 + MSI） | — | — | — |
-| O6 | 便携 zip | 无 | ❌ | P2 | 三 |
+| O6 | 便携 zip | ✅ 阶段三完成：`SiphonPaths` 支持 exe 旁 `portable.flag` → 数据根切 `<exe 目录>\Data`（任务/配置/日志随程序目录走，整目录拷走即迁移）；单实例标识按数据目录派生，便携版与安装版天然并存互不干扰；`build-installer.ps1 -PortableZip` 在 MSI 清单 harvest 之后写标记 + README 并压缩出 `Siphon-Portable-<arch>-<ver>.zip`（不进 MSI）；设置页数据目录行显示便携标识 | ✅ | P2 | 三 |
 | O9 | 代码签名 | 无证书 | ⚠️ | P1 | 三（依赖证书） |
 
 ### P. 生态层
@@ -226,7 +226,8 @@
 5. **uTP/SOCKS-only**（aria2 能力上限评估，必要时标注差异）。
 6. **K15/D9/D12/A11**：✅ 2026-12-28 完成——K15 决策「不做安装器自动绑定（MDM 无此概念），手动 + 启动自愈已对齐」；D9 补逐事件独立开关（自定义 .wav 与测试播放核实已存在）；D12 设备列表/吊销 UI 核实已完整；A11 工具栏 11 项直达核实已无「更多」。四项中三项为核实补记，见 GAPS.md 第 12.4 节。
 7. **O1**：✅ 2026-12-28 完成——`MiniDumper.cs`（dbghelp `MiniDumpWriteDump` 小型 dump）挂致命异常 + `feature crash-dump`（status/test/clear）；自检写真实 dump 验证 magic=MDMP PASS。见 GAPS.md 第 12.5 节。
-8. **O9** 签名（需证书）+ **O6** 便携 zip + **L7** headless/Docker。
+8. **O6**：✅ 2026-12-28 完成——便携模式（`portable.flag` → `<exe 目录>\Data` 数据根）+ `-PortableZip` 打包开关；`crash-dump`/peer-geo 双 feature 实测数据根切换 PASS。见 GAPS.md 第 12.6 节。
+9. **O9** 签名（需证书）+ **L7** headless/Docker。
 8. **L1** CLI gallery-* 命令；**N8/N10** CLDR 细化与图标集；**P1** 帮助文档工程（34 篇迁移）。
 
 验收：各 P2 项完成或写明「不做/差异保留」决策，进入 `GAPS.md` 的 WONTFIX/差异表。

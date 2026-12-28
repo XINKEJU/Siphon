@@ -3997,7 +3997,7 @@ public sealed partial class OptionsWindow : Window
               $"上次冻结 {(watchdog.LastStall is { } stall ? stall.ToString("yyyy-MM-dd HH:mm:ss") : "无")}";
 
         PagePanel.Children.Add(Card(
-            InfoLine($"数据目录：{SiphonPaths.Root}"),
+            InfoLine($"数据目录：{SiphonPaths.Root}{(SiphonPaths.IsPortable ? "（便携模式：数据随程序目录走，整目录拷走即迁移）" : "")}"),
             InfoLine($"任务文件：{SiphonPaths.TasksFile}"),
             InfoLine($"配置文件：{SiphonPaths.ConfigFile}"),
             InfoLine($"日志文件：{SiphonLog.FilePath}（2 MB 轮转）"),

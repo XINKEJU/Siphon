@@ -7,13 +7,26 @@ namespace Siphon.Core;
 /// <summary>
 /// Windows 版所有持久化路径的唯一出处。目录结构与 macOS 版保持语义一致，
 /// 但落在 %LOCALAPPDATA%\Siphon 而不是 Application Support。
+/// O6 便携模式：exe 旁存在 <c>portable.flag</c> 时，数据根切到 <c>&lt;exe 目录&gt;\Data</c>——
+/// 任务/配置/日志全部随程序目录走，整个文件夹拷走即迁移；与安装版互不干扰
+/// （单实例标识按数据目录派生，天然隔离）。
 /// </summary>
 public static class SiphonPaths
 {
     public const string AppName = "Siphon";
 
+    /// <summary>便携模式标记文件名（放在 exe 旁；便携 zip 由安装器脚本 -PortableZip 生成时写入）。</summary>
+    public const string PortableFlagFile = "portable.flag";
+
+    /// <summary>便携模式数据子目录名（与 exe 同级）。</summary>
+    public const string PortableDataDir = "Data";
+
+    public static bool IsPortable { get; } =
+        OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, PortableFlagFile));
+
     /// <summary>
-    /// 数据根目录。默认 %LOCALAPPDATA%\Siphon；可用 SIPHON_DATA_DIR 覆盖（测试/便携部署）。
+    /// 数据根目录。便携模式（exe 旁 portable.flag）→ &lt;exe 目录&gt;\Data；
+    /// 可用 SIPHON_DATA_DIR 覆盖（测试/高级部署）；默认 %LOCALAPPDATA%\Siphon。
     /// </summary>
     public static string Root { get; } = ResolveRoot();
 
@@ -30,6 +43,11 @@ public static class SiphonPaths
             {
                 // 非法路径回退默认目录。
             }
+        }
+
+        if (IsPortable)
+        {
+            return Path.Combine(AppContext.BaseDirectory, PortableDataDir);
         }
 
         return Path.Combine(

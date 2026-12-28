@@ -49,7 +49,12 @@ param(
 
     [string]$SignThumbprint = '',
 
-    [string]$TimestampUrl = 'http://timestamp.digicert.com'
+    [string]$TimestampUrl = 'http://timestamp.digicert.com',
+
+    # O6：MSI 之外再产出便携 zip（Siphon-Portable-<arch>-<ver>.zip）——
+    # 同一份暂存目录 + portable.flag 标记，数据落在解压目录的 Data\ 下。
+    # portable.flag 在 MSI 清单生成之后才写入，不会进入安装包。
+    [switch]$PortableZip
 )
 
 $ErrorActionPreference = 'Stop'
@@ -437,3 +442,44 @@ Write-Host ''
 Write-Host "MSI: $msiPath"
 Write-Host ('大小: {0:N1} MB' -f $sizeMb)
 Write-Host "SHA256: $hash"
+
+# ---------------------------------------------------------------------------
+# O6：便携 zip。MSI 清单已经 harvest 完，此时往暂存目录补 portable.flag
+# 与说明文件不会混进安装包；数据根 = 解压目录下的 Data\。
+# ---------------------------------------------------------------------------
+if ($PortableZip) {
+    Set-Content -Path (Join-Path $stageDir 'portable.flag') -Value '' -NoNewline -Encoding Ascii
+    $readme = @'
+Siphon 便携版（O6 portable）
+
+用法：
+  解压到任意可写目录（含 U 盘），双击 Siphon.exe 即可运行；无需安装。
+  exe 旁的 portable.flag 是便携模式的开关标记——删掉它，数据目录会切回
+  %LOCALAPPDATA%\Siphon（与安装版共用）。
+
+数据位置：
+  所有任务 / 配置 / 日志都存放在本目录的 Data\ 下；整个文件夹拷走即完成迁移。
+  便携版与安装版可以并存，互不干扰（任务、配置、单实例完全独立）。
+
+注意：
+  - 自包含运行时已打包，目标机器无需安装 .NET；
+  - aria2 引擎在 tools\aria2 下随包分发；
+  - 浏览器扩展的「原生网关」注册表项仍指向解压时的绝对路径，
+    换目录解压后请在设置 → 浏览器扩展里重新写一次网关。
+'@
+    Set-Content -Path (Join-Path $stageDir 'README-Portable.txt') -Value $readme -Encoding UTF8
+
+    $zipPath = Join-Path $outputDir "Siphon-Portable-$Arch-$Version.zip"
+    if (Test-Path $zipPath) {
+        Remove-Item $zipPath -Force
+    }
+    Write-Host "> Compress-Archive $stageDir -> $zipPath"
+    Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+
+    $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash
+    $zipSizeMb = (Get-Item $zipPath).Length / 1MB
+    Write-Host ''
+    Write-Host "Portable ZIP: $zipPath"
+    Write-Host ('大小: {0:N1} MB' -f $zipSizeMb)
+    Write-Host "SHA256: $zipHash"
+}

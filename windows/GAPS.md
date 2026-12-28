@@ -327,3 +327,15 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 
 - 冒烟时抓到并修复一个真 bug：`SafeFileHandle.SetHandleAsInvalid()` 会让 `FileStream.Dispose` 不 CloseHandle——dump 写完后文件一直被自身占用，后续读取报「being used by another process」。改为同步调用完成后直接 `Dispose`。
 - 构建三项目 0 警告 0 错误；i18n 基线 2256 条 / 83 文件，双平台 --check **PASS**。
+
+### 12.6 O6 便携模式 / 便携 zip（2026-12-28，阶段三第 7 项）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| 便携数据根 | `SiphonPaths.IsPortable`：exe 旁存在 `portable.flag` → `Root = <exe 目录>\Data`（优先级在 SIPHON_DATA_DIR 之后）；任务/配置/日志/geo 缓存全部随程序目录走 | 探针 + CLI 双验证：flag 在位时 `crash-dump action=test` 的 dump 落在 `<exe 目录>\Data\logs\crash-*.dmp`（magic=MDMP）；移除 flag 回 `%LOCALAPPDATA%\Siphon` |
+| 并存隔离 | 单实例 Mutex/管道名按 `SiphonPaths.Root` 哈希派生（既有设计），便携版与安装版各自独立实例，不互相转交命令行、不共抢 tasks.json | 源码核对 SingleInstance.cs:26-30 |
+| 打包 | `build-installer.ps1 -PortableZip`：同一暂存目录复用（publish/PRI 补齐/网关/aria2/i18n/瘦身/签名全套机制），**MSI 清单 harvest 之后**才写 `portable.flag` + `README-Portable.txt`（不混进安装包），`Compress-Archive` 出 `Siphon-Portable-<arch>-<ver>.zip` 并打印 SHA256 | 打包实测见下 |
+| UI | 设置页「数据目录」行追加「（便携模式：数据随程序目录走，整目录拷走即迁移）」 | UI |
+| ACL 注意 | Data 目录沿用 EnsureCreated 的 owner-only 收紧；FAT32/exFAT（U 盘）无 ACL 时静默跳过，不影响便携使用 | 既有行为 |
+
+README 明确：删掉 portable.flag 即回安装版数据目录；换目录解压后需在设置 → 浏览器扩展重写原生网关（注册表指向绝对路径）。
