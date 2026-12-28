@@ -1,5 +1,5 @@
-2207
-681	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
+2215
+684	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 391	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
 52	windows\src\Siphon.Core\AutoUpdater.cs
@@ -34,8 +34,8 @@
 12	windows\src\Siphon.Windows\Interop\BrowserExtensionInstaller.cs
 12	windows\src\Siphon.Windows\Interop\NativeMessagingRegistrar.cs
 12	windows\src\Siphon.Windows\Interop\TrayIcon.cs
-10	windows\src\Siphon.Core\ExternalToolEngine.cs
-10	windows\src\Siphon.Core\PlaylistSupport.cs
+11	windows\src\Siphon.Core\ExternalToolEngine.cs
+11	windows\src\Siphon.Core\PlaylistSupport.cs
 10	windows\src\Siphon.Core\RssFeeds.cs
 10	windows\src\Siphon.Windows\Services\EventSoundPlayer.cs
 9	windows\src\Siphon.Core\Automation.cs
@@ -68,6 +68,7 @@
 4	windows\src\Siphon.Windows\Interop\GlobalHotkey.cs
 4	windows\src\Siphon.Windows\MaterialManager.cs
 3	windows\src\Siphon.Core\SparseFile.cs
+3	windows\src\Siphon.Core\TlsFingerprint.cs
 3	windows\src\Siphon.Core\VideoInfo.cs
 2	windows\src\Siphon.Cli\Program.cs
 2	windows\src\Siphon.Core\HtmlLinkExtractor.cs

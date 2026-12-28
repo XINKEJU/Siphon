@@ -235,3 +235,20 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 
 验证：`dotnet build windows/Siphon.sln -p:Platform=x64 -c Debug` 0 警告 0 错误；CLI `feature` 新增 package-grab / rss；Debug 实测 HF 清单、index 清单、archive.org 解析、RSS CRUD 全部 PASS。冒烟期间修复三处：HF 仓库 URL 整段转义（斜杠被编码致 400）、`expand=false` 参数（API 400）、Index 列表路径切片越界。
 
+
+---
+
+## 12. 实测记录（2026-12-28：对齐计划阶段三启动——E17 browser-like TLS 指纹重试）
+
+**决策记录**：不内置 curl-impersonate——分发要多 10–20MB、多一份签名与许可，且 .NET `SslStream` 无法定制 ClientHello（扩展顺序 / padding 固定）；改为**借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）**做一次性反爬重试，与 macOS / rust 三端同构。直链引擎（NativeHttpEngine / SegmentHttpEngine）的 TLS 指纹伪装为已知差异，记入差异表（对反爬直链站建议改走 yt-dlp / curl 引擎）。
+
+| 项 | 内容 | 入口 / 验证 |
+| --- | --- | --- |
+| E17 探测 | `TlsFingerprintSupport.ImpersonationTarget`：`yt-dlp --list-impersonate-targets` → 形状校验（Client-N）→ 取最新 `chrome-N` 指纹；结果按二进制路径 + mtime 缓存（探测要起 Python 进程，不在每次下载时跑） | `feature tls-fingerprint action=status` 实测：未装 yt-dlp → `available:false` 如实报告；临时指向 yt-dlp.exe → 探测出最新目标 **chrome-152，available:true PASS**（验证后配置已恢复） |
+| E17 判定 | `LooksBlocked`：403/429/cloudflare/captcha/just a moment/access denied/challenge/bot verification（与 rust 端 `looks_blocked` 模式一致） | `feature tls-fingerprint action=test` 实测：403 命中、Cloudflare 命中、「Unsupported URL」不误判 **PASS** |
+| E17 重试（yt-dlp 引擎） | `ExternalToolEngine.RunYtDlpAsync`：退出码非 0 且 LooksBlocked 且有桥接 → `--impersonate <target>` 重跑一次；伪装也失败把原始 stderr 报上，不掩盖原因；日志记 `[tls-fp]` | 源码接线（真实反爬站点待复测，逻辑与 macOS/rust 同构） |
+| E17 重试（播放列表枚举） | `PlaylistSupport.ListOnlineAsync`：同判定 → `--impersonate` 重试一次 | 源码接线 |
+| E17 UI 入口 | 设置 → 高级「外部工具」卡片新增说明行：桥接语义 + 直链引擎不内置 curl-impersonate 的口径 + CLI 查询指引 | UI |
+| E17 feature | `TlsFingerprintService`（`tls-fingerprint`）：action=status（决策/路径/目标/可用性）+ action=test（blocked 判定） | `feature list` 计入，CLI 冒烟全 PASS |
+
+验证：`dotnet build` Debug 0 警告 0 错误；i18n 字面量基线更新（2215 条 / 80 文件），双平台 `--check` **PASS**。

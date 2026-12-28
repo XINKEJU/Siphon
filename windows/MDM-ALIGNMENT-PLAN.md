@@ -12,7 +12,8 @@
 - Windows 版核心下载能力（引擎矩阵、分段、aria2/BT、限速、队列/调度、浏览器扩展、本地接口/CLI/REST、远程 HTTPS、更新器、主题）已与 macOS 同构，**约七成契约项已对齐**。
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
-- 剩余差距集中在**阶段二**：包式抓取（HuggingFace / GitHub release / FTP 目录）、视频图库对话框、RSS 规则、每主机学习上限、站点适配补 3 家、远程 Web 页面、IDM 启动参数等。
+- 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate，详见 GAPS.md 第 12 节）。剩余差距集中在 P2 长尾：B3 连接表 geo/RTT、E2/E3/E5/E11/E15 下载核心补强、G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -59,7 +60,7 @@
 | E9 | 每主机学习上限（观察→限流→衰减） | ✅ 阶段二完成（`HostHealthStore` 失败连击→指数退避冷却 15s→300s；`SegmentHttpEngine.DownloadAsync` 接线：冷却期并发夹紧 1–2 + 失败/成功上报驱动学习曲线） | ✅ | P1 | 二 |
 | E11 | 连接数解锁至 128 | `SetSegmentConcurrency` clamp 1–32 | ⚠️ | P2 | 三 |
 | E15 | 根证书（Mozilla 包） | 系统根 | ⚠️ | P2 | 三 |
-| E17 | browser-like TLS 指纹重试 | 无 | ❌ | P2 | 三 |
+| E17 | browser-like TLS 指纹重试 | ✅ 阶段三完成（`TlsFingerprintSupport`：判定 403/429/Cloudflare 挑战页→借 yt-dlp 的 curl_cffi `--impersonate` 重试一次（yt-dlp 引擎与播放列表枚举两处接线）；不内置 curl-impersonate（与 macOS 同决策，直链引擎 TLS 指纹受限为已知差异）；`feature tls-fingerprint` 状态/判定查询；实测：探测出最新目标 chrome-152、blocked 判定 403/Cloudflare 命中与「Unsupported URL」不误判均 PASS） | ✅ | P2 | 三 |
 | E18 | 站点适配 | ✅ 阶段二完成（新增 archive-org=metadata API 多文件、gofile=wt 令牌+contents API、lulustream=播放器直链提取；archive.org 实测 fav-mallow_mp3 → 5 链接 PASS） | ✅ | P1 | 二 |
 
 ### F. Link grabber / 包抓取 / 归档
@@ -216,9 +217,9 @@
 
 验收：每项一条 `feature` CLI 冒烟 + UI 实测记录；RSS 轮询在调度器 tick 内真实触发。
 
-### 阶段三：长尾与工程化（P2）
+### 阶段三：长尾与工程化（P2）——进行中
 
-1. **E17**：browser-like TLS 评估（curl-impersonate helper 或放弃，写决策记录）。
+1. **E17**：✅ 2026-12-28 完成——决策：不内置 curl-impersonate（多 10–20MB 分发体积 + 一份签名与许可，且 .NET SslStream 无法定制 ClientHello）；改为借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）做一次性反爬重试，与 macOS / rust 三端同构。落地：`TlsFingerprintSupport`（`--list-impersonate-targets` 探测按二进制路径+修改时间缓存，取最新 Chrome 指纹）、`ExternalToolEngine`/`PlaylistSupport` 失败且 `LooksBlocked`（403/429/cloudflare/captcha/challenge 等模式，与 rust 端一致）时重试一次、设置页高级区说明 + `feature tls-fingerprint` 查询。直链引擎的 TLS 指纹伪装记入 GAPS.md 差异表。
 2. **B3**：连接表 geo/RTT（离线 IP 表 + `aria2.getPeers` 速度列先行）。
 3. **E2/E3/E5/E11/E15**：FTP 补强、首连接语义、稀疏预分配接入分段引擎、128 连接解锁、Mozilla 根证书。
 4. **G2/G4/G6**：yt-dlp 章节/片段、live 录制、图库并发。

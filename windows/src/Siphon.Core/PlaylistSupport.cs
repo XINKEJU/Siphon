@@ -20,11 +20,28 @@ public static class PlaylistSupport
             throw new ArgumentException("url 不能为空", nameof(url));
         }
 
-        var exe = ExternalToolEngine.ResolveTool("yt-dlp", configuredToolPath
-            ?? SiphonConfig.Load().YtDlpPath);
+        var toolPath = configuredToolPath ?? SiphonConfig.Load().YtDlpPath;
+        var exe = ExternalToolEngine.ResolveTool("yt-dlp", toolPath);
+        var baseArgs = new[] { "--flat-playlist", "--no-warnings", "-J" };
+
+        // E17：先按普通客户端取一次；失败且看起来是反爬拦截、本机 yt-dlp 又有
+        // curl_cffi 桥接时，借浏览器 TLS 指纹再取一次。伪装也失败才报原始错误。
         var (exitCode, stdout, error) = await RunCaptureAsync(exe,
-            new[] { "--flat-playlist", "--no-warnings", "-J", url }, seconds: 120, cancellationToken)
-            .ConfigureAwait(false);
+            baseArgs.Append(url).ToArray(), seconds: 120, cancellationToken).ConfigureAwait(false);
+        if (exitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+        {
+            var target = TlsFingerprintSupport.LooksBlocked(error)
+                ? TlsFingerprintSupport.ImpersonationTarget(toolPath)
+                : null;
+            if (target is not null)
+            {
+                SiphonLog.Info($"[tls-fp] 播放列表枚举疑似被反爬拦截，重试一次：--impersonate {target}");
+                (exitCode, stdout, error) = await RunCaptureAsync(exe,
+                    baseArgs.Append("--impersonate").Append(target).Append(url).ToArray(),
+                    seconds: 120, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         if (exitCode != 0 || string.IsNullOrWhiteSpace(stdout))
         {
             throw new InvalidOperationException(

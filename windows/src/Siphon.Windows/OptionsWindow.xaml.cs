@@ -4022,7 +4022,10 @@ public sealed partial class OptionsWindow : Window
             galleryDlPath,
             applyTools,
             toolStatus,
-            InfoLine("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。")));
+            InfoLine("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。"),
+            InfoLine("浏览器式 TLS 指纹（反爬重试）：yt-dlp 下载或枚举被 403/429/挑战页拒绝时，自动借本机 yt-dlp 自带的 " +
+                     "curl_cffi 桥接（--impersonate）换浏览器指纹重试一次；未安装 yt-dlp 或无桥接时按原始错误上报，不掩盖原因。" +
+                     "直链引擎不内置 curl-impersonate（与 macOS 同决策）；用 siphon feature tls-fingerprint 可查询本机桥接状态。")));
 
         // B15/F3：磁盘守卫、尺寸策略与 sidecar 元数据。三项后端均已消费，此前无界面入口。
         var guardBox = new NumberBox

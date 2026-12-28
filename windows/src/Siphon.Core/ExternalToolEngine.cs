@@ -61,7 +61,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
                         ?? throw new InvalidOperationException("任务保存路径无效");
         Directory.CreateDirectory(directory);
 
-        var arguments = new List<string>
+        var baseArguments = new List<string>
         {
             "--newline",
             "--no-colors",
@@ -76,30 +76,59 @@ public sealed class ExternalToolEngine : IDownloadEngine
         // B13：全局代理也要覆盖 yt-dlp，否则系统代理只对 aria2 / 原生引擎生效。
         if (await ResolveProxyForTaskAsync(task, cancellationToken).ConfigureAwait(false) is { } proxy)
         {
-            arguments.Add("--proxy");
-            arguments.Add(proxy);
+            baseArguments.Add("--proxy");
+            baseArguments.Add(proxy);
         }
 
         // B13：出站绑定走 yt-dlp 的 --source-address（只接受 IP）。
         if (OutboundBinding.SourceAddress is { } sourceAddress)
         {
-            arguments.Add("--source-address");
-            arguments.Add(sourceAddress);
+            baseArguments.Add("--source-address");
+            baseArguments.Add(sourceAddress);
         }
 
-        var (exitCode, error) = await RunProcessAsync(exe, arguments, directory, line =>
+        // E17：403/429/挑战页 = 站点要的是浏览器指纹，不是重试间隔。
+        // 借 yt-dlp 自带的 curl_cffi 桥接（--impersonate）重跑一次；伪装也失败
+        // 才把原始 stderr 报上去，不掩盖真正原因。与 macOS / rust 同语义。
+        string? impersonate = null;
+        (int ExitCode, string Error) outcome;
+        while (true)
         {
-            if (!TryParseYtDlpProgress(line, out var downloaded, out var total))
+            var arguments = new List<string>(baseArguments);
+            if (impersonate is not null)
             {
-                return;
+                arguments.Insert(0, impersonate);
+                arguments.Insert(0, "--impersonate");
             }
 
-            progress.Report(new TransferProgress(downloaded, total, 0, 0));
-        }, cancellationToken).ConfigureAwait(false);
+            outcome = await RunProcessAsync(exe, arguments, directory, line =>
+            {
+                if (!TryParseYtDlpProgress(line, out var downloaded, out var total))
+                {
+                    return;
+                }
 
-        if (exitCode != 0)
-        {
-            throw new InvalidOperationException($"yt-dlp 退出码 {exitCode}：{error}");
+                progress.Report(new TransferProgress(downloaded, total, 0, 0));
+            }, cancellationToken).ConfigureAwait(false);
+
+            if (outcome.ExitCode == 0)
+            {
+                break;
+            }
+
+            if (impersonate is null && TlsFingerprintSupport.LooksBlocked(outcome.Error)
+                && !cancellationToken.IsCancellationRequested)
+            {
+                var target = TlsFingerprintSupport.ImpersonationTarget(_config().YtDlpPath);
+                if (target is not null)
+                {
+                    SiphonLog.Info($"[tls-fp] yt-dlp 疑似被反爬拦截，借 curl_cffi 桥接重试一次：--impersonate {target}");
+                    impersonate = target;
+                    continue;
+                }
+            }
+
+            throw new InvalidOperationException($"yt-dlp 退出码 {outcome.ExitCode}：{outcome.Error}");
         }
 
         var actual = File.Exists(destination)
