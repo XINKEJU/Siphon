@@ -61,6 +61,26 @@ public sealed partial class OptionsWindow : Window{
             IsChecked = _manager.Config.SegmentDownloadEnabled
         };
 
+        // F12：.torrent 链接默认交给 BT 引擎取元数据；打开后就像 MDM 一样把 .torrent 文件本身下回来。
+        var saveTorrentLinks = new CheckBox
+        {
+            Content = L10n.T("把 .torrent 链接作为普通文件下载（不交给 BT 引擎）"),
+            IsChecked = _manager.Config.SaveTorrentLinksAsFiles
+        };
+
+        // D14：进度窗口的自动打开与最小化启动。
+        var openProgressOnStart = new CheckBox
+        {
+            Content = L10n.T("任务开始下载时自动打开进度窗口"),
+            IsChecked = _manager.Config.OpenProgressWindowOnStart
+        };
+        var progressStartMinimized = new CheckBox
+        {
+            Content = L10n.T("自动打开的进度窗口最小化启动，不抢前台"),
+            IsChecked = _manager.Config.ProgressWindowStartMinimized,
+            Margin = new Thickness(24, 0, 0, 0)
+        };
+
         // 分段引擎同时连接数：段数只是切分上限，真正并行的是这个值。
         // 旧实现硬编码 4，多核机器上大文件吃不满带宽；默认 8，E11 解锁至 128。
         var segmentConcurrency = new NumberBox
@@ -85,6 +105,8 @@ public sealed partial class OptionsWindow : Window{
             _manager.SetAutoCategorize(autoCategorize.IsChecked == true);
             _manager.SetSegmentDownload(segmentDownload.IsChecked == true);
             _manager.SetSegmentConcurrency(double.IsNaN(segmentConcurrency.Value) ? 8 : (int)segmentConcurrency.Value);
+            _manager.SetSaveTorrentLinksAsFiles(saveTorrentLinks.IsChecked == true);
+            _manager.SetProgressWindowBehavior(openProgressOnStart.IsChecked == true, progressStartMinimized.IsChecked == true);
             StatusText.Text = L10n.T("常规设置已保存并生效");
         };
 
@@ -95,6 +117,9 @@ public sealed partial class OptionsWindow : Window{
             Field(L10n.T("文件名冲突策略"), policy),
             autoCategorize,
             segmentDownload,
+            saveTorrentLinks,
+            openProgressOnStart,
+            progressStartMinimized,
             Field(L10n.T("分段同时连接数"), segmentConcurrency, L10n.T("1–32，默认 8；段数是切分上限，真正并行的是这里。服务端单 IP 限速时开太多不会更快。")),
             apply,
             InfoLine(L10n.T("当前下载目录：{0}", _manager.Config.DownloadDirectory))));

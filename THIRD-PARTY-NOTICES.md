@@ -13,6 +13,7 @@ DMG (`Licenses/`).
 | GNU gettext (`libintl.8`) | Homebrew build | LGPL-2.1-or-later | `Contents/Frameworks/` |
 | SQLite (`libsqlite3`) | system | Public Domain | `Contents/Frameworks/` |
 | libssh2 (`libssh2.1`) | Homebrew build | BSD-3-Clause | `Contents/Frameworks/` |
+| QR Code generator (Nayuki) | master (2026-12-28) | MIT | Source-level behaviour port in `windows/src/Siphon.Core/QrCodeGenerator.cs` (Java → C#; original at <https://github.com/nayuki/QR-Code-generator>) |
 
 `scripts/build-app.sh` relinks `aria2c` from Homebrew paths to
 `@executable_path/../Frameworks/…` so the bundle runs on machines without

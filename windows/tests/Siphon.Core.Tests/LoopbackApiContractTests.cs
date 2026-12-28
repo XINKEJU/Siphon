@@ -155,7 +155,8 @@ public class LoopbackApiContractTests
         Assert.Equal("1.0.0", body["version"]!.GetValue<string>());
         Assert.Equal("https://json-schema.org/draft/2020-12/schema", body["$schema"]!.GetValue<string>());
         Assert.True(body["acts"]!.AsArray().Count > 0);
-        Assert.Equal(7, body["mcpTools"]!.AsArray().Count);
+        Assert.Equal(8, body["mcpTools"]!.AsArray().Count);
+        Assert.Contains("download_video", body["mcpTools"]!.AsArray().Select(v => v!.GetValue<string>()));
         Assert.True(body["conflictPolicies"]!.AsArray().Count > 0);
         Assert.NotNull(body["definitions"]);
 

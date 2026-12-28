@@ -2762,3 +2762,9 @@ pywal 缺少 special.background	pywal is missing special.background
 队列：{0}	Queue: {0}
 （便携模式：数据随程序目录走，整目录拷走即迁移）	(portable mode: data lives next to the program; copy the whole folder to migrate)
 （已截断到 {0}）	(truncated to {0})
+加密归档：未提供密码	Encrypted archive: no password provided
+加密归档：未提供密码（请在选项 → 归档设置密码或密码列表）	Encrypted archive: no password configured (set a password or password list in Options → Archives)
+密码列表，每行一个；解压或校验遇密码错误时按顺序自动尝试	Password list, one per line; tried in order when extraction or verification hits a password error
+归档密码列表	Archive password list
+归档需要密码，按密码列表尝试（{0} 个候选）	Archive needs a password; trying the password list ({0} candidates)
+手机相机扫描后自动打开页面并提交配对码。	Scan with your phone camera to open the page and submit the pairing code automatically.

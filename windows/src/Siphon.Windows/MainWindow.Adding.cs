@@ -314,6 +314,14 @@ public sealed partial class MainWindow : Window{
     }
     private bool AddLinksFromText(string text, string prefix)
     {
+        // E24：.ef2 列表（IDM 式文本交换格式）自带文件名、referer、cookie 与 UA——按块导入，
+        // 而不是把块里的地址行当普通链接丢掉这些信息。
+        if (Ef2List.LooksLikeEf2(text))
+        {
+            AddEf2Entries(Ef2List.Parse(text), prefix);
+            return true;
+        }
+
         var links = ExtractLinks(text);
         if (links.Count == 0)
         {
@@ -323,6 +331,53 @@ public sealed partial class MainWindow : Window{
 
         AddLinks(links, prefix);
         return true;
+    }
+    private void AddEf2Entries(IReadOnlyList<Ef2Entry> entries, string prefix)
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var added = 0;
+        var errors = new List<string>();
+        foreach (var entry in entries)
+        {
+            try
+            {
+                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (!string.IsNullOrWhiteSpace(entry.Referer))
+                {
+                    headers["Referer"] = entry.Referer;
+                }
+
+                if (!string.IsNullOrWhiteSpace(entry.Cookie))
+                {
+                    headers["Cookie"] = entry.Cookie;
+                }
+
+                if (!string.IsNullOrWhiteSpace(entry.UserAgent))
+                {
+                    headers["User-Agent"] = entry.UserAgent;
+                }
+
+                _manager.Add(entry.Url, new AddOptions { Name = entry.FileName, Headers = headers });
+                added++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex.Message);
+            }
+        }
+
+        if (added == 0)
+        {
+            CommandHint.Text = L10n.T("未在文本中找到可下载链接（http/https/ftp/sftp/magnet）");
+            return;
+        }
+
+        var suffix = errors.Count > 0 ? L10n.T("，{0} 个失败：{1}", errors.Count, errors[0]) : "";
+        CommandHint.Text = L10n.T("{0} {1} 个任务{2}", prefix, added, suffix);
     }
     private void RootLayout_DragEnter(object sender, DragEventArgs e)
         => ShowDropOverlay(e.DataView);
@@ -797,7 +852,7 @@ public sealed partial class MainWindow : Window{
     }
     /// <summary>G3：播放列表 / 频道选集——yt-dlp flat 枚举 → 勾选/范围 → 逐条入队。</summary>
     /// <summary>
-    /// G2/G4：视频选项下载——画质档位、字幕、章节/片段、直播录制，
+    /// G2/G4/G9/G10：视频选项下载——画质档位、字幕、音轨语言、仅字幕、章节/片段、直播录制，
     /// 选项随任务存 JSON，由 yt-dlp 引擎展开为命令行参数。
     /// </summary>
     private async void VideoOptions_Click(object sender, RoutedEventArgs e)
@@ -837,6 +892,26 @@ public sealed partial class MainWindow : Window{
                 : Visibility.Collapsed;
         var embedSubs = new CheckBox { Content = L10n.T("字幕嵌入视频（需 ffmpeg）"), VerticalAlignment = VerticalAlignment.Center };
 
+        // G10：音轨语言——有该语言音轨时优先，没有回退任意音轨。
+        var audioBox = new ComboBox { Width = 160, Header = L10n.T("音轨语言"), SelectedIndex = 0 };
+        foreach (var (label, value) in new[]
+                 {
+                     (L10n.T("不限定"), ""), (L10n.T("简体中文"), "zh"), (L10n.T("英语"), "en"),
+                     (L10n.T("日语"), "ja"), (L10n.T("韩语"), "ko"), (L10n.T("自定义…"), "__custom__")
+                 })
+        {
+            audioBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        }
+
+        var audioCustom = new TextBox { PlaceholderText = L10n.T("语言码（如 de）"), Width = 160, Visibility = Visibility.Collapsed };
+        audioBox.SelectionChanged += (_, _) =>
+            audioCustom.Visibility = (audioBox.SelectedItem as ComboBoxItem)?.Tag as string == "__custom__"
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        // G9：只下字幕，不下载视频本体。
+        var subsOnly = new CheckBox { Content = L10n.T("仅下载字幕（不下载视频）"), VerticalAlignment = VerticalAlignment.Center };
+
         var chaptersBox = new TextBox { PlaceholderText = L10n.T("章节关键字（逗号分隔，可空）") };
         var startBox = new TextBox { PlaceholderText = L10n.T("片段起点（如 00:01:30 或 90，可空）"), Width = 260 };
         var endBox = new TextBox { PlaceholderText = L10n.T("片段终点（同上，可空）"), Width = 260 };
@@ -851,6 +926,12 @@ public sealed partial class MainWindow : Window{
             Children = { qualityBox, subsBox, embedSubs }
         });
         panel.Children.Add(subsCustom);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            Children = { audioBox, audioCustom, subsOnly }
+        });
         panel.Children.Add(chaptersBox);
         panel.Children.Add(new StackPanel
         {
@@ -884,15 +965,19 @@ public sealed partial class MainWindow : Window{
 
         var subsTag = (subsBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         var subsLang = subsTag == "__custom__" ? subsCustom.Text.Trim() : subsTag;
+        var audioTag = (audioBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        var audioLang = audioTag == "__custom__" ? audioCustom.Text.Trim() : audioTag;
         var options = new YtDlpTaskOptions
         {
             Quality = (qualityBox.SelectedItem as ComboBoxItem)?.Tag as string,
             SubsLang = subsLang.Length > 0 ? subsLang : null,
-            EmbedSubs = embedSubs.IsChecked == true && subsLang.Length > 0,
+            SubsOnly = subsOnly.IsChecked == true,
+            AudioLang = audioLang.Length > 0 ? audioLang : null,
+            EmbedSubs = embedSubs.IsChecked == true && subsLang.Length > 0 && subsOnly.IsChecked != true,
             Chapters = chaptersBox.Text.Trim() is { Length: > 0 } chapters ? chapters : null,
             SectionStart = startBox.Text.Trim() is { Length: > 0 } start ? start : null,
             SectionEnd = endBox.Text.Trim() is { Length: > 0 } end ? end : null,
-            Live = liveBox.IsChecked == true
+            Live = liveBox.IsChecked == true && subsOnly.IsChecked != true
         };
 
         try
@@ -903,11 +988,14 @@ public sealed partial class MainWindow : Window{
                 Note = L10n.T("视频选项下载"),
                 YtDlpOptions = options.ToJson()
             });
-            CommandHint.Text = options.Live
-                ? L10n.T("视频选项任务已添加（直播录制模式）")
-                : L10n.T("视频选项任务已添加（{0}{1}{2}）", options.Quality ?? L10n.T("最佳"),
-                    options.SubsLang is not null ? L10n.T(" · 带字幕") : "",
-                    options.Chapters is not null ? L10n.T(" · 章节") : "");
+            CommandHint.Text = options.SubsOnly
+                ? L10n.T("视频选项任务已添加（仅字幕）")
+                : options.Live
+                    ? L10n.T("视频选项任务已添加（直播录制模式）")
+                    : L10n.T("视频选项任务已添加（{0}{1}{2}{3}）", options.Quality ?? L10n.T("最佳"),
+                        options.SubsLang is not null ? L10n.T(" · 带字幕") : "",
+                        options.AudioLang is not null ? L10n.T(" · 音轨 {0}", options.AudioLang) : "",
+                        options.Chapters is not null ? L10n.T(" · 章节") : "");
         }
         catch (Exception ex)
         {

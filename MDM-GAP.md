@@ -95,8 +95,8 @@
 | D8 | Accounts | 5 家 debrid 登录 | 5 家 provider（Real-Debrid / AllDebrid / Premiumize / TorBox / MegaDebrid）令牌存系统钥匙串、逐家 `testAccount` 实测；Click'n'Load 2 本地接收与自动入队。主机状态缓存 `refreshHostStatus` 仍无调用点 | 6 家 provider（RD / PM / AD / TB / Debrid-Link / Mega-Debrid）密钥/凭据存 owner-only `debrid-keys.json`、逐家 testAccount 实测；CnL 2 本地接收。Mega-Debrid 为登录换 token + 失效自动重连 | ✅ | — | 见 J 组 |
 | D9 | Sounds | 事件音效开关 + 文件 | 逐事件音效开关（`SoundEvent` 六类）由 `TaskPolicy` 在状态跃迁时 `NSSound` 播放，兼容旧的全开关 `Siphon.soundsEnabled`；可指定自定义音效文件 | 四事件音效（complete/error/queueDone/appStart），winmm PlaySound + 可区分 MessageBeep 回退，可配置 .wav | ✅ | — | Swift 原生 |
 | D10 | Regional | 语言、数字/日期、界面大小 | 87 语言 Picker（标注人工/机器翻译）+ 界面缩放；数字/日期走系统 Locale | 92 语言目录 × 2110 key 真本地化（`L10n`，zh 恒等/en 人工/其余英文回退）+ RTL + 界面缩放 1.0–2.0 | ⚠️ | P1 | 见 N 组 |
-| D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z）、详情页「校验归档」（`unzip -t` / `tar -tf` / `7z t`）与损坏后一键重下；无密码列表；逐条目 CRC 的 `ArchiveTestRepairService` 已删除（生产零调用，「修复」= 重下） | `ArchiveSupport.TestAsync`：zip 逐项 CRC32 + 其它格式 7z t（支持密码参数）+ 自动解压（zip slip 防护 + 批量）；无密码列表 | ⚠️ | P1 | Swift + 7z 外挂 |
-| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓）。曾有 `RemoteControlServer` 存根（357 行），因证书生成是空实现且 `/api/*` 端点无令牌校验，2026-12-13 已删除，避免留一个不可用且不安全的监听器 | HTTPS 控制台：自签证书（RSA 2048/SHA256，持久化 + DACL 收紧）+ 证书指纹展示 + 配对码 + 设备绑定（403 防爆破）+ 单页 Web app（见 L9） | ⚠️ | P2 | 见 M 组 |
+| D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z）、详情页「校验归档」（`unzip -t` / `tar -tf` / `7z t`）与损坏后一键重下；无密码列表；逐条目 CRC 的 `ArchiveTestRepairService` 已删除（生产零调用，「修复」= 重下） | `ArchiveSupport.TestAsync`：zip 逐项 CRC32 + 其它格式 7z t（支持密码参数）+ 自动解压（zip slip 防护 + 批量）；**密码列表**（选项 → 归档，每行一个）：List/Extract/Test 遇密码错误按主密码+列表顺序自动重试；加密 zip 经中央目录 bit0 检测直通 7z（BCL 读加密条目静默产出垃圾字节的缺陷已修）；真实 7z 加密 zip/7z -mhe 行为测试覆盖 | ⚠️ | P1 | Swift + 7z 外挂 |
+| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓）。曾有 `RemoteControlServer` 存根（357 行），因证书生成是空实现且 `/api/*` 端点无令牌校验，2026-12-13 已删除，避免留一个不可用且不安全的监听器 | HTTPS 控制台：自签证书（RSA 2048/SHA256，持久化 + DACL 收紧）+ 证书指纹展示 + 配对码 + **配对二维码**（零依赖 QR 编码器，Nayuki 行为移植）+ 设备绑定（403 防爆破）+ 单页 Web app（见 L9） | ⚠️ | P2 | 见 M 组 |
 
 ### E. 下载核心（18 项）
 
@@ -143,11 +143,11 @@
 |---|---|---|---|---|---|---|---|
 | G1 | yt-dlp 基础下载 | 全链路（多连接/HLS/DASH/AES/直播） | 有（并发分片、合并、续传） | 有（yt-dlp 解析 + aria2 下载内核，合并/续传） | ✅ | — | — |
 | G2 | 质量/字幕/章节/片段选择 | 视频对话框 | 画质档位与字幕档位均已实现（字幕可设全局默认，浏览器/CLI 入口继承）；章节与片段选择仍缺 | 视频选项对话框：画质/字幕（含全局默认）/章节/片段选择（起点终点输入，download-sections 语义）——全齐 | ⚠️ | P2 | 余下章节/片段为 Swift 原生 + yt-dlp |
-| G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | yt-dlp 在线播放列表 + m3u/m3u8/pls/xspf 文本列表（curl 拉取 + `PlaylistImporter` 解析，上限 20000）+「播放列表选集」对话框（勾选 + 范围）——补齐 macOS 缺项 | ❌ | P1 | Swift 原生 |
+| G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | yt-dlp 在线播放列表 + m3u/m3u8/pls/xspf 文本列表（curl 拉取 + `PlaylistImporter` 解析，上限 20000）+「播放列表选集」对话框（勾选 + 范围）——补齐 macOS 缺项；2026-12-28 实测：CCTV 视频页枚举管线 PASS（yt-dlp 真实调用 + 非播放列表地址明确报错）、m3u HTTP 拉取 + 相对地址补全 PASS（3 条）；YouTube/Vimeo 等被墙、Bilibili 412 反爬需 curl_cffi 桥接（本机 pip 源无该包，见 E17），多条目 yt-dlp 解析由单测覆盖 | ❌ | P1 | Swift 原生 |
 | G4 | 直播录制 | 有 | HLS live 有；yt-dlp live 未接 | HLS live 录制（`StreamingEngine`）+ yt-dlp 直播录制（`--hls-use-mpegts`，live-from-start） | ⚠️ | P2 | Swift 原生 |
 | G5 | helper 安装/更新 | yt-dlp/ffmpeg/gallery-dl/JS 运行时 | 系统集成页集中检测四款工具的状态/版本/路径与自定义路径；yt-dlp 带 SHA-256 校验一键安装，其余三款检测到 Homebrew 可在终端一键安装（固定命令、用户审阅），无静默无校验下载 | `ExternalToolInstaller` 官方发布版一键安装（资产与官方校验文件双重 SHA-256）；工具状态/版本/路径集中检测与自定义路径——安装链超出 macOS Homebrew 路线 | ✅ | — | ffmpeg/gallery-dl/7z 无带校验和的 macOS 独立构建，故走 Homebrew 而非臆造下载器 |
 | G6 | gallery-dl 图库 | 4 并发、站点适配 | 自动识别 37 个图库域名，gallery-dl 引擎按帖建文件夹、解析进度；并发用工具默认 | 37 图库域名自动识别 + gallery-dl 引擎按帖建文件夹 | ⚠️ | P1 | 外部二进制 |
-| G7 | 图库对话框 | 有 | 尚无标签/范围/实时预览对话框，当前走自动识别 + 任务列表 | 「图库抓取」对话框：`gallery-dl -g --range` 枚举直链 ≤5000 → 勾选 → 入队（范围 + 勾选 + 目的目录） | ❌ | P1 | Swift 原生 |
+| G7 | 图库对话框 | 有 | 尚无标签/范围/实时预览对话框，当前走自动识别 + 任务列表 | 「图库抓取」对话框：`gallery-dl -g --range` 枚举直链 ≤5000 → 勾选 → 入队（范围 + 勾选 + 目的目录）；2026-12-28 实测 PASS：safebooru 标签搜索 `--range 1-10` 经 Core `ListGalleryUrlsAsync` 返回 10 条直链 | ❌ | P1 | Swift 原生 |
 | G8 | 原生 HLS/DASH | 无（走 yt-dlp） | 有（Siphon 优势） | 有（`StreamingEngine` 原生 HLS/DASH） | ✅ 保留 | — | — |
 
 ### H. Torrent（15 项）
@@ -226,7 +226,7 @@
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | `LoopbackApiServer` REST + Bearer + `IdempotencyStore` + `/schema` 版本化契约 | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | 7 个：add_download / list_tasks / pause_task / resume_task / remove_task / start_queue / stop_queue（`McpServer`） | ✅ | — | `MCPServer.swift` |
 | L5 | MCP server card | `/.well-known/mcp/server-card.json` | 已有（17802，免鉴权静态元数据） | 有 | ✅ | — | `MCPServer.processServerCard` |
-| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码（存根已删：无证书生成、端点无鉴权） | HTTPS 控制台（错峰端口 17803）：自签证书 + SHA-256 指纹展示 + 配对码 + 设备绑定（403 防爆破）+ 单页 Web app；二维码缺 | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
+| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码（存根已删：无证书生成、端点无鉴权） | HTTPS 控制台（错峰端口 17803）：自签证书 + SHA-256 指纹展示 + 配对码 + 设备绑定（403 防爆破）+ 单页 Web app + **配对二维码**：`?code=` 配对地址生成 QR（设置页网格渲染 + serve 控制台 Unicode 半块打印 + Web 页 ?code= 自动配对）；编码器经 OpenCV/zbar 双解码器真机验证（v3/v4/v6 全部解回原文） | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
 | L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | `serve`/`headless`：CLI 进程内组装与主窗口相同的 Core 栈，无界面常驻本地 REST (17801) + MCP（`--no-mcp`/`--no-click-n-load` 可关） | ❌ | P2 | 可选做（macOS 场景弱） |
 | L8 | 服务器环境变量 | `MDM_DATA_DIR` 等 | `SIPHON_DATA_DIR` 已有 | `SIPHON_DATA_DIR` 已有 | ✅ | — | — |
 | L9 | 手机/远程页面 | 自带 Web app | 无 | `RemoteControl` 内置单页 Web app（任务列表/添加/暂停/恢复/移除，Bearer token 鉴权，页面展示 TLS 指纹） | ❌ | P1 | 见 L6 |

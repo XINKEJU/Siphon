@@ -481,7 +481,14 @@ public sealed partial class LoopbackApiServer : IDisposable{
             switch (path)
             {
                 case "/pause": _manager.Pause(id); break;
-                case "/resume": _manager.Resume(id); break;
+                // L13：resume 可带 checksum 换上新的校验和；不带则保持任务原值，带空串则清除。
+                case "/resume":
+                {
+                    JsonNode? checksumNode = null;
+                    var hasChecksum = (json as JsonObject) is { } body && body.TryGetPropertyValue("checksum", out checksumNode);
+                    _manager.Resume(id, hasChecksum ? checksumNode?.ToString() : null);
+                    break;
+                }
                 case "/remove": _manager.Remove(id); break;
             }
 
@@ -650,6 +657,18 @@ public sealed partial class LoopbackApiServer : IDisposable{
             if (json["resolveSiteLinks"] is not null)
             {
                 _manager.SetResolveSiteLinks(GetBool(json, "resolveSiteLinks"));
+            }
+
+            if (json["saveTorrentLinksAsFiles"] is not null)
+            {
+                _manager.SetSaveTorrentLinksAsFiles(GetBool(json, "saveTorrentLinksAsFiles"));
+            }
+
+            if (json["openProgressWindowOnStart"] is not null || json["progressWindowStartMinimized"] is not null)
+            {
+                _manager.SetProgressWindowBehavior(
+                    json["openProgressWindowOnStart"] is null ? _manager.Config.OpenProgressWindowOnStart : GetBool(json, "openProgressWindowOnStart"),
+                    json["progressWindowStartMinimized"] is null ? _manager.Config.ProgressWindowStartMinimized : GetBool(json, "progressWindowStartMinimized"));
             }
 
             if (json["mirrorFailoverEnabled"] is not null || json["mirrorAttemptTimeoutSeconds"] is not null)

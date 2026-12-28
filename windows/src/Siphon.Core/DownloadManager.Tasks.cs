@@ -40,6 +40,14 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
 
         var protocol = TaskNaming.DetectProtocol(source);
+        // F12：默认 .torrent 链接交给 aria2 取元数据后下载内容；用户打开「存为普通文件」后，
+        // 没有显式指定引擎的 http(s) 链接按普通下载处理，落盘的就是 .torrent 文件本身。
+        if (Config.SaveTorrentLinksAsFiles && protocol == "torrent" && options.Engine is null
+            && Uri.TryCreate(source, UriKind.Absolute, out var torrentUri)
+            && torrentUri.Scheme is "http" or "https")
+        {
+            protocol = torrentUri.Scheme.ToLowerInvariant();
+        }
         // C2：没有显式指定目录时，优先使用分类独立保存目录。
         var categoryDir = string.IsNullOrWhiteSpace(options.Category) ? null
             : Config.CategoryDirectories.TryGetValue(options.Category.Trim(), out var configured) ? configured : null;
@@ -241,7 +249,11 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         RaiseChanged();
         SaveSoon();
     }
-    public void Resume(Guid id)
+    /// <summary>
+    /// 继续下载。L13：<paramref name="checksum"/> 非 null 时同时换上新的校验和（空串 = 清除）——
+    /// 链接失效后重新拿到文件时，用新的 alg:hex 约束续传结果。
+    /// </summary>
+    public void Resume(Guid id, string? checksum = null)
     {
         CancellationTokenSource? retry = null;
         lock (_gate)
@@ -255,6 +267,11 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             if (task.State == DownloadState.Complete)
             {
                 task.CompletedAt = null;
+            }
+
+            if (checksum is not null)
+            {
+                task.Checksum = string.IsNullOrWhiteSpace(checksum) ? null : checksum.Trim();
             }
 
             _checksumFailed.Remove(id);

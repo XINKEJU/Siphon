@@ -134,14 +134,24 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         RaiseChanged();
     }
-    /// <summary>D11：归档自动解压、密码与自定义 7z 路径。</summary>
-    public void SetArchiveSettings(bool autoExtract, string? password, string? sevenZipPath)
+    /// <summary>D11：归档自动解压、密码（主密码 + 密码列表）与自定义 7z 路径。</summary>
+    public void SetArchiveSettings(bool autoExtract, string? password, string? sevenZipPath,
+        IEnumerable<string>? passwordList = null)
     {
         lock (_gate)
         {
             Config.AutoExtractArchives = autoExtract;
             Config.ArchivePassword = password ?? "";
             Config.SevenZipPath = (sevenZipPath ?? "").Trim();
+            if (passwordList is not null)
+            {
+                Config.ArchivePasswords = passwordList
+                    .Select(p => (p ?? "").Trim())
+                    .Where(p => p.Length > 0)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+            }
+
             Config.Save();
         }
 
@@ -461,6 +471,42 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         RaiseChanged();
     }
+
+    /// <summary>F12：.torrent 链接是否作为普通文件下载（只影响新建任务）。</summary>
+    public void SetSaveTorrentLinksAsFiles(bool enabled)
+    {
+        if (Config.SaveTorrentLinksAsFiles == enabled)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            Config.SaveTorrentLinksAsFiles = enabled;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>D14：进度窗口的自动打开与最小化启动。</summary>
+    public void SetProgressWindowBehavior(bool openOnStart, bool startMinimized)
+    {
+        if (Config.OpenProgressWindowOnStart == openOnStart && Config.ProgressWindowStartMinimized == startMinimized)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            Config.OpenProgressWindowOnStart = openOnStart;
+            Config.ProgressWindowStartMinimized = startMinimized;
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
     /// <summary>G09：站点直链解析开关（关闭后分享链接不再尝试换直链）。</summary>
     public void SetResolveSiteLinks(bool enabled)
     {

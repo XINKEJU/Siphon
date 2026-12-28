@@ -42,7 +42,7 @@ internal static class Program
                 case "pause":
                 case "stop": await Action("pause", args[1..]); break;
                 case "resume":
-                case "start": await Action("resume", args[1..]); break;
+                case "start": await Resume(args[1..]); break;
                 case "priority": await Priority(args[1..]); break;
                 case "pause-all": await Simple("pause-all"); break;
                 case "resume-all": await Simple("resume-all"); break;
@@ -110,7 +110,7 @@ internal static class Program
               get <id> | info <id>
               status
               pause <id> | stop <id>
-              resume <id> | start <id>
+              resume <id> [--checksum <alg:hex>] | start <id>
               priority <id> <n>
               pause-all | resume-all
               remove <id> | delete <id>
@@ -265,6 +265,23 @@ internal static class Program
     {
         var id = RequireId(args);
         await Post($"/{name}", new JsonObject { ["id"] = id });
+        Console.WriteLine("ok");
+    }
+
+    /// <summary>L13：resume 可换校验和（--checksum），其余写法与 add 一致。</summary>
+    private static async Task Resume(string[] args)
+    {
+        var id = RequireId(args);
+        var payload = new JsonObject { ["id"] = id };
+        for (var i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--checksum" when i + 1 < args.Length: payload["checksum"] = args[++i]; break;
+            }
+        }
+
+        await Post("/resume", payload);
         Console.WriteLine("ok");
     }
 

@@ -75,13 +75,26 @@ public sealed partial class TaskProgressWindow : Window
         Closed += (_, _) => _timer.Stop();
     }
 
-    public void ShowFor(Guid taskId)
+    /// <summary>D14：<paramref name="startMinimized"/> 为 true 时最小化启动——显示但不激活，用户从任务栏点开再看。</summary>
+    public void ShowFor(Guid taskId, bool startMinimized = false)
     {
         _taskId = taskId;
         Refresh();
+        if (startMinimized)
+        {
+            AppWindow.Show(false);
+            ShowWindow(Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id), SW_SHOWMINNOACTIVE);
+            return;
+        }
+
         AppWindow.Show();
         Activate();
     }
+
+    private const int SW_SHOWMINNOACTIVE = 7;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     private static void BuildInfoRows(Panel host, IReadOnlyList<string> labels, List<TextBlock> values)
     {

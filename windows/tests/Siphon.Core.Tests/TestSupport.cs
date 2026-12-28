@@ -179,6 +179,25 @@ public static class Assert
         throw new AssertionException(message ?? $"期望抛出 {typeof(T).Name}，实际没有抛出");
     }
 
+    public static async Task<T> ThrowsAsync<T>(Func<Task> action, string? message = null) where T : Exception
+    {
+        try
+        {
+            await action().ConfigureAwait(false);
+        }
+        catch (T ex)
+        {
+            return ex;
+        }
+        catch (Exception ex)
+        {
+            throw new AssertionException(
+                message ?? $"期望抛出 {typeof(T).Name}，实际抛出 {ex.GetType().Name}: {ex.Message}");
+        }
+
+        throw new AssertionException(message ?? $"期望抛出 {typeof(T).Name}，实际没有抛出");
+    }
+
     private static string Format(object? value) => value switch
     {
         null => "null",

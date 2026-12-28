@@ -84,6 +84,9 @@ public sealed partial class MainWindow : Window{
         var snapshots = _manager.GetSnapshot();
         var seen = new HashSet<Guid>(snapshots.Count);
 
+        // D14：先于列表刷新处理自动打开，窗口开关只依赖任务状态，不依赖行对象。
+        AutoOpenProgressWindows();
+
         foreach (var snapshot in snapshots)
         {
             seen.Add(snapshot.Id);
@@ -146,7 +149,9 @@ public sealed partial class MainWindow : Window{
             return;
         }
 
-        ShowMiniWindow(added[^1].Id, peek: false, armAutoHide: true);
+        // A18：用户正在播放或演示时，下载小窗先排队，状态解除后再弹。
+        (_popupHold ??= new PopupHold(DispatcherQueue))
+            .ShowOrHold(() => ShowMiniWindow(added[^1].Id, peek: false, armAutoHide: true));
     }
     /// <summary>托盘悬停提示与下载面板的实时内容。</summary>
     private void UpdateTrayStatus(IReadOnlyList<DownloadTask> snapshots)

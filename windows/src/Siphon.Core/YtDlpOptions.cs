@@ -5,8 +5,8 @@ using System.Text.Json.Serialization;
 namespace Siphon.Core;
 
 /// <summary>
-/// G2/G4：视频下载的扩展选项——画质档位、字幕、章节/片段、直播录制。
-/// 序列化为 JSON 存在 <see cref="DownloadTask.YtDlpOptions"/> 上，由
+/// G2/G4/G9/G10：视频下载的扩展选项——画质档位、字幕、章节/片段、直播录制、
+/// 仅字幕、音轨语言。序列化为 JSON 存在 <see cref="DownloadTask.YtDlpOptions"/> 上，由
 /// ExternalToolEngine 在启动 yt-dlp 时展开成命令行参数；与 rust 端
 /// YtDlpRequest（format / concurrent_fragments）语义对齐。
 /// </summary>
@@ -17,6 +17,12 @@ public sealed record YtDlpTaskOptions
 
     /// <summary>字幕语言：null=不下载；"all"=全部；逗号分隔语言码。</summary>
     public string? SubsLang { get; set; }
+
+    /// <summary>G9：只下载字幕（--skip-download），不下载视频本体；字幕语言为空时取全部可用字幕。</summary>
+    public bool SubsOnly { get; set; }
+
+    /// <summary>G10：音轨语言偏好（如 "zh" / "en"）；有该语言音轨时优先，没有则回退任意音轨。</summary>
+    public string? AudioLang { get; set; }
 
     /// <summary>字幕下载后嵌入视频容器（需要 ffmpeg）。</summary>
     public bool EmbedSubs { get; set; }
@@ -61,11 +67,20 @@ public sealed record YtDlpTaskOptions
 public static class YtDlpOptionsBuilder
 {
     /// <summary>画质档位 → -f 选择器；与 macOS 的档位语义一致（bestvideo[height<=H]+bestaudio 兜底 best）。</summary>
-    public static string? FormatSelector(string? quality)
+    public static string? FormatSelector(string? quality) => FormatSelector(quality, null);
+
+    /// <summary>
+    /// 画质档位 + 音轨语言 → -f 选择器。音轨语言只作用于档位画质（含"最佳"）：
+    /// 先要该语言的音轨，没有再回退任意音轨；手写的 -f 表达式无法安全合并，原样透传。
+    /// </summary>
+    public static string? FormatSelector(string? quality, string? audioLang)
     {
-        if (string.IsNullOrWhiteSpace(quality) || quality.Trim() is "best" or "" or "auto")
+        var lang = NormalizeLanguage(audioLang);
+        if (string.IsNullOrWhiteSpace(quality) || quality.Trim() is "best" or "auto")
         {
-            return null;
+            return lang is null
+                ? null
+                : $"bestvideo+bestaudio[language~='^({lang})(-.*)?']/bestvideo+bestaudio/best";
         }
 
         var q = quality.Trim();
@@ -73,10 +88,27 @@ public static class YtDlpOptionsBuilder
         if (q.EndsWith("p", StringComparison.OrdinalIgnoreCase) && int.TryParse(q[..^1], out var h)
             || int.TryParse(q, out h))
         {
-            return $"bestvideo[height<={h}]+bestaudio/best[height<={h}]";
+            var video = $"bestvideo[height<={h}]";
+            var fallback = $"best[height<={h}]";
+            return lang is null
+                ? $"{video}+bestaudio/{fallback}"
+                : $"{video}+bestaudio[language~='^({lang})(-.*)?']/{video}+bestaudio/{fallback}";
         }
 
         return q;
+    }
+
+    /// <summary>音轨语言只保留 yt-dlp 过滤器能安全承接的字符；逗号分隔时取第一个语言码。</summary>
+    internal static string? NormalizeLanguage(string? audioLang)
+    {
+        if (string.IsNullOrWhiteSpace(audioLang))
+        {
+            return null;
+        }
+
+        var first = audioLang.Split(',')[0];
+        var code = new string(first.Trim().Where(c => char.IsAsciiLetterOrDigit(c) || c == '-').ToArray());
+        return code.Length is > 0 and <= 16 ? code : null;
     }
 
     /// <summary>
@@ -95,21 +127,35 @@ public static class YtDlpOptionsBuilder
         args.Add("--concurrent-fragments");
         args.Add("8");
 
-        if (FormatSelector(options.Quality) is { } format)
+        if (FormatSelector(options.Quality, options.AudioLang) is { } format)
         {
             args.Add("-f");
             args.Add(format);
         }
 
-        if (!string.IsNullOrWhiteSpace(options.SubsLang))
+        // G9：只下字幕时字幕语言为空取全部；没有视频本体，嵌入无意义。
+        var subsLang = options.SubsLang?.Trim();
+        if (options.SubsOnly && string.IsNullOrEmpty(subsLang))
+        {
+            subsLang = "all";
+        }
+
+        if (!string.IsNullOrEmpty(subsLang))
         {
             args.Add("--write-subs");
             args.Add("--sub-langs");
-            args.Add(options.SubsLang.Trim());
-            if (options.EmbedSubs)
+            args.Add(subsLang);
+            if (options.EmbedSubs && !options.SubsOnly)
             {
                 args.Add("--embed-subs");
             }
+        }
+
+        if (options.SubsOnly)
+        {
+            // 字幕是独立的小文件，片段/直播选项对它没有意义，到此为止。
+            args.Add("--skip-download");
+            return args;
         }
 
         var sections = new List<string>();
@@ -186,7 +232,7 @@ public sealed class YtDlpOptionsService : IFeatureService
 {
     public string Name => "ytdlp-options";
 
-    public string Description => L10n.T("G2/G4：按画质/字幕/章节片段/直播选项生成 yt-dlp 参数");
+    public string Description => L10n.T("G2/G4/G9/G10：按画质/字幕/仅字幕/音轨语言/章节片段/直播选项生成 yt-dlp 参数");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -208,6 +254,8 @@ public sealed class YtDlpOptionsService : IFeatureService
         {
             Quality = Text(args, "quality"),
             SubsLang = Text(args, "subs"),
+            SubsOnly = FeatureResult.Bool(args, "subs-only"),
+            AudioLang = Text(args, "audio-lang"),
             EmbedSubs = FeatureResult.Bool(args, "embed-subs"),
             SectionStart = Text(args, "start"),
             SectionEnd = Text(args, "end"),
@@ -220,7 +268,7 @@ public sealed class YtDlpOptionsService : IFeatureService
         {
             ["options"] = JsonNode.Parse(options.ToJson()),
             ["args"] = new JsonArray(argv.Select(a => JsonValue.Create(a)).ToArray()),
-            ["format"] = YtDlpOptionsBuilder.FormatSelector(options.Quality)
+            ["format"] = YtDlpOptionsBuilder.FormatSelector(options.Quality, options.AudioLang)
         };
         return Task.FromResult(FeatureResult.Ok(fill => Merge(node, fill)));
     }

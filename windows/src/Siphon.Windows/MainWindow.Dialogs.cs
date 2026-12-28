@@ -846,8 +846,9 @@ public sealed partial class MainWindow : Window{
     /// <summary>
     /// B1：每任务独立进度窗口（Dictionary&lt;Guid, Window&gt;）。
     /// 同一任务复用已有窗口（切到该任务），不同任务各开各的；托盘/列表双击也走这里。
+    /// <paramref name="startMinimized"/> 只作用于新开的窗口（D14），已有窗口一律切到前台。
     /// </summary>
-    private void ShowProgressWindow(Guid taskId)
+    private void ShowProgressWindow(Guid taskId, bool startMinimized = false)
     {
         if (_manager is null)
         {
@@ -863,7 +864,34 @@ public sealed partial class MainWindow : Window{
         var window = new TaskProgressWindow(_manager, taskId, this);
         window.Closed += (_, _) => _progressWindows.Remove(taskId);
         _progressWindows[taskId] = window;
-        window.ShowFor(taskId);
+        window.ShowFor(taskId, startMinimized);
+    }
+
+    /// <summary>D14：每个任务每次运行只自动开一次进度窗；用户关掉后不再重开。</summary>
+    private readonly HashSet<Guid> _autoOpenedProgress = new();
+
+    /// <summary>A18：播放/演示时暂缓的弹窗队列，按需创建。</summary>
+    private PopupHold? _popupHold;
+
+    /// <summary>D14：任务进入下载态时按设置自动打开进度窗（可选最小化启动）；A18：播放/演示时先排队。</summary>
+    private void AutoOpenProgressWindows()
+    {
+        if (_manager is null || _closed || !_manager.Config.OpenProgressWindowOnStart)
+        {
+            return;
+        }
+
+        var minimized = _manager.Config.ProgressWindowStartMinimized;
+        foreach (var snapshot in _manager.GetSnapshot())
+        {
+            if (snapshot.State == DownloadState.Downloading && !_autoOpenedProgress.Contains(snapshot.Id)
+                && !_progressWindows.ContainsKey(snapshot.Id))
+            {
+                _autoOpenedProgress.Add(snapshot.Id);
+                var id = snapshot.Id;
+                (_popupHold ??= new PopupHold(DispatcherQueue)).ShowOrHold(() => ShowProgressWindow(id, minimized));
+            }
+        }
     }
     // P1：内置帮助文档（docs/*.md 离线渲染）。
     private void HelpDocs_Click(object sender, RoutedEventArgs e)

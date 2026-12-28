@@ -27,6 +27,12 @@ public sealed class ArchiveSecurityException : IOException
     public ArchiveSecurityException(string message) : base(message) { }
 }
 
+/// <summary>加密归档未提供密码（触发 D11 密码列表自动回退）。</summary>
+public sealed class ArchivePasswordRequiredException : IOException
+{
+    public ArchivePasswordRequiredException(string message) : base(message) { }
+}
+
 /// <summary>完整性测试结果。</summary>
 public sealed record ArchiveTestReport(bool Ok, IReadOnlyList<string> Errors, IReadOnlyList<string> Passed);
 
@@ -113,8 +119,93 @@ public sealed class ArchiveManager
         return combined;
     }
 
+    // MARK: - D11 密码列表
+
+    /// <summary>
+    /// D11 密码列表候选：显式密码优先，其次主密码（ArchivePassword），再按
+    /// ArchivePasswords 列表顺序；去重、去空白。
+    /// </summary>
+    internal static IReadOnlyList<string> GetCandidatePasswords(string? explicitPassword)
+    {
+        var config = SiphonConfig.Load();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<string>();
+        foreach (var candidate in new[] { explicitPassword, config.ArchivePassword }
+                     .Concat(config.ArchivePasswords))
+        {
+            var value = (candidate ?? "").Trim();
+            if (value.Length > 0 && seen.Add(value))
+            {
+                result.Add(value);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>判断文本是否可能由密码错误 / 加密归档引起（7z 与 BCL 输出口径；7z 输出恒为英文）。</summary>
+    private static bool LooksLikePasswordText(string text)
+    {
+        return text.Contains("Wrong password", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("Enter password", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("encrypted", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("AES", StringComparison.Ordinal);
+    }
+
+    private static bool LooksLikePasswordError(Exception ex)
+        => ex is ArchivePasswordRequiredException || LooksLikePasswordText(ex.Message);
+
+    /// <summary>
+    /// 密码列表回退：显式/主密码失败后按 ArchivePasswords 顺序重试，
+    /// 全部失败时抛出原始异常。
+    /// </summary>
+    private static async Task<T> WithPasswordCandidatesAsync<T>(
+        Func<string?, CancellationToken, Task<T>> action,
+        string? explicitPassword, Exception original, CancellationToken ct)
+    {
+        var candidates = GetCandidatePasswords(explicitPassword);
+        if (candidates.Count > 0)
+        {
+            SiphonLog.Info(L10n.T("归档需要密码，按密码列表尝试（{0} 个候选）", candidates.Count));
+        }
+
+        var tried = new HashSet<string>(StringComparer.Ordinal) { explicitPassword ?? "" };
+        foreach (var candidate in candidates)
+        {
+            if (!tried.Add(candidate))
+            {
+                continue;
+            }
+
+            try
+            {
+                return await action(candidate, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (LooksLikePasswordError(ex))
+            {
+                continue;
+            }
+        }
+
+        throw original;
+    }
+
     /// <summary>列出归档条目。</summary>
     public static async Task<IReadOnlyList<ArchiveEntryInfo>> ListAsync(string path, string? password = null, CancellationToken ct = default)
+    {
+        try
+        {
+            return await ListCoreAsync(path, password, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (LooksLikePasswordError(ex))
+        {
+            return await WithPasswordCandidatesAsync(
+                (p, token) => ListCoreAsync(path, p, token), password, ex, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<IReadOnlyList<ArchiveEntryInfo>> ListCoreAsync(
+        string path, string? password, CancellationToken ct)
     {
         EnsureFile(path);
         switch (KindOf(path))
@@ -133,9 +224,25 @@ public sealed class ArchiveManager
 
     /// <summary>
     /// 解压。zip / 未压缩的 tar / tar.gz 使用 BCL；7z / rar / tar.bz2 / tar.xz 使用外部工具。
+    /// 密码错误时按 D11 密码列表（主密码 + ArchivePasswords）顺序自动重试。
     /// </summary>
     public static async Task<IReadOnlyList<string>> ExtractAsync(
         string path, string destination, string? password = null, CancellationToken ct = default)
+    {
+        try
+        {
+            return await ExtractCoreAsync(path, destination, password, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (LooksLikePasswordError(ex))
+        {
+            return await WithPasswordCandidatesAsync(
+                (p, token) => ExtractCoreAsync(path, destination, p, token), password, ex, ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> ExtractCoreAsync(
+        string path, string destination, string? password, CancellationToken ct)
     {
         EnsureFile(path);
         var kind = KindOf(path);
@@ -165,6 +272,20 @@ public sealed class ArchiveManager
         switch (kind)
         {
             case ArchiveKind.Zip:
+                if (ZipHasEncryptedEntries(path))
+                {
+                    if (string.IsNullOrWhiteSpace(password))
+                    {
+                        // 专用异常触发外层按密码列表自动重试。
+                        throw new ArchivePasswordRequiredException(L10n.T("加密归档：未提供密码"));
+                    }
+
+                    // BCL 读加密条目不报错、只产出垃圾字节，加密 zip 统一交给 7z 解密。
+                    await SevenExtractAsync(path, destination, password, "x", ct).ConfigureAwait(false);
+                    written.AddRange(EnumerateFiles(destination));
+                    break;
+                }
+
                 await ExtractZipAsync(path, destination, password, written, ct).ConfigureAwait(false);
                 break;
             case ArchiveKind.Tar:
@@ -178,6 +299,78 @@ public sealed class ArchiveManager
         }
 
         return written;
+    }
+
+    private static async Task<ArchiveTestReport> TestSevenReportAsync(string path, string? password, CancellationToken ct)
+    {
+        var sevenErrors = await SevenTestAsync(path, password, ct).ConfigureAwait(false);
+        return new ArchiveTestReport(sevenErrors.Count == 0, sevenErrors, Array.Empty<string>());
+    }
+
+    /// <summary>
+    /// 检查 zip 中央目录条目的 general-purpose flag bit0（加密标志）。
+    /// BCL 不暴露该标志且读加密条目时不报错、只产出垃圾字节，必须自行检测。
+    /// </summary>
+    internal static bool ZipHasEncryptedEntries(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = new BinaryReader(stream);
+            while (stream.Length - stream.Position >= 46)
+            {
+                var sig = reader.ReadUInt32();
+                if (sig != 0x02014b50u)
+                {
+                    stream.Seek(-3, SeekOrigin.Current);
+                    continue;
+                }
+
+                stream.Seek(4, SeekOrigin.Current); // version made by + version needed
+                var flags = reader.ReadUInt16();
+                if ((flags & 1) != 0)
+                {
+                    return true;
+                }
+
+                stream.Seek(18, SeekOrigin.Current); // method/time/date/crc/sizes
+                var nameLen = reader.ReadUInt16();
+                var extraLen = reader.ReadUInt16();
+                var commentLen = reader.ReadUInt16();
+                stream.Seek(12 + nameLen + extraLen + commentLen, SeekOrigin.Current);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OutOfMemoryException)
+        {
+            // 结构读不出来时按非加密处理，交给后续解压逻辑给明确报错。
+        }
+
+        return false;
+    }
+
+    /// <summary>加密 zip 的测试统一走 7z（BCL 校验对加密条目会假通过）；无候选密码时明确报错。</summary>
+    private static async Task<ArchiveTestReport> TestEncryptedZipAsync(string path, string? password, CancellationToken ct)
+    {
+        var candidates = GetCandidatePasswords(password);
+        var lastErrors = new List<string>();
+        foreach (var candidate in candidates)
+        {
+            var sevenErrors = await SevenTestAsync(path, candidate, ct).ConfigureAwait(false);
+            if (sevenErrors.Count == 0)
+            {
+                return new ArchiveTestReport(true, Array.Empty<string>(),
+                    new[] { L10n.T("7z 加密项校验通过") });
+            }
+
+            lastErrors.AddRange(sevenErrors);
+        }
+
+        if (candidates.Count == 0)
+        {
+            lastErrors.Add(L10n.T("加密归档：未提供密码（请在选项 → 归档设置密码或密码列表）"));
+        }
+
+        return new ArchiveTestReport(false, lastErrors, Array.Empty<string>());
     }
 
     /// <summary>zip 逐项读取校验 CRC；其它格式调用 7z t。</summary>
@@ -197,6 +390,11 @@ public sealed class ArchiveManager
                 return new ArchiveTestReport(false, new[] { reason }, Array.Empty<string>());
             }
 
+            if (ZipHasEncryptedEntries(path))
+            {
+                return await TestEncryptedZipAsync(path, password, ct).ConfigureAwait(false);
+            }
+
             foreach (var entry in archive.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -213,13 +411,19 @@ public sealed class ArchiveManager
                 }
             }
 
-            if (errors.Count > 0 && !string.IsNullOrWhiteSpace(password))
+            if (errors.Count > 0 &&
+                (LooksLikePasswordText(string.Join('\n', errors)) || !string.IsNullOrWhiteSpace(password)))
             {
-                var sevenErrors = await SevenTestAsync(path, password, ct).ConfigureAwait(false);
-                if (sevenErrors.Count == 0)
+                // 加密 zip 的逐项校验交给 7z：先显式/主密码，再按密码列表顺序尝试。
+                foreach (var candidate in GetCandidatePasswords(password))
                 {
-                    errors.Clear();
-                    passed.Add(L10n.T("7z 加密项校验通过"));
+                    var sevenErrors = await SevenTestAsync(path, candidate, ct).ConfigureAwait(false);
+                    if (sevenErrors.Count == 0)
+                    {
+                        errors.Clear();
+                        passed.Add(L10n.T("7z 加密项校验通过"));
+                        break;
+                    }
                 }
             }
 
@@ -229,6 +433,20 @@ public sealed class ArchiveManager
         if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar)
         {
             var sevenErrors = await SevenTestAsync(path, password, ct).ConfigureAwait(false);
+            if (sevenErrors.Count > 0 && LooksLikePasswordText(string.Join('\n', sevenErrors)))
+            {
+                try
+                {
+                    return await WithPasswordCandidatesAsync(
+                        (p, token) => TestSevenReportAsync(path, p, token), password,
+                        new IOException(string.Join('\n', sevenErrors)), ct).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    // 全部候选密码失败，回退到原始失败报告。
+                }
+            }
+
             return new ArchiveTestReport(sevenErrors.Count == 0, sevenErrors, Array.Empty<string>());
         }
 

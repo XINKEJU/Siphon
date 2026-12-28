@@ -231,10 +231,13 @@ public sealed class McpServer : IDisposable
         }
     };
 
-    /// <summary>跨平台 MCP 工具名清单（与 macOS MCPServer.swift / Rust mcp.rs 一致）。</summary>
+    /// <summary>
+    /// 跨平台 MCP 工具名清单（与 macOS MCPServer.swift / Rust mcp.rs 一致），
+    /// 外加 MDM 0.6.1 的第 8 个工具 <c>download_video</c>（macOS / Rust 待跟进）。
+    /// </summary>
     public static readonly string[] ToolNames =
     {
-        "add_download", "list_tasks", "pause_task", "resume_task", "remove_task",
+        "add_download", "download_video", "list_tasks", "pause_task", "resume_task", "remove_task",
         "start_queue", "stop_queue"
     };
 
@@ -247,6 +250,20 @@ public sealed class McpServer : IDisposable
                 ("name", "string", L10n.T("文件名，可省略"), false),
                 ("dir", "string", L10n.T("保存目录，可省略"), false),
                 ("category", "string", L10n.T("分类键，可省略"), false),
+                ("queue", "string", L10n.T("队列名，可省略"), false))),
+            Tool("download_video", L10n.T("把视频页交给 yt-dlp 引擎下载，可指定画质、字幕、音轨语言、片段与直播录制。"), Schema(
+                ("url", "string", L10n.T("视频页地址"), true),
+                ("quality", "string", L10n.T("画质档位：best / 2160p / 1440p / 1080p / 720p / 480p，或手写的 -f 表达式"), false),
+                ("subs", "string", L10n.T("字幕语言码，逗号分隔；all=全部"), false),
+                ("subs_only", "boolean", L10n.T("只下载字幕，不下载视频"), false),
+                ("embed_subs", "boolean", L10n.T("把字幕嵌入视频（需 ffmpeg）"), false),
+                ("audio_lang", "string", L10n.T("音轨语言偏好，如 zh / en"), false),
+                ("section_start", "string", L10n.T("片段起点（HH:MM:SS 或秒）"), false),
+                ("section_end", "string", L10n.T("片段终点"), false),
+                ("chapters", "string", L10n.T("章节关键字，逗号分隔"), false),
+                ("live", "boolean", L10n.T("直播录制"), false),
+                ("name", "string", L10n.T("文件名，可省略"), false),
+                ("dir", "string", L10n.T("保存目录，可省略"), false),
                 ("queue", "string", L10n.T("队列名，可省略"), false))),
             Tool("list_tasks", L10n.T("列出全部下载任务及其状态、进度与速度。"), Schema(
                 ("state", "string", L10n.T("按状态筛选"), false),
@@ -370,6 +387,48 @@ public sealed class McpServer : IDisposable
                 break;
             }
 
+            case "download_video":
+            {
+                // L12：视频页直接按参数建成 yt-dlp 任务。服务端没有界面，所以不等同 MDM 的
+                // "打开 Download video 窗口"，而是把窗口里的选项都做成参数。
+                var url = Str(arguments, "url");
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    throw new ArgumentException(L10n.T("缺少 url"));
+                }
+
+                var options = new YtDlpTaskOptions
+                {
+                    Quality = Str(arguments, "quality"),
+                    SubsLang = Str(arguments, "subs"),
+                    SubsOnly = Flag(arguments, "subs_only"),
+                    EmbedSubs = Flag(arguments, "embed_subs"),
+                    AudioLang = Str(arguments, "audio_lang"),
+                    SectionStart = Str(arguments, "section_start"),
+                    SectionEnd = Str(arguments, "section_end"),
+                    Chapters = Str(arguments, "chapters"),
+                    Live = Flag(arguments, "live")
+                };
+                var task = _manager.Add(url, new AddOptions
+                {
+                    Name = Str(arguments, "name"),
+                    Directory = Str(arguments, "dir"),
+                    Category = Str(arguments, "category"),
+                    Queue = Str(arguments, "queue"),
+                    Engine = "ytdlp",
+                    YtDlpOptions = options.ToJson()
+                });
+                var argv = YtDlpOptionsBuilder.BuildArguments(options);
+                payload = new JsonObject
+                {
+                    ["id"] = task.Id.ToString(),
+                    ["name"] = task.Name,
+                    ["destination"] = task.Destination,
+                    ["args"] = new JsonArray(argv.Select(a => (JsonNode)JsonValue.Create(a)).ToArray())
+                };
+                break;
+            }
+
             case "pause_task":
                 _manager.Pause(RequireId(arguments));
                 payload = new JsonObject { ["ok"] = true };
@@ -482,6 +541,22 @@ public sealed class McpServer : IDisposable
 
     private static string Str(JsonObject node, string name)
         => node[name]?.ToString() ?? "";
+
+    /// <summary>MCP 客户端对布尔参数的写法不统一：接受 true / "true" / "1"。</summary>
+    private static bool Flag(JsonObject node, string name)
+    {
+        if (node[name] is not JsonValue value)
+        {
+            return false;
+        }
+
+        if (value.TryGetValue<bool>(out var flag))
+        {
+            return flag;
+        }
+
+        return value.TryGetValue<string>(out var text) && text.Trim() is "true" or "1";
+    }
 
     private static Guid RequireId(JsonObject node)
     {

@@ -757,6 +757,13 @@ public sealed partial class OptionsWindow : Window{
             Text = _manager.Config.ArchivePassword,
             PlaceholderText = L10n.T("归档密码（无密码可留空）")
         };
+        var passwordListBox = new TextBox
+        {
+            AcceptsReturn = true,
+            Height = 96,
+            Text = string.Join(Environment.NewLine, _manager.Config.ArchivePasswords),
+            PlaceholderText = L10n.T("密码列表，每行一个；解压或校验遇密码错误时按顺序自动尝试")
+        };
         var sevenZipBox = new TextBox
         {
             Text = _manager.Config.SevenZipPath,
@@ -769,7 +776,8 @@ public sealed partial class OptionsWindow : Window{
         };
         apply.Click += (_, _) =>
         {
-            _manager.SetArchiveSettings(autoToggle.IsOn, passwordBox.Text, sevenZipBox.Text.Trim());
+            _manager.SetArchiveSettings(autoToggle.IsOn, passwordBox.Text, sevenZipBox.Text.Trim(),
+                passwordListBox.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
             StatusText.Text = L10n.T("归档设置已保存并生效");
         };
 
@@ -777,6 +785,7 @@ public sealed partial class OptionsWindow : Window{
         PagePanel.Children.Add(Card(
             autoToggle,
             Field(L10n.T("归档密码"), passwordBox),
+            Field(L10n.T("归档密码列表"), passwordListBox),
             Field(L10n.T("7z 路径"), sevenZipBox),
             apply,
             InfoLine(sevenZip is null
@@ -1171,8 +1180,9 @@ public sealed partial class OptionsWindow : Window{
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         };
         var fingerText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 11, IsTextSelectionEnabled = true };
-
         var deviceList = new StackPanel { Spacing = 6 };
+        var qrHolder = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var qrUrlText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 11, IsTextSelectionEnabled = true };
 
         void Refresh()
         {
@@ -1224,6 +1234,30 @@ public sealed partial class OptionsWindow : Window{
                     ? L10n.T("配对码已过期，点「重新生成配对码」。")
                     : "";
             fingerText.Text = current.Fingerprint.Length > 0 ? L10n.T("证书指纹：{0}", current.Fingerprint) : "";
+
+            qrHolder.Children.Clear();
+            qrUrlText.Text = "";
+            if (current.Running && !string.IsNullOrEmpty(current.PairCode))
+            {
+                var pairUrl = current.Url.TrimEnd('/') + "/?code=" + current.PairCode;
+                try
+                {
+                    qrHolder.Children.Add(BuildQrView(QrEncoder.Encode(pairUrl)));
+                    qrHolder.Children.Add(new TextBlock
+                    {
+                        Text = L10n.T("手机相机扫描后自动打开页面并提交配对码。"),
+                        FontSize = 11,
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxWidth = 320,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    qrUrlText.Text = pairUrl;
+                }
+                catch
+                {
+                    // 二维码渲染失败时保持只有文本配对码可用。
+                }
+            }
         }
 
         var toggle = new ToggleSwitch { Header = L10n.T("启用远程控制"), IsOn = status.Running };
@@ -1307,6 +1341,8 @@ public sealed partial class OptionsWindow : Window{
             stateText,
             urlText,
             pairText,
+            qrHolder,
+            qrUrlText,
             fingerText));
 
         PagePanel.Children.Add(Card(
@@ -1320,6 +1356,40 @@ public sealed partial class OptionsWindow : Window{
             InfoLine(L10n.T("也可以用 CLI 启动：siphon feature remote-start --port 17803"))));
 
         Refresh();
+    }
+
+    /// <summary>L6：把 QR 矩阵渲染成 WinUI 网格（深色模块 = 黑色格子，白底保证可扫）。</summary>
+    private static FrameworkElement BuildQrView(QrCodeMatrix matrix, double moduleSize = 6)
+    {
+        var grid = new Grid
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        for (var i = 0; i < matrix.Size; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(moduleSize) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(moduleSize) });
+        }
+
+        var dark = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black);
+        for (var y = 0; y < matrix.Size; y++)
+        {
+            for (var x = 0; x < matrix.Size; x++)
+            {
+                if (!matrix.GetModule(x, y))
+                {
+                    continue;
+                }
+
+                var cell = new Border { Background = dark };
+                Grid.SetRow(cell, y);
+                Grid.SetColumn(cell, x);
+                grid.Children.Add(cell);
+            }
+        }
+
+        return grid;
     }
 
     // ------------------------------------------------------------------

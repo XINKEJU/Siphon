@@ -486,6 +486,18 @@ public sealed class SiphonConfig
     public bool ResolveSiteLinks { get; set; } = true;
 
     /// <summary>
+    /// F12：把 http(s) 的 .torrent 链接当作普通文件下载，而不是交给 aria2 做元数据下载。
+    /// 默认关（与 MDM 一致）；只影响没有显式指定引擎的新任务，magnet: 与本地 .torrent 文件不受影响。
+    /// </summary>
+    public bool SaveTorrentLinksAsFiles { get; set; }
+
+    /// <summary>D14：任务开始下载时自动为它打开进度窗口（每个任务每次运行只开一次，用户关掉后不再重开）。</summary>
+    public bool OpenProgressWindowOnStart { get; set; }
+
+    /// <summary>D14：自动打开的进度窗口以最小化方式出现，不抢前台。</summary>
+    public bool ProgressWindowStartMinimized { get; set; }
+
+    /// <summary>
     /// B2：HTTP(S) 是否默认走多段并发引擎（对齐 macOS HTTPDownloadEngine 的
     /// work-stealing / 慢段抢占）。默认 false：native 单流引擎具备断点续传、
     /// 限速、按任务代理、Digest 等完整能力；开启后新任务走分段引擎，
@@ -515,6 +527,12 @@ public sealed class SiphonConfig
 
     /// <summary>D11：自动解压/校验归档时使用的密码（可留空）。</summary>
     public string ArchivePassword { get; set; } = "";
+
+    /// <summary>
+    /// D11 密码列表：解压/校验遇「密码错误/加密归档」时按顺序自动尝试。
+    /// 与 ArchivePassword（主密码，作为首选候选）互补；均为明文存于 config.json。
+    /// </summary>
+    public List<string> ArchivePasswords { get; set; } = new();
 
     /// <summary>D11：自定义 7z.exe 路径；留空则从 PATH 与 Program Files 自动查找。</summary>
     public string SevenZipPath { get; set; } = "";

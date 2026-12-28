@@ -1089,6 +1089,8 @@ zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现�
 归档密码	Archive password
 归档密码（可留空）	Archive password (may be empty)
 归档密码（无密码可留空）	Archive password (leave empty if none)
+归档密码列表	Archive password list
+归档需要密码，按密码列表尝试（{0} 个候选）	Archive needs a password; trying the password list ({0} candidates)
 归档工具	Archive tool
 归档文件不存在：{0}	Archive file does not exist: {0}
 归档条目包含控制字符	Archive entry contains control characters
@@ -1096,6 +1098,9 @@ zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现�
 归档条目越界：{0}	Archive entry out of range: {0}
 归档设置已保存并生效	Archive settings saved and applied
 归档路径	Archive path
+加密归档：未提供密码	Encrypted archive: no password provided
+加密归档：未提供密码（请在选项 → 归档设置密码或密码列表）	Encrypted archive: no password configured (set a password or password list in Options → Archives)
+密码列表，每行一个；解压或校验遇密码错误时按顺序自动尝试	Password list, one per line; tried in order when extraction or verification hits a password error
 当前下载目录：{0}	Current download directory: {0}
 当前不限速，点击设置全局限速	No speed limit now; click to set a global limit
 当前令牌	Current token
@@ -1124,6 +1129,7 @@ zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现�
 所有下载已结束，{0}将在倒计时结束后执行。	All downloads finished; {0} will run after the countdown.
 所有设置写入 config.json，对之后添加的任务立即生效。	All settings are written to config.json and apply immediately to tasks added afterwards.
 手动	Manual
+手机相机扫描后自动打开页面并提交配对码。	Scan with your phone camera to open the page and submit the pairing code automatically.
 手动代理配置无效：{0}	Invalid manual proxy configuration: {0}
 手动代理需要填写主机与有效端口（1–65535）。	Manual proxy needs a host and a valid port (1–65535).
 手动代理（HTTP / SOCKS5）	Manual proxy (HTTP / SOCKS5)

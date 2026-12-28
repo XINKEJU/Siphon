@@ -132,6 +132,17 @@ public sealed class RemoteControlServer : IAsyncDisposable
         Console.WriteLine($"[Siphon Remote] HTTPS: https://{GetLocalAddress()}:{port}/");
         Console.WriteLine(L10n.T("[Siphon Remote] 配对码（{0:0} 分钟有效）: {1}", PairCodeTtl.TotalMinutes, code));
         Console.WriteLine(L10n.T("[Siphon Remote] 证书指纹 SHA-256: {0}", fingerprint));
+        try
+        {
+            // 配对二维码：手机相机扫描后自动打开页面并提交配对码。
+            var pairUrl = $"https://{GetLocalAddress()}:{port}/?code={code}";
+            Console.WriteLine(QrEncoder.Encode(pairUrl).ToConsoleText());
+        }
+        catch
+        {
+            // 二维码渲染失败不影响控制台启动（配对码文本已在上方）。
+        }
+
         SiphonLog.Info(L10n.T("[remote] 已启动 HTTPS 控制台，端口 {0}，配对码 {1}，指纹 {2}", port, code, fingerprint));
         return Status;
     }
@@ -931,7 +942,8 @@ public sealed class RemoteControlServer : IAsyncDisposable
         </head>
         <body>
           <h1>Siphon Remote</h1>
-          <p class="mutedL10n.T(">证书指纹 SHA-256：<code id=")fp">__FINGERPRINT__</code></p>
+          <p class="muted">
+            证书指纹 SHA-256：<code id="fp">__FINGERPRINT__</code></p>
           <p class="muted" id="conn">未连接</p>
           <p class="muted">配对：把控制台上显示的 8 位配对码提交到 <code>/api/pair</code> 获取 token。</p>
           <div class="row">
@@ -942,7 +954,18 @@ public sealed class RemoteControlServer : IAsyncDisposable
           <script>
             const FP = '__FINGERPRINT__';
             let token = localStorage.getItem('siphon-remote-token') || '';
-            if (!token) { token = prompt('请输入配对后获得的 token') || ''; localStorage.setItem('siphon-remote-token', token); }
+            const pairCode = new URLSearchParams(location.search).get('code');
+            async function autoPair(){
+              try{
+                const r = await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({code:pairCode,name:'Remote device'})});
+                const d = await r.json();
+                if(d.ok){ token = d.token; localStorage.setItem('siphon-remote-token', token); }
+              }catch(e){}
+              refresh();
+            }
+            if(!token && pairCode){ autoPair(); }
+            else if(!token){ token = prompt('请输入配对后获得的 token') || ''; localStorage.setItem('siphon-remote-token', token); }
             const headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
             function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
             function fmt(n){if(!n)return'0 B';const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}

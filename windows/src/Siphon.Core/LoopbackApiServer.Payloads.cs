@@ -42,6 +42,9 @@ public sealed partial class LoopbackApiServer : IDisposable{
         dnsFallbackToSystem = _manager.Config.DnsFallbackToSystem,
         dnsStatus = DnsRouting.Describe(),
         resolveSiteLinks = _manager.Config.ResolveSiteLinks,
+        saveTorrentLinksAsFiles = _manager.Config.SaveTorrentLinksAsFiles,
+        openProgressWindowOnStart = _manager.Config.OpenProgressWindowOnStart,
+        progressWindowStartMinimized = _manager.Config.ProgressWindowStartMinimized,
         mirrorFailoverEnabled = _manager.Config.MirrorFailoverEnabled,
         mirrorAttemptTimeoutSeconds = _manager.Config.MirrorAttemptTimeoutSeconds,
         // 队列层级与策略：回归脚本靠它做「改动前快照 → 结束后精确还原」。
