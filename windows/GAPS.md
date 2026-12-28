@@ -452,3 +452,15 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 **端到端测试基建**：令牌经 `SIPHON_LOCAL_API_TOKEN` 进程环境变量注入（LocalAuthToken 首选来源，全程不碰真实用户文件）；端口用 TcpListener(0) 探测空闲端口；管理器用临时 TaskStore + QueueRunning=false。私有函数经反射调用（HttpRequest 嵌套 record 亦由反射构造），生产代码零改动。
 
 **教训沉淀**：params 形参传字面量 `null` 会绑定到数组本身而非单参数（反射助手需归一）；STJ `WhenWritingNull` 会把匿名对象里的 null 属性整个省掉——REST 契约里 etaSeconds/completedAt 是「未知即省略」而非「恒存在」；Assert.Equal 对数组是引用比较，序列断言一律用字符串拼接。
+
+### 15 P1：code-behind 纯逻辑下沉 Core——LinkScanner（2026-12-28）
+
+把 `MainWindow.Adding.cs` 的两个纯逻辑成员下沉到 Core，MainWindow 侧仅保留两行薄委托（调用点零改动、行为零变化）：
+
+- **`LinkScanner.ExtractLinks(text)`**：自由文本链接提取（Link Grabber / 剪贴板导入共用）。原 `LinkPattern` 正则（http/https/ftp/sftp/magnet，排除中英标点）、`LinkTrimChars` 尾部修剪、长度 >8 与忽略大小写去重全部随迁；正则加 500ms 超时（对齐 HtmlLinkExtractor 的做法）。`MainWindow.xaml.cs` 的 `LinkPattern` 字段删除（唯一使用方就是旧 ExtractLinks）。
+- **`LinkScanner.DescribeUrl(url)`**：添加对话框底部的识别提示。依赖的 `TaskNaming.CategoryKey` 本就在 Core，随迁无障碍。
+- **不合并**：`ClickNLoadServer.ExtractLinks`（Core 内私有，面向解密后的 Click-n-Load 文本：JSON urls/url 参数/逐行解析，与自由文本提取是不同域）；`HtmlLinkExtractor`（HTML 属性级抓取 + 相对地址解析，同为不同域）。
+
+**测试**：`LinkScannerTests.cs` 17 例（151 → 168，两遍 PASS）。覆盖：空白拒绝、单链接、中英标点尾部修剪、路径内部括号不误删、四协议全识别、忽略大小写去重、长度阈值（"http://a" 恰 8 字符被拒）、多链接保序去重；DescribeUrl 的 magnet/ed2k/ftp/非法 URI/无文件名/视频/软件/种子/未知扩展名九种文案分支。
+
+**网络插曲**：api.nuget.org 与国内镜像当日均不可达，Windows 工程改用离线 restore（`--configfile` 指向空源配置，包全在本地缓存）+ `-p:Platform=x64`（WindowsAppSDKSelfContained 必须显式指定架构）构建通过。

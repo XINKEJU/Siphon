@@ -76,13 +76,6 @@ public sealed partial class MainWindow : Window
         "文件名", "队列", "大小", "状态", "剩余时间", "传输速率", "上次尝试",
         "描述", "添加时间", "来源", "连接", "分享率", "上传速率", "保存到"
     };
-    /// <summary>Link Grabber / 剪贴板导入使用的链接识别（含中文标点清理）。</summary>
-    private static readonly Regex LinkPattern = new(
-        @"(https?://[^\s""'<>，。、；：！？（）【】《》」』]+"
-        + @"|ftp://[^\s""'<>，。、；：！？（）【】《》」』]+"
-        + @"|sftp://[^\s""'<>，。、；：！？（）【】《》」』]+"
-        + @"|magnet:\?[^\s""'<>，。、；：！？（）【】《》」』]+)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private readonly Dictionary<Guid, TaskProgressWindow> _progressWindows = new();
     /// <summary>断网时被自动暂停的任务，恢复联网后逐个继续（C14）。</summary>
     private readonly HashSet<Guid> _networkPaused = new();
