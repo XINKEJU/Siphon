@@ -67,7 +67,7 @@
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | 独立进度窗含状态/限速与完成信息；未做三 tab 细分 | ✅ | — | — |
 | B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | 分段图按字节区间比例渲染（AB 风格分块视图）+ 每段速度；国家/RTT 同 macOS 无上报 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需离线 IP 表 + 实测 RTT 重做 |
 | B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘（写入在后台串行队列，退出前 flush），重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | `TaskEventLog` JSONL 落盘 + 详情页事件流 | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
-| B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | HLS live 录制（`StreamingEngine`）；「停止并保留」无 aria2 forceSave RPC，已决策不做 | ⚠️ | P1 | Swift 原生 |
+| B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | HLS live 录制（`StreamingEngine`）；「停止并保留」以暂停等价覆盖：原生引擎暂停保留 `.siphon-seg-part`/`.siphon-parts` 字节并可续传，aria2 暂停保留控制文件——与 `Download::keep` 目的（不丢已收字节）一致，无需独立语义 | ✅ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | 单列表结构无多 tab，不适用 | ✅ | — | Swift 原生 |
 | B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | `TaskProgressWindow` 九 tab：概览/分段/文件/做种/连接/Peers/Trackers/分片位图/事件（getPeers 逐连接、tellStatus.tracker、bitfield 聚合渲染）——超出 MDM 五 tab | ❌ | P1 | 见 I 组 |
 
@@ -103,7 +103,7 @@
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | E1 | HTTP/HTTPS | 自研 Rust 引擎 | 自研 NativeHTTP（1938 行） | 自研 HTTP/分段引擎（`HttpDownloadEngine` / `StreamingEngine`） | ✅ | — | — |
-| E2 | FTP/FTPS | 原生 FTP/FTPS 规划+worker | URLSession/curl 承担；实际可用性未复测 | `SystemCurlEngine`（系统 curl.exe）承担；FTP/FTPS 可用性未复测 | ⚠️ | P1 | Swift 原生补强 |
+| E2 | FTP/FTPS | 原生 FTP/FTPS 规划+worker | URLSession/curl 承担；实际可用性未复测 | `SystemCurlEngine`（系统 curl.exe）承担；2026-12-28 实测 PASS：FTP（ftp.gnu.org README 2814B）与显式 FTPS/AUTH TLS（test.rebex.net readme 379B，内容逐字节正确） | ✅ | P1 | Swift 原生补强 |
 | E3 | 探测 + 单连接起步 | 第一条连接持续流式读，其余并行 | 有 Range/HEAD 探测；首连接策略不同 | HEAD/Range 探测 + `AdaptiveUriSelector` 镜像择优 + 单连接起步、渐进加连（`SegmentHttpEngine` E3，对齐 MDM「首连接持续流式读」语义） | ⚠️ | P2 | 行为对齐 |
 | E4 | 动态分段 | 纯逻辑 Planner、preempt、最大段对半 | work-stealing + 慢段抢占 | 分段引擎 + work-stealing + 慢段抢占 | ✅ | — | — |
 | E5 | 稀疏 part 文件 | 位置写入稀疏盘（`sparse.rs`） | `F_PREALLOCATE` 预分配 | `SparseFile`：`FSCTL_SET_SPARSE` 标记稀疏 + `SetEndOfFile` 扩容瞬时完成；不支持稀疏的卷（FAT32/exFAT/网络盘）回退普通扩容 | ⚠️ | P2 | 可选对齐 |
@@ -135,7 +135,7 @@
 | F8 | 损坏归档修复 | 只重下坏字节（`repair.rs`） | 无 | `ArchiveRepairService`：用 7z 提取并重建损坏归档（无 7z 时明确失败）；zip 逐项 CRC 定位坏项 | ❌ | P1 | Swift 原生 |
 | F9 | Click'n'Load 2 | 127.0.0.1:9666，AES-128-CBC | 无 | `ClickNLoadServer` 本地接收 + 自动入队——补齐 macOS 缺项 | ❌ | P1 | Swift 原生 |
 | F10 | 包/勾选/保存树 | 包与勾选、子目录 | LinkGrabber 仅多行 URL | 列清单 → 勾选 → 批量入队，相对路径映射子目录 + SHA-256 随任务校验（`MainWindow.Adding.cs`） | ⚠️ | P1 | Swift 原生 |
-| F11 | HatchZip 就地解压 | 支持 | 无 | 无 | ❌ | P2 | 不做/可选 |
+| F11 | HatchZip 就地解压 | 支持 | 无 | 等价覆盖：`ArchiveSupport` 解压（zip 逐项 CRC 校验 + 批量解压到目的目录）；「就地 + 删源包」为微小形态差异，不做 | ❌ | P2 | 不做/可选 |
 
 ### G. 视频与图库（8 项）
 
@@ -286,8 +286,8 @@
 | P2 | 官网 21 语言 | `website/` + build.py | 无 | 无 | ❌ | 不做/可选 | — |
 | P3 | 基准报告 | labserver + 7 场景 | verify 有测试，无公开基准 | 无 | ❌ | P2 | 可选 |
 | P4 | 商店提交包 | Chrome/Firefox/Safari | Chromium/Firefox 已打包；Safari 不做 | Chromium/Firefox 扩展包（共用）；Safari 不适用 | ✅ | — | Safari 已定不做 |
-| P5 | 崩溃报告页/问题模板 | 有 | 无 | 无 | ❌ | P2 | 文档 |
-| P6 | WinGet/SourceForge | 有 | — | WinGet 清单未提交 | 不做 | — | — |
+| P5 | 崩溃报告页/问题模板 | 有 | 无 | GitHub Issue 模板已落地：`bug_report.yml`（按问题域分类，引导附 `%LOCALAPPDATA%\Siphon\logs\` minidump 与 siphon.log）+ `feature_request.yml` | ✅ | P2 | 文档 |
+| P6 | WinGet/SourceForge | 有 | — | 提交包就绪：`tools/winget/`（三段清单模板 + 提交步骤），首个 GitHub Release 后解析占位符即可向上游提 PR；SourceForge 不做 | ⚠️ | P2 | tools/winget |
 | P7 | Docker/Unraid | 有 | — | 不适用（Windows 桌面形态） | 不做 | — | — |
 
 ---

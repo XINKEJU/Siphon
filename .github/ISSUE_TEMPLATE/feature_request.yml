@@ -1,0 +1,29 @@
+name: "功能建议"
+description: "希望 Siphon 支持的能力"
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "要解决的问题"
+      description: "描述场景而非方案；例如「某站点需要带 Referer 才能下载」"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "期望的方案"
+    validations:
+      required: false
+  - type: checkboxes
+    id: alternatives
+    attributes:
+      label: "是否已有替代方式"
+      options:
+        - label: "我确认当前版本无法通过现有功能完成"
+  - type: input
+    id: version
+    attributes:
+      label: "Siphon 版本"
+    validations:
+      required: true

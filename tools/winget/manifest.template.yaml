@@ -1,0 +1,55 @@
+# WinGet 三段清单模板（占位符在提交时用真实值替换；提交前必须 `winget validate` 通过）。
+# 拆分为三个文件时，按 tools/winget/README.md 的路径规则各取一段。
+
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+PackageIdentifier: Siphon.XINKEJU.Siphon
+PackageVersion: <VERSION>
+DefaultLocale: zh-CN
+ManifestType: version
+ManifestVersion: 1.6.0
+
+---
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Siphon.XINKEJU.Siphon
+PackageVersion: <VERSION>
+PackageLocale: zh-CN
+Publisher: XINKEJU
+PackageName: Siphon
+PackageUrl: https://github.com/XINKEJU/Siphon
+License: MIT
+LicenseUrl: https://github.com/XINKEJU/Siphon/blob/main/LICENSE
+ShortDescription: 跨平台下载器（aria2 内核 + yt-dlp/gallery-dl 外挂，支持 Debrid、浏览器接管、MCP/REST 自动化）
+Tags:
+  - download
+  - downloader
+  - aria2
+  - yt-dlp
+  - torrent
+  - windows
+Installers:
+  - Architecture: x64
+    InstallerType: wix
+    InstallerUrl: <INSTALLER_URL>
+    InstallerSha256: <SHA256>
+    ProductCode: <PRODUCT_CODE>
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
+
+---
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: Siphon.XINKEJU.Siphon
+PackageVersion: <VERSION>
+Installers:
+  - Architecture: x64
+    InstallerType: wix
+    InstallerUrl: <INSTALLER_URL>
+    InstallerSha256: <SHA256>
+    ProductCode: <PRODUCT_CODE>
+    Scope: machine
+    InstallModes:
+      - interactive
+      - silent
+      - silentWithProgress
+    UpgradeBehavior: install
+ManifestType: installer
+ManifestVersion: 1.6.0
