@@ -1,0 +1,61 @@
+{
+  "using_count": 7,
+  "namespace": "namespace Siphon.Core;",
+  "declaration": "public sealed partial class UpdateChecker",
+  "skeleton": "Main",
+  "file_prefix": "UpdateChecker.",
+  "ranges": {
+    "Main": [[1, 243]]
+  },
+  "names": {
+    "Main": [
+      "CheckCurrentAsync",
+      "CheckGitHubAsync",
+      "FetchLatestGitHubReleaseAsync",
+      "FetchGitHubAtomAsync",
+      "ParseGitHubRelease",
+      "ParseGitHubAtom",
+      "Sha256Digest",
+      "IsNewer",
+      "IsValidSha256",
+      "CheckOnLaunchAsync",
+      "VerifyEd25519",
+      "VerifyFeedSignature",
+      "DecodeKey",
+      "Sha256File",
+      "TrustedUrl",
+      "FetchFeedAsync",
+      "ParseFeed",
+      "CheckAsync",
+      "SelectAsset",
+      "AssetNode",
+      "DecodeSignature",
+      "Value",
+      "NullIfEmpty",
+      "TryFileName"
+    ],
+    "History": [
+      "ListHistory",
+      "Rollback",
+      "AppendHistory",
+      "MarkHistory",
+      "RecordNode",
+      "RecordFromNode"
+    ],
+    "Install": [
+      "InstallAsync",
+      "InstallCurrentAsync",
+      "InstallAssetAsync",
+      "BuildReplacementScript",
+      "BuildRollbackScript",
+      "EnsureCmdSafe",
+      "TryDeleteDirectory"
+    ]
+  },
+  "replace_in_header": [
+    {
+      "from": "public sealed class UpdateChecker",
+      "to": "public sealed partial class UpdateChecker"
+    }
+  ]
+}

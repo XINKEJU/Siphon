@@ -387,3 +387,19 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 | LoopbackApiServer.cs（1755） | `LoopbackApiServer.cs` 182（骨架：监听生命周期/Accept/客户端处理/Dispose/嵌套 record）+ Routes 943（Dispatch/Route 端点集/排除规则/动作）+ Payloads 164（配置与任务摘要投影）+ Json 227（请求体解析 helper）+ Http 235（HTTP 读取/SSE/响应写出/幂等） | partial class 按协议层分文件 |
 | ProtocolSupport.cs（1779） | 删除原杂烩文件，19 个类型按域归位 9 个文件：DataUriCodec 159、LocalFileEngine 177、ScpRsyncEngine 442、SpecialLinkResolver 219、WebDavClient 180、S3Signer 295、PlaylistImporter 256、IpfsResolver 89、TransferServices 76（record 与对应 feature 服务随宿主类同文件） | 一类型一文件（非 partial，多类型杂烩按域重组） |
 | 工具 | 新增 `tools/split_types.py` + `split-protocolsupport.json`（类型→文件映射，未分配类型断言失败）；`split_partial.py` 增补元组返回签名提取修正 | 与第一轮同约定：先写全部输出、最后动源文件 |
+
+**第三轮（同日，按职责审查而非行数）**：逐文件审查类型构成与内部职责，拆掉真正的「多域杂烩」，保留内聚的单域文件：
+
+| 原文件（wc 行数） | 审查结论 | 处置 |
+| --- | --- | --- |
+| NetworkSupport.cs（857） | 三个不相关域混装：代理路由规则（ProxyRouter）、DNS/DoH 解析（DnsResolver）、网卡枚举（NetworkInterfaces）+ 4 个 feature 服务 | 拆为 ProxyRouter 420 / DnsResolver 499 / NetworkInterfaces 122（feature 服务随宿主域） |
+| IntegritySupport.cs（599） | 哈希校验、磁盘空间守卫（DiskGuard）、尺寸策略（SizePolicy）三个不相关域 | 拆为 IntegritySupport 490 / DiskGuard 132 / SizePolicy 126 |
+| Ed2kSupport.cs（1440） | 通用密码学原语（MD4）、ed2k 协议（URI/opcode/分块哈希/服务器表）、传输引擎三层职责 | 拆为 Md4 106 / Ed2kProtocol 747 / Ed2kEngine 893 |
+| PacResolver.cs（1184） | PAC 决策与内嵌 JS 子集解释器（PacMiniRuntime：词法/语法/求值，自包含子系统） | 拆为 PacResolver 452 / PacMiniRuntime 935 |
+| SystemProxy.cs（777） | 系统代理探测（注册表/WPAD 读取）与全局代理状态管理（GlobalProxy，10 处引用的共享组件） | 拆为 SystemProxy 679 / GlobalProxy 241 |
+| AutoUpdater.cs（1315） | UpdateChecker 六职责混杂：源配置/feed 拉取解析/版本比较/签名验证/安装替换/历史回滚；4+2 个 feature 服务 | UpdateChecker 按职责拆 partial：骨架 811（发现与校验）/ Install 272（安装与替换脚本）/ History 182（历史与回滚）；feature 服务归 UpdateServices 267 |
+| DashSupport.cs | **归属错误**：DashSupportHttpClient 被 StreamingEngine、ProxyHttpScope 共享，却埋在 DASH 域文件里 | 抽为独立文件 DashSupportHttpClient.cs（88 行），DashSupport 回归纯 DASH 解析域 |
+
+**审查后保留不拆**（单域内聚，拆分会增加耦合而非减少）：RemoteControl 927（配对/证书/HTTP 管道/远程 API 共享 token 与设备存储状态，强耦合于一个域）；ArchiveSupport 917（按 zip/tar/7z 格式分支但同属压缩包域）；PluginHost 893（清单/进程/桥接/状态同属插件宿主）；StreamingEngine 877（单引擎单一职责）；DebridService 745（多 provider 为策略变体）；LoopbackApiServer.Routes 840（端点集天然长，单一职责）；code-behind partial（按页面域聚合，事件处理器必须挂在窗口类，内部纯逻辑抽 Core 列为后续候选）。
+
+**原则沉淀**：拆分依据是「职责边界」而非行数——先看类型构成（多类型杂烩 → 按域归位）、再看单类内部（多职责 → partial 按职责分文件或抽协作类）、共享组件埋在专属文件里也算违规（DashSupportHttpClient 案例）；同名目标文件与 delete_source 组合会误删输出（工具已两次踩坑，源同名时必须 delete_source=false）。

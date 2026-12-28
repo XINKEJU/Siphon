@@ -1,0 +1,21 @@
+{
+  "using_count": 7,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": false,
+  "file_map": {
+    "UpdateAsset": "UpdateChecker",
+    "UpdateFeed": "UpdateChecker",
+    "UpdateCheckResult": "UpdateChecker",
+    "UpdateSource": "UpdateChecker",
+    "GitHubRelease": "UpdateChecker",
+    "UpdateInstallResult": "UpdateChecker",
+    "UpdateChecker": "UpdateChecker",
+    "UpdateRecord": "UpdateChecker",
+    "UpdateCheckService": "UpdateServices",
+    "UpdateSourceService": "UpdateServices",
+    "UpdateParseReleaseService": "UpdateServices",
+    "UpdateInstallService": "UpdateServices",
+    "UpdateStatusService": "UpdateServices",
+    "UpdateVerifySignatureService": "UpdateServices"
+  }
+}

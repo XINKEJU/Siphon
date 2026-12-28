@@ -1,0 +1,24 @@
+{
+  "using_count": 7,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": true,
+  "file_map": {
+    "Md4": "Md4",
+    "Ed2kLink": "Ed2kProtocol",
+    "Ed2kPeer": "Ed2kProtocol",
+    "Ed2kParsedLink": "Ed2kProtocol",
+    "Ed2kUri": "Ed2kProtocol",
+    "Ed2kChunkHasher": "Ed2kProtocol",
+    "Ed2kOpcode": "Ed2kProtocol",
+    "Ed2kProfile": "Ed2kProtocol",
+    "Ed2kProtocol": "Ed2kProtocol",
+    "Ed2kServerList": "Ed2kProtocol",
+    "Ed2kParseService": "Ed2kProtocol",
+    "Ed2kEngine": "Ed2kEngine",
+    "Ed2kFrame": "Ed2kProtocol",
+    "Ed2kHashService": "Ed2kProtocol",
+    "Ed2kMd4SelfTestService": "Md4",
+    "Ed2kServersService": "Ed2kProtocol",
+    "Ed2kProbeService": "Ed2kProtocol"
+  }
+}

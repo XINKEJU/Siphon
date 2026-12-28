@@ -1,0 +1,19 @@
+{
+  "using_count": 4,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": false,
+  "file_map": {
+    "HashAccumulator": "IntegritySupport",
+    "ChecksumVerifier": "IntegritySupport",
+    "IntegritySupport": "IntegritySupport",
+    "ChecksumVerifyService": "IntegritySupport",
+    "DiskGuardException": "DiskGuard",
+    "DiskSpaceReport": "DiskGuard",
+    "DiskGuard": "DiskGuard",
+    "IntegrityDiskService": "DiskGuard",
+    "SizeVerdict": "SizePolicy",
+    "SizePolicy": "SizePolicy",
+    "IntegritySizeService": "SizePolicy",
+    "IntegrityDigestService": "IntegritySupport"
+  }
+}

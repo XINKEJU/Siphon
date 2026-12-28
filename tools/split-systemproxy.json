@@ -1,0 +1,16 @@
+{
+  "using_count": 3,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": false,
+  "file_map": {
+    "SystemProxyInfo": "SystemProxy",
+    "SystemProxyProbe": "SystemProxy",
+    "SystemProxy": "SystemProxy",
+    "SystemProxyFeatureService": "SystemProxy",
+    "ProxyMode": "GlobalProxy",
+    "ProxyModeExtensions": "GlobalProxy",
+    "ProxyDecision": "GlobalProxy",
+    "GlobalProxySettings": "GlobalProxy",
+    "GlobalProxy": "GlobalProxy"
+  }
+}

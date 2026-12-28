@@ -2,8 +2,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-
 namespace Siphon.Core;
+
 
 /// <summary>
 /// 增量哈希累加器：统一封装 IncrementalHash 与 CRC32，供单流/分段引擎共用，
@@ -79,6 +79,13 @@ public sealed class HashAccumulator : IDisposable
 /// sha256 / sha384 / sha512，接受 "algorithm:hex" 或裸 hex（默认 sha256）。
 /// 分段引擎与单流引擎共用，避免各写一套算法口径。
 /// </summary>
+
+
+/// <summary>
+/// 与 macOS ChecksumVerifier 同口径的全文件校验器：支持 crc32 / md5 / sha1 /
+/// sha256 / sha384 / sha512，接受 "algorithm:hex" 或裸 hex（默认 sha256）。
+/// 分段引擎与单流引擎共用，避免各写一套算法口径。
+/// </summary>
 public static class ChecksumVerifier
 {
     public static (string Algorithm, string Expected) Normalize(string spec)
@@ -144,6 +151,12 @@ public static class ChecksumVerifier
         return crc;
     }
 }
+
+/// <summary>
+/// B15：完整性支持——RFC 3230 Want-Digest/Digest 校验、磁盘空间守卫与尺寸策略。
+/// 所有失败路径都给出明确错误，绝不静默放行。
+/// </summary>
+
 
 /// <summary>
 /// B15：完整性支持——RFC 3230 Want-Digest/Digest 校验、磁盘空间守卫与尺寸策略。
@@ -349,124 +362,7 @@ public static class IntegritySupport
 }
 
 /// <summary>磁盘空间守卫失败时抛出；服务层据此返回 code="insufficient_disk"。</summary>
-public sealed class DiskGuardException : Exception
-{
-    public DiskGuardException(string message) : base(message)
-    {
-    }
 
-    public string Code => "insufficient_disk";
-}
-
-public sealed record DiskSpaceReport(
-    bool Ok,
-    long FreeBytes,
-    long RequiredBytes,
-    long MinFreeBytes,
-    string? Error);
-
-/// <summary>
-/// 磁盘空间守卫：目标盘剩余空间必须 ≥ 文件所需字节 + 配置的最小保留空间
-/// （<see cref="SiphonConfig.MinFreeDiskBytes"/>，由调用方传入）。
-/// </summary>
-public static class DiskGuard
-{
-    public static DiskSpaceReport Check(string destinationPath, long requiredBytes, long minFreeBytes = 0)
-    {
-        requiredBytes = Math.Max(0, requiredBytes);
-        minFreeBytes = Math.Max(0, minFreeBytes);
-        try
-        {
-            var full = Path.GetFullPath(destinationPath);
-            var root = Path.GetPathRoot(full);
-            if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(full))
-            {
-                return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                    $"无法确定目标路径所在磁盘：{destinationPath}");
-            }
-
-            if (root.StartsWith(@"\\", StringComparison.Ordinal))
-            {
-                // UNC 路径没有盘符可用 DriveInfo，直接放行并注明。
-                return new DiskSpaceReport(true, -1, requiredBytes, minFreeBytes, null);
-            }
-
-            var drive = new DriveInfo(root);
-            if (!drive.IsReady)
-            {
-                return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                    $"目标磁盘 {root} 未就绪，无法检查剩余空间");
-            }
-
-            var free = drive.AvailableFreeSpace;
-            var needed = checked(requiredBytes + minFreeBytes);
-            if (free >= needed)
-            {
-                return new DiskSpaceReport(true, free, requiredBytes, minFreeBytes, null);
-            }
-
-            return new DiskSpaceReport(false, free, requiredBytes, minFreeBytes,
-                $"磁盘剩余空间不足：{root} 剩余 {free} 字节，需要 {needed} 字节" +
-                $"（文件 {requiredBytes} + 最小保留 {minFreeBytes}）");
-        }
-        catch (Exception ex) when (ex is not DiskGuardException)
-        {
-            return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                $"磁盘空间检查失败：{ex.Message}");
-        }
-    }
-}
-
-public sealed record SizeVerdict(string Policy, string Verdict, bool Ok, string Message);
-
-/// <summary>
-/// B15：完成尺寸策略。按 SizeMismatchPolicy（ignore / warn / fail）对
-/// 预期尺寸与实际尺寸的差异给出决策；未知策略按 warn 处理并在消息中注明。
-/// </summary>
-public static class SizePolicy
-{
-    public static SizeVerdict Evaluate(long? expectedBytes, long actualBytes, SiphonConfig config)
-        => Evaluate(expectedBytes, actualBytes, config.SizeMismatchPolicy);
-
-    public static SizeVerdict Evaluate(long? expectedBytes, long actualBytes, string? policy)
-    {
-        var raw = policy?.Trim().ToLowerInvariant();
-        var normalized = raw switch
-        {
-            "ignore" => "ignore",
-            "warn" or "" or null => "warn",
-            "fail" => "fail",
-            _ => "warn"
-        };
-        var note = raw is not (null or "" or "ignore" or "warn" or "fail")
-            ? $"（未知策略 '{policy}'，按 warn 处理）"
-            : "";
-
-        if (expectedBytes is null)
-        {
-            return new SizeVerdict(normalized, "unknown", true, "未提供预期尺寸，跳过尺寸校验" + note);
-        }
-
-        if (expectedBytes.Value == actualBytes)
-        {
-            return new SizeVerdict(normalized, "match", true,
-                $"尺寸一致：{actualBytes} 字节" + note);
-        }
-
-        var detail = $"预期 {expectedBytes.Value} 字节，实际 {actualBytes} 字节";
-        return normalized switch
-        {
-            "ignore" => new SizeVerdict("ignore", "mismatch-ignored", true,
-                $"{detail}；策略 ignore，忽略差异" + note),
-            "fail" => new SizeVerdict("fail", "mismatch-failed", false,
-                $"{detail}；策略 fail，判定失败" + note),
-            _ => new SizeVerdict("warn", "mismatch-warned", true,
-                $"{detail}；策略 warn，仅告警" + note)
-        };
-    }
-}
-
-// MARK: - IFeatureService 服务
 
 public sealed class IntegrityDigestService : IFeatureService
 {
@@ -542,109 +438,6 @@ public sealed class IntegrityDigestService : IFeatureService
     }
 }
 
-public sealed class IntegrityDiskService : IFeatureService
-{
-    public string Name => "integrity-disk";
-    public string Description => "检查目标路径所在盘剩余空间是否满足要求（配合 MinFreeDiskBytes）";
-
-    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
-    {
-        var path = FeatureResult.String(args, "path");
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return Task.FromResult(FeatureResult.Fail("path 不能为空"));
-        }
-
-        var config = SiphonConfig.Load();
-        var requiredBytes = GetLong(args, "requiredBytes",
-            GetLong(args, "minFreeDiskBytes", config.MinFreeDiskBytes));
-        var minFree = config.MinFreeDiskBytes;
-
-        var report = DiskGuard.Check(path, requiredBytes, minFree);
-        var node = new JsonObject
-        {
-            ["ok"] = report.Ok,
-            ["freeBytes"] = report.FreeBytes,
-            ["requiredBytes"] = report.RequiredBytes,
-            ["minFreeDiskBytes"] = report.MinFreeBytes
-        };
-        if (report.Ok)
-        {
-            return Task.FromResult(node);
-        }
-
-        node["error"] = report.Error ?? "磁盘剩余空间不足";
-        node["code"] = "insufficient_disk";
-        return Task.FromResult(node);
-    }
-
-    private static long GetLong(JsonObject args, string key, long fallback)
-    {
-        if (args.TryGetPropertyValue(key, out var node) && node is not null &&
-            long.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-        {
-            return value;
-        }
-
-        return fallback;
-    }
-}
-
-public sealed class IntegritySizeService : IFeatureService
-{
-    public string Name => "integrity-size";
-    public string Description => "按 SizeMismatchPolicy（ignore/warn/fail）评估预期尺寸与实际尺寸差异";
-
-    public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
-    {
-        var actualBytes = GetLong(args, "actualBytes", -1);
-        if (actualBytes < 0)
-        {
-            return Task.FromResult(FeatureResult.Fail("actualBytes 不能为空"));
-        }
-
-        long? expectedBytes = null;
-        if (args.TryGetPropertyValue("expectedBytes", out var expectedNode) && expectedNode is not null &&
-            long.TryParse(expectedNode.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var expected))
-        {
-            expectedBytes = expected;
-        }
-
-        var policy = FeatureResult.String(args, "policy", "");
-        if (string.IsNullOrWhiteSpace(policy))
-        {
-            policy = SiphonConfig.Load().SizeMismatchPolicy;
-        }
-
-        var verdict = SizePolicy.Evaluate(expectedBytes, actualBytes, policy);
-        var node = new JsonObject
-        {
-            ["ok"] = verdict.Ok,
-            ["policy"] = verdict.Policy,
-            ["verdict"] = verdict.Verdict,
-            ["message"] = verdict.Message
-        };
-        if (verdict.Ok)
-        {
-            return Task.FromResult(node);
-        }
-
-        node["error"] = verdict.Message;
-        node["code"] = verdict.Verdict;
-        return Task.FromResult(node);
-    }
-
-    private static long GetLong(JsonObject args, string key, long fallback)
-    {
-        if (args.TryGetPropertyValue(key, out var node) && node is not null &&
-            long.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-        {
-            return value;
-        }
-
-        return fallback;
-    }
-}
 
 /// <summary>
 /// 对齐 macOS ChecksumVerifier.verify：按 "algorithm:hex" 或裸 hex 校验整份文件，
@@ -694,3 +487,4 @@ public sealed class ChecksumVerifyService : IFeatureService
         }
     }
 }
+

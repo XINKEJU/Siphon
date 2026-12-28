@@ -1,0 +1,11 @@
+{
+  "using_count": 7,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": false,
+  "file_map": {
+    "PacDecision": "PacResolver",
+    "PacResolver": "PacResolver",
+    "PacMiniRuntime": "PacMiniRuntime",
+    "PacResolveService": "PacResolver"
+  }
+}

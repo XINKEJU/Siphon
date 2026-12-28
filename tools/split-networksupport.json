@@ -1,0 +1,22 @@
+{
+  "using_count": 12,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": true,
+  "file_map": {
+    "ProxyRule": "ProxyRouter",
+    "ProxySelection": "ProxyRouter",
+    "ProxyRouter": "ProxyRouter",
+    "ProxyRouteService": "ProxyRouter",
+    "DnsRecordType": "DnsResolver",
+    "DnsQueryMode": "DnsResolver",
+    "DnsAnswer": "DnsResolver",
+    "DnsQueryResult": "DnsResolver",
+    "DnsResolver": "DnsResolver",
+    "NetworkInterfaceInfo": "NetworkInterfaces",
+    "NetworkInterfaces": "NetworkInterfaces",
+    "ProxyRulesService": "ProxyRouter",
+    "DnsQueryService": "DnsResolver",
+    "NetworkInterfacesService": "NetworkInterfaces",
+    "TaskProxyService": "ProxyRouter"
+  }
+}
