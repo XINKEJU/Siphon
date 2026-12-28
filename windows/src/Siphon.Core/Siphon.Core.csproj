@@ -18,4 +18,9 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- P0 测试工程直测 internal 类型（PacMiniRuntime 解释器等）。 -->
+    <InternalsVisibleTo Include="Siphon.Core.Tests" />
+  </ItemGroup>
+
 </Project>

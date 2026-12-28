@@ -403,3 +403,24 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 **审查后保留不拆**（单域内聚，拆分会增加耦合而非减少）：RemoteControl 927（配对/证书/HTTP 管道/远程 API 共享 token 与设备存储状态，强耦合于一个域）；ArchiveSupport 917（按 zip/tar/7z 格式分支但同属压缩包域）；PluginHost 893（清单/进程/桥接/状态同属插件宿主）；StreamingEngine 877（单引擎单一职责）；DebridService 745（多 provider 为策略变体）；LoopbackApiServer.Routes 840（端点集天然长，单一职责）；code-behind partial（按页面域聚合，事件处理器必须挂在窗口类，内部纯逻辑抽 Core 列为后续候选）。
 
 **原则沉淀**：拆分依据是「职责边界」而非行数——先看类型构成（多类型杂烩 → 按域归位）、再看单类内部（多职责 → partial 按职责分文件或抽协作类）、共享组件埋在专属文件里也算违规（DashSupportHttpClient 案例）；同名目标文件与 delete_source 组合会误删输出（工具已两次踩坑，源同名时必须 delete_source=false）。
+
+### 14 P0 测试工程：纯逻辑单元测试层（2026-12-28）
+
+**工程**：`windows/tests/Siphon.Core.Tests`（net8.0 控制台，零外部依赖）。
+沙箱环境 NuGet 不可达，xUnit/NUnit/MSTest 均无法还原——测试写成框架无关的 `[Fact]` 方法 + 反射运行器（`Program.cs`：发现/执行/计数/退出码 0-1），断言集合 `TestSupport.cs`（Equal/True/Throws/Null/Contains，byte[] 与异常消息友好格式）。**NuGet 可用时迁移 xUnit 只需换 csproj 包引用，测试代码零改动。**
+
+**运行**：`dotnet run --project windows/tests/Siphon.Core.Tests`（退出码即 CI 结果）。当前 **53/53 PASS**。
+
+**覆盖范围**（7 个纯逻辑域，全部确定性、无网络）：
+
+| 域 | 用例 | 备注 |
+| --- | --- | --- |
+| Md4 | RFC 1320 全部 7 个官方向量 + SelfTest | 实现经 RFC 原文、Windows CryptoAPI（certutil）双重独立验证正确；测试初期用错向量，RFC 原文仲裁后修正 |
+| Ed2kUri / Ed2kChunkHasher / Ed2kProtocol.Encode | 链接解析/非法拒绝/Build 往返/分块合并/帧编码 | hash 归一大写、帧格式 marker+len(LE)+opcode+payload |
+| PlaylistImporter | m3u（EXTINF）/pls/xspf/json 四格式 | JSON 形式不解析 duration（设计如此） |
+| DataUriCodec | 百分号/base64/webp 变体解码 + Encode 往返 | |
+| ChecksumVerifier / IntegritySupport | SHA256/MD5/CRC32 已知向量 + VerifyAndDescribe 通过/不匹配抛 InvalidDataException + Want-Digest（RFC 9530）头校验 | spec 格式 `algorithm:hex`（冒号） |
+| UpdateChecker 纯函数 | IsNewer 数值比较/缺失段补 0/null 语义 + IsValidSha256 + ParseFeed 平铺/包装/缺字段抛错 | null current = 首装语义，任何候选即新 |
+| PacMiniRuntime | 字面返回/isPlainHostName/dnsDomainIs（domain 不带前导点）/字符串拼接变量/缺 FindProxyForURL 或缺 return 抛错 | internal 类型经 Core 的 `InternalsVisibleTo` 直测 |
+
+**对后续层的铺垫**：第二层（DownloadManager 队列/配额/调度状态机）与第三层（LoopbackApiServer REST 对齐 shared/contracts 契约测试）复用本工程的运行器与断言集。
