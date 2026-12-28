@@ -161,15 +161,15 @@ public sealed partial class MainWindow : Window{
             var done = active.Sum(task => task.Downloaded);
             var percent = total > 0 ? done * 100d / total : 0;
             var speed = active.Sum(task => task.Speed);
-            tip = $"Siphon · {active.Count} 个下载中 · {TaskNaming.FormatBytes((long)speed)}/s · {percent:0}%";
+            tip = L10n.T("Siphon · {0} 个下载中 · {1}/s · {2:0}%", active.Count, TaskNaming.FormatBytes((long)speed), percent);
         }
         else if (waiting > 0)
         {
-            tip = $"Siphon · {waiting} 个等待";
+            tip = L10n.T("Siphon · {0} 个等待", waiting);
         }
         else
         {
-            tip = "Siphon 下载";
+            tip = L10n.T("Siphon 下载");
         }
 
         _tray?.SetTooltip(tip);
@@ -224,10 +224,10 @@ public sealed partial class MainWindow : Window{
 
         var hasAny = _allRows.Count > 0;
         EmptyIcon.Glyph = hasAny ? "\uE721" : "\uE896";
-        EmptyTitle.Text = hasAny ? "没有匹配的任务" : "还没有下载任务";
+        EmptyTitle.Text = hasAny ? L10n.T("没有匹配的任务") : L10n.T("还没有下载任务");
         EmptyHint.Text = hasAny
-            ? "换个关键词，或者切回「全部下载」。"
-            : "把链接或 .torrent 文件拖进窗口，也可以直接粘贴地址。";
+            ? L10n.T("换个关键词，或者切回「全部下载」。")
+            : L10n.T("把链接或 .torrent 文件拖进窗口，也可以直接粘贴地址。");
         EmptyActions.Visibility = hasAny ? Visibility.Collapsed : Visibility.Visible;
         EmptyClearFilterButton.Visibility = hasAny ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -474,8 +474,46 @@ public sealed partial class MainWindow : Window{
             return false;
         }
 
+        // A2/A3：14 列逐列过滤，全部命中的列取交集，文本随 ui-state.json 持久化。
+        if (_columns.HasAnyFilter)
+        {
+            for (var index = 0; index < ColumnLayout.ColumnCount; index++)
+            {
+                var filter = _columns.GetFilter(index);
+                if (string.IsNullOrWhiteSpace(filter))
+                {
+                    continue;
+                }
+
+                var value = ColumnText(row, index);
+                if (!value.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
+
+    private static string ColumnText(TaskRow row, int column) => column switch
+    {
+        0 => row.FileName,
+        1 => row.Queue,
+        2 => row.SizeText,
+        3 => row.StatusText,
+        4 => row.TimeLeft,
+        5 => row.RateText,
+        6 => row.LastTry,
+        7 => row.Description,
+        8 => row.Added,
+        9 => row.Source,
+        10 => row.Peers,
+        11 => row.ShareRatio,
+        12 => row.UploadText,
+        13 => row.SaveTo,
+        _ => ""
+    };
     /// <summary>
     /// A4：分类匹配。custom:&lt;名称&gt; 的自定义分类按扩展名过滤；
     /// 内置分类保持原有口径。
@@ -571,8 +609,8 @@ public sealed partial class MainWindow : Window{
 
         var active = Count(t => t.State == DownloadState.Downloading);
         PaneSubtitle.Text = _allRows.Count == 0
-            ? "本机引擎 · 实时更新"
-            : $"{_allRows.Count} 个任务 · {active} 个下载中";
+            ? L10n.T("本机引擎 · 实时更新")
+            : L10n.T("{0} 个任务 · {1} 个下载中", _allRows.Count, active);
 
         RefreshCustomNavItems();
         RefreshQueueNavItems();
@@ -652,7 +690,7 @@ public sealed partial class MainWindow : Window{
                 Style = (Style)Application.Current.Resources["SiphonNavItemStyle"]
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
-                nav, depth > 0 ? $"队列 {name}（第 {depth + 1} 层）" : $"队列 {name}");
+                nav, depth > 0 ? L10n.T("队列 {0}（第 {1} 层）", name, depth + 1) : L10n.T("队列 {0}", name));
             // G05：子队列用「文件夹」字形，和顶层队列区分开。
             nav.Icon = new FontIcon { Glyph = depth > 0 ? "\uE8B7" : GlyphMap.ForCategory("queue") };
             NavView.MenuItems.Insert(insertIndex++, nav);
@@ -729,7 +767,7 @@ public sealed partial class MainWindow : Window{
                 MinHeight = minHeight,
                 Style = (Style)Application.Current.Resources["SiphonNavItemStyle"]
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nav, $"分类 {name}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nav, L10n.T("分类 {0}", name));
             nav.Icon = new FontIcon { Glyph = GlyphMap.ForCategory(name) };
             NavView.MenuItems.Insert(insertIndex++, nav);
             _customNavItems[name] = nav;
@@ -761,6 +799,7 @@ public sealed partial class MainWindow : Window{
     {
         _selected = TaskList.SelectedItem as TaskRow;
         UpdateDetail();
+        UpdatePreviewPane();
         UpdateCommandState();
         UpdateBatchBar();
     }
@@ -783,7 +822,7 @@ public sealed partial class MainWindow : Window{
     {
         var count = TaskList.SelectedItems.Count;
         BatchBar.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
-        BatchCount.Text = $"已选 {count} 项";
+        BatchCount.Text = L10n.T("已选 {0} 项", count);
     }
     /// <summary>
     /// 行右键菜单（借鉴 AB Download Manager / Motrix 的上下文操作）：右键未选中的行时
@@ -809,15 +848,15 @@ public sealed partial class MainWindow : Window{
         }
 
         var menu = new MenuFlyout();
-        menu.Items.Add(ActionItem("继续", "\uE768", ResumeSelected));
-        menu.Items.Add(ActionItem("停止", "\uE769", StopSelected));
-        menu.Items.Add(ActionItem("删除", "\uE74D", RemoveSelected));
+        menu.Items.Add(ActionItem(L10n.T("继续"), "\uE768", ResumeSelected));
+        menu.Items.Add(ActionItem(L10n.T("停止"), "\uE769", StopSelected));
+        menu.Items.Add(ActionItem(L10n.T("删除"), "\uE74D", RemoveSelected));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(ActionItem("复制下载地址", "\uE8C8", CopySelectedLink));
-        menu.Items.Add(ActionItem("打开所在文件夹", "\uE838", OpenSelectedFolder));
+        menu.Items.Add(ActionItem(L10n.T("复制下载地址"), "\uE8C8", CopySelectedLink));
+        menu.Items.Add(ActionItem(L10n.T("打开所在文件夹"), "\uE838", OpenSelectedFolder));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(ActionItem("全选", "\uE8B3", () => TaskList.SelectAll()));
-        menu.Items.Add(ActionItem("取消选择", "\uE8E6", ClearSelection));
+        menu.Items.Add(ActionItem(L10n.T("全选"), "\uE8B3", () => TaskList.SelectAll()));
+        menu.Items.Add(ActionItem(L10n.T("取消选择"), "\uE8E6", ClearSelection));
 
         menu.ShowAt(TaskList, e.GetPosition(TaskList));
         e.Handled = true;
@@ -858,11 +897,11 @@ public sealed partial class MainWindow : Window{
         var queueRunning = _manager.Config.QueueRunning;
         // 队列启停是一个切换按钮：运行中显示「停止队列」，已停止显示「启动队列」。
         QueueToggleIcon.Glyph = queueRunning ? "\uE769" : "\uE768";
-        QueueToggleLabel.Text = queueRunning ? "停止队列" : "启动队列";
+        QueueToggleLabel.Text = queueRunning ? L10n.T("停止队列") : L10n.T("启动队列");
         ToolTipService.SetToolTip(QueueToggleButton, queueRunning
-            ? "停止队列：暂停队列调度，已在下载的任务不受影响"
-            : "启动队列：恢复队列调度，让排队中的任务开始下载");
+            ? L10n.T("停止队列：暂停队列调度，已在下载的任务不受影响")
+            : L10n.T("启动队列：恢复队列调度，让排队中的任务开始下载"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(QueueToggleButton,
-            queueRunning ? "停止队列" : "启动队列");
+            queueRunning ? L10n.T("停止队列") : L10n.T("启动队列"));
     }
 }

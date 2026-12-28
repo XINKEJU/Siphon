@@ -66,7 +66,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+            throw new ArgumentException(L10n.T("url 必须是绝对地址"), nameof(url));
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -87,7 +87,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 return (true, total.Value);
             }
 
-            throw new InvalidDataException("Range 探测返回 206 但缺少 Content-Range 总长度");
+            throw new InvalidDataException(L10n.T("Range 探测返回 206 但缺少 Content-Range 总长度"));
         }
 
         if (response.IsSuccessStatusCode)
@@ -101,7 +101,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             return (false, 0); // 总长未知，交由单流下载按实际到达字节处理。
         }
 
-        throw new HttpRequestException($"Range 探测返回 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+        throw new HttpRequestException(L10n.T("Range 探测返回 HTTP {0} {1}", (int)response.StatusCode, response.ReasonPhrase));
     }
 
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress,
@@ -109,18 +109,18 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     {
         if (!CanHandle(task))
         {
-            throw new NotSupportedException($"segment-http 引擎只支持 http/https：{task.Source}");
+            throw new NotSupportedException(L10n.T("segment-http 引擎只支持 http/https：{0}", task.Source));
         }
 
         if (string.IsNullOrWhiteSpace(task.Destination))
         {
-            throw new InvalidOperationException("任务缺少保存路径");
+            throw new InvalidOperationException(L10n.T("任务缺少保存路径"));
         }
 
         var directory = Path.GetDirectoryName(task.Destination);
         if (string.IsNullOrWhiteSpace(directory))
         {
-            throw new InvalidOperationException("任务保存路径无效");
+            throw new InvalidOperationException(L10n.T("任务保存路径无效"));
         }
 
         var result = await DownloadAsync(
@@ -169,7 +169,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     {
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new ArgumentException("destination 不能为空", nameof(destination));
+            throw new ArgumentException(L10n.T("destination 不能为空"), nameof(destination));
         }
 
         var (rangeSupported, total) = await ProbeAsync(url, headers, cancellationToken).ConfigureAwait(false);
@@ -184,7 +184,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         }
 
         var advice = segments > 0
-            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), "调用方显式指定段数")
+            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), L10n.T("调用方显式指定段数"))
             : SegmentAdvisor.Advise(total, rangeSupported, bandwidth);
         var effectiveSegments = advice.Segments;
         var adaptive = segments <= 0;
@@ -197,7 +197,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         // 界面分段图从这里起就能显示"计划段数 + 决策依据"，不必等第一个字节落盘。
         SegmentTelemetry.Start(url, destination, total, effectiveSegments, adaptive,
             learned != requestedConcurrency
-                ? $"{advice.Reason}；主机处于限流窗口，并发 {requestedConcurrency}→{learned}"
+                ? L10n.T("{0}；主机处于限流窗口，并发 {1}→{2}", advice.Reason, requestedConcurrency, learned)
                 : advice.Reason);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
@@ -209,7 +209,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         var disk = DiskGuard.Check(destination, total, minFreeBytes);
         if (!disk.Ok)
         {
-            throw new DiskGuardException(disk.Error ?? "磁盘剩余空间不足");
+            throw new DiskGuardException(disk.Error ?? L10n.T("磁盘剩余空间不足"));
         }
 
         var partPath = destination + PartSuffix;
@@ -396,14 +396,14 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                             if ((int)response.StatusCode is < 200 or >= 300)
                             {
                                 throw new HttpRequestException(
-                                    $"分段 {state.Id} 返回 HTTP {(int)response.StatusCode}");
+                                    L10n.T("分段 {0} 返回 HTTP {1}", state.Id, (int)response.StatusCode));
                             }
 
                             var expected = endLocal - cursorLocal + 1;
                             if (response.Content.Headers.ContentLength is { } length && length != expected)
                             {
                                 throw new InvalidDataException(
-                                    $"分段 {state.Id} 长度不符：期望 {expected}，响应 {length}");
+                                    L10n.T("分段 {0} 长度不符：期望 {1}，响应 {2}", state.Id, expected, length));
                             }
 
                             await using var network = await response.Content
@@ -429,8 +429,8 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                                         if (state.Preemptions > MaxPreemptions)
                                         {
                                             failure ??= new InvalidDataException(
-                                                $"分段 {state.Id} 已被抢占 {state.Preemptions} 次" +
-                                                $"（超时 {slowSegmentSeconds}s 或速率 < {SlowRateBytesPerSecond} B/s），判定链路不可用");
+                                                L10n.T("分段 {0} 已被抢占 {1} 次", state.Id, state.Preemptions) +
+                                                L10n.T("（超时 {0}s 或速率 < {1} B/s），判定链路不可用", slowSegmentSeconds, SlowRateBytesPerSecond));
                                         }
                                     }
 
@@ -460,7 +460,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                             if (offset <= endLocal)
                             {
                                 throw new IOException(
-                                    $"分段 {state.Id} 连接提前结束：{offset - cursorLocal}/{expected} 字节");
+                                    L10n.T("分段 {0} 连接提前结束：{1}/{2} 字节", state.Id, offset - cursorLocal, expected));
                             }
 
                             return; // 本区间完成
@@ -474,7 +474,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                                 if (state.Preemptions > MaxPreemptions)
                                 {
                                     failure ??= new InvalidDataException(
-                                        $"分段 {state.Id} 被抢占 {state.Preemptions} 次，判定链路不可用");
+                                        L10n.T("分段 {0} 被抢占 {1} 次，判定链路不可用", state.Id, state.Preemptions));
                                 }
                             }
 
@@ -490,7 +490,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                         }
                     }
 
-                    throw new HttpRequestException($"分段 {state.Id} 重试 {MaxRetries} 次后仍失败");
+                    throw new HttpRequestException(L10n.T("分段 {0} 重试 {1} 次后仍失败", state.Id, MaxRetries));
                 }
                 finally
                 {
@@ -595,7 +595,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             var ramp = total >= 32L * 1024 * 1024 && Math.Min(concurrency, count) >= 4;
             if (ramp)
             {
-                reason += "；单连接起步、渐进加连（E3）";
+                reason += L10n.T("；单连接起步、渐进加连（E3）");
             }
 
             var workerCount = Math.Min(concurrency, count);
@@ -635,7 +635,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 
                 if (!states.All(s => s.Cursor > s.End))
                 {
-                    throw new IOException("分段调度提前退出，仍有未完成区间");
+                    throw new IOException(L10n.T("分段调度提前退出，仍有未完成区间"));
                 }
             }
 
@@ -709,7 +709,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         await file.FlushAsync(ct).ConfigureAwait(false);
         if (total > 0 && downloaded != total)
         {
-            throw new IOException($"连接提前结束：{downloaded}/{total} 字节");
+            throw new IOException(L10n.T("连接提前结束：{0}/{1} 字节", downloaded, total));
         }
     }
 
@@ -851,7 +851,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 public sealed class SegmentHttpDownloadService : IFeatureService
 {
     public string Name => "segment-http-download";
-    public string Description => "多段并发原生 HTTP 下载（work-stealing + 慢段抢占），返回字节数、分段数与 SHA256";
+    public string Description => L10n.T("多段并发原生 HTTP 下载（work-stealing + 慢段抢占），返回字节数、分段数与 SHA256");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -859,7 +859,7 @@ public sealed class SegmentHttpDownloadService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("url 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("url 与 dest 不能为空"));
         }
 
         try

@@ -208,11 +208,11 @@ public sealed class Localization
     }
 
     /// <summary>查询当前语言的文案；未命中回退英文，英文也未命中返回键名。</summary>
-    public string Get(string key, params object[] args)
+    public string Get(string key, params object?[] args)
         => GetForLanguage(Current, key, args);
 
     /// <summary>查询指定语言的文案，查找规则与 <see cref="Get"/> 相同。</summary>
-    public string GetForLanguage(string? language, string key, params object[] args)
+    public string GetForLanguage(string? language, string key, params object?[] args)
     {
         if (string.IsNullOrEmpty(key))
         {
@@ -221,9 +221,11 @@ public sealed class Localization
 
         try
         {
+            // 未命中时回退 key 本身；key 即中文原文模板，仍需做参数格式化，
+            // 否则未翻译键会以 {0} 字面量出现在界面上。
             if (!TryGet(language, key, out var value))
             {
-                return key;
+                value = key;
             }
 
             if (args is null || args.Length == 0)
@@ -679,7 +681,7 @@ public sealed class Localization
 public sealed class LocaleListService : IFeatureService
 {
     public string Name => "locale-list";
-    public string Description => "列出所有 TSV 语言目录（code / name / status / rtl）";
+    public string Description => L10n.T("列出所有 TSV 语言目录（code / name / status / rtl）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -715,7 +717,7 @@ public sealed class LocaleListService : IFeatureService
 public sealed class LocaleTranslateService : IFeatureService
 {
     public string Name => "locale-translate";
-    public string Description => "按语言查询文案，缺失键回退英文再回退键名";
+    public string Description => L10n.T("按语言查询文案，缺失键回退英文再回退键名");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -724,7 +726,7 @@ public sealed class LocaleTranslateService : IFeatureService
             var key = FeatureResult.String(args, "key");
             if (string.IsNullOrWhiteSpace(key))
             {
-                return Task.FromResult(FeatureResult.Fail("缺少参数 key", "MissingKey"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("缺少参数 key"), "MissingKey"));
             }
 
             var localization = Localization.Shared;
@@ -816,7 +818,7 @@ public sealed class LocaleTranslateService : IFeatureService
 public sealed class LocaleSetService : IFeatureService
 {
     public string Name => "locale-set";
-    public string Description => "切换当前界面语言并持久化到 localization.json";
+    public string Description => L10n.T("切换当前界面语言并持久化到 localization.json");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -825,7 +827,7 @@ public sealed class LocaleSetService : IFeatureService
             var language = FeatureResult.String(args, "language");
             if (string.IsNullOrWhiteSpace(language))
             {
-                return Task.FromResult(FeatureResult.Fail("缺少参数 language", "MissingLanguage"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("缺少参数 language"), "MissingLanguage"));
             }
 
             var localization = Localization.Shared;

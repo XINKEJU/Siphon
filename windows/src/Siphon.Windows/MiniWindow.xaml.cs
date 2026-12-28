@@ -63,7 +63,7 @@ public sealed partial class MiniWindow : Window
     {
         InitializeComponent();
 
-        Title = "Siphon 下载小窗";
+        Title = L10n.T("Siphon 下载小窗");
         ConfigureWindow();
         RecentList.ItemsSource = _recent;
 
@@ -77,7 +77,7 @@ public sealed partial class MiniWindow : Window
         _linkTimer.Tick += (_, _) =>
         {
             _linkTimer.Stop();
-            LinkLabel.Text = "链接";
+            LinkLabel.Text = L10n.T("链接");
         };
 
         Activated += MiniWindow_Activated;
@@ -143,7 +143,7 @@ public sealed partial class MiniWindow : Window
     {
         Pinned = pinned;
         PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
-        ToolTipService.SetToolTip(PinButton, pinned ? "已固定：点击后恢复自动收起" : "固定：固定后不会自动收起");
+        ToolTipService.SetToolTip(PinButton, pinned ? L10n.T("已固定：点击后恢复自动收起") : L10n.T("固定：固定后不会自动收起"));
         if (pinned)
         {
             _peekTimer.Stop();
@@ -391,7 +391,7 @@ public sealed partial class MiniWindow : Window
         }
 
         CopyLinkRequested?.Invoke(task.Id);
-        LinkLabel.Text = "已复制";
+        LinkLabel.Text = L10n.T("已复制");
         _linkTimer.Start();
     }
 
@@ -452,12 +452,12 @@ public sealed partial class MiniWindow : Window
         var done = _tasks.Count(task => task.State == DownloadState.Complete);
 
         HeaderSubtitle.Text = active.Count > 0
-            ? $"{active.Count} 个正在下载" + (queued > 0 ? $" · {queued} 个排队中" : string.Empty)
+            ? L10n.T("{0} 个正在下载", active.Count) + (queued > 0 ? L10n.T(" · {0} 个排队中", queued) : string.Empty)
             : queued > 0
-                ? $"{queued} 个排队中"
+                ? L10n.T("{0} 个排队中", queued)
                 : done > 0
-                    ? $"{done} 个已完成"
-                    : "暂无进行中的任务";
+                    ? L10n.T("{0} 个已完成", done)
+                    : L10n.T("暂无进行中的任务");
 
         var empty = _tasks.Count == 0;
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
@@ -510,7 +510,7 @@ public sealed partial class MiniWindow : Window
 
         var peak = _speedSamples.Count > 0 ? _speedSamples.Max() : 0;
         var average = _speedSamples.Count > 0 ? _speedSamples.Average() : 0;
-        SpeedMeta.Text = $"峰值 {TaskNaming.FormatBytes((long)peak)}/s · 平均 {TaskNaming.FormatBytes((long)average)}/s · {activeCount} 个活动中";
+        SpeedMeta.Text = L10n.T("峰值 {0}/s · 平均 {1}/s · {2} 个活动中", TaskNaming.FormatBytes((long)peak), TaskNaming.FormatBytes((long)average), activeCount);
 
         const double width = 148;
         const double height = 40;
@@ -552,7 +552,7 @@ public sealed partial class MiniWindow : Window
             // 没有活动任务时不要显示「大小未知 / 正在获取文件大小」，那会让人以为还在探测。
             OverallPercent.Text = "—";
             SetRatio(OverallFillColumn, OverallRestColumn, 0d);
-            OverallBytes.Text = "暂无进行中的任务";
+            OverallBytes.Text = L10n.T("暂无进行中的任务");
             OverallEta.Text = string.Empty;
             return;
         }
@@ -568,15 +568,15 @@ public sealed partial class MiniWindow : Window
             SetRatio(OverallFillColumn, OverallRestColumn, fraction);
             OverallBytes.Text = $"{TaskNaming.FormatBytes(downloaded)} / {TaskNaming.FormatBytes(total)}";
             OverallEta.Text = speed > 0
-                ? $"剩余 {FormatEta((total - downloaded) / speed)}"
-                : "等待数据";
+                ? L10n.T("剩余 {0}", FormatEta((total - downloaded) / speed))
+                : L10n.T("等待数据");
         }
         else
         {
-            OverallPercent.Text = "大小未知";
+            OverallPercent.Text = L10n.T("大小未知");
             SetRatio(OverallFillColumn, OverallRestColumn, 0d);
             OverallBytes.Text = $"{TaskNaming.FormatBytes(downloaded)} / —";
-            OverallEta.Text = "正在获取文件大小";
+            OverallEta.Text = L10n.T("正在获取文件大小");
         }
     }
 
@@ -594,7 +594,7 @@ public sealed partial class MiniWindow : Window
             FocusError.Visibility = Visibility.Collapsed;
             SegmentMap.Children.Clear();
             SegmentMap.ColumnDefinitions.Clear();
-            SegmentMeta.Text = "该引擎不提供分段数据（单路或外部进程传输）";
+            SegmentMeta.Text = L10n.T("该引擎不提供分段数据（单路或外部进程传输）");
             return;
         }
 
@@ -604,7 +604,7 @@ public sealed partial class MiniWindow : Window
         FocusSpeed.Text = task.State == DownloadState.Downloading && task.Speed > 0
             ? $"{TaskNaming.FormatBytes((long)task.Speed)}/s"
             : "—";
-        FocusPercent.Text = task.Total > 0 ? $"{task.ProgressPercent:0}%" : "大小未知";
+        FocusPercent.Text = task.Total > 0 ? $"{task.ProgressPercent:0}%" : L10n.T("大小未知");
         FocusBytes.Text = $"{TaskNaming.FormatBytes(task.Downloaded)} / {(task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : "—")}";
         SetRatio(FocusFillColumn, FocusRestColumn, task.Total > 0 ? Math.Clamp(task.ProgressPercent / 100d, 0d, 1d) : 0d);
 
@@ -637,7 +637,7 @@ public sealed partial class MiniWindow : Window
 
         if (snapshot is null || snapshot.Total <= 0)
         {
-            SegmentMeta.Text = "该引擎不提供分段数据（单路或外部进程传输）";
+            SegmentMeta.Text = L10n.T("该引擎不提供分段数据（单路或外部进程传输）");
             return;
         }
 
@@ -689,13 +689,13 @@ public sealed partial class MiniWindow : Window
 
         var parts = new List<string>
         {
-            $"分段 {slices.Count}",
-            snapshot.Adaptive ? "自适应" : "手动",
-            $"{completed} 段完成"
+            L10n.T("分段 {0}", slices.Count),
+            snapshot.Adaptive ? L10n.T("自适应") : L10n.T("手动"),
+            L10n.T("{0} 段完成", completed)
         };
         if (estimated)
         {
-            parts.Add("策略估算");
+            parts.Add(L10n.T("策略估算"));
         }
 
         SegmentMeta.Text = string.Join(" · ", parts);
@@ -745,11 +745,11 @@ public sealed partial class MiniWindow : Window
         var canResume = task is not null && CanResume(task);
 
         ToggleFocusButton.IsEnabled = canPause || canResume;
-        ToggleFocusLabel.Text = canPause ? "暂停" : "继续";
+        ToggleFocusLabel.Text = canPause ? L10n.T("暂停") : L10n.T("继续");
         ToggleFocusIcon.Glyph = canPause ? "\uE769" : "\uE768";
 
         ToggleAllButton.IsEnabled = HasRunning || HasResumable;
-        ToggleAllLabel.Text = HasRunning ? "全部暂停" : "全部继续";
+        ToggleAllLabel.Text = HasRunning ? L10n.T("全部暂停") : L10n.T("全部继续");
         ToggleAllIcon.Glyph = HasRunning ? "\uE769" : "\uE768";
 
         RevealButton.IsEnabled = task is not null;
@@ -774,12 +774,12 @@ public sealed partial class MiniWindow : Window
 
     private static string StateText(DownloadTask task) => task.State switch
     {
-        DownloadState.Downloading => "下载中",
-        DownloadState.Queued => "排队中",
-        DownloadState.Stopped => "已停止",
-        DownloadState.Complete => "已完成",
-        DownloadState.Error => "出错",
-        _ => "未知"
+        DownloadState.Downloading => L10n.T("下载中"),
+        DownloadState.Queued => L10n.T("排队中"),
+        DownloadState.Stopped => L10n.T("已停止"),
+        DownloadState.Complete => L10n.T("已完成"),
+        DownloadState.Error => L10n.T("出错"),
+        _ => L10n.T("未知")
     };
 
     private static string FormatEta(double seconds)
@@ -792,15 +792,15 @@ public sealed partial class MiniWindow : Window
         var span = TimeSpan.FromSeconds(Math.Ceiling(seconds));
         if (span.TotalHours >= 1)
         {
-            return $"{(int)span.TotalHours} 小时 {span.Minutes} 分";
+            return L10n.T("{0} 小时 {1} 分", (int)span.TotalHours, span.Minutes);
         }
 
         if (span.TotalMinutes >= 1)
         {
-            return $"{span.Minutes} 分 {span.Seconds} 秒";
+            return L10n.T("{0} 分 {1} 秒", span.Minutes, span.Seconds);
         }
 
-        return $"{span.Seconds} 秒";
+        return L10n.T("{0} 秒", span.Seconds);
     }
 
     private static IReadOnlyList<SegmentSlice> EmptySlices(long total, int count)

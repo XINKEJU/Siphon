@@ -13,10 +13,10 @@ namespace Siphon.Windows;
 public sealed partial class OptionsWindow : Window{
     private void BuildGeneralPage()
     {
-        AddHeader("常规", "下载目录、并发数与文件名冲突策略会立即写入 config.json 并生效。");
+        AddHeader(L10n.T("常规"), L10n.T("下载目录、并发数与文件名冲突策略会立即写入 config.json 并生效。"));
 
         var directoryBox = new TextBox { Text = _manager.Config.DownloadDirectory };
-        var browse = new Button { Content = "浏览…", HorizontalAlignment = HorizontalAlignment.Left };
+        var browse = new Button { Content = L10n.T("浏览…"), HorizontalAlignment = HorizontalAlignment.Left };
         browse.Click += async (_, _) =>
         {
             var picker = new FolderPicker();
@@ -39,9 +39,9 @@ public sealed partial class OptionsWindow : Window{
         };
 
         var policy = new ComboBox { Width = 220 };
-        policy.Items.Add(new ComboBoxItem { Content = "自动重命名（追加 (n)）", Tag = "rename" });
-        policy.Items.Add(new ComboBoxItem { Content = "覆盖已有文件", Tag = "overwrite" });
-        policy.Items.Add(new ComboBoxItem { Content = "跳过已存在目标", Tag = "skip" });
+        policy.Items.Add(new ComboBoxItem { Content = L10n.T("自动重命名（追加 (n)）"), Tag = "rename" });
+        policy.Items.Add(new ComboBoxItem { Content = L10n.T("覆盖已有文件"), Tag = "overwrite" });
+        policy.Items.Add(new ComboBoxItem { Content = L10n.T("跳过已存在目标"), Tag = "skip" });
         policy.SelectedIndex = _manager.Config.ConflictPolicy switch
         {
             "overwrite" => 1,
@@ -51,13 +51,13 @@ public sealed partial class OptionsWindow : Window{
 
         var autoCategorize = new CheckBox
         {
-            Content = "完成后按文件类型自动归档到下载目录下的分类子目录",
+            Content = L10n.T("完成后按文件类型自动归档到下载目录下的分类子目录"),
             IsChecked = _manager.Config.AutoCategorize
         };
 
         var segmentDownload = new CheckBox
         {
-            Content = "多段并发下载（B2，对齐 macOS）：新 HTTP(S) 任务使用分段引擎；断点续传/限速请用单流引擎",
+            Content = L10n.T("多段并发下载（B2，对齐 macOS）：新 HTTP(S) 任务使用分段引擎；断点续传/限速请用单流引擎"),
             IsChecked = _manager.Config.SegmentDownloadEnabled
         };
 
@@ -72,7 +72,7 @@ public sealed partial class OptionsWindow : Window{
             Width = 160
         };
 
-        var apply = new Button { Content = "应用常规设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var apply = new Button { Content = L10n.T("应用常规设置"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
             _manager.SetDownloadDirectory(directoryBox.Text.Trim());
@@ -85,19 +85,19 @@ public sealed partial class OptionsWindow : Window{
             _manager.SetAutoCategorize(autoCategorize.IsChecked == true);
             _manager.SetSegmentDownload(segmentDownload.IsChecked == true);
             _manager.SetSegmentConcurrency(double.IsNaN(segmentConcurrency.Value) ? 8 : (int)segmentConcurrency.Value);
-            StatusText.Text = "常规设置已保存并生效";
+            StatusText.Text = L10n.T("常规设置已保存并生效");
         };
 
         PagePanel.Children.Add(Card(
-            Field("默认下载目录", directoryBox),
+            Field(L10n.T("默认下载目录"), directoryBox),
             browse,
-            Field("同时下载数", concurrent, "1–32；调度器会按该上限启动排队任务。"),
-            Field("文件名冲突策略", policy),
+            Field(L10n.T("同时下载数"), concurrent, L10n.T("1–32；调度器会按该上限启动排队任务。")),
+            Field(L10n.T("文件名冲突策略"), policy),
             autoCategorize,
             segmentDownload,
-            Field("分段同时连接数", segmentConcurrency, "1–32，默认 8；段数是切分上限，真正并行的是这里。服务端单 IP 限速时开太多不会更快。"),
+            Field(L10n.T("分段同时连接数"), segmentConcurrency, L10n.T("1–32，默认 8；段数是切分上限，真正并行的是这里。服务端单 IP 限速时开太多不会更快。")),
             apply,
-            InfoLine($"当前下载目录：{_manager.Config.DownloadDirectory}")));
+            InfoLine(L10n.T("当前下载目录：{0}", _manager.Config.DownloadDirectory))));
 
         BuildRetryCard();
         BuildGlobalHotkeyCard();
@@ -112,7 +112,7 @@ public sealed partial class OptionsWindow : Window{
     {
         var enabled = new CheckBox
         {
-            Content = "下载失败后自动重试",
+            Content = L10n.T("下载失败后自动重试"),
             IsChecked = _manager.Config.AutoRetryEnabled
         };
 
@@ -134,20 +134,20 @@ public sealed partial class OptionsWindow : Window{
             Width = 140
         };
 
-        var apply = new Button { Content = "应用重试设置", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var apply = new Button { Content = L10n.T("应用重试设置"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
             _manager.SetAutoRetry(
                 enabled.IsChecked == true,
                 double.IsNaN(maxRetries.Value) ? 3 : (int)maxRetries.Value,
                 double.IsNaN(delay.Value) ? 5 : (int)delay.Value);
-            StatusText.Text = "重试设置已保存并生效";
+            StatusText.Text = L10n.T("重试设置已保存并生效");
         };
 
         PagePanel.Children.Add(Card(
             enabled,
-            Field("最大重试次数", maxRetries, "1–20 次（aria2 侧 MaxTries 同步生效）。"),
-            Field("重试间隔（秒）", delay, "1–3600 秒，aria2 retry-wait 同步生效。"),
+            Field(L10n.T("最大重试次数"), maxRetries, L10n.T("1–20 次（aria2 侧 MaxTries 同步生效）。")),
+            Field(L10n.T("重试间隔（秒）"), delay, L10n.T("1–3600 秒，aria2 retry-wait 同步生效。")),
             apply));
     }
 
@@ -158,7 +158,7 @@ public sealed partial class OptionsWindow : Window{
     {
         var enabled = new CheckBox
         {
-            Content = "启用全局热键（任意界面唤起 Siphon 主窗口）",
+            Content = L10n.T("启用全局热键（任意界面唤起 Siphon 主窗口）"),
             IsChecked = _manager.Config.GlobalHotkeyEnabled
         };
 
@@ -169,21 +169,21 @@ public sealed partial class OptionsWindow : Window{
             PlaceholderText = "Ctrl+Alt+S"
         };
 
-        var apply = new Button { Content = "应用热键", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var apply = new Button { Content = L10n.T("应用热键"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
             _manager.Config.GlobalHotkeyEnabled = enabled.IsChecked == true;
             _manager.Config.GlobalHotkeyGesture = gesture.Text.Trim();
             SaveConfig();
             App.Active?.ApplyGlobalHotkeyConfig();
-            StatusText.Text = "热键设置已保存并即时生效";
+            StatusText.Text = L10n.T("热键设置已保存并即时生效");
         };
 
         PagePanel.Children.Add(Card(
             enabled,
-            Field("热键手势", gesture, "修饰键（Ctrl/Alt/Shift/Win）+ 单个主键，如 Ctrl+Alt+S、Win+Shift+D；被占用时会明确报错。"),
+            Field(L10n.T("热键手势"), gesture, L10n.T("修饰键（Ctrl/Alt/Shift/Win）+ 单个主键，如 Ctrl+Alt+S、Win+Shift+D；被占用时会明确报错。")),
             apply,
-            InfoLine("热键注册失败（被其他程序占用等）只记录日志，不影响应用启动。")));
+            InfoLine(L10n.T("热键注册失败（被其他程序占用等）只记录日志，不影响应用启动。"))));
     }
 
     // ------------------------------------------------------------------
@@ -214,16 +214,16 @@ public sealed partial class OptionsWindow : Window{
         PagePanel.Children.Add(Card(
             new TextBlock
             {
-                Text = "下载小窗",
+                Text = L10n.T("下载小窗"),
                 FontSize = 14,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             },
-            InfoLine("悬浮小窗显示实时速度、总进度与分段进度。入口：工具栏「小窗」、Ctrl+Shift+D、"
-                     + "托盘左键速览、任务栏缩略图工具栏按钮、siphon://popup。"),
-            Field("新任务出现时自动弹出", onDownload),
-            Field("弹出时把主窗口带到前台", activate, "关闭时不会打断正在输入的浏览器。"),
-            Field("全部任务结束后自动收起", autoHide, "小窗被固定时不生效。"),
-            Field("固定小窗（不自动收起）", pinned)));
+            InfoLine(L10n.T("悬浮小窗显示实时速度、总进度与分段进度。入口：工具栏「小窗」、Ctrl+Shift+D、")
+                     + L10n.T("托盘左键速览、任务栏缩略图工具栏按钮、siphon://popup。")),
+            Field(L10n.T("新任务出现时自动弹出"), onDownload),
+            Field(L10n.T("弹出时把主窗口带到前台"), activate, L10n.T("关闭时不会打断正在输入的浏览器。")),
+            Field(L10n.T("全部任务结束后自动收起"), autoHide, L10n.T("小窗被固定时不生效。")),
+            Field(L10n.T("固定小窗（不自动收起）"), pinned)));
     }
 
     // ------------------------------------------------------------------
@@ -234,12 +234,12 @@ public sealed partial class OptionsWindow : Window{
         var nameBox = new TextBox
         {
             Width = 180,
-            PlaceholderText = "分类名，如 学习资料"
+            PlaceholderText = L10n.T("分类名，如 学习资料")
         };
         var extsBox = new TextBox
         {
             Width = 250,
-            PlaceholderText = "扩展名，逗号分隔：pdf, djvu, epub"
+            PlaceholderText = L10n.T("扩展名，逗号分隔：pdf, djvu, epub")
         };
 
         var listPanel = new StackPanel { Spacing = 4 };
@@ -248,7 +248,7 @@ public sealed partial class OptionsWindow : Window{
             listPanel.Children.Clear();
             if (_manager.Config.CustomCategories.Count == 0)
             {
-                listPanel.Children.Add(InfoLine("还没有自定义分类；主窗口导航会按这里的配置动态生成。"));
+                listPanel.Children.Add(InfoLine(L10n.T("还没有自定义分类；主窗口导航会按这里的配置动态生成。")));
                 return;
             }
 
@@ -256,21 +256,64 @@ public sealed partial class OptionsWindow : Window{
                 .OrderBy(key => key, StringComparer.CurrentCulture))
             {
                 var extensions = string.Join(", ", _manager.Config.CustomCategories[name]);
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                row.Children.Add(new TextBlock
+                var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var label = new TextBlock
                 {
                     Text = $"{name}（{extensions}）",
                     FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center
-                });
-                var delete = new Button { Content = "删除" };
+                };
+                Grid.SetColumn(label, 0);
+                row.Children.Add(label);
+
+                // C2：每分类独立保存目录（留空表示跟随全局下载目录）。
+                var dirBox = new TextBox
+                {
+                    Text = _manager.Config.CategoryDirectories.TryGetValue(name, out var saved) ? saved : "",
+                    PlaceholderText = L10n.T("分类独立保存目录（留空跟随全局）"),
+                    Height = 30
+                };
+                dirBox.LostFocus += (_, _) =>
+                {
+                    _manager.SetCategoryDirectory(name, dirBox.Text.Trim());
+                };
+                Grid.SetColumn(dirBox, 1);
+                row.Children.Add(dirBox);
+
+                var browse = new Button { Content = L10n.T("浏览…") };
+                browse.Click += async (_, _) =>
+                {
+                    var picker = new FolderPicker();
+                    picker.FileTypeFilter.Add("*");
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                        WinRT.Interop.WindowNative.GetWindowHandle(this));
+                    var folder = await picker.PickSingleFolderAsync();
+                    if (folder is not null)
+                    {
+                        dirBox.Text = folder.Path;
+                        _manager.SetCategoryDirectory(name, folder.Path);
+                    }
+                };
+                Grid.SetColumn(browse, 2);
+                row.Children.Add(browse);
+
+                var delete = new Button { Content = L10n.T("删除") };
                 delete.Click += (_, _) =>
                 {
+                    // C1：删除分类时把归属任务迁回通用分类，磁盘文件不动。
+                    var migrated = _manager.MigrateCategory(name);
                     _manager.Config.CustomCategories.Remove(name);
+                    _manager.Config.CategoryDirectories.Remove(name);
                     SaveConfig();
                     RebuildList();
-                    StatusText.Text = $"已删除自定义分类：{name}";
+                    StatusText.Text = L10n.T("已删除自定义分类：{0}（{1} 个任务已迁回通用分类）", name, migrated);
                 };
+                Grid.SetColumn(delete, 3);
                 row.Children.Add(delete);
                 listPanel.Children.Add(row);
             }
@@ -278,7 +321,7 @@ public sealed partial class OptionsWindow : Window{
 
         var add = new Button
         {
-            Content = "添加分类",
+            Content = L10n.T("添加分类"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         add.Click += (_, _) =>
@@ -293,7 +336,7 @@ public sealed partial class OptionsWindow : Window{
 
             if (name.Length == 0 || extensions.Count == 0)
             {
-                StatusText.Text = "添加失败：需要分类名与至少一个扩展名";
+                StatusText.Text = L10n.T("添加失败：需要分类名与至少一个扩展名");
                 return;
             }
 
@@ -302,14 +345,14 @@ public sealed partial class OptionsWindow : Window{
             RebuildList();
             nameBox.Text = "";
             extsBox.Text = "";
-            StatusText.Text = $"已保存自定义分类：{name}（{string.Join(", ", extensions)}）";
+            StatusText.Text = L10n.T("已保存自定义分类：{0}（{1}）", name, string.Join(", ", extensions));
         };
 
         RebuildList();
 
         PagePanel.Children.Add(Card(
-            Field("分类名", nameBox),
-            Field("扩展名", extsBox, "保存后主窗口导航会出现「分类名 · 数量」节点，点击按扩展名过滤任务列表。"),
+            Field(L10n.T("分类名"), nameBox),
+            Field(L10n.T("扩展名"), extsBox, L10n.T("保存后主窗口导航会出现「分类名 · 数量」节点，点击按扩展名过滤任务列表。")),
             add,
             listPanel));
     }
@@ -319,11 +362,11 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildQueuePage()
     {
-        AddHeader("队列", "队列开关立即启停全部排队任务；每个队列可设父队列（层级）、并发模式、上限、时段窗口与独立每小时配额（C3/G05/G06）。");
+        AddHeader(L10n.T("队列"), L10n.T("队列开关立即启停全部排队任务；每个队列可设父队列（层级）、并发模式、上限、时段窗口与独立每小时配额（C3/G05/G06）。"));
 
         var toggle = new ToggleSwitch
         {
-            Header = "队列运行中",
+            Header = L10n.T("队列运行中"),
             IsOn = _manager.QueueRunning
         };
         toggle.Toggled += (_, _) =>
@@ -337,13 +380,13 @@ public sealed partial class OptionsWindow : Window{
                 _manager.StopQueue();
             }
 
-            StatusText.Text = toggle.IsOn ? "队列已启动" : "队列已停止";
+            StatusText.Text = toggle.IsOn ? L10n.T("队列已启动") : L10n.T("队列已停止");
         };
 
         PagePanel.Children.Add(Card(toggle));
 
         var policyList = new StackPanel { Spacing = 12 };
-        var refresh = new Button { Content = "刷新队列" };
+        var refresh = new Button { Content = L10n.T("刷新队列") };
 
         void RebuildPolicies()
         {
@@ -351,7 +394,7 @@ public sealed partial class OptionsWindow : Window{
             var queues = _manager.GetQueues();
             if (queues.Count == 0)
             {
-                policyList.Children.Add(InfoLine("当前没有任务队列；有任务后这里会出现每个队列的调度设置。"));
+                policyList.Children.Add(InfoLine(L10n.T("当前没有任务队列；有任务后这里会出现每个队列的调度设置。")));
                 return;
             }
 
@@ -363,8 +406,8 @@ public sealed partial class OptionsWindow : Window{
                 var parent = QueueTree.ParentOf(_manager.Config, queue) ?? "";
 
                 var modeBox = new ComboBox { Width = 120 };
-                modeBox.Items.Add(new ComboBoxItem { Content = "并行", Tag = "parallel" });
-                modeBox.Items.Add(new ComboBoxItem { Content = "顺序", Tag = "sequential" });
+                modeBox.Items.Add(new ComboBoxItem { Content = L10n.T("并行"), Tag = "parallel" });
+                modeBox.Items.Add(new ComboBoxItem { Content = L10n.T("顺序"), Tag = "sequential" });
                 modeBox.SelectedIndex =
                     string.Equals(existing?.Mode, "sequential", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
@@ -393,13 +436,13 @@ public sealed partial class OptionsWindow : Window{
                 var quotaBox = new TextBox
                 {
                     Text = existing?.HourlyQuota ?? "",
-                    PlaceholderText = "留空=不限，如 1G",
+                    PlaceholderText = L10n.T("留空=不限，如 1G"),
                     Width = 130
                 };
 
                 // G05：父队列下拉；「（顶层）」表示上提为根队列。
                 var parentBox = new ComboBox { Width = 130 };
-                parentBox.Items.Add(new ComboBoxItem { Content = "（顶层）", Tag = "" });
+                parentBox.Items.Add(new ComboBoxItem { Content = L10n.T("（顶层）"), Tag = "" });
                 foreach (var candidate in queues.Where(q =>
                              !string.Equals(q, queue, StringComparison.OrdinalIgnoreCase) &&
                              // 不能选自己的后代会成环（QueueTree.Normalize 会拒，但这里先不给选项）。
@@ -421,7 +464,7 @@ public sealed partial class OptionsWindow : Window{
 
                 var save = new Button
                 {
-                    Content = "保存",
+                    Content = L10n.T("保存"),
                     VerticalAlignment = VerticalAlignment.Center,
                     Style = (Style)Application.Current.Resources["AccentButtonStyle"]
                 };
@@ -431,7 +474,7 @@ public sealed partial class OptionsWindow : Window{
                     var quotaText = quotaBox.Text.Trim();
                     if (quotaText.Length > 0 && SiphonConfig.ParseSpeedLimit(quotaText) <= 0)
                     {
-                        StatusText.Text = $"队列「{queueName}」配额「{quotaText}」无法识别，示例：1G / 500M / 0";
+                        StatusText.Text = L10n.T("队列「{0}」配额「{1}」无法识别，示例：1G / 500M / 0", queueName, quotaText);
                         return;
                     }
 
@@ -448,9 +491,9 @@ public sealed partial class OptionsWindow : Window{
                     var selectedParent = parentBox.SelectedItem is ComboBoxItem { Tag: string parentTag } ? parentTag : "";
                     _manager.SetQueuePolicy(queueName, policy, selectedParent);
                     SaveConfig();
-                    var modeLabel = modeBox.SelectedItem is ComboBoxItem { Content: string text } ? text : "并行";
-                    var quotaLabel = quotaText.Length > 0 ? $"，配额 {quotaText}/小时" : "";
-                    StatusText.Text = $"队列「{queueName}」策略已保存：{modeLabel}{quotaLabel}";
+                    var modeLabel = modeBox.SelectedItem is ComboBoxItem { Content: string text } ? text : L10n.T("并行");
+                    var quotaLabel = quotaText.Length > 0 ? L10n.T("，配额 {0}/小时", quotaText) : "";
+                    StatusText.Text = L10n.T("队列「{0}」策略已保存：{1}{2}", queueName, modeLabel, quotaLabel);
                     RebuildPolicies();
                 };
 
@@ -473,12 +516,12 @@ public sealed partial class OptionsWindow : Window{
                             Spacing = 10,
                             Children =
                             {
-                                Field("父队列", parentBox),
-                                Field("模式", modeBox),
-                                Field("最大并发（0=跟随全局）", maxBox),
-                                Field("时段开始", startBox),
-                                Field("时段结束", stopBox),
-                                Field("每小时配额", quotaBox),
+                                Field(L10n.T("父队列"), parentBox),
+                                Field(L10n.T("模式"), modeBox),
+                                Field(L10n.T("最大并发（0=跟随全局）"), maxBox),
+                                Field(L10n.T("时段开始"), startBox),
+                                Field(L10n.T("时段结束"), stopBox),
+                                Field(L10n.T("每小时配额"), quotaBox),
                                 save
                             }
                         }
@@ -490,7 +533,7 @@ public sealed partial class OptionsWindow : Window{
         refresh.Click += (_, _) =>
         {
             RebuildPolicies();
-            StatusText.Text = "队列列表已刷新";
+            StatusText.Text = L10n.T("队列列表已刷新");
         };
 
         RebuildPolicies();
@@ -502,7 +545,7 @@ public sealed partial class OptionsWindow : Window{
                 Children = { refresh }
             },
             policyList,
-            InfoLine("顺序模式一次只放行一个任务；最大并发为 0 时跟随全局单任务数。时段留空表示不限制，支持跨午夜（如 22:00–06:00）。")));
+            InfoLine(L10n.T("顺序模式一次只放行一个任务；最大并发为 0 时跟随全局单任务数。时段留空表示不限制，支持跨午夜（如 22:00–06:00）。"))));
 
         // G06：队列配额用量（只列配置了配额的队列）。
         var quotas = _manager.GetAutomationStatus().QueueQuotas;
@@ -515,7 +558,7 @@ public sealed partial class OptionsWindow : Window{
                 {
                     Text = $"{quota.Queue}：{TaskNaming.FormatBytes(quota.UsedBytes)} / " +
                            $"{TaskNaming.FormatBytes(quota.LimitBytes)}" +
-                           (quota.Exhausted ? "（已用尽，本队列已暂停）" : ""),
+                           (quota.Exhausted ? L10n.T("（已用尽，本队列已暂停）") : ""),
                     FontSize = 12,
                     Opacity = 0.85
                 });
@@ -524,12 +567,12 @@ public sealed partial class OptionsWindow : Window{
             PagePanel.Children.Add(Card(
                 new TextBlock
                 {
-                    Text = "队列配额用量（本小时）",
+                    Text = L10n.T("队列配额用量（本小时）"),
                     FontSize = 13,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                 },
                 lines,
-                InfoLine("超限后只暂停该队列的任务，其他队列照常下载；整点自动恢复。")));
+                InfoLine(L10n.T("超限后只暂停该队列的任务，其他队列照常下载；整点自动恢复。"))));
         }
     }
     /// <summary>G05：candidate 是否是 ancestor 的后代；父队列下拉用它排除会成环的选项。</summary>
@@ -560,17 +603,17 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildActionsPage()
     {
-        AddHeader("完成动作", "打开 / 退出 / 睡眠 / 关机均真实生效；关机为 30 秒延迟，可 shutdown /a 取消。");
+        AddHeader(L10n.T("完成动作"), L10n.T("打开 / 退出 / 睡眠 / 关机均真实生效；关机为 30 秒延迟，可 shutdown /a 取消。"));
 
         var action = new ComboBox { Width = 260 };
-        action.Items.Add(new ComboBoxItem { Content = "无操作", Tag = "none" });
-        action.Items.Add(new ComboBoxItem { Content = "打开下载的文件", Tag = "openFile" });
-        action.Items.Add(new ComboBoxItem { Content = "打开所在文件夹", Tag = "openFolder" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后退出 Siphon", Tag = "exit" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后睡眠（10 秒倒计时确认）", Tag = "sleep" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后休眠（10 秒倒计时确认）", Tag = "hibernate" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后挂断拨号/VPN（J6）", Tag = "disconnect" });
-        action.Items.Add(new ComboBoxItem { Content = "完成后关机（倒计时 + 30 秒延迟）", Tag = "shutdown" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("无操作"), Tag = "none" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("打开下载的文件"), Tag = "openFile" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("打开所在文件夹"), Tag = "openFolder" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("完成后退出 Siphon"), Tag = "exit" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("完成后睡眠（10 秒倒计时确认）"), Tag = "sleep" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("完成后休眠（10 秒倒计时确认）"), Tag = "hibernate" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("完成后挂断拨号/VPN（J6）"), Tag = "disconnect" });
+        action.Items.Add(new ComboBoxItem { Content = L10n.T("完成后关机（倒计时 + 30 秒延迟）"), Tag = "shutdown" });
         action.SelectedIndex = _manager.Config.CompletionAction switch
         {
             "openFile" => 1,
@@ -585,11 +628,11 @@ public sealed partial class OptionsWindow : Window{
 
         var sound = new CheckBox
         {
-            Content = "完成时播放系统提示音",
+            Content = L10n.T("完成时播放系统提示音"),
             IsChecked = _manager.Config.CompletionSound
         };
 
-        var apply = new Button { Content = "应用完成动作", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var apply = new Button { Content = L10n.T("应用完成动作"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
             if (action.SelectedItem is ComboBoxItem { Tag: string tag })
@@ -598,17 +641,17 @@ public sealed partial class OptionsWindow : Window{
             }
 
             _manager.SetCompletionSound(sound.IsChecked == true);
-            StatusText.Text = "完成动作已保存";
+            StatusText.Text = L10n.T("完成动作已保存");
         };
 
         PagePanel.Children.Add(Card(
-            Field("完成后的动作", action, "睡眠使用 PowrProf SetSuspendState；关机执行 shutdown /s /t 30，运行 shutdown /a 可取消。"),
+            Field(L10n.T("完成后的动作"), action, L10n.T("睡眠使用 PowrProf SetSuspendState；关机执行 shutdown /s /t 30，运行 shutdown /a 可取消。")),
             sound,
             apply,
-            InfoLine("提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。"),
+            InfoLine(L10n.T("提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。")),
             InfoLine(SystemIntegration.IsElevated
-                ? "F10 权限：当前已提权（管理员），睡眠/关机通常不受限制。"
-                : "F10 权限：当前为标准用户；睡眠/关机会先尝试启用 SeShutdownPrivilege，若被组策略禁用则会在提示中给出具体错误码。")));
+                ? L10n.T("F10 权限：当前已提权（管理员），睡眠/关机通常不受限制。")
+                : L10n.T("F10 权限：当前为标准用户；睡眠/关机会先尝试启用 SeShutdownPrivilege，若被组策略禁用则会在提示中给出具体错误码。"))));
     }
 
     // ------------------------------------------------------------------
@@ -616,20 +659,20 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildSchedulerPage()
     {
-        AddHeader("调度器", "C10：每日时间窗口、一次性开始或启动时启动队列；判定由后台每秒执行，唤醒后会补判定。");
+        AddHeader(L10n.T("调度器"), L10n.T("C10：每日时间窗口、一次性开始或启动时启动队列；判定由后台每秒执行，唤醒后会补判定。"));
 
         var enable = new ToggleSwitch
         {
-            Header = "启用调度器",
+            Header = L10n.T("启用调度器"),
             IsOn = _manager.Config.SchedulerEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
 
         var mode = new ComboBox { Width = 240 };
-        mode.Items.Add(new ComboBoxItem { Content = "每日时间窗口", Tag = "daily" });
-        mode.Items.Add(new ComboBoxItem { Content = "一次性开始", Tag = "once" });
-        mode.Items.Add(new ComboBoxItem { Content = "启动时开始队列", Tag = "startup" });
+        mode.Items.Add(new ComboBoxItem { Content = L10n.T("每日时间窗口"), Tag = "daily" });
+        mode.Items.Add(new ComboBoxItem { Content = L10n.T("一次性开始"), Tag = "once" });
+        mode.Items.Add(new ComboBoxItem { Content = L10n.T("启动时开始队列"), Tag = "startup" });
         mode.SelectedIndex = _manager.Config.SchedulerMode switch
         {
             "once" => 1,
@@ -654,7 +697,7 @@ public sealed partial class OptionsWindow : Window{
 
         var apply = new Button
         {
-            Content = "应用调度器设置",
+            Content = L10n.T("应用调度器设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         apply.Click += (_, _) =>
@@ -663,31 +706,31 @@ public sealed partial class OptionsWindow : Window{
             _manager.SetScheduler(enable.IsOn, selectedMode, startBox.Text.Trim(),
                 stopBox.Text.Trim(), onceBox.Text.Trim());
             stateLine.Text = SchedulerSummary();
-            StatusText.Text = enable.IsOn ? "调度器设置已保存" : "调度器已关闭，队列状态保持不变";
+            StatusText.Text = enable.IsOn ? L10n.T("调度器设置已保存") : L10n.T("调度器已关闭，队列状态保持不变");
         };
 
         PagePanel.Children.Add(Card(
             enable,
-            Field("调度模式", mode),
-            Field("每日开始时间", startBox, "HH:mm；可与停止时间跨午夜（例如 22:00–06:00）。"),
-            Field("每日停止时间", stopBox),
-            Field("一次性开始时间", onceBox, "仅“一次性开始”模式使用，格式 yyyy-MM-dd HH:mm。"),
+            Field(L10n.T("调度模式"), mode),
+            Field(L10n.T("每日开始时间"), startBox, L10n.T("HH:mm；可与停止时间跨午夜（例如 22:00–06:00）。")),
+            Field(L10n.T("每日停止时间"), stopBox),
+            Field(L10n.T("一次性开始时间"), onceBox, L10n.T("仅“一次性开始”模式使用，格式 yyyy-MM-dd HH:mm。")),
             apply,
             stateLine));
 
-        var startNow = new Button { Content = "立即启动队列" };
+        var startNow = new Button { Content = L10n.T("立即启动队列") };
         startNow.Click += (_, _) =>
         {
             _manager.StartQueue();
             stateLine.Text = SchedulerSummary();
-            StatusText.Text = "队列已启动（手动）";
+            StatusText.Text = L10n.T("队列已启动（手动）");
         };
-        var stopNow = new Button { Content = "立即停止队列", Margin = new Thickness(8, 0, 0, 0) };
+        var stopNow = new Button { Content = L10n.T("立即停止队列"), Margin = new Thickness(8, 0, 0, 0) };
         stopNow.Click += (_, _) =>
         {
             _manager.StopQueue();
             stateLine.Text = SchedulerSummary();
-            StatusText.Text = "队列已停止（手动）";
+            StatusText.Text = L10n.T("队列已停止（手动）");
         };
 
         PagePanel.Children.Add(Card(
@@ -696,15 +739,15 @@ public sealed partial class OptionsWindow : Window{
                 Orientation = Orientation.Horizontal,
                 Children = { startNow, stopNow }
             },
-            InfoLine("手动启停不会改变调度器配置；每日窗口内手动停止后不会在同一次窗口内被重新启动。")));
+            InfoLine(L10n.T("手动启停不会改变调度器配置；每日窗口内手动停止后不会在同一次窗口内被重新启动。"))));
 
         // C10：失败自动重试。后端 SetAutoRetry 早已就绪，此前没有任何界面入口。
         var retryToggle = new ToggleSwitch
         {
-            Header = "下载失败自动重试（仅传输类错误）",
+            Header = L10n.T("下载失败自动重试（仅传输类错误）"),
             IsOn = _manager.Config.AutoRetryEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var retryMax = new NumberBox
         {
@@ -724,7 +767,7 @@ public sealed partial class OptionsWindow : Window{
         };
         var applyRetry = new Button
         {
-            Content = "应用重试设置",
+            Content = L10n.T("应用重试设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyRetry.Click += (_, _) =>
@@ -734,25 +777,25 @@ public sealed partial class OptionsWindow : Window{
                 double.IsNaN(retryMax.Value) ? 3 : (int)retryMax.Value,
                 double.IsNaN(retryDelay.Value) ? 15 : (int)retryDelay.Value);
             StatusText.Text = retryToggle.IsOn
-                ? $"自动重试已开启：最多 {(int)retryMax.Value} 次，每次间隔 {(int)retryDelay.Value} 秒"
-                : "自动重试已关闭";
+                ? L10n.T("自动重试已开启：最多 {0} 次，每次间隔 {1} 秒", (int)retryMax.Value, (int)retryDelay.Value)
+                : L10n.T("自动重试已关闭");
         };
 
         PagePanel.Children.Add(Card(
             retryToggle,
-            Field("最大重试次数", retryMax),
-            Field("每次重试前等待（秒）", retryDelay),
+            Field(L10n.T("最大重试次数"), retryMax),
+            Field(L10n.T("每次重试前等待（秒）"), retryDelay),
             applyRetry,
-            InfoLine("404 / 403 / 证书错误等非传输类错误不会重试；片段续传失败会从断点继续。")));
+            InfoLine(L10n.T("404 / 403 / 证书错误等非传输类错误不会重试；片段续传失败会从断点继续。"))));
     }
     private string SchedulerSummary()
     {
         var status = _manager.GetAutomationStatus();
-        return $"队列：{(status.QueueRunning ? "运行中" : "已停止")}\n" +
-               $"调度器：{(status.SchedulerEnabled ? status.SchedulerMode : "已关闭")}\n" +
-               $"状态：{status.SchedulerState}\n" +
-               $"下一次：{(string.IsNullOrWhiteSpace(status.SchedulerNextEvent) ? "—" : status.SchedulerNextEvent)}\n" +
-               $"本地时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}";
+        return L10n.T("队列：{0}", status.QueueRunning ? L10n.T("运行中") : L10n.T("已停止")) + "\n" +
+               L10n.T("调度器：{0}", status.SchedulerEnabled ? status.SchedulerMode : L10n.T("已关闭")) + "\n" +
+               L10n.T("状态：{0}", status.SchedulerState) + "\n" +
+               L10n.T("下一次：{0}", string.IsNullOrWhiteSpace(status.SchedulerNextEvent) ? "—" : status.SchedulerNextEvent) + "\n" +
+               L10n.T("本地时间：{0:yyyy-MM-dd HH:mm:ss zzz}", DateTimeOffset.Now);
     }
 
     // ------------------------------------------------------------------

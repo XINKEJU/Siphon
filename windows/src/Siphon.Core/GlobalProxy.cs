@@ -4,12 +4,13 @@ using System.Text.Json.Nodes;
 namespace Siphon.Core;
 
 
-/// <summary>代理模式：直连 / 系统代理 / 手动。</summary>
+/// <summary>代理模式：直连 / 系统代理 / 手动 / 自定义 PAC。</summary>
 public enum ProxyMode
 {
     Direct,
     System,
-    Manual
+    Manual,
+    Pac
 }
 
 
@@ -19,6 +20,7 @@ public static class ProxyModeExtensions
     {
         ProxyMode.System => "system",
         ProxyMode.Manual => "manual",
+        ProxyMode.Pac => "pac",
         _ => "direct"
     };
 
@@ -26,6 +28,7 @@ public static class ProxyModeExtensions
     {
         "system" => ProxyMode.System,
         "manual" => ProxyMode.Manual,
+        "pac" => ProxyMode.Pac,
         _ => ProxyMode.Direct
     };
 }
@@ -49,7 +52,8 @@ public sealed record GlobalProxySettings(
     string ManualUrl,
     string Bypass,
     SystemProxyInfo SystemInfo,
-    string? ManualError = null)
+    string? ManualError = null,
+    string PacUrl = "")
 {
     public static readonly GlobalProxySettings Direct = new(ProxyMode.Direct, "", "", SystemProxyInfo.None);
 
@@ -60,11 +64,14 @@ public sealed record GlobalProxySettings(
     {
         return Mode switch
         {
-            ProxyMode.System => "系统代理：" + SystemInfo.Summary,
+            ProxyMode.System => L10n.T("系统代理：") + SystemInfo.Summary,
+            ProxyMode.Pac => string.IsNullOrWhiteSpace(PacUrl)
+                ? L10n.T("PAC 代理：未配置脚本地址")
+                : L10n.T("PAC 代理：{0}", PacUrl),
             ProxyMode.Manual => SystemProxy.NormalizeProxyUrl(ManualUrl) is { } proxy
-                ? $"手动代理：{proxy}" + (string.IsNullOrWhiteSpace(Bypass) ? "" : $"；绕过：{Bypass}")
-                : $"手动代理配置无效：{ManualUrl}",
-            _ => "直连（不使用代理）"
+                ? L10n.T("手动代理：{0}", proxy) + (string.IsNullOrWhiteSpace(Bypass) ? "" : L10n.T("；绕过：{0}", Bypass))
+                : L10n.T("手动代理配置无效：{0}", ManualUrl),
+            _ => L10n.T("直连（不使用代理）")
         };
     }
 
@@ -73,16 +80,26 @@ public sealed record GlobalProxySettings(
         var mode = ProxyModeExtensions.Parse(config.ProxyMode);
         var manual = (config.ProxyUrl ?? "").Trim();
         var bypass = (config.ProxyBypass ?? "").Trim();
+        var pacUrl = (config.ProxyPacUrl ?? "").Trim();
         var error = mode == ProxyMode.Manual && SystemProxy.NormalizeProxyUrl(manual) is null
-            ? "代理地址无效，需要 http://host:port 或 socks5://host:port"
+            ? L10n.T("代理地址无效，需要 http://host:port 或 socks5://host:port")
             : null;
+        if (mode == ProxyMode.Pac && error is null)
+        {
+            if (!Uri.TryCreate(pacUrl, UriKind.Absolute, out var pacUri) ||
+                pacUri.Scheme is not ("http" or "https"))
+            {
+                error = L10n.T("PAC 脚本地址无效，需要 http:// 或 https://");
+            }
+        }
 
         return new GlobalProxySettings(
             mode,
             manual,
             bypass,
             system ?? (mode == ProxyMode.System ? SystemProxy.Detect() : SystemProxyInfo.None),
-            error);
+            error,
+            pacUrl);
     }
 }
 
@@ -141,7 +158,7 @@ public static class GlobalProxy
         }
 
         var refreshed = new GlobalProxySettings(current.Mode, current.ManualUrl, current.Bypass,
-            SystemProxy.Detect(force: true), current.ManualError);
+            SystemProxy.Detect(force: true), current.ManualError, current.PacUrl);
         Apply(refreshed);
         return refreshed;
     }
@@ -184,6 +201,12 @@ public static class GlobalProxy
             return proxy is null
                 ? new ProxyDecision(null, "direct", "manual-invalid")
                 : new ProxyDecision(proxy, proxy.StartsWith("socks", StringComparison.OrdinalIgnoreCase) ? "socks" : "http", "manual");
+        }
+
+        // PAC 模式：按 URL 求值用户脚本（PacResolver：Node.js 优先，缺失时内置解释器）。
+        if (settings.Mode == ProxyMode.Pac)
+        {
+            return await ResolvePacAsync(settings, url, targetHost ?? "", cancellationToken).ConfigureAwait(false);
         }
 
         var probe = await SystemProxy.ProbeAsync(url, settings.Bypass, null, cancellationToken).ConfigureAwait(false);
@@ -234,6 +257,74 @@ public static class GlobalProxy
             default:
                 return ProxyDecision.Direct;
         }
+    }
+
+    /// <summary>
+    /// PAC 模式核心求值：脚本缓存 10 分钟后刷新；求值失败退化为直连（不阻断下载），
+    /// 并把失败原因写进 Source 供日志/诊断。
+    /// </summary>
+    private static async Task<ProxyDecision> ResolvePacAsync(
+        GlobalProxySettings settings, string url, string host, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(settings.PacUrl))
+        {
+            return new ProxyDecision(null, "direct", "pac-no-url");
+        }
+
+        try
+        {
+            var resolver = await GetPacResolverAsync(settings.PacUrl, cancellationToken).ConfigureAwait(false);
+            var decision = await resolver.ResolveAsync(url, host, cancellationToken).ConfigureAwait(false);
+            if (decision.IsDirect)
+            {
+                return new ProxyDecision(null, "direct", "pac");
+            }
+
+            var proxyUrl = decision.Kind switch
+            {
+                "socks" => $"socks5://{decision.Host}:{decision.Port}",
+                _ => $"http://{decision.Host}:{decision.Port}"
+            };
+            return new ProxyDecision(proxyUrl, decision.Kind == "socks" ? "socks" : "http", "pac");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return new ProxyDecision(null, "direct", "pac-error");
+        }
+    }
+
+    private static readonly object PacGate = new();
+    private static PacResolver? _pac;
+    private static string _pacUrl = "";
+    private static DateTimeOffset _pacFetchedAt = DateTimeOffset.MinValue;
+    private const int PacRefreshMinutes = 10;
+
+    private static async Task<PacResolver> GetPacResolverAsync(string pacUrl, CancellationToken cancellationToken)
+    {
+        lock (PacGate)
+        {
+            if (_pac is not null && _pacUrl == pacUrl &&
+                DateTimeOffset.UtcNow - _pacFetchedAt < TimeSpan.FromMinutes(PacRefreshMinutes))
+            {
+                return _pac;
+            }
+        }
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var script = await client.GetStringAsync(pacUrl, cancellationToken).ConfigureAwait(false);
+        var resolver = new PacResolver(script);
+        lock (PacGate)
+        {
+            _pac = resolver;
+            _pacUrl = pacUrl;
+            _pacFetchedAt = DateTimeOffset.UtcNow;
+        }
+
+        return resolver;
     }
 }
 

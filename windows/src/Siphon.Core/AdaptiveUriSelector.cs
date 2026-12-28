@@ -126,7 +126,7 @@ public sealed class AdaptiveUriSelector
                 if (untested is not null)
                 {
                     _toEvaluate--;
-                    result = new UriSelection(untested, true, $"第 {tested + 1} 个镜像尚未探测，先试它");
+                    result = new UriSelection(untested, true, L10n.T("第 {0} 个镜像尚未探测，先试它", tested + 1));
                 }
             }
 
@@ -137,14 +137,14 @@ public sealed class AdaptiveUriSelector
                 var untested = pool.FirstOrDefault(u => !_stats.ContainsKey(HostFrom(u)));
                 if (untested is not null)
                 {
-                    result = new UriSelection(untested, true, "补充连接探测未测镜像");
+                    result = new UriSelection(untested, true, L10n.T("补充连接探测未测镜像"));
                 }
                 else
                 {
                     var retest = pool.FirstOrDefault(u => NeedsRetest(u, moment));
                     if (retest is not null)
                     {
-                        result = new UriSelection(retest, true, "镜像久未复测，重新采样速度");
+                        result = new UriSelection(retest, true, L10n.T("镜像久未复测，重新采样速度"));
                     }
                 }
             }
@@ -163,7 +163,7 @@ public sealed class AdaptiveUriSelector
         {
             // 没有任何速度数据时给一个确定但非固定的起点。
             var pick = urls[_random.Next(urls.Count)];
-            return new UriSelection(pick, true, "暂无速度观测，随机起步");
+            return new UriSelection(pick, true, L10n.T("暂无速度观测，随机起步"));
         }
 
         var threshold = max - max * BestMirrorTolerance;
@@ -171,12 +171,12 @@ public sealed class AdaptiveUriSelector
         if (bests.Length < 2)
         {
             var best = urls.OrderByDescending(MaxSpeed).First();
-            return new UriSelection(best, false, $"最优镜像 {max / 1024d:0.#} KB/s，其余至少慢 25%");
+            return new UriSelection(best, false, L10n.T("最优镜像 {0:0.#} KB/s，其余至少慢 25%", max / 1024d));
         }
 
         var chosen = bests[_random.Next(bests.Length)];
         return new UriSelection(chosen, false,
-            $"在 {bests.Length} 个镜像（{threshold / 1024d:0.#}–{max / 1024d:0.#} KB/s）内随机选");
+            L10n.T("在 {0} 个镜像（{1:0.#}–{2:0.#} KB/s）内随机选", bests.Length, threshold / 1024d, max / 1024d));
     }
 
     private bool NeedsRetest(string url, DateTimeOffset now)
@@ -375,7 +375,7 @@ public sealed class AdaptiveUriSelector
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] URI 速度观测持久化失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] URI 速度观测持久化失败：{0}", ex.Message));
         }
     }
 
@@ -394,7 +394,7 @@ public sealed class AdaptiveUriSelector
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] URI 速度观测读取失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] URI 速度观测读取失败：{0}", ex.Message));
         }
     }
 
@@ -416,7 +416,7 @@ public sealed class AdaptiveUriSelector
 public sealed class MirrorDownloadService : IFeatureService
 {
     public string Name => "mirror-download";
-    public string Description => "按自适应 URI 选择挑选镜像下载，失败自动切换，超时后倍增 timeout 重试";
+    public string Description => L10n.T("按自适应 URI 选择挑选镜像下载，失败自动切换，超时后倍增 timeout 重试");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -424,7 +424,7 @@ public sealed class MirrorDownloadService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (urls.Count == 0 || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("urls 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("urls 与 dest 不能为空"));
         }
 
         var split = Math.Max(1, FeatureResult.Int(args, "split", 1));
@@ -494,7 +494,7 @@ public sealed class MirrorDownloadService : IFeatureService
                 watch.Stop();
                 timedOut.Add(url);
                 shared.NoteFailure(url, timeout: true);
-                failures.Add($"超时 {timeout:0.#}s：{url}");
+                failures.Add(L10n.T("超时 {0:0.#}s：{1}", timeout, url));
                 CleanupPart(task.Destination);
                 // 全部候选都超时后放宽阈值再试一轮（aria2 mayRetryWithIncreasedTimeout）。
                 timeout = selector.MayRetryWithIncreasedTimeout(timedOut);
@@ -513,7 +513,7 @@ public sealed class MirrorDownloadService : IFeatureService
         }
 
         shared.Save();
-        return FeatureResult.Fail($"所有镜像均失败：{string.Join(" | ", failures)}", "mirrors_exhausted");
+        return FeatureResult.Fail(L10n.T("所有镜像均失败：{0}", string.Join(" | ", failures)), "mirrors_exhausted");
     }
 
     private static bool IsTimeout(Exception ex)

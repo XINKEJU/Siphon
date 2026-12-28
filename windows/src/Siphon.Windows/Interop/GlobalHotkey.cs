@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Siphon.Core;
 
 namespace Siphon.Windows.Interop;
 
@@ -35,13 +36,13 @@ internal sealed class GlobalHotkey : IDisposable
 
         if (!TryParse(gesture, out var modifiers, out var vk, out var display))
         {
-            error = $"无法解析热键手势：{gesture}（形如 Ctrl+Alt+S）";
+            error = L10n.T("无法解析热键手势：{0}（形如 Ctrl+Alt+S）", gesture);
             return false;
         }
 
         if (_hwnd == IntPtr.Zero && !TryCreateMessageWindow())
         {
-            error = "创建消息窗口失败，无法注册全局热键";
+            error = L10n.T("创建消息窗口失败，无法注册全局热键");
             return false;
         }
 
@@ -50,8 +51,8 @@ internal sealed class GlobalHotkey : IDisposable
         {
             var code = Marshal.GetLastWin32Error();
             error = code == 1409
-                ? $"热键 {display} 已被其他程序占用"
-                : $"注册热键失败（Win32 错误码 {code}）";
+                ? L10n.T("热键 {0} 已被其他程序占用", display)
+                : L10n.T("注册热键失败（Win32 错误码 {0}）", code);
             return false;
         }
 

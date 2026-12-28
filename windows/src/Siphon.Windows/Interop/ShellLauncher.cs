@@ -20,13 +20,13 @@ internal static class ShellLauncher
         var full = SiphonPaths.NormalizePath(path, "");
         if (full.Length == 0)
         {
-            error = "路径为空";
+            error = L10n.T("路径为空");
             return false;
         }
 
         if (!File.Exists(full) && !Directory.Exists(full))
         {
-            error = $"路径不存在：{full}";
+            error = L10n.T("路径不存在：{0}", full);
             return false;
         }
 
@@ -57,7 +57,7 @@ internal static class ShellLauncher
         var full = SiphonPaths.NormalizePath(path, "");
         if (full.Length == 0)
         {
-            error = "路径为空";
+            error = L10n.T("路径为空");
             return false;
         }
 
@@ -83,14 +83,14 @@ internal static class ShellLauncher
                     {
                         UseShellExecute = true
                     });
-                    error = "文件已不存在，已打开所在目录";
+                    error = L10n.T("文件已不存在，已打开所在目录");
                     return true;
                 }
 
                 directory = Path.GetDirectoryName(directory);
             }
 
-            error = $"路径与上级目录都不存在：{full}";
+            error = L10n.T("路径与上级目录都不存在：{0}", full);
             return false;
         }
         catch (Exception ex)

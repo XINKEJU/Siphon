@@ -54,11 +54,11 @@ public sealed class ExternalToolEngine : IDownloadEngine
         var destination = task.Destination;
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new InvalidOperationException("任务缺少保存路径");
+            throw new InvalidOperationException(L10n.T("任务缺少保存路径"));
         }
 
         var directory = Path.GetDirectoryName(destination)
-                        ?? throw new InvalidOperationException("任务保存路径无效");
+                        ?? throw new InvalidOperationException(L10n.T("任务保存路径无效"));
         Directory.CreateDirectory(directory);
 
         var baseArguments = new List<string>
@@ -125,13 +125,13 @@ public sealed class ExternalToolEngine : IDownloadEngine
                 var target = TlsFingerprintSupport.ImpersonationTarget(_config().YtDlpPath);
                 if (target is not null)
                 {
-                    SiphonLog.Info($"[tls-fp] yt-dlp 疑似被反爬拦截，借 curl_cffi 桥接重试一次：--impersonate {target}");
+                    SiphonLog.Info(L10n.T("[tls-fp] yt-dlp 疑似被反爬拦截，借 curl_cffi 桥接重试一次：--impersonate {0}", target));
                     impersonate = target;
                     continue;
                 }
             }
 
-            throw new InvalidOperationException($"yt-dlp 退出码 {outcome.ExitCode}：{outcome.Error}");
+            throw new InvalidOperationException(L10n.T("yt-dlp 退出码 {0}：{1}", outcome.ExitCode, outcome.Error));
         }
 
         var actual = File.Exists(destination)
@@ -139,7 +139,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
             : FindNewest(directory, Path.GetFileNameWithoutExtension(destination));
         if (actual is null)
         {
-            throw new FileNotFoundException($"yt-dlp 未生成输出文件：{destination}");
+            throw new FileNotFoundException(L10n.T("yt-dlp 未生成输出文件：{0}", destination));
         }
 
         if (!string.Equals(actual, destination, StringComparison.OrdinalIgnoreCase))
@@ -180,7 +180,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
         var exe = ResolveTool("gallery-dl", _config().GalleryDlPath);
         var destination = task.Destination;
         var directory = Path.GetDirectoryName(destination)
-                        ?? throw new InvalidOperationException("任务保存路径无效");
+                        ?? throw new InvalidOperationException(L10n.T("任务保存路径无效"));
         Directory.CreateDirectory(directory);
 
         var before = SnapshotFiles(directory);
@@ -259,12 +259,12 @@ public sealed class ExternalToolEngine : IDownloadEngine
         if (exitCode != 0)
         {
             throw new InvalidOperationException(
-                $"gallery-dl 退出码 {exitCode}，新增文件 {finalCount} 个：{error}");
+                L10n.T("gallery-dl 退出码 {0}，新增文件 {1} 个：{2}", exitCode, finalCount, error));
         }
 
         if (finalCount == 0)
         {
-            throw new InvalidOperationException($"gallery-dl 未下载任何文件：{error}");
+            throw new InvalidOperationException(L10n.T("gallery-dl 未下载任何文件：{0}", error));
         }
 
         // gallery-dl 的输出是一组文件，任务路径改为目标目录。
@@ -297,7 +297,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
             }
 
             throw new FileNotFoundException(
-                $"配置的 {name} 路径不存在：{configured}。请在选项 → 高级中修正，或清空后使用 PATH 查找。");
+                L10n.T("配置的 {0} 路径不存在：{1}。请在选项 → 高级中修正，或清空后使用 PATH 查找。", name, configured));
         }
 
         var candidates = new[] { name + ".exe", name, name + ".cmd", name + ".bat" };
@@ -322,7 +322,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
         }
 
         throw new FileNotFoundException(
-            $"未找到 {name}。请安装后把可执行文件路径填入选项 → 高级；未安装时不会伪造下载结果。");
+            L10n.T("未找到 {0}。请安装后把可执行文件路径填入选项 → 高级；未安装时不会伪造下载结果。", name));
     }
 
     private async Task<(int ExitCode, string Error)> RunProcessAsync(string exe,
@@ -376,7 +376,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
 
         if (!process.Start())
         {
-            throw new InvalidOperationException($"无法启动 {exe}");
+            throw new InvalidOperationException(L10n.T("无法启动 {0}", exe));
         }
 
         process.BeginErrorReadLine();

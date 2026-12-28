@@ -29,11 +29,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 PLATFORMS = {
-    # platform: (source root, source glob, baseline file, translator-call marker)
+    # platform: (source root, source glob, baseline file, translator-call marker,
+    #            strip pattern removing the translator's key argument before counting)
     "macos": (ROOT / "macos" / "Sources", "*.swift",
-              ROOT / "macos" / "i18n" / "literal-baseline.txt", "MDMI18n.t("),
+              ROOT / "macos" / "i18n" / "literal-baseline.txt", "MDMI18n.t(", None),
     "windows": (ROOT / "windows" / "src", "*.cs",
-                ROOT / "windows" / "i18n" / "literal-baseline.txt", None),
+                ROOT / "windows" / "i18n" / "literal-baseline.txt", "L10n.T(",
+                re.compile(r'L10n\.T\(\s*"(?:[^"\\]|\\.)*"\s*[,)]')),
 }
 
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -44,7 +46,7 @@ COMMENT = re.compile(r"^\s*(///|//|\*|/\*)")
 
 
 def scan(platform: str) -> dict[str, int]:
-    source_root, pattern, _, translator = PLATFORMS[platform]
+    source_root, pattern, _, translator, strip = PLATFORMS[platform]
     counts: dict[str, int] = {}
     for path in sorted(source_root.rglob(pattern)):
         # Build output and the catalogs themselves hold translations; counting
@@ -57,8 +59,12 @@ def scan(platform: str) -> dict[str, int]:
         for line in path.read_text(encoding="utf-8").splitlines():
             if COMMENT.match(line):
                 continue
-            if translator and translator in line:
+            if translator and strip is None and translator in line:
                 continue
+            if strip is not None:
+                # Remove only the translator's key argument so other CJK
+                # literals on the same line are still counted.
+                line = strip.sub("L10n.T(", line)
             if LITERAL.search(line):
                 n += 1
         if n:
@@ -77,7 +83,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--write-baseline", action="store_true")
     args = parser.parse_args(argv)
 
-    _, _, baseline_path, translator = PLATFORMS[args.platform]
+    _, _, baseline_path, translator, _ = PLATFORMS[args.platform]
     counts = scan(args.platform)
     here = total(counts)
 

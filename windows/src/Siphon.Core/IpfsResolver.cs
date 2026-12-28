@@ -59,7 +59,7 @@ public static class IpfsResolver
     {
         if (!TryResolve(uri, gateway, out var url))
         {
-            throw new FormatException($"无效的 IPFS/IPNS URI：{uri}");
+            throw new FormatException(L10n.T("无效的 IPFS/IPNS URI：{0}", uri));
         }
 
         return url;
@@ -72,7 +72,7 @@ public static class IpfsResolver
 public sealed class IpfsResolveService : IFeatureService
 {
     public string Name => "ipfs-resolve";
-    public string Description => "把 ipfs:// 与 ipns:// 链接转换为网关 URL";
+    public string Description => L10n.T("把 ipfs:// 与 ipns:// 链接转换为网关 URL");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -80,7 +80,7 @@ public sealed class IpfsResolveService : IFeatureService
         var gateway = args.TryGetPropertyValue("gateway", out var gatewayNode) ? gatewayNode?.GetValue<string>() : null;
         if (!IpfsResolver.TryResolve(uri, gateway, out var resolved))
         {
-            return Task.FromResult(FeatureResult.Fail("无效的 IPFS/IPNS URI"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("无效的 IPFS/IPNS URI")));
         }
 
         return Task.FromResult(FeatureResult.Ok(node => node["url"] = resolved));

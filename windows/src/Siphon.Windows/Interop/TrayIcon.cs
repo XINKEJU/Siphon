@@ -88,7 +88,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly Action _toggleStartup;
     private readonly Func<string> _getSpeedLimit;
     private readonly Action<string> _setSpeedLimit;
-    private string _tooltip = "Siphon 下载";
+    private string _tooltip = L10n.T("Siphon 下载");
 
     private WndProcDelegate? _wndProc;
     private IntPtr _hwnd;
@@ -136,7 +136,7 @@ internal sealed class TrayIcon : IDisposable
         var data = CreateData(NIF_MESSAGE | NIF_ICON | NIF_TIP);
         if (!Shell_NotifyIcon(NIM_ADD, ref data))
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "无法添加托盘图标");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), L10n.T("无法添加托盘图标"));
         }
 
         _iconAdded = true;
@@ -182,7 +182,7 @@ internal sealed class TrayIcon : IDisposable
             var error = Marshal.GetLastWin32Error();
             if (error != 1410) // ERROR_CLASS_ALREADY_EXISTS
             {
-                throw new Win32Exception(error, "无法注册托盘窗口类");
+                throw new Win32Exception(error, L10n.T("无法注册托盘窗口类"));
             }
         }
 
@@ -199,7 +199,7 @@ internal sealed class TrayIcon : IDisposable
 
         if (_hwnd == IntPtr.Zero)
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建托盘宿主窗口");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), L10n.T("无法创建托盘宿主窗口"));
         }
 
         _taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
@@ -285,28 +285,28 @@ internal sealed class TrayIcon : IDisposable
         {
             var visible = _isWindowVisible();
             AppendMenu(menu, MF_STRING, (UIntPtr)CommandToggleWindow,
-                visible ? "隐藏主窗口 (Ctrl+Alt+S)" : "显示主窗口 (Ctrl+Alt+S)");
-            AppendMenu(menu, MF_STRING, (UIntPtr)CommandPauseAll, "暂停全部");
-            AppendMenu(menu, MF_STRING, (UIntPtr)CommandResumeAll, "继续全部");
+                visible ? L10n.T("隐藏主窗口 (Ctrl+Alt+S)") : L10n.T("显示主窗口 (Ctrl+Alt+S)"));
+            AppendMenu(menu, MF_STRING, (UIntPtr)CommandPauseAll, L10n.T("暂停全部"));
+            AppendMenu(menu, MF_STRING, (UIntPtr)CommandResumeAll, L10n.T("继续全部"));
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             var startupEnabled = _isStartupEnabled();
             AppendMenu(menu, startupEnabled ? MF_STRING | MF_CHECKED : MF_STRING,
-                (UIntPtr)CommandToggleStartup, "开机启动");
+                (UIntPtr)CommandToggleStartup, L10n.T("开机启动"));
 
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             // 三档限速预设，与配置里的 SpeedLimit 字符串保持同步。
             var limitBytes = SiphonConfig.ParseSpeedLimit(_getSpeedLimit());
             AppendMenu(menu, PresetFlags(limitBytes == 0),
-                (UIntPtr)CommandSpeedUnlimited, "不限速");
+                (UIntPtr)CommandSpeedUnlimited, L10n.T("不限速"));
             AppendMenu(menu, PresetFlags(limitBytes == 1024 * 1024),
-                (UIntPtr)CommandSpeed1M, "限速 1 MB/s");
+                (UIntPtr)CommandSpeed1M, L10n.T("限速 1 MB/s"));
             AppendMenu(menu, PresetFlags(limitBytes == 256 * 1024),
-                (UIntPtr)CommandSpeed256K, "限速 256 KB/s");
+                (UIntPtr)CommandSpeed256K, L10n.T("限速 256 KB/s"));
 
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
-            AppendMenu(menu, MF_STRING, (UIntPtr)CommandExit, "退出 Siphon");
+            AppendMenu(menu, MF_STRING, (UIntPtr)CommandExit, L10n.T("退出 Siphon"));
 
             GetCursorPos(out var point);
             SetForegroundWindow(_hwnd);

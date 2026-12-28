@@ -123,7 +123,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
             if (resumed > 0)
             {
-                SiphonLog.Info($"队列「{name}」配额已关闭，恢复 {resumed} 个任务");
+                SiphonLog.Info(L10n.T("队列「{0}」配额已关闭，恢复 {1} 个任务", name, resumed));
             }
         }
 
@@ -146,7 +146,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             Config.Save();
             if (removed || resumed > 0)
             {
-                SiphonLog.Info($"队列「{name}」策略已清除，恢复 {resumed} 个任务");
+                SiphonLog.Info(L10n.T("队列「{0}」策略已清除，恢复 {1} 个任务", name, resumed));
             }
         }
 
@@ -174,7 +174,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             Config.Save();
             if (removed > 0)
             {
-                SiphonLog.Warn($"队列层级里有 {removed} 条关系成环或自指，已移除");
+                SiphonLog.Warn(L10n.T("队列层级里有 {0} 条关系成环或自指，已移除", removed));
             }
         }
 
@@ -239,7 +239,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (wokeFromSleep)
         {
-            SiphonLog.Info("检测到系统休眠/挂起结束，重新评估调度器与限额状态");
+            SiphonLog.Info(L10n.T("检测到系统休眠/挂起结束，重新评估调度器与限额状态"));
         }
 
         var changed = false;
@@ -250,7 +250,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             {
                 _lastRssPollUtc = nowUtc;
                 _ = _rssManager.CheckAllAsync(force: false)
-                    .ContinueWith(static task => SiphonLog.Warn($"RSS 轮询异常：{task.Exception?.GetBaseException().Message}"),
+                    .ContinueWith(static task => SiphonLog.Warn(L10n.T("RSS 轮询异常：{0}", task.Exception?.GetBaseException().Message)),
                         TaskContinuationOptions.OnlyOnFaulted);
             }
 
@@ -269,8 +269,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
                 ApplyRuntimeSpeedLimit();
                 SiphonLog.Info(idleActive
-                    ? $"空闲 {idle.TotalMinutes:0.#} 分钟，切换到空闲限速 {Config.IdleSpeedLimit}"
-                    : "恢复用户输入，还原常驻限速");
+                    ? L10n.T("空闲 {0:0.#} 分钟，切换到空闲限速 {1}", idle.TotalMinutes, Config.IdleSpeedLimit)
+                    : L10n.T("恢复用户输入，还原常驻限速"));
                 changed = true;
             }
 
@@ -280,7 +280,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("自动化检查失败", ex);
+            SiphonLog.Exception(L10n.T("自动化检查失败"), ex);
         }
 
         if (changed)
@@ -346,12 +346,13 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             {
                 _quotaExhausted = true;
                 changed = true;
-                SiphonLog.Info($"每小时配额已用尽（{TaskNaming.FormatBytes(_quotaUsedBytes)} / " +
-                               $"{TaskNaming.FormatBytes(limit)}），暂停活动任务至下一个整点");
+                SiphonLog.Info(L10n.T("每小时配额已用尽（{0} / ", TaskNaming.FormatBytes(_quotaUsedBytes)) +
+                               L10n.T("{0}），暂停活动任务至下一个整点", TaskNaming.FormatBytes(limit)));
 
                 foreach (var task in _tasks.Values.Where(t => t.State == DownloadState.Downloading))
                 {
                     task.State = DownloadState.Stopped;
+                    task.WasActive = false;
                     task.Speed = 0;
                     _quotaPaused.Add(task.Id);
                     pauseIds.Add(task.Id);
@@ -407,8 +408,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 }
 
                 changed = true;
-                SiphonLog.Info($"队列「{queue}」每小时配额已用尽（{TaskNaming.FormatBytes(queueUsed)} / " +
-                               $"{TaskNaming.FormatBytes(queueLimit)}），仅暂停该队列（含子队列），其他队列继续");
+                SiphonLog.Info(L10n.T("队列「{0}」每小时配额已用尽（{1} / ", queue, TaskNaming.FormatBytes(queueUsed)) +
+                               L10n.T("{0}），仅暂停该队列（含子队列），其他队列继续", TaskNaming.FormatBytes(queueLimit)));
 
                 // 子树范围一次性算好，避免在循环里反复走层级。
                 var subtree = new HashSet<string>(QueueTree.Subtree(Config, queue), StringComparer.OrdinalIgnoreCase);
@@ -417,6 +418,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                              subtree.Contains(QueueTree.Normalize(t.Queue))))
                 {
                     task.State = DownloadState.Stopped;
+                    task.WasActive = false;
                     task.Speed = 0;
                     _queueQuotaPaused.Add(task.Id);
                     pauseIds.Add(task.Id);
@@ -450,7 +452,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (resumedCount > 0)
         {
-            SiphonLog.Info($"队列配额重置，恢复 {resumedCount} 个此前被队列配额暂停的任务");
+            SiphonLog.Info(L10n.T("队列配额重置，恢复 {0} 个此前被队列配额暂停的任务", resumedCount));
             Schedule();
         }
 
@@ -471,6 +473,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (_tasks.TryGetValue(id, out var task) && task.State == DownloadState.Stopped)
                 {
                     task.State = DownloadState.Queued;
+                    task.WasActive = false;
                     _dirty = true;
                     resumed++;
                 }
@@ -482,7 +485,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (resumed > 0)
         {
-            SiphonLog.Info($"配额重置，恢复 {resumed} 个此前被配额暂停的任务");
+            SiphonLog.Info(L10n.T("配额重置，恢复 {0} 个此前被配额暂停的任务", resumed));
             RaiseChanged();
             Schedule();
         }
@@ -513,6 +516,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             }
 
             task.State = DownloadState.Queued;
+            task.WasActive = false;
             _dirty = true;
             _queueQuotaPaused.Remove(id);
             resumed++;
@@ -525,7 +529,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         if (!Config.SchedulerEnabled)
         {
-            _schedulerState = "未启用";
+            _schedulerState = L10n.T("未启用");
             _schedulerWindowActive = false;
             return false;
         }
@@ -537,8 +541,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (!_schedulerStartupFired)
                 {
                     _schedulerStartupFired = true;
-                    _schedulerState = "启动时已启动队列";
-                    SiphonLog.Info("调度器：启动时启动队列");
+                    _schedulerState = L10n.T("启动时已启动队列");
+                    SiphonLog.Info(L10n.T("调度器：启动时启动队列"));
                     StartQueue();
                     return true;
                 }
@@ -548,13 +552,13 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             case "once":
                 if (!DateTime.TryParse(Config.SchedulerOnceAt, out var onceAt))
                 {
-                    _schedulerState = "一次性时间格式无效（需要 yyyy-MM-dd HH:mm）";
+                    _schedulerState = L10n.T("一次性时间格式无效（需要 yyyy-MM-dd HH:mm）");
                     return false;
                 }
 
                 if (_schedulerOnceFired)
                 {
-                    _schedulerState = $"已在 {onceAt:yyyy-MM-dd HH:mm} 启动队列";
+                    _schedulerState = L10n.T("已在 {0:yyyy-MM-dd HH:mm} 启动队列", onceAt);
                     return false;
                 }
 
@@ -562,7 +566,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                         StringComparison.Ordinal))
                 {
                     _schedulerOnceFired = true;
-                    _schedulerState = $"一次性调度已完成（{onceAt:yyyy-MM-dd HH:mm}）";
+                    _schedulerState = L10n.T("一次性调度已完成（{0:yyyy-MM-dd HH:mm}）", onceAt);
                     return false;
                 }
 
@@ -571,13 +575,13 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                     _schedulerOnceFired = true;
                     Config.SchedulerOnceDone = Config.SchedulerOnceAt;
                     Config.Save();
-                    _schedulerState = $"已在 {onceAt:yyyy-MM-dd HH:mm} 启动队列";
-                    SiphonLog.Info($"调度器：一次性启动（{onceAt:yyyy-MM-dd HH:mm}）");
+                    _schedulerState = L10n.T("已在 {0:yyyy-MM-dd HH:mm} 启动队列", onceAt);
+                    SiphonLog.Info(L10n.T("调度器：一次性启动（{0:yyyy-MM-dd HH:mm}）", onceAt));
                     StartQueue();
                     return true;
                 }
 
-                _schedulerState = $"等待 {onceAt:yyyy-MM-dd HH:mm}";
+                _schedulerState = L10n.T("等待 {0:yyyy-MM-dd HH:mm}", onceAt);
                 return false;
 
             default:
@@ -585,7 +589,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                     !TryParseTimeOfDay(Config.SchedulerStopTime, out var stop) ||
                     start == stop)
                 {
-                    _schedulerState = "每日开始/停止时间格式无效（需要 HH:mm，且二者不能相同）";
+                    _schedulerState = L10n.T("每日开始/停止时间格式无效（需要 HH:mm，且二者不能相同）");
                     return false;
                 }
 
@@ -597,9 +601,9 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (within && !_schedulerWindowActive)
                 {
                     _schedulerWindowActive = true;
-                    _schedulerState = $"运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}";
-                    SiphonLog.Info($"调度器：进入运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}" +
-                                   (wokeFromSleep ? "（休眠恢复补判定）" : ""));
+                    _schedulerState = L10n.T("运行窗口 {0:hh\\:mm}–{1:hh\\:mm}", start, stop);
+                    SiphonLog.Info(L10n.T("调度器：进入运行窗口 {0:hh\\:mm}–{1:hh\\:mm}", start, stop) +
+                                   (wokeFromSleep ? L10n.T("（休眠恢复补判定）") : ""));
                     StartQueue();
                     return true;
                 }
@@ -607,15 +611,15 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (!within && _schedulerWindowActive)
                 {
                     _schedulerWindowActive = false;
-                    _schedulerState = $"窗口外（{start:hh\\:mm}–{stop:hh\\:mm}）";
-                    SiphonLog.Info($"调度器：离开运行窗口，停止队列");
+                    _schedulerState = L10n.T("窗口外（{0:hh\\:mm}–{1:hh\\:mm}）", start, stop);
+                    SiphonLog.Info(L10n.T("调度器：离开运行窗口，停止队列"));
                     StopQueue();
                     return true;
                 }
 
                 _schedulerState = within
-                    ? $"运行窗口 {start:hh\\:mm}–{stop:hh\\:mm}"
-                    : $"窗口外（{start:hh\\:mm}–{stop:hh\\:mm}）";
+                    ? L10n.T("运行窗口 {0:hh\\:mm}–{1:hh\\:mm}", start, stop)
+                    : L10n.T("窗口外（{0:hh\\:mm}–{1:hh\\:mm}）", start, stop);
                 return false;
         }
     }
@@ -631,7 +635,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             if (string.Equals(Config.SchedulerOnceDone, Config.SchedulerOnceAt,
                     StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(Config.SchedulerOnceAt))
             {
-                return "已完成";
+                return L10n.T("已完成");
             }
 
             return DateTime.TryParse(Config.SchedulerOnceAt, out var onceAt)
@@ -641,7 +645,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (Config.SchedulerMode == "startup")
         {
-            return "下一次启动";
+            return L10n.T("下一次启动");
         }
 
         if (!TryParseTimeOfDay(Config.SchedulerStartTime, out var start) ||
@@ -651,8 +655,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
 
         return _schedulerWindowActive
-            ? $"停止于 {stop:hh\\:mm}"
-            : $"开始于 {start:hh\\:mm}";
+            ? L10n.T("停止于 {0:hh\\:mm}", stop)
+            : L10n.T("开始于 {0:hh\\:mm}", start);
     }
     /// <summary>C10：计算下一次需要唤醒系统的本地时间；startup 模式不需要 RTC。</summary>
     private DateTime? NextSchedulerBoundary(DateTime now)
@@ -737,7 +741,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         {
             _wakeTimer.Disarm();
             _rtcDue = null;
-            _rtcState = "未设置（当前模式无唤醒点）";
+            _rtcState = L10n.T("未设置（当前模式无唤醒点）");
             return;
         }
 
@@ -745,15 +749,15 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         if (_wakeTimer.Arm(due.ToUniversalTime(), out var error))
         {
             _rtcDue = next;
-            _rtcState = $"已设置 {next:yyyy-MM-dd HH:mm:ss}";
-            SiphonLog.Info($"RTC 定时唤醒已设置：{next:yyyy-MM-dd HH:mm:ss}");
+            _rtcState = L10n.T("已设置 {0:yyyy-MM-dd HH:mm:ss}", next);
+            SiphonLog.Info(L10n.T("RTC 定时唤醒已设置：{0:yyyy-MM-dd HH:mm:ss}", next));
         }
         else
         {
             // 记录 due 避免每秒重复尝试与刷屏；修改调度设置可重新尝试。
             _rtcDue = next;
-            _rtcState = $"设置失败：{error}";
-            SiphonLog.Warn($"RTC 定时唤醒设置失败：{error}");
+            _rtcState = L10n.T("设置失败：{0}", error);
+            SiphonLog.Warn(L10n.T("RTC 定时唤醒设置失败：{0}", error));
         }
     }
     private static bool TryParseTimeOfDay(string? text, out TimeSpan value)

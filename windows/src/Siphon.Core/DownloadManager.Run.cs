@@ -52,11 +52,11 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 }
 
                 // I2：直链不下泄——日志只记提供商、任务名与文件名（含字节数），绝不落 URL。
-                SiphonLog.Info($"Debrid 解锁成功（{provider.DisplayName}）：{task.Name} → {primary.FileName ?? "(未命名)"}" +
-                    (primary.Size > 0 ? $"，{primary.Size} 字节" : ""));
+                SiphonLog.Info(L10n.T("Debrid 解锁成功（{0}）：{1} → {2}", provider.DisplayName, task.Name, primary.FileName ?? L10n.T("(未命名)")) +
+                    (primary.Size > 0 ? L10n.T("，{0} 字节", primary.Size) : ""));
                 TaskEventLog.Append(task.Id, "unlock",
-                    $"磁力已通过 {provider.DisplayName} 解锁为直链（{primary.FileName ?? "(未命名)"}，"
-                    + (primary.Size > 0 ? $"{primary.Size} 字节" : "大小未知") + "），其余链接并入镜像");
+                    L10n.T("磁力已通过 {0} 解锁为直链（{1}，", provider.DisplayName, primary.FileName ?? L10n.T("(未命名)"))
+                    + (primary.Size > 0 ? L10n.T("{0} 字节", primary.Size) : L10n.T("大小未知")) + L10n.T("），其余链接并入镜像"));
                 return;
             }
             catch (OperationCanceledException)
@@ -65,11 +65,11 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"Debrid 解锁失败（{provider.DisplayName}）：{ex.Message}，尝试下一个提供商");
+                SiphonLog.Warn(L10n.T("Debrid 解锁失败（{0}）：{1}，尝试下一个提供商", provider.DisplayName, ex.Message));
             }
         }
 
-        SiphonLog.Info("Debrid 自动解锁未得到直链（未配置 Key 或全部失败），按原磁力链接继续");
+        SiphonLog.Info(L10n.T("Debrid 自动解锁未得到直链（未配置 Key 或全部失败），按原磁力链接继续"));
     }
     /// <summary>D11：下载完成后自动解压归档到同名子目录；任何失败只记日志，不影响任务状态。</summary>
     private async Task TryAutoExtractAsync(DownloadTask task)
@@ -93,15 +93,15 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             var password = string.IsNullOrWhiteSpace(Config.ArchivePassword) ? null : Config.ArchivePassword;
             var written = await ArchiveManager.ExtractAsync(path, output, password, CancellationToken.None)
                 .ConfigureAwait(false);
-            SiphonLog.Info($"自动解压完成：{Path.GetFileName(path)} → {output}（{written.Count} 个文件）");
+            SiphonLog.Info(L10n.T("自动解压完成：{0} → {1}（{2} 个文件）", Path.GetFileName(path), output, written.Count));
             TaskEventLog.Append(task.Id, "extract",
-                $"自动解压完成：{Path.GetFileName(path)} → {ArchiveManager.OutputDirectoryName(path)}（{written.Count} 个文件）");
+                L10n.T("自动解压完成：{0} → {1}（{2} 个文件）", Path.GetFileName(path), ArchiveManager.OutputDirectoryName(path), written.Count));
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"自动解压失败：{Path.GetFileName(task.Destination)}：{ex.Message}");
+            SiphonLog.Warn(L10n.T("自动解压失败：{0}：{1}", Path.GetFileName(task.Destination), ex.Message));
             TaskEventLog.Append(task.Id, "extract",
-                $"自动解压失败：{Path.GetFileName(task.Destination)}：{ex.Message}");
+                L10n.T("自动解压失败：{0}：{1}", Path.GetFileName(task.Destination), ex.Message));
         }
     }
     private async Task ResolveSiteLinkAsync(DownloadTask task, CancellationToken cancellationToken)
@@ -136,8 +136,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
 
         var target = Uri.TryCreate(source, UriKind.Absolute, out var resolved) ? resolved.Host : source;
-        SiphonLog.Info($"站点直链已解析（{resolvedAdapter}）：{uri.Host} → {target}" +
-                       (mirrors.Count > 0 ? $"，另有 {mirrors.Count} 个候选" : ""));
+        SiphonLog.Info(L10n.T("站点直链已解析（{0}）：{1} → {2}", resolvedAdapter, uri.Host, target) +
+                       (mirrors.Count > 0 ? L10n.T("，另有 {0} 个候选", mirrors.Count) : ""));
     }
     private async Task RunTaskAsync(DownloadTask task)
     {
@@ -222,32 +222,36 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                     lock (_gate)
                     {
                         task.RetryCount = attempt;
-                        task.Error = $"第 {attempt} 次重试：{ex.Message}";
+                        task.Error = L10n.T("第 {0} 次重试：{1}", attempt, ex.Message);
                         _dirty = true;
                     }
 
                     var delay = Math.Clamp(
                         Math.Max(Config.AutoRetryDelaySeconds, Config.RetryWaitSeconds), 0, 3600);
-                    SiphonLog.Warn($"任务 {task.Name} 传输失败，{delay} 秒后第 {attempt} 次重试：{ex.Message}");
+                    SiphonLog.Warn(L10n.T("任务 {0} 传输失败，{1} 秒后第 {2} 次重试：{3}", task.Name, delay, attempt, ex.Message));
                     await Task.Delay(TimeSpan.FromSeconds(delay), token).ConfigureAwait(false);
                 }
             }
 
             lock (_gate)
             {
-                if (_removed.Contains(task.Id))
+                // 守卫 3/4：removed 吸收态 + checksumFailed 不得转 completed；
+                // 并确认当前仍处于 active，防止陈旧引擎回调改写终态。
+                if (_removed.Contains(task.Id) || _checksumFailed.Contains(task.Id) ||
+                    task.State != DownloadState.Downloading)
                 {
                     return;
                 }
 
                 task.RetryCount = 0;
                 task.State = DownloadState.Complete;
+                task.WasActive = false;
                 task.CompletedAt = DateTimeOffset.Now;
                 task.Speed = 0;
                 task.Peers = 0;
                 task.Error = null;
                 TaskEventLog.Append(task.Id, "complete",
-                    $"下载完成：{task.Name}（{TaskNaming.FormatBytes(task.Total > 0 ? task.Total : task.Downloaded)}）");
+                    L10n.T("下载完成：{0}（{1}）", task.Name, TaskNaming.FormatBytes(task.Total > 0 ? task.Total : task.Downloaded)));
                 if (task.Total > 0)
                 {
                     task.Downloaded = task.Total;
@@ -284,7 +288,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (!_removed.Contains(task.Id) && task.State == DownloadState.Downloading)
                 {
                     task.State = DownloadState.Stopped;
-                    TaskEventLog.Append(task.Id, "stopped", "下载被取消/暂停，已停止");
+                    task.WasActive = false;
+                    TaskEventLog.Append(task.Id, "stopped", L10n.T("下载被取消/暂停，已停止"));
                 }
 
                 task.Speed = 0;
@@ -295,11 +300,18 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         {
             lock (_gate)
             {
-                if (!_removed.Contains(task.Id))
+                // 守卫 2：写 error 前确认当前状态是 pending 或 active（且未 removed）。
+                if (!_removed.Contains(task.Id) && task.State is DownloadState.Queued or DownloadState.Downloading)
                 {
+                    if (ex is ChecksumMismatchException)
+                    {
+                        _checksumFailed.Add(task.Id);
+                    }
+
                     task.State = DownloadState.Error;
+                    task.WasActive = false;
                     task.Error = ex.Message;
-                    TaskEventLog.Append(task.Id, "error", $"下载失败：{ex.Message}");
+                    TaskEventLog.Append(task.Id, "error", L10n.T("下载失败：{0}", ex.Message));
                 }
 
                 task.Speed = 0;
@@ -349,7 +361,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             }
             catch (Exception ex)
             {
-                SiphonLog.Exception("Webhook 异步发送失败", ex);
+                SiphonLog.Exception(L10n.T("Webhook 异步发送失败"), ex);
             }
         });
     }

@@ -10,7 +10,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         {
             if (!_tasks.TryGetValue(id, out var found))
             {
-                throw new InvalidOperationException($"任务不存在：{id}");
+                throw new InvalidOperationException(L10n.T("任务不存在：{0}", id));
             }
 
             task = found;
@@ -18,7 +18,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (task.Protocol is not ("torrent" or "bittorrent"))
         {
-            throw new InvalidOperationException("只有 BT 任务支持做种参数");
+            throw new InvalidOperationException(L10n.T("只有 BT 任务支持做种参数"));
         }
 
         if (seedRatio is not null)
@@ -42,7 +42,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         if (indexes.Count == 0)
         {
-            throw new ArgumentException("缺少文件序号");
+            throw new ArgumentException(L10n.T("缺少文件序号"));
         }
 
         DownloadTask? task;
@@ -55,21 +55,21 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (task is null)
         {
-            throw new KeyNotFoundException("任务不存在");
+            throw new KeyNotFoundException(L10n.T("任务不存在"));
         }
 
         if (!TaskNaming.RequiresAria2(task.Protocol, task.Source))
         {
-            throw new InvalidOperationException("该任务不是种子 / Magnet");
+            throw new InvalidOperationException(L10n.T("该任务不是种子 / Magnet"));
         }
 
         if (string.IsNullOrWhiteSpace(gid))
         {
-            throw new InvalidOperationException("种子任务尚未在 aria2 中启动");
+            throw new InvalidOperationException(L10n.T("种子任务尚未在 aria2 中启动"));
         }
 
         var client = _aria2Bootstrap.Client
-                     ?? throw new InvalidOperationException("aria2 尚未启动");
+                     ?? throw new InvalidOperationException(L10n.T("aria2 尚未启动"));
         await client.ChangeFileSelectionAsync(gid, indexes, cancellationToken).ConfigureAwait(false);
     }
     /// <summary>
@@ -88,34 +88,27 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (task is null)
         {
-            throw new KeyNotFoundException("任务不存在");
+            throw new KeyNotFoundException(L10n.T("任务不存在"));
         }
 
         if (!TaskNaming.RequiresAria2(task.Protocol, task.Source))
         {
-            throw new InvalidOperationException("该任务不是种子 / Magnet");
+            throw new InvalidOperationException(L10n.T("该任务不是种子 / Magnet"));
         }
 
         if (string.IsNullOrWhiteSpace(gid))
         {
-            throw new InvalidOperationException("种子任务尚未在 aria2 中启动，无法重新校验");
+            throw new InvalidOperationException(L10n.T("种子任务尚未在 aria2 中启动，无法重新校验"));
         }
 
         var client = _aria2Bootstrap.Client
-                     ?? throw new InvalidOperationException("aria2 尚未启动");
+                     ?? throw new InvalidOperationException(L10n.T("aria2 尚未启动"));
         await client.ChangeOptionAsync(gid, new Dictionary<string, string>
         {
             ["check-integrity"] = "true"
         }, cancellationToken).ConfigureAwait(false);
         await client.UnpauseAsync(gid, cancellationToken).ConfigureAwait(false);
     }
-    /// <summary>
-    /// 对齐 macOS Aria2TorrentBackend.renameFile：aria2 无单文件重命名 RPC，
-    /// 明确抛 NotSupportedException（服务端映射为 upstream_failure / CLI 退出码 1）。
-    /// </summary>
-    public Task RenameTorrentFileAsync(Guid id, int index, string newPath,
-        CancellationToken cancellationToken = default)
-        => throw new NotSupportedException("aria2 不支持种子内单文件重命名（与 macOS aria2 后端一致）");
     /// <summary>读取 aria2 tellStatus 的文件列表（1 起）；未启动或没有 GID 时返回空列表。</summary>
     public async Task<IReadOnlyList<Dictionary<string, object?>>> GetTorrentFilesAsync(Guid id,
         CancellationToken cancellationToken = default)
@@ -130,7 +123,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         if (task is null)
         {
-            throw new KeyNotFoundException("任务不存在");
+            throw new KeyNotFoundException(L10n.T("任务不存在"));
         }
 
         var result = new List<Dictionary<string, object?>>();

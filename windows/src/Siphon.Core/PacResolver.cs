@@ -37,7 +37,7 @@ public sealed class PacResolver
     {
         if (string.IsNullOrWhiteSpace(script))
         {
-            throw new ArgumentException("PAC 脚本内容不能为空", nameof(script));
+            throw new ArgumentException(L10n.T("PAC 脚本内容不能为空"), nameof(script));
         }
 
         _script = script;
@@ -50,7 +50,7 @@ public sealed class PacResolver
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            throw new FileNotFoundException("PAC 脚本文件不存在", path);
+            throw new FileNotFoundException(L10n.T("PAC 脚本文件不存在"), path);
         }
 
         return new PacResolver(File.ReadAllText(path, Encoding.UTF8), timeout, nodePath);
@@ -134,13 +134,13 @@ public sealed class PacResolver
     {
         if (string.IsNullOrWhiteSpace(url))
         {
-            throw new ArgumentException("url 不能为空", nameof(url));
+            throw new ArgumentException(L10n.T("url 不能为空"), nameof(url));
         }
 
         var effectiveHost = string.IsNullOrWhiteSpace(host) ? HostFromUrl(url) : host.Trim();
         if (string.IsNullOrWhiteSpace(effectiveHost))
         {
-            throw new ArgumentException("无法从 URL 推断 host，请显式传入 host", nameof(host));
+            throw new ArgumentException(L10n.T("无法从 URL 推断 host，请显式传入 host"), nameof(host));
         }
 
         var raw = NodeAvailable
@@ -150,7 +150,7 @@ public sealed class PacResolver
         var decisions = Parse(raw);
         if (decisions.Count == 0)
         {
-            throw new InvalidOperationException($"PAC 脚本未返回有效代理指令（原始值：{Trim(raw, 200)}）");
+            throw new InvalidOperationException(L10n.T("PAC 脚本未返回有效代理指令（原始值：{0}）", Trim(raw, 200)));
         }
 
         return decisions;
@@ -171,7 +171,7 @@ public sealed class PacResolver
         var node = NodePath;
         if (string.IsNullOrWhiteSpace(node))
         {
-            throw new InvalidOperationException("未找到 Node.js；请安装 Node 或设置 SIPHON_NODE_PATH");
+            throw new InvalidOperationException(L10n.T("未找到 Node.js；请安装 Node 或设置 SIPHON_NODE_PATH"));
         }
 
         var temp = Path.Combine(Path.GetTempPath(), $"siphon-pac-{Guid.NewGuid():N}.js");
@@ -206,7 +206,7 @@ public sealed class PacResolver
         {
             if (!process.Start())
             {
-                throw new InvalidOperationException($"无法启动 Node.js 进程：{node}");
+                throw new InvalidOperationException(L10n.T("无法启动 Node.js 进程：{0}", node));
             }
 
             var stdoutTask = process.StandardOutput.ReadToEndAsync();
@@ -216,12 +216,12 @@ public sealed class PacResolver
             var stderr = await stderrTask.ConfigureAwait(false);
             if (process.ExitCode != 0)
             {
-                throw new InvalidOperationException($"PAC 脚本执行失败：{Trim(stderr, 400)}");
+                throw new InvalidOperationException(L10n.T("PAC 脚本执行失败：{0}", Trim(stderr, 400)));
             }
 
             if (stdout.Contains("__SIPHON_NO_FIND__", StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("PAC 脚本没有定义 FindProxyForURL(url, host)");
+                throw new InvalidOperationException(L10n.T("PAC 脚本没有定义 FindProxyForURL(url, host)"));
             }
 
             return stdout;
@@ -229,7 +229,7 @@ public sealed class PacResolver
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             TryKill(process);
-            throw new TimeoutException($"PAC 脚本执行超过 {_timeout.TotalSeconds:0.#} 秒");
+            throw new TimeoutException(L10n.T("PAC 脚本执行超过 {0:0.#} 秒", _timeout.TotalSeconds));
         }
         finally
         {
@@ -390,7 +390,7 @@ public sealed class PacResolver
 public sealed class PacResolveService : IFeatureService
 {
     public string Name => "pac-resolve";
-    public string Description => "加载 PAC 脚本并解析 URL 的代理决策（Node.js 执行，缺失时用内置解释器）";
+    public string Description => L10n.T("加载 PAC 脚本并解析 URL 的代理决策（Node.js 执行，缺失时用内置解释器）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -400,12 +400,12 @@ public sealed class PacResolveService : IFeatureService
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(url))
         {
-            return FeatureResult.Fail("url 不能为空");
+            return FeatureResult.Fail(L10n.T("url 不能为空"));
         }
 
         if (string.IsNullOrWhiteSpace(scriptText) && string.IsNullOrWhiteSpace(path))
         {
-            return FeatureResult.Fail("必须提供 script（脚本内容）或 path（脚本文件路径）");
+            return FeatureResult.Fail(L10n.T("必须提供 script（脚本内容）或 path（脚本文件路径）"));
         }
 
         try

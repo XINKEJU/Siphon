@@ -26,7 +26,7 @@ public static class DashSupportHttpClient
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException(
-                $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}：抓取 {uri} @{offset}+{length} 失败");
+                L10n.T("HTTP {0} {1}：抓取 {2} @{3}+{4} 失败", (int)response.StatusCode, response.ReasonPhrase, uri, offset, length));
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);

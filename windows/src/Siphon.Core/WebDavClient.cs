@@ -45,7 +45,7 @@ public sealed class WebDavClient
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new FormatException($"无效的 WebDAV URL：{url}");
+            throw new FormatException(L10n.T("无效的 WebDAV URL：{0}", url));
         }
 
         using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), uri);
@@ -60,7 +60,7 @@ public sealed class WebDavClient
         using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new IOException($"列出 WebDAV 目录失败：HTTP {(int)response.StatusCode}");
+            throw new IOException(L10n.T("列出 WebDAV 目录失败：HTTP {0}", (int)response.StatusCode));
         }
 
         var xml = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -86,7 +86,7 @@ public sealed class WebDavClient
         using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new IOException($"WebDAV 下载失败：HTTP {(int)response.StatusCode}");
+            throw new IOException(L10n.T("WebDAV 下载失败：HTTP {0}", (int)response.StatusCode));
         }
 
         return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
@@ -140,7 +140,7 @@ public sealed class WebDavClient
 public sealed class WebDavListService : IFeatureService
 {
     public string Name => "webdav-list";
-    public string Description => "PROPFIND 列出 WebDAV 目录条目";
+    public string Description => L10n.T("PROPFIND 列出 WebDAV 目录条目");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -149,7 +149,7 @@ public sealed class WebDavListService : IFeatureService
         var password = args.TryGetPropertyValue("password", out var passwordNode) ? passwordNode?.GetValue<string>() : null;
         if (string.IsNullOrWhiteSpace(url))
         {
-            return FeatureResult.Fail("url 不能为空");
+            return FeatureResult.Fail(L10n.T("url 不能为空"));
         }
 
         try

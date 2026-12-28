@@ -698,3 +698,2067 @@ curl 可执行文件	curl executable
 网关地址	Gateway URL
 访问密钥	Access key
 新任务入队	New tasks join the queue
+  Alt+Enter         任务属性\n	  Alt+Enter         Task properties\n
+  Ctrl+D            任务进度窗口\n\n	  Ctrl+D            Task progress window\n\n
+  Ctrl+Delete       从列表移除\n	  Ctrl+Delete       Remove from list\n
+  Ctrl+E            启动队列\n	  Ctrl+E            Start queue\n
+  Ctrl+F            查找任务\n	  Ctrl+F            Find tasks\n
+  Ctrl+N            添加 URL\n	  Ctrl+N            Add URL\n
+  Ctrl+O            添加种子 / 元链接\n	  Ctrl+O            Add torrent / metalink\n
+  Ctrl+P            停止\n	  Ctrl+P            Stop\n
+  Ctrl+Q            退出 Siphon\n\n	  Ctrl+Q            Quit Siphon\n\n
+  Ctrl+R            继续\n	  Ctrl+R            Resume\n
+  Ctrl+Shift+Delete 清理已完成任务\n\n	  Ctrl+Shift+Delete Clear completed tasks\n\n
+  Ctrl+Shift+E      停止队列\n\n	  Ctrl+Shift+E      Stop queue\n\n
+  Ctrl+Shift+O      设置\n	  Ctrl+Shift+O      Settings\n
+  Ctrl+Shift+P      停止全部\n	  Ctrl+Shift+P      Stop all\n
+  Ctrl+Shift+R      继续全部\n	  Ctrl+Shift+R      Resume all\n
+  Ctrl+V            从剪贴板添加\n	  Ctrl+V            Add from clipboard\n
+  Ctrl+Y            Quick Look 预览\n	  Ctrl+Y            Quick Look preview\n
+  F1                快捷键与菜单\n\n	  F1                Shortcuts and menus\n\n
+  Shift+Delete      删除任务并送入回收站\n	  Shift+Delete      Delete task and move to Recycle Bin\n
+  ·  上次错误：{0}	  ·  Last error: {0}
+  线程 {0} 信息读取失败：{1}	  Failed to read thread {0} info: {1}
+  线程 {0} 状态={1} 等待原因={2} CPU={3}	  Thread {0} state={1} wait reason={2} CPU={3}
+ - Google 云端硬盘	 - Google Drive
+ · {0} 个排队中	 · {0} queued
+ · 到期 {0}	 · expires {0}
+ · 原因：{0}	 · reason: {0}
+ · 已选中	 · selected
+*.example.com 或 https://host/path	*.example.com or https://host/path
+/s · 平滑	/s · smooth
+0 个主机	0 hosts
+0（aria2 未报告连接）	0 (aria2 reports no connections)
+10 套内置配色与 100–200% 缩放；选择后立即生效并写入 config.json。	10 built-in color schemes and 100–200% scaling; takes effect immediately and is saved to config.json.
+1–20 次（aria2 侧 MaxTries 同步生效）。	1–20 (aria2 MaxTries is kept in sync).
+1–32，默认 8；段数是切分上限，真正并行的是这里。服务端单 IP 限速时开太多不会更快。	1–32, default 8; segment count is the split cap, this is what actually runs in parallel. If the server throttles per IP, more connections won't help.
+1–32；调度器会按该上限启动排队任务。	1–32; the scheduler starts queued tasks up to this limit.
+1–3600 秒，aria2 retry-wait 同步生效。	1–3600 seconds; aria2 retry-wait is kept in sync.
+1（原生单连接）	1 (native single connection)
+404 / 403 / 证书错误等非传输类错误不会重试；片段续传失败会从断点继续。	Non-transfer errors such as 404 / 403 / certificate failures are not retried; failed fragment resumes continue from the breakpoint.
+7z t 退出码 {0}	7z t exit code {0}
+7z 与 rar 需要 7z.exe（留空则从 PATH 与 Program Files 自动查找）。	7z and rar require 7z.exe (leave empty to auto-find in PATH and Program Files).
+7z 加密项校验通过	7z encrypted entry verification passed
+7z 解压失败：{0}	7z extraction failed: {0}
+7z 路径	7z path
+7z.exe 路径，留空自动查找	Path to 7z.exe; leave empty to auto-find
+92 个 TSV 语言目录（对齐 macOS MDMI18n）；切换立即生效并持久化到 localization.json。	92 TSV language catalogs (aligned with macOS MDMI18n); switching takes effect immediately and persists to localization.json.
+>证书指纹 SHA-256：<code id=	>Certificate SHA-256 fingerprint: <code id=
+AES-128-CBC；密钥 = SHA256(口令) 前 16 字节，IV = 密钥。兼容旧实现时会再尝试 MD5(口令)。	AES-128-CBC; key = first 16 bytes of SHA256(passphrase), IV = key. MD5(passphrase) is tried as well for compatibility with older implementations.
+API 响应不是有效 JSON：{0}	API response is not valid JSON: {0}
+API 返回 HTTP {0}：{1}	API returned HTTP {0}: {1}
+AllDebrid magnet/upload 响应缺少 id	AllDebrid magnet/upload response is missing id
+AppDomain 未处理异常	AppDomain unhandled exception
+AppDomain 未处理异常（进程终止）	AppDomain unhandled exception (process terminating)
+AppDomain 未处理异常：{0}	AppDomain unhandled exception: {0}
+AssignProcessToJobObject 失败，Job Object 兜底回收不可用	AssignProcessToJobObject failed; Job Object fallback cleanup is unavailable
+B3 Peers 连接表 geo 国家（离线标签+缓存+批量解析）与 ICMP RTT 实测	B3 Peers table with geo country (offline labels + cache + batch resolution) and measured ICMP RTT
+BT 做种默认监听 6881。	BT seeding listens on port 6881 by default.
+BT 安全开关已保存；改动在 aria2 下次启动时生效	BT safety switches saved; changes take effect when aria2 next starts
+Base16 缺少 base00 背景色	Base16 is missing the base00 background color
+C10：每日时间窗口、一次性开始或启动时启动队列；判定由后台每秒执行，唤醒后会补判定。	C10: daily time windows, one-shot start, or start queue at launch; evaluation runs every second in the background and is re-run after wake.
+CLI 与 UI / REST 共用同一份任务状态；会自动读取本地令牌。	The CLI shares task state with the UI / REST and reads the local token automatically.
+CLI 路径：{0}	CLI path: {0}
+Chromium 清单：{0}	Chromium manifest: {0}
+Chromium 目录：{0}	Chromium directory: {0}
+Click'n'Load 2 已监听 127.0.0.1:{0}	Click'n'Load 2 is listening on 127.0.0.1:{0}
+Click'n'Load 2 接收端（127.0.0.1:9666）	Click'n'Load 2 receiver (127.0.0.1:9666)
+Click'n'Load 口令	Click'n'Load passphrase
+Click'n'Load 启动失败	Failed to start Click'n'Load
+Click'n'Load 启动失败（端口 9666 可能被占用）	Failed to start Click'n'Load (port 9666 may be in use)
+Click'n'Load 添加失败（{0}）：{1}	Click'n'Load add failed ({0}): {1}
+Click'n'Load 解密失败：{0}	Click'n'Load decryption failed: {0}
+Click'n'Load 设置已保存	Click'n'Load settings saved
+Click'n'Load 请求失败	Click'n'Load request failed
+Click'n'Load：收到 {0} 个链接，添加 {1}，跳过 {2}，失败 {3}	Click'n'Load: received {0} links, added {1}, skipped {2}, failed {3}
+CreateEvent 失败：{0}	CreateEvent failed: {0}
+CreateWaitableTimerEx 失败：{0}	CreateWaitableTimerEx failed: {0}
+Ctrl+C 退出（任务状态自动保存）。	Exit with Ctrl+C (task state is saved automatically).
+DASH SegmentTemplate 缺少 duration 或 Period 时长	DASH SegmentTemplate is missing duration or Period length
+DASH 仅支持 SegmentTemplate（含 SegmentTimeline）、SegmentList 或 SegmentBase	DASH only supports SegmentTemplate (with SegmentTimeline), SegmentList, or SegmentBase
+DASH 内容受 DRM 保护（{0}），需要 CDM 解密；Windows 版与 macOS 版一样不提供 DRM 解密	DASH content is DRM-protected ({0}) and requires CDM decryption; like the macOS version, the Windows version does not provide DRM decryption
+DASH 没有解析出任何分片	DASH produced no segments
+DEFLATE 数据无法解压到预期大小	DEFLATE data could not be inflated to the expected size
+DHT / LSD / PEX 通过 aria2 启动参数生效，改动后需重启 aria2（重启应用即可）。	DHT / LSD / PEX take effect via aria2 launch options; restart aria2 after changes (restarting the app suffices).
+DNS 名称压缩链过深	DNS name compression chain too deep
+DNS 名称指针损坏	DNS name pointer corrupted
+DNS 名称指针越界	DNS name pointer out of bounds
+DNS 名称标签越界	DNS name label out of bounds
+DNS 名称段损坏	DNS name section corrupted
+DNS 响应过短	DNS response too short
+DNS 回答段损坏	DNS answer section corrupted
+DNS 服务器返回错误码 {0}	DNS server returned error code {0}
+DNS 模式只能是 system / doh / dot	DNS mode must be system / doh / dot
+DNS 记录长度越界	DNS record length out of bounds
+DNS 设置已应用：新建立的连接会按它解析	DNS settings applied: new connections will resolve through it
+DNS 连接在响应完成前关闭	DNS connection closed before the response completed
+DNS 问题段损坏	DNS question section corrupted
+DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）	DRM decryption (requires CDM; on par with macOS, ContentProtection / SAMPLE-AES is explicitly rejected instead of producing corrupt files)
+Debrid 自动解锁未得到直链（未配置 Key 或全部失败），按原磁力链接继续	Debrid auto-unlock produced no direct links (no key configured or all providers failed); continuing with the original magnet
+Debrid 解锁失败（{0}）：{1}，尝试下一个提供商	Debrid unlock failed ({0}): {1}; trying the next provider
+Debrid-Link seedbox/add 响应缺少 id	Debrid-Link seedbox/add response is missing id
+Debrid-Link 响应缺少 value：	Debrid-Link response is missing value:
+Digest 头无法解析出任何 algorithm=value 条目	Digest header contained no parseable algorithm=value entries
+Digest 校验失败	Digest verification failed
+Digest 校验失败：{0} 期望 {1}，实际 {2}	Digest verification failed: {0} expected {1}, got {2}
+DoH endpoint 必须是 http(s) URL	DoH endpoint must be an http(s) URL
+DoH 填 https:// 地址；DoT 填 host 或 host:853；留空用默认端点。	DoH takes an https:// address; DoT takes host or host:853; leave empty for default endpoints.
+DoH 查询失败：HTTP {0}	DoH query failed: HTTP {0}
+DoH 端点必须是 http(s):// 地址	DoH endpoint must be an http(s):// address
+DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。这条只用于诊断与连通性验证，上面那张卡才是真正生效的解析设置。	DoH uses RFC 8484 POST; DoT uses TLS on port 853. This card is only for diagnostics and connectivity tests; the card above holds the resolver settings that actually apply.
+DoT endpoint 必须是 host 或 host:port	DoT endpoint must be host or host:port
+DoT 响应长度异常：{0}	DoT response length invalid: {0}
+DoT 端点写成 host 或 host:853，不要带协议前缀	Write the DoT endpoint as host or host:853 without a protocol prefix
+E17 浏览器式 TLS 指纹重试：yt-dlp curl_cffi 桥接探测（不内置 curl-impersonate）	E17 browser-like TLS fingerprint retry: yt-dlp curl_cffi bridge probe (curl-impersonate is not bundled)
+F10 权限：当前为标准用户；睡眠/关机会先尝试启用 SeShutdownPrivilege，若被组策略禁用则会在提示中给出具体错误码。	F10 privileges: currently a standard user; sleep/shutdown first tries to enable SeShutdownPrivilege, and if blocked by Group Policy the exact error code is shown.
+F10 权限：当前已提权（管理员），睡眠/关机通常不受限制。	F10 privileges: currently elevated (administrator); sleep/shutdown is usually unrestricted.
+FTP 目录	FTP directory
+FTP 目录为空或 LIST 失败	FTP directory empty or LIST failed
+FindProxyForURL 没有返回代理指令字符串	FindProxyForURL did not return a proxy directive string
+Firefox 临时载入包：{0}	Firefox temporary load package: {0}
+Firefox 打开 about:debugging → 临时载入附加组件 → 选 Firefox 目录或 .xpi。	Firefox: open about:debugging → Load Temporary Add-on → pick the Firefox directory or .xpi.
+Firefox 清单：{0}	Firefox manifest: {0}
+Firefox 目录：{0}	Firefox directory: {0}
+G2/G4：按画质/字幕/章节片段/直播选项生成 yt-dlp 参数	G2/G4: build yt-dlp arguments from quality/subtitle/chapter clip/live options
+GET /ping 无需鉴权；其余端点需要 Authorization: Bearer <token>。	GET /ping requires no auth; all other endpoints need Authorization: Bearer <token>.
+GitHub API 返回 HTTP {0}{1}	GitHub API returned HTTP {0}{1}
+GitHub API 配额耗尽	GitHub API quota exhausted
+GitHub 上还没有发布版本	No releases published on GitHub yet
+GitHub 仓库需要 owner/name 两段	A GitHub repository needs both owner/name
+GitHub 版本 {0} 未提供可校验的 .exe 资产，请打开 {1} 手动下载	GitHub release {0} has no verifiable .exe asset; open {1} to download manually
+GitHub 返回 HTTP {0}	GitHub returned HTTP {0}
+GitHub 返回了无法识别的发布内容	GitHub returned unrecognized release content
+GitHub 远程未变更（304 未计配额）	GitHub remote unchanged (304, not counted against quota)
+GitHub：release「{0}」没有匹配的资产	GitHub: release "{0}" has no matching assets
+GitHub：release「{0}」没有附件资产	GitHub: release "{0}" has no attached assets
+GitHub：响应不是 JSON 对象	GitHub: response is not a JSON object
+Google Drive：未找到文件 ID（链接可能已失效或需要登录）	Google Drive: file ID not found (the link may have expired or require sign-in)
+HH:mm；可与停止时间跨午夜（例如 22:00–06:00）。	HH:mm; may cross midnight with the stop time (e.g. 22:00–06:00).
+HLS AES-128 密钥长度不是 16 字节：{0}	HLS AES-128 key is not 16 bytes: {0}
+HLS AES-128 缺少密钥 URI	HLS AES-128 is missing the key URI
+HLS master playlist 中没有可用码率	No usable bitrate variants in the HLS master playlist
+HLS media playlist 中没有分片	No segments in the HLS media playlist
+HLS 分片使用 {0} 加密（DRM，需 CDM 解密），Windows 版不提供该能力	HLS segments use {0} encryption (DRM, requires CDM); the Windows version does not provide this
+HLS 播放列表没有 ENDLIST，判定为直播：先下当前窗口，再持续跟播新分片	HLS playlist has no ENDLIST; treated as live: download the current window first, then keep polling for new segments
+HMAC-SHA256 密钥（可选）	HMAC-SHA256 key (optional)
+HTTP / SOCKS 规则需要主机与有效端口。	HTTP / SOCKS rules need a host and a valid port.
+HTTP Range 分段下载（限速、续传、校验）并返回字节数与 SHA256	HTTP Range segmented download (throttle, resume, verification) returning bytes and SHA256
+HTTP {0} {1}：抓取 {2} @{3}+{4} 失败	HTTP {0} {1}: fetching {2} @{3}+{4} failed
+HTTP 请求体过大或被拒绝	HTTP request body too large or rejected
+HTTP 请求过大	HTTP request too large
+HTTPS 更新源 JSON	HTTPS update feed JSON
+HTTPS 端口 {0} 无法监听：{1}	Could not listen on HTTPS port {0}: {1}
+Hugging Face API 返回 HTTP {0}：{1}	Hugging Face API returned HTTP {0}: {1}
+Hugging Face 仓库	Hugging Face repository
+Hugging Face 仓库需要 org/name 两段	A Hugging Face repository needs both org/name
+Hugging Face：仓库内没有匹配的文件	Hugging Face: no matching files in the repository
+Hugging Face：响应不是文件数组	Hugging Face: response is not a file array
+IPC 状态：{0}	IPC state: {0}
+Index-of 目录页	Index-of directory page
+JSON 解析失败	JSON parsing failed
+Kad DHT 未实现，无法凭哈希自行寻源。	Kad DHT is not implemented; sources cannot be found from the hash alone.
+Key 保存在 %LOCALAPPDATA%\Siphon\debrid-keys.json（仅当前用户可读写）。	Keys are stored in %LOCALAPPDATA%\Siphon\debrid-keys.json (readable/writable by the current user only).
+LSD（本地节点发现）	LSD (local service discovery)
+Link Grabber 已添加	Link Grabber added
+Link Grabber 已添加 {0} 个任务到 {1}	Link Grabber added {0} tasks to {1}
+Link Grabber：没有选择链接	Link Grabber: no links selected
+Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）	Liquid Glass refraction and lens effects (no equivalent Windows API; the glass material approximates it with acrylic + highlights)
+LocalFileEngine 不支持的源：{0}	Source not supported by LocalFileEngine: {0}
+MCP Server 启动失败（端口 17802 可能被占用）	Failed to start MCP server (port 17802 may be in use)
+MCP Server 已启动：127.0.0.1:{0}/mcp	MCP server started: 127.0.0.1:{0}/mcp
+MCP Server：http://127.0.0.1:17802/mcp（JSON-RPC，同一令牌；GET /mcp/card 查看服务器卡片）	MCP server: http://127.0.0.1:17802/mcp (JSON-RPC, same token; GET /mcp/card for the server card)
+MCP 请求处理失败	Failed to handle MCP request
+MPD 中没有 Period	No Period in the MPD
+MPD 为空	MPD is empty
+Mediafire：未找到下载链接（可能需要登录或文件已删除）	Mediafire: download link not found (sign-in may be required or the file was deleted)
+Metallink 文件为空	Metalink file is empty
+MiniDumpWriteDump 失败：Win32Error {0}	MiniDumpWriteDump failed: Win32Error {0}
+NAT-PMP 拒绝映射（result code {0}）	NAT-PMP refused the mapping (result code {0})
+NAT-PMP 网关无有效响应或协议版本不支持	NAT-PMP gateway gave no valid response or the protocol version is unsupported
+Native Messaging 目录：{0}	Native Messaging directory: {0}
+Node.js 子进程插件（D13）。插件放在 plugins 目录，清单声明权限；调用走 stdio JSON-RPC。	Node.js child-process plugins (D13). Plugins live in the plugins directory, declare permissions in their manifest, and are called over stdio JSON-RPC.
+O1：minidump 状态查询与自检（action=status|test|clear）	O1: minidump status query and self-test (action=status|test|clear)
+OneDrive：redir 参数不是有效 URL	OneDrive: the redir parameter is not a valid URL
+P0 下载内核 + 产品壳层（五组菜单、20 个快捷键、任务进度窗口、\n	P0 download kernel + product shell (five menu groups, 20 shortcuts, task progress window,\n
+PAC function 参数无效	Invalid PAC function argument
+PAC function 声明缺少名称	PAC function declaration is missing a name
+PAC 不支持字符串方法 .{0}()	PAC does not support string method .{0}()
+PAC 不支持的一元运算符：{0}	PAC does not support the unary operator: {0}
+PAC 不支持的运算符：{0}	PAC does not support the operator: {0}
+PAC 代理：{0}	PAC proxy: {0}
+PAC 代理：未配置脚本地址	PAC proxy: script address not configured
+PAC 成员访问缺少属性名	PAC member access is missing the property name
+PAC 模式需要填写脚本 URL。	PAC mode requires a script URL.
+PAC 脚本 URL（http:// 或 https://）	PAC script URL (http:// or https://)
+PAC 脚本内容不能为空	PAC script content cannot be empty
+PAC 脚本变量声明缺少名称	PAC variable declaration is missing a name
+PAC 脚本地址无效，需要 http:// 或 https://	Invalid PAC script address; must be http:// or https://
+PAC 脚本存在未闭合的字符串	PAC script contains an unterminated string
+PAC 脚本执行失败：{0}	PAC script execution failed: {0}
+PAC 脚本执行超过 {0:0.#} 秒	PAC script execution exceeded {0:0.#} seconds
+PAC 脚本文件不存在	PAC script file does not exist
+PAC 脚本未返回有效代理指令（原始值：{0}）	PAC script returned no valid proxy directive (raw value: {0})
+PAC 脚本没有定义 FindProxyForURL(url, host)	PAC script does not define FindProxyForURL(url, host)
+PAC 脚本语法错误：意外的 '{0}'	PAC script syntax error: unexpected '{0}'
+PAC 脚本语法错误：期望 '{0}'，实际为 '{1}'	PAC script syntax error: expected '{0}', got '{1}'
+PAC 脚本：{0}	PAC script: {0}
+PAC 表达式不受支持	PAC expression not supported
+PAC 调用了不支持的函数：{0}	PAC called an unsupported function: {0}
+PEX（节点交换）	PEX (peer exchange)
+PFX 文件不存在	PFX file does not exist
+PROPFIND 列出 WebDAV 目录条目	PROPFIND to list WebDAV directory entries
+Peers 加载失败：	Failed to load peers:
+Peers 明细只有 aria2 引擎的 BT 任务可用。	Peer details are only available for BT tasks on the aria2 engine.
+Premiumize transfer/create 响应缺少 id：	Premiumize transfer/create response is missing id:
+RSA XML 根节点必须是 RSAKeyValue	The RSA XML root node must be RSAKeyValue
+RSA XML 根节点缺失	RSA XML root node missing
+RSS 订阅	RSS feeds
+RSS 订阅规则：list/add/remove/set/check（标题正则 + 每次上限 + 子目录）	RSS feed rules: list/add/remove/set/check (title regex + per-run cap + subdirectory)
+RSS 轮询异常：{0}	RSS polling error: {0}
+RSS「{0}」新增 {1} 个任务（共 {2} 条新条目）	RSS "{0}" added {1} tasks ({2} new entries total)
+RSS「{0}」检查失败：{1}	RSS "{0}" check failed: {1}
+RSS「{0}」检查完成，无新匹配	RSS "{0}" check finished, no new matches
+RTC 定时唤醒已设置：{0:yyyy-MM-dd HH:mm:ss}	RTC wake timer set: {0:yyyy-MM-dd HH:mm:ss}
+RTC 定时唤醒触发，补判定调度器	RTC wake timer fired; running a catch-up scheduler evaluation
+RTC 定时唤醒设置失败：{0}	Failed to set RTC wake timer: {0}
+RTC 定时器回调失败	RTC timer callback failed
+RTC 定时器已释放	RTC timer released
+RTL 预览 Sample · المعاينة — 0123456789	RTL preview sample · المعاينة — 0123456789
+Range 区间无效：{0}-{1}	Invalid Range interval: {0}-{1}
+Range 探测响应缺少 Content-Range 总长度	Range probe response is missing the Content-Range total length
+Range 探测返回 206 但缺少 Content-Range 总长度	Range probe returned 206 but the Content-Range total length is missing
+Range 探测返回 HTTP {0} {1}	Range probe returned HTTP {0} {1}
+Rapidgator：未解析到下载链接（免费下载可能需要等待或验证码）	Rapidgator: download link not resolved (free downloads may require waiting or a captcha)
+Real-Debrid addMagnet 响应缺少 id	Real-Debrid addMagnet response is missing id
+Real-Debrid torrent info 缺少 files	Real-Debrid torrent info is missing files
+S3 Access Key / Secret Key 未配置	S3 Access Key / Secret Key not configured
+S3 URL 不能为空	S3 URL cannot be empty
+S3 凭据未配置	S3 credentials not configured
+SHA-256 校验失败：期望 {0}，实际 {1}，已丢弃下载内容	SHA-256 verification failed: expected {0}, got {1}; downloaded content discarded
+SOCKS5 对 HTTP(S) 下载（多段 / 单流 / HLS / DASH 引擎）、curl 与 yt-dlp / gallery-dl 全部生效；	SOCKS5 applies to HTTP(S) downloads (segmented / single-stream / HLS / DASH engines), curl, and yt-dlp / gallery-dl alike;
+SegmentList 中没有任何 SegmentURL media 分段	SegmentList contains no SegmentURL media segments
+SegmentTemplate 缺少 media 属性	SegmentTemplate is missing the media attribute
+SetWaitableTimer 参数无效	Invalid SetWaitableTimer argument
+SetWaitableTimer 失败：{0}	SetWaitableTimer failed: {0}
+SetWaitableTimer 被拒绝（权限不足或系统禁止唤醒定时器）	SetWaitableTimer rejected (insufficient privileges or wake timers disabled)
+Siphon headless · 数据目录 {0}	Siphon headless · data directory {0}
+Siphon {0} · 本机引擎	Siphon {0} · local engine
+Siphon · {0} 个下载中 · {1}/s · {2:0}%	Siphon · {0} downloading · {1}/s · {2:0}%
+Siphon · {0} 个等待	Siphon · {0} waiting
+Siphon 下载失败	Siphon download failed
+Siphon 下载完成	Siphon download finished
+Siphon 下载小窗	Siphon mini window
+Siphon 下载管理器	Siphon Download Manager
+Siphon 下载链接	Siphon download link
+Siphon 任务进度	Siphon task progress
+Siphon 元链接	Siphon metalink
+Siphon 剪贴板	Siphon clipboard
+Siphon 启动 · 数据目录 {0}	Siphon started · data directory {0}
+Siphon 帮助文档	Siphon help documentation
+Siphon 无法关机	Siphon could not shut down
+Siphon 未运行或本地控制接口未开启	Siphon is not running or the local control API is off
+Siphon 种子	Siphon torrent
+Siphon 计划关机	Siphon scheduled shutdown
+Siphon 设置	Siphon settings
+Siphon 返回 HTTP {0}	Siphon returned HTTP {0}
+Siphon 预览	Siphon preview
+Siphon（默认）	Siphon (default)
+Token 无效或已过期（HTTP 	Token invalid or expired (HTTP
+TorBox createtorrent 响应缺少 id	TorBox createtorrent response is missing id
+UI 冻结看门狗已启动（阈值 30 秒）	UI freeze watchdog started (threshold 30 seconds)
+UI 冻结看门狗（C15）：{0}	UI freeze watchdog (C15): {0}
+UI 冻结诊断 {0:O}	UI freeze diagnostics {0:O}
+UI 已冻结约 {0:0} 秒	UI has been frozen for about {0:0} seconds
+UI 心跳恢复，界面重新响应	UI heartbeat recovered; interface responding again
+UI 线程未处理异常	UI thread unhandled exception
+UPnP {0} 失败（HTTP {1}）：{2}	UPnP {0} failed (HTTP {1}): {2}
+UPnP 设备描述读取失败：{0}	Failed to read UPnP device description: {0}
+WebDAV 下载失败：HTTP {0}	WebDAV download failed: HTTP {0}
+Webhook 发送失败（{0}）	Webhook send failed ({0})
+Webhook 只支持 http/https，当前为 {0}	Webhook only supports http/https; current scheme is {0}
+Webhook 地址	Webhook URL
+Webhook 地址不允许携带用户名/密码	Webhook URL must not embed a username/password
+Webhook 地址不是合法 URL	Webhook URL is not a valid URL
+Webhook 已保存	Webhook saved
+Webhook 已发送：{0} → {1}	Webhook sent: {0} → {1}
+Webhook 已配置	Webhook configured
+Webhook 异步发送失败	Webhook async send failed
+Webhook 未启用	Webhook disabled
+Webhook 测试	Webhook test
+Webhook 测试事件已送达	Webhook test event delivered
+Webhook 测试失败	Webhook test failed
+Webhook 目标地址被拒绝	Webhook target URL rejected
+Webhook 目标地址被拒绝：{0}	Webhook target URL rejected: {0}
+Webhook 目标被拒绝（回环/本地地址）	Webhook target rejected (loopback/local address)
+Webhook 设置已保存	Webhook settings saved
+Webhook 返回 HTTP {0}（{1}）	Webhook returned HTTP {0} ({1})
+WinHttpGetIEProxyConfigForCurrentUser 失败（{0}）	WinHttpGetIEProxyConfigForCurrentUser failed ({0})
+WinHttpGetProxyForUrl 失败（{0}）	WinHttpGetProxyForUrl failed ({0})
+WinHttpOpen 失败（{0}）	WinHttpOpen failed ({0})
+ZIP Slip 防护：条目包含上级目录跳转（{0}）	ZIP Slip guard: entry contains parent-directory traversal ({0})
+ZIP Slip 防护：条目没有有效文件名（{0}）	ZIP Slip guard: entry has no valid file name ({0})
+ZIP Slip 防护：条目路径越界（{0}）	ZIP Slip guard: entry path escapes the target ({0})
+ZIP Slip 防护：非法的条目路径（{0}）	ZIP Slip guard: illegal entry path ({0})
+ZIP 地址（HTTP/HTTPS）	ZIP URL (HTTP/HTTPS)
+ZIP64 EOCD 定位失败，无法读取该归档	Failed to locate the ZIP64 EOCD; cannot read this archive
+[Siphon Remote] 证书指纹 SHA-256: {0}	[Siphon Remote] Certificate SHA-256 fingerprint: {0}
+[Siphon Remote] 配对码（{0:0} 分钟有效）: {1}	[Siphon Remote] Pairing code (valid {0:0} minutes): {1}
+[Siphon] URI 速度观测持久化失败：{0}	[Siphon] Failed to persist URI speed observations: {0}
+[Siphon] URI 速度观测读取失败：{0}	[Siphon] Failed to read URI speed observations: {0}
+[Siphon] host health 持久化失败：{0}	[Siphon] Failed to persist host health: {0}
+[Siphon] host health 读取失败：{0}	[Siphon] Failed to read host health: {0}
+[Siphon] tasks.json 写入失败：{0}	[Siphon] Failed to write tasks.json: {0}
+[Siphon] tasks.json 损坏，已回滚到 tasks.json.bak	[Siphon] tasks.json corrupted; rolled back to tasks.json.bak
+[Siphon] 分段续传记录写入失败：{0}	[Siphon] Failed to write segment resume records: {0}
+[Siphon] 回滚 .bak 失败：{0}	[Siphon] Failed to roll back from .bak: {0}
+[Siphon] 收紧 ACL 失败：{0}	[Siphon] Failed to tighten ACL: {0}
+[Siphon] 收紧目录 ACL 失败：{0}	[Siphon] Failed to tighten directory ACL: {0}
+[Siphon] 端口映射持久化失败：{0}	[Siphon] Failed to persist port mappings: {0}
+[Siphon] 端口映射读取失败：{0}	[Siphon] Failed to read port mappings: {0}
+[Siphon] 续传状态写入失败：{0}	[Siphon] Failed to write resume state: {0}
+[Siphon] 读取 {0} 失败：{1}	[Siphon] Failed to read {0}: {1}
+[Siphon] 预览请求处理失败：{0}	[Siphon] Failed to handle preview request: {0}
+[aria2] 单任务提交 {0} 个 URI（主地址 + {1} 个镜像）	[aria2] Submitted {0} URIs for one task (main URL + {1} mirrors)
+[browser-ua] 读取 {0} 版本失败：{1}	[browser-ua] Failed to read {0} version: {1}
+[browser-ua] 读取注册表 {0} 失败：{1}	[browser-ua] Failed to read registry {0}: {1}
+[crash] minidump 已写入：{0}（{1} KB）	[crash] Minidump written: {0} ({1} KB)
+[curl] 走代理 {0}	[curl] Using proxy {0}
+[mdxp] 处理失败	[mdxp] Processing failed
+[plugin:{0}] 忽略非法输出：{1}	[plugin:{0}] Ignoring invalid output: {1}
+[plugin] {0} 请求不支持的权限：{1}	[plugin] {0} requested an unsupported permission: {1}
+[plugin] {0}，重启子进程重试	[plugin] {0}; restarting the child process and retrying
+[plugin] 插件 {0} 子进程异常：{1}，重启重试	[plugin] Plugin {0} child process error: {1}; restarting and retrying
+[plugin] 读取启用状态失败：{0}	[plugin] Failed to read enabled state: {0}
+[remote] API 调用失败	[remote] API call failed
+[remote] 处理连接失败：{0}	[remote] Failed to handle connection: {0}
+[remote] 客户端未完成 TLS 握手（多为 HTTP 直连或证书未受信）：{0}	[remote] Client did not complete the TLS handshake (usually HTTP direct access or an untrusted certificate): {0}
+[remote] 已创建自签证书，指纹 {0}	[remote] Self-signed certificate created, fingerprint {0}
+[remote] 已吊销 {0} 台配对设备	[remote] Revoked {0} paired devices
+[remote] 已启动 HTTPS 控制台，端口 {0}，配对码 {1}，指纹 {2}	[remote] HTTPS console started on port {0}, pairing code {1}, fingerprint {2}
+[remote] 接受连接失败：{0}	[remote] Failed to accept connection: {0}
+[remote] 监听循环结束：{0}	[remote] Listen loop ended: {0}
+[remote] 设备已配对：{0}（{1}）	[remote] Device paired: {0} ({1})
+[remote] 读取已配对设备失败：{0}	[remote] Failed to read paired devices: {0}
+[sign] 扫描 Windows Kits 失败：{0}	[sign] Failed to scan Windows Kits: {0}
+[sign] 读取 {0} 证书存储失败：{1}	[sign] Failed to read certificate store {0}: {1}
+[tls-fp] yt-dlp impersonation 探测失败：{0}	[tls-fp] yt-dlp impersonation probe failed: {0}
+[tls-fp] yt-dlp 疑似被反爬拦截，借 curl_cffi 桥接重试一次：--impersonate {0}	[tls-fp] yt-dlp appears blocked by anti-bot; retrying once via the curl_cffi bridge: --impersonate {0}
+[tls-fp] 播放列表枚举疑似被反爬拦截，重试一次：--impersonate {0}	[tls-fp] Playlist enumeration appears blocked by anti-bot; retrying once: --impersonate {0}
+[update] Ed25519 验签失败：{0}	[update] Ed25519 signature verification failed: {0}
+[update] dry-run：已生成替换脚本但未执行 {0}	[update] dry-run: replacement script generated but not executed {0}
+[update] 写入启动检查时间戳失败：{0}	[update] Failed to write startup-check timestamp: {0}
+[update] 启动检查静默失败：{0}	[update] Startup check failed silently: {0}
+[update] 已从 {0} 回滚 {1}	[update] Rolled back {1} from {0}
+[update] 已启动自替换脚本 {0}（PID {1}）	[update] Started self-replacement script {0} (PID {1})
+[update] 直接回滚受阻（{0}），已启动回滚脚本 {1}	[update] Direct rollback blocked ({0}); started rollback script {1}
+[update] 读取更新源配置失败：{0}	[update] Failed to read update feed config: {0}
+[update] 读取更新配置失败：{0}	[update] Failed to read update config: {0}
+\n保存位置：	\nSaved to:
+\n点击气泡可在资源管理器中查看	\nClick the balloon to open in File Explorer
+action 必须是 list 或 rollback	action must be list or rollback
+actualBytes 不能为空	actualBytes cannot be empty
+add 需要提供 url	add requires a url
+apiKey 不能为空	apiKey cannot be empty
+archive.org：无法从地址识别条目标识（需要 /details/{id} 或 /download/{id}）	archive.org: could not identify the item from the address (needs /details/{id} or /download/{id})
+archive.org：条目 {0} 没有可下载文件	archive.org: item {0} has no downloadable files
+aria2 RPC 返回无法解析：{0}	Could not parse aria2 RPC response: {0}
+aria2 RPC 错误：{0}	aria2 RPC error: {0}
+aria2 下载失败	aria2 download failed
+aria2 中没有该任务的文件列表（任务可能尚未启动，或 GID 已失效）。	No file list for this task in aria2 (the task may not have started or the GID has expired).
+aria2 尚未启动	aria2 has not started yet
+aria2 引擎不支持 SOCKS 代理：BT / 磁力 / Metalink 只能走 HTTP 代理。	The aria2 engine does not support SOCKS proxies: BT / magnet / metalink can only use HTTP proxies.
+aria2 引擎：分段与并发由 aria2 托管，界面按整体进度显示；当前报告 {0} 个连接 / 做种。	aria2 engine: segments and concurrency are managed by aria2; the UI shows overall progress; currently reporting {0} connections / seeds.
+aria2 暂未报告任何连接（可能尚未解析出 peer）。	aria2 has not reported any connections yet (peers may not be resolved yet).
+aria2 暂未报告分片位图（任务未启动或 GID 已失效）。	aria2 has not reported a piece bitmap yet (task not started or GID expired).
+aria2 未返回 GID	aria2 did not return a GID
+aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，在 SOCKS5 模式下会明确报错而不是悄悄直连。	aria2's BT / magnet / metalink only supports HTTP proxies; under SOCKS5 it errors out explicitly instead of silently going direct.
+aria2c 启动后立即退出（退出码 {0}）	aria2c exited immediately after launch (exit code {0})
+aria2c 启动失败	Failed to start aria2c
+aria2c 未能在 8 秒内绑定 RPC 端口	aria2c failed to bind the RPC port within 8 seconds
+curl --version 执行失败：{0}	curl --version failed: {0}
+curl --version 退出码 {0}：{1}	curl --version exit code {0}: {1}
+curl LIST 退出码 {0}：{1}	curl LIST exit code {0}: {1}
+curl 引擎不支持该 URL：{0}	The curl engine does not support this URL: {0}
+curl 报告成功但没有生成输出文件：{0}	curl reported success but produced no output file: {0}
+curl 超时退出（exitCode={0}）：{1}	curl timed out (exitCode={0}): {1}
+curl 退出码 {0}：{1}	curl exit code {0}: {1}
+curl_cffi 桥接（--impersonate）换浏览器指纹重试一次；未安装 yt-dlp 或无桥接时按原始错误上报，不掩盖原因。	The curl_cffi bridge (--impersonate) retries once with a browser fingerprint; without yt-dlp or the bridge the original error is reported as-is.
+data: URI 的 base64 内容无效	Invalid base64 content in data: URI
+data: URI 的百分号编码无效	Invalid percent-encoding in data: URI
+data: URI 缺少逗号分隔符	data: URI is missing the comma separator
+dest 不能为空	dest cannot be empty
+destination 不能为空	destination cannot be empty
+eD2K 下载不完整：仍有 {0}/{1} 个分块未取到（{2} 个源均不可用）	eD2K download incomplete: {0}/{1} chunks still missing (all {2} sources unavailable)
+eD2K 写入超时	eD2K write timed out
+eD2K 分块偏移越界	eD2K chunk offset out of bounds
+eD2K 哈希必须是 16 字节（32 位十六进制）	eD2K hash must be 16 bytes (32 hex characters)
+eD2K 报文长度非法：{0}	Illegal eD2K packet length: {0}
+eD2K 握手未收到 HELLO 应答	eD2K handshake received no HELLO reply
+eD2K 文件大小为 0，无法传输	eD2K file size is 0; cannot transfer
+eD2K 未知协议标记 0x{0:X2}	Unknown eD2K protocol flag 0x{0:X2}
+eD2K 校验失败：期望 {0}，实际 {1}	eD2K verification failed: expected {0}, got {1}
+eD2K 节点报告无此文件	eD2K peer reports the file does not exist
+eD2K 节点未允许上传（可能仍在队列中）	eD2K peer is not uploading yet (may still be queued)
+eD2K 读取超时	eD2K read timed out
+eD2K 连接被对端关闭	eD2K connection closed by the remote end
+enabled 必须是布尔值	enabled must be a boolean
+entry 越界或文件不存在：{0}	Entry out of range or file missing: {0}
+externalPort 必须大于 0	externalPort must be greater than 0
+file 不能为空	file cannot be empty
+gallery-dl 可执行文件	gallery-dl executable
+gallery-dl 未下载任何文件：{0}	gallery-dl downloaded no files: {0}
+gallery-dl 枚举图库失败（退出码 {0}）：{1}	gallery-dl gallery enumeration failed (exit code {0}): {1}
+gallery-dl 没有返回可下载地址	gallery-dl returned no downloadable URLs
+gallery-dl 退出码 {0}，新增文件 {1} 个：{2}	gallery-dl exit code {0}, {1} new files: {2}
+gofile：servers API 未返回可用节点	gofile: the servers API returned no usable node
+gofile：分享页未包含网站令牌（可能已被删除或需要登录）	gofile: the share page does not contain the website token (it may have been deleted or require sign-in)
+gofile：地址缺少内容 ID（应为 gofile.io/d/{id}）	gofile: the address is missing the content ID (expected gofile.io/d/{id})
+gofile：未解析到可下载文件	gofile: no downloadable files resolved
+host 不能为空	host cannot be empty
+http.get 只接受无凭据的 HTTPS URL	http.get only accepts credential-free HTTPS URLs
+http.get 响应超过 1 MB	http.get response exceeds 1 MB
+http://127.0.0.1:7890 或 socks5://127.0.0.1:1080	http://127.0.0.1:7890 or socks5://127.0.0.1:1080
+https://example.com/file.zip 或 magnet:?xt=…	https://example.com/file.zip or magnet:?xt=…
+indexRange 非法：'{0}'（期望 start-end，end 为包含端）	Invalid indexRange: '{0}' (expected start-end, end inclusive)
+invalid argument: {0}（应使用 key=value 或 JSON 对象）	invalid argument: {0} (use key=value or a JSON object)
+ips 不能为空（逗号分隔）	ips cannot be empty (comma-separated)
+kind、source 与 dest 不能为空	kind, source and dest cannot be empty
+length 必须大于 0	length must be greater than 0
+lulustream：页面未包含可提取的媒体直链（视频可能需要登录或已下架）	lulustream: the page contains no extractable media direct link (the video may require sign-in or be taken down)
+magnet 不能为空	magnet cannot be empty
+manifest.json 不是 JSON 对象	manifest.json is not a JSON object
+manifest.json 中的 name 无效	Invalid name in manifest.json
+manifest.json 缺少 name	manifest.json is missing name
+manifest.json 解析失败：	Failed to parse manifest.json:
+manifest.json 超过 1 MiB	manifest.json exceeds 1 MiB
+mode 仅支持 doh 或 dot	mode only supports doh or dot
+mount -t {0} 失败（需要本机挂载权限）：{1}	mount -t {0} failed (local mount privileges required): {1}
+name 不能为空	name cannot be empty
+name 与 method 不能为空	name and method cannot be empty
+name 与 url 不能为空	name and url cannot be empty
+net use 挂载失败：{0}	net use mount failed: {0}
+pairCode 必须是 8 位数字	pairCode must be 8 digits
+parse-failed:yt-dlp 未返回 JSON	parse-failed:yt-dlp returned no JSON
+path 不能为空	path cannot be empty
+path 与 dest 不能为空	path and dest cannot be empty
+path 与 destRoot 不能为空	path and destRoot cannot be empty
+path 与 spec 不能为空	path and spec cannot be empty
+plugins 目录里还没有插件。	No plugins in the plugins directory yet.
+port 必须在 1-65535 之间	port must be between 1 and 65535
+port 必须在 1–65535 之间	port must be between 1 and 65535
+protocol 仅支持 tcp 或 udp	protocol only supports tcp or udp
+queueRunning 必须是布尔值	queueRunning must be a boolean
+remove 需要 pattern 参数	remove requires the pattern argument
+remove 需要提供 url	remove requires a url
+repo 不能为空	repo cannot be empty
+report 需要 url 参数	report requires the url argument
+resolve 需要 url 参数	resolve requires the url argument
+revision / tag（可空，HF 默认 main，GitHub 默认 latest）	revision / tag (optional; HF defaults to main, GitHub to latest)
+role map 至少需要 background(surface) 与 accent 两个颜色	A role map needs at least background(surface) and accent colors
+segment-http 引擎只支持 http/https：{0}	The segment-http engine only supports http/https: {0}
+segments[] 中存在缺少 url 的条目	segments[] contains entries without a url
+shutdown.exe 未能启动	Failed to start shutdown.exe
+shutdown.exe 退出码 {0}	shutdown.exe exit code {0}
+sidx reference_count={0} 超出盒边界（剩余 {1} 字节）	sidx reference_count={0} exceeds the box bounds ({1} bytes remaining)
+sidx version=0 的 EPT/first_offset 字段越界	sidx version=0 EPT/first_offset fields out of bounds
+sidx version=1 的 EPT/first_offset 字段越界	sidx version=1 EPT/first_offset fields out of bounds
+sidx 含外部媒体引用（reference_type=1），该引用需要额外索引文件，Windows 版不支持	sidx contains an external media reference (reference_type=1); that reference requires a separate index file, which the Windows version does not support
+sidx 盒 payload 过短，无法解析 fullbox 头	sidx box payload too short to parse the fullbox header
+sidx 缺少 reference_count 字段	sidx is missing the reference_count field
+signtool sign 失败（exit={0}）：{1}	signtool sign failed (exit={0}): {1}
+siphon feature <能力名> · siphon features list（网络绑定、代理、远程控制、端口映射、插件、DNS、镜像健康度等）	siphon feature <capability> · siphon features list (network binding, proxy, remote control, port mapping, plugins, DNS, mirror health, etc.)
+siphon video-info <url>（yt-dlp -J 解析标题、时长、可选格式）	siphon video-info <url> (yt-dlp -J resolves title, duration, and formats)
+source 不能为空	source cannot be empty
+source 与 dest 不能为空	source and dest cannot be empty
+tar 解压失败：{0}	tar extraction failed: {0}
+tracker 列表为空（magnet 可能尚未解析完成）。	Tracker list is empty (the magnet may not be resolved yet).
+type 仅支持 A 或 AAAA	type only supports A or AAAA
+unavailable: 未找到 node.exe（需要 Node.js 22 或兼容版本并加入 PATH）	unavailable: node.exe not found (Node.js 22 or compatible required; add to PATH)
+unavailable: 未找到 signtool.exe（安装 Windows SDK 或把它加入 PATH 后重试）	unavailable: signtool.exe not found (install the Windows SDK or add it to PATH and retry)
+unavailable: 未找到 signtool.exe，也未找到 dotnet，无法验证签名	unavailable: neither signtool.exe nor dotnet found; cannot verify the signature
+unavailable: 未找到 signtool.exe；dotnet nuget verify 只支持 .nupkg，无法验证该文件	unavailable: signtool.exe not found; dotnet nuget verify only supports .nupkg and cannot verify this file
+unavailable: 证书存储中没有带私钥的代码签名证书，请指定 pfx 或先导入证书	unavailable: no code-signing certificate with a private key in the certificate stores; specify a pfx or import one first
+uri 与 dest 不能为空	uri and dest cannot be empty
+url 不能为空	url cannot be empty
+url 不能为空（SegmentBase 形态需要媒体文件绝对地址）	url cannot be empty (the SegmentBase form needs the absolute media URL)
+url 与 dest 不能为空	url and dest cannot be empty
+url 必须是绝对地址	url must be an absolute address
+url 或 host 至少要提供一个	Provide at least a url or a host
+urls 不能为空	urls cannot be empty
+urls 与 dest 不能为空	urls and dest cannot be empty
+url、entry 与 dest 不能为空	url, entry and dest cannot be empty
+wav 文件完整路径，留空用系统提示音	Full path to a .wav file; leave empty for the system sound
+yt-dlp 可执行文件	yt-dlp executable
+yt-dlp 未生成输出文件：{0}	yt-dlp produced no output file: {0}
+yt-dlp 枚举播放列表失败（退出码 {0}）：{1}	yt-dlp playlist enumeration failed (exit code {0}): {1}
+yt-dlp 输出不是 JSON 对象	yt-dlp output is not a JSON object
+yt-dlp 退出码 {0}	yt-dlp exit code {0}
+yt-dlp 退出码 {0}：{1}	yt-dlp exit code {0}: {1}
+yt-dlp（--source-address）都会带上它；回环与内网同样遵守。	yt-dlp (--source-address) all receive it; loopback and private networks follow it too.
+zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现；	Extraction, verification and repair for zip / tar / 7z / rar. zip and tar use built-in implementations;
+{0}  {1}  共 {2} 条应答	{0}  {1}  {2} answers total
+{0} KB 起	From {0} KB
+{0} Key 已保存	{0} key saved
+{0} Key 已删除	{0} key deleted
+{0} {1} 个任务{2}	{0} {1} tasks{2}
+{0} 个下载中	{0} downloading
+{0} 个主机	{0} hosts
+{0} 个任务 · {1} 个下载中	{0} tasks · {1} downloading
+{0} 个任务出错	{0} tasks failed
+{0} 个已完成	{0} completed
+{0} 个排队中	{0} queued
+{0} 个排除站点 · 	{0} excluded sites ·
+{0} 个正在下载	{0} downloading now
+{0} 个等待	{0} waiting
+{0} 个队列	{0} queues
+{0} 任务在 {1:0} 秒内未就绪；请稍后用 debrid-status / list 查询后再试	{0} task not ready within {1:0} seconds; check later with debrid-status / list and retry
+{0} 传输失败（退出码 {1}）：{2}	{0} transfer failed (exit code {1}): {2}
+{0} 分 {1} 秒	{0}m {1}s
+{0} 失败，Win32 错误码 {1}	{0} failed, Win32 error code {1}
+{0} 字节	{0} bytes
+{0} 安装失败（未写入任何路径）	{0} install failed (no path was written)
+{0} 安装失败：{1}	{0} install failed: {1}
+{0} 安装成功（SHA-256 校验通过）	{0} installed successfully (SHA-256 verified)
+{0} 小时 {1} 分	{0}h {1}m
+{0} 执行被取消	{0} execution cancelled
+{0} 未解析出任何下载链接	{0} resolved no download links
+{0} 枚举超时（{1} 秒）	{0} enumeration timed out ({1} seconds)
+{0} 校验失败：期望 {1}，实际 {2}	{0} verification failed: expected {1}, got {2}
+{0} 段	{0} segments
+{0} 段传输中	{0} segments transferring
+{0} 段完成	{0} segments done
+{0} 秒	{0} seconds
+{0} 账户查询成功	{0} account query succeeded
+{0} 返回失败但没有错误码（可能被电源策略拦截）	{0} failed without an error code (possibly blocked by power policy)
+{0} 音效已保存	{0} sound saved
+{0} 音效已单独关闭	{0} sound disabled individually
+{0} 音效已启用	{0} sound enabled
+{0} 音效路径已保存	{0} sound path saved
+{0}动作已取消	{0} action cancelled
+{0}地址未通过安全策略：{1}	{0} address rejected by security policy: {1}
+{0}请求未成功（可能被系统策略拒绝）	{0} request did not succeed (possibly denied by system policy)
+{0}请求未成功：{1}	{0} request did not succeed: {1}
+{0}（重启后实时分段数据已清空，此处按当前策略估算）	{0} (live segment data was cleared after restart; estimated here under current policy)
+{0}），仅暂停该队列（含子队列），其他队列继续	{0}), pausing only this queue (including sub-queues); other queues continue
+{0}），暂停活动任务至下一个整点	{0}), pausing active tasks until the next hour
+{0}：{1} 个路径未能送入回收站	{0}: {1} paths could not be moved to the Recycle Bin
+{0}：已找到 {1}	{0}: found {1}
+{0}：未找到 — {1}	{0}: not found — {1}
+{0}；上次心跳 {1:HH:mm:ss}；	{0}; last heartbeat {1:HH:mm:ss};
+{0}；主机处于限流窗口，并发 {1}→{2}	{0}; host is in a throttle window, concurrency {1}→{2}
+{0}；策略 fail，判定失败	{0}; policy fail, verification failed
+{0}；策略 ignore，忽略差异	{0}; policy ignore, difference ignored
+{0}；策略 warn，仅告警	{0}; policy warn, warning only
+· 冷却中	· cooling down
+• {0} — 成功 {1} / 失败 {2}	• {0} — success {1} / failure {2}
+「{0}」不是本机地址，也不是已存在的网卡名	"{0}" is neither a local address nor an existing adapter name
+「{0}」类型暂不支持应用内预览。可点击右上角“用默认应用打开”。	In-app preview is not supported for "{0}" files yet. Use "Open with default app" in the top-right corner.
+「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。	"Use system proxy" reads static proxies, PAC scripts, and WPAD auto-detection from Windows Internet Options and evaluates them per target URL.
+「自定义 PAC 脚本」每 10 分钟刷新脚本并按目标 URL 真实求值（Node.js 优先，缺失时用内置解释器）；	"Custom PAC script" refreshes the script every 10 minutes and evaluates it against the target URL (Node.js preferred, built-in interpreter as fallback);
+一次性开始	One-shot start
+一次性开始时间	One-shot start time
+一次性时间格式无效（需要 yyyy-MM-dd HH:mm）	Invalid one-shot time format (yyyy-MM-dd HH:mm required)
+一次性调度已完成（{0:yyyy-MM-dd HH:mm}）	One-shot schedule completed ({0:yyyy-MM-dd HH:mm})
+一键安装官方版（SHA-256 校验）	One-click install of the official build (SHA-256 verified)
+上传速率	Upload speed
+上报 / 列出 / 重置主机健康度与冷却状态	Report / list / reset host health and cooldown state
+上次尝试	Last attempt
+下一次下载请求即生效（凭据表按文件修改时间自动刷新），无需重启应用。	Applies to the next download request (the credential table refreshes automatically on file modification); no restart needed.
+下一次启动	Next launch
+下载中	Downloading
+下载中 {0:0}%	Downloading {0:0}%
+下载使用的 DNS	DNS used for downloads
+下载前最小剩余空间（MB，0=不检查）	Minimum free disk space before download (MB, 0 = no check)
+下载地址	Download URL
+下载失败后自动重试	Auto-retry after download failure
+下载失败自动重试（仅传输类错误）	Auto-retry failed downloads (transfer errors only)
+下载失败：{0}	Download failed: {0}
+下载失败：{0} 返回 HTTP {1}	Download failed: {0} returned HTTP {1}
+下载完成 / 失败气泡	Download finished/failed balloon
+下载完成后自动解压（D11）	Auto-extract after download completes (D11)
+下载完成：{0}（{1}）	Download finished: {0} ({1})
+下载小窗	Mini download window
+下载并安装	Download and install
+下载并校验更新包…	Downloading and verifying update package…
+下载并校验更新资产，生成 Windows 自替换脚本（dryRun 只生成不执行）	Download and verify the update asset, then generate the Windows self-replacement script (dryRun generates without executing)
+下载引擎：原生 HTTP（单流 + 可选多段并发）+ aria2 + curl + 流式（HLS/DASH）+ 外部工具（yt-dlp/gallery-dl）	Download engines: native HTTP (single-stream + optional multi-segment concurrency) + aria2 + curl + streaming (HLS/DASH) + external tools (yt-dlp/gallery-dl)
+下载所选	Download selected
+下载更新失败：HTTP {0}	Failed to download update: HTTP {0}
+下载目录、并发数与文件名冲突策略会立即写入 config.json 并生效。	Download directory, concurrency, and filename conflict policy are written to config.json immediately and take effect at once.
+下载被取消/暂停，已停止	Download cancelled/paused; stopped
+不下载	Do not download
+不支持的 Digest 算法：{0}	Unsupported Digest algorithm: {0}
+不支持的 Digest 算法：{0}（仅支持 sha-256 / sha-1 / md5）	Unsupported Digest algorithm: {0} (only sha-256 / sha-1 / md5 supported)
+不支持的 ZIP 压缩方式：{0}	Unsupported ZIP compression method: {0}
+不支持的传输类型：{0}（可用 scp/rsync/nfs/afp）	Unsupported transfer type: {0} (available: scp/rsync/nfs/afp)
+不支持的归档格式：{0}	Unsupported archive format: {0}
+不支持的摘要算法：{0}（支持 crc32/sha256/sha1/md5/sha384/sha512）	Unsupported digest algorithm: {0} (crc32/sha256/sha1/md5/sha384/sha512 supported)
+不支持的校验算法：{0}	Unsupported verification algorithm: {0}
+不支持的站点：{0}（没有匹配的站点适配器）	Unsupported site: {0} (no matching site adapter)
+不是 JSON 对象	Not a JSON object
+不是 data: URI	Not a data: URI
+不是有效的 scp/rsync 源：{0}	Not a valid scp/rsync source: {0}
+不检查	No check
+不限速	No speed limit
+与任务预设校验和一致（{0}）。	Matches the task's preset checksum ({0}).
+与任务预设校验和不一致（{0}）。	Does not match the task's preset checksum ({0}).
+中央目录分块读取不完整	Central directory chunked read incomplete
+中央目录没有可识别的条目	Central directory has no recognizable entries
+中央目录范围无效（offset={0}, size={1}, total={2}）	Invalid central directory range (offset={0}, size={1}, total={2})
+为需要 HTTP Basic 认证的站点保存凭据。下载请求命中主机时自动附加 Authorization 头	Saves credentials for sites requiring HTTP Basic auth; download requests matching the host get the Authorization header automatically
+主机名不能为空	Host name cannot be empty
+主题文件不存在	Theme file does not exist
+主题文件为空	Theme file is empty
+主题配色	Theme color scheme
+也可以用 CLI 启动：siphon feature remote-start --port 17803	You can also start it from the CLI: siphon feature remote-start --port 17803
+事件音效播放失败（{0}：{1}）：{2}	Event sound playback failed ({0}: {1}): {2}
+事件音效测试失败（{0}：{1}）：{2}	Event sound test failed ({0}: {1}): {2}
+云母（Mica）	Mica
+云母（Mica，默认）	Mica (default)
+亚克力（Acrylic）	Acrylic
+产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 12 页核心 + Windows 扩展页	Product shell: five menu groups + 20 shortcuts + per-task progress window + 12-page Options core + Windows extension page
+仅“一次性开始”模式使用，格式 yyyy-MM-dd HH:mm。	Only used in "one-shot start" mode; format yyyy-MM-dd HH:mm.
+仅允许 http/https 公网地址；环回、私网、链路本地目标会被拒绝（C12）。	Only public http/https addresses are allowed; loopback, private, and link-local targets are rejected (C12).
+仅提示（warn）	Warn only
+仅支持 POST /mcp	Only POST /mcp is supported
+仅支持 doh / dot	Only doh / dot supported
+从剪贴板提取到 {0} 个链接，默认全选：	{0} links extracted from the clipboard, all selected by default:
+从网页 HTML 抓取链接（href/src/meta refresh，解析相对地址）	Grab links from page HTML (href/src/meta refresh, relative addresses resolved)
+仓库 org/name（可加 datasets/ 前缀）	Repository org/name (datasets/ prefix allowed)
+仓库 owner/name	Repository owner/name
+仓库（org/name 或 URL）	Repository (org/name or URL)
+代理与 DNS	Proxy and DNS
+代理地址无效，需要 http://host:port 或 socks5://host:port	Invalid proxy address; expected http://host:port or socks5://host:port
+代理地址无法识别（示例：http://127.0.0.1:7890 / socks5://127.0.0.1:1080 / direct）	Unrecognized proxy address (examples: http://127.0.0.1:7890 / socks5://127.0.0.1:1080 / direct)
+代理模式	Proxy mode
+代理规则无效：需要 pattern、合法 kind，以及 http/socks 的 host:port	Invalid proxy rule: needs a pattern, a valid kind, and a host:port for http/socks
+代理认证（用户名/口令）会以 Proxy-Authorization 发送；HTTP 与 SOCKS5 都支持。	Proxy credentials (username/password) are sent as Proxy-Authorization; both HTTP and SOCKS5 are supported.
+令牌保存在 paired.json（仅当前用户可读）；吊销后该设备的请求立即 401。	Tokens are stored in paired.json (readable by the current user only); requests from a revoked device get 401 immediately.
+令牌文件：{0}	Token file: {0}
+任务 ID	Task ID
+任务 {0} 传输失败，{1} 秒后第 {2} 次重试：{3}	Task {0} transfer failed; retry #{2} in {1} seconds: {3}
+任务 {0} 的代理值无法识别：{1}，按直连处理	Task {0} has an unrecognized proxy value: {1}; treated as direct
+任务 {0} 通过需要认证的代理 {1}://{2}:{3}	Task {0} goes through an authenticated proxy {1}://{2}:{3}
+任务\n	Task\n
+任务不存在	Task does not exist
+任务不存在，无法显示分段。	Task does not exist; cannot show segments.
+任务不存在：{0}	Task does not exist: {0}
+任务保存路径无效	Invalid task save path
+任务名或 URL 片段	Task name or URL fragment
+任务失败	Task failed
+任务失败时发送	Send when a task fails
+任务完成	Task finished
+任务完成时发送	Send when a task finishes
+任务尚未获得 aria2 GID，无法调整做种参数	Task has not received an aria2 GID yet; seeding parameters cannot be adjusted
+任务属性	Task properties
+任务已从列表移除	Task removed from list
+任务已在 aria2 中被移除	Task was already removed in aria2
+任务数量：{0}	Task count: {0}
+任务文件：{0}	Task file: {0}
+任务没有预设校验和；可复制上面的哈希值自行比对。	The task has no preset checksum; copy the hash above and compare manually.
+任务缺少保存路径	Task is missing a save path
+优先级：{0} · {1}	Priority: {0} · {1}
+传输速率	Transfer speed
+作者、版本与更新来源。	Author, version, and update channel.
+使用 GetLastInputInfo 统计键鼠无输入时长。	Measures idle time from keyboard/mouse via GetLastInputInfo.
+使用下面的微调值	Use the custom value below
+使用系统 DNS 解析	Use system DNS resolution
+使用系统代理（含 PAC / WPAD）	Use system proxy (including PAC / WPAD)
+例如 256K	e.g. 256K
+例如 2G；达到后暂停到下一个整点	e.g. 2G; when reached, tasks pause until the next hour
+例如 2M、512K；留空表示不限速	e.g. 2M, 512K; leave empty for no limit
+例如 example.com 或 *.example.com	e.g. example.com or *.example.com
+例如 http://internal.example.com/proxy.pac	e.g. http://internal.example.com/proxy.pac
+保存 API Key 后可查询账户状态；开启自动解锁后，磁力任务开始时会先用网盘换成直链再下载。	After saving the API key you can query account status; with auto-unlock on, magnet tasks are converted to direct links via the debrid service before downloading.
+保存 Webhook	Save webhook
+保存代理	Save proxy
+保存到子目录（可空）	Save to subdirectory (optional)
+保存到子目录（可空；文件相对路径会保留）	Save to subdirectory (optional; relative file paths are preserved)
+保存后主窗口导航会出现「分类名 · 数量」节点，点击按扩展名过滤任务列表。	After saving, the main window navigation gains a "category · count" node that filters the task list by extension.
+保存失败：	Save failed:
+保存并检测工具路径	Save and detect tool paths
+保存更新源	Save update feed
+保存登录	Save login
+保存目录	Save directory
+保存目录，可省略	Save directory, optional
+保存路径	Save path
+保存镜像策略	Save mirror policy
+修复失败：	Repair failed:
+修复归档	Repair archive
+修复需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。	Repairing requires 7z (7z.exe / 7za / 7z), which was not found; install it and add to PATH.
+修饰键（Ctrl/Alt/Shift/Win）+ 单个主键，如 Ctrl+Alt+S、Win+Shift+D；被占用时会明确报错。	A modifier (Ctrl/Alt/Shift/Win) + one main key, e.g. Ctrl+Alt+S or Win+Shift+D; conflicts are reported explicitly.
+停止	Stop
+停止 HTTPS 远程控制服务	Stop the HTTPS remote-control service
+停止于 {0:hh\:mm}	Stops at {0:hh\:mm}
+停止队列	Stop queue
+停止队列调度并暂停活动任务。	Stop queue scheduling and pause active tasks.
+停止队列：暂停队列调度，已在下载的任务不受影响	Stop queue: pauses queue scheduling; tasks already downloading are unaffected
+元链接文件	Metalink file
+先启用远程控制	Enable remote control first
+先填内网端口	Fill in the internal port first
+先试 NAT-PMP（UDP 5351），再试 UPnP IGD；没有可用网关时明确报错，不会伪造成功。	Tries NAT-PMP (UDP 5351) first, then UPnP IGD; with no usable gateway it errors out clearly instead of faking success.
+入口 {0} · 权限 {1}	Entry {0} · permissions {1}
+入队的任务保存在订阅源的子目录下，备注以 RSS:名称 标记；已见条目不会重复入队。	Queued tasks are saved under the feed's subdirectory and marked "RSS:name" in the note; seen entries are never queued twice.
+全局上传限速	Global upload limit
+全局代理支持直连、系统代理与手动 HTTP / SOCKS5；规则按域名或 URL 覆盖全局，PAC 与 WPAD 会自动求值。	Global proxy supports direct, system proxy, and manual HTTP / SOCKS5; rules override the global setting by domain or URL, and PAC / WPAD are evaluated automatically.
+全局热键未启用：{0}	Global hotkey not enabled: {0}
+全部任务完成，30 秒后关机；运行 shutdown /a 可取消。	All tasks finished; shutdown in 30 seconds. Run shutdown /a to cancel.
+全部任务完成，已断开拨号/VPN 连接	All tasks finished; dial-up/VPN connection disconnected
+全部任务完成，系统已进入{0}	All tasks finished; system has entered {0}
+全部任务完成：30 秒后关机，可运行 shutdown /a 取消	All tasks finished: shutdown in 30 seconds; run shutdown /a to cancel
+全部任务完成：{0}	All tasks finished: {0}
+全部任务完成：关机	All tasks finished: shutdown
+全部任务结束后自动收起	Auto-collapse after all tasks finish
+全部失败或未配置 Key 时按原磁力链接继续，不会阻塞任务。	If all fail or no key is configured, continue with the original magnet without blocking the task.
+全部暂停	Pause all
+全部继续	Resume all
+全部语言	All languages
+全部队列完成	All queues finished
+共 {0} 个 tracker。	{0} trackers in total.
+共 {0} 个分片，已完成 {1} 个。	{0} segments in total, {1} completed.
+共 {0} 个文件。	{0} files in total.
+共 {0} 个文件；勾选要保留下载的文件后点「应用所选」。	{0} files in total; check the files to keep downloading, then click "Apply selection".
+共 {0} 个条目（归档 {1}）；	{0} entries in total (archive {1});
+共 {0} 个直链。	{0} direct links in total.
+共 {0} 个连接（每 4 秒刷新）。	{0} connections in total (refreshed every 4 seconds).
+共 {0} 项功能	{0} capabilities in total
+共 {0} 项（仅展示，管理请在对应服务商网页操作）。	{0} items (display only; manage them on the provider's website).
+关于 Siphon	About Siphon
+关机动作已取消	Shutdown cancelled
+关机计划启动失败（shutdown 命令不可用）	Failed to start the shutdown plan (shutdown command unavailable)
+关机计划启动失败：{0}	Failed to start the shutdown plan: {0}
+关闭	Close
+关闭时不会打断正在输入的浏览器。	Closing will not interrupt typing in the browser.
+关闭窗口即可	Just close the window
+其他	Other
+其它	Other
+内网端口	Internal port
+写 minidump 失败：{0}	Failed to write minidump: {0}
+写入 .siphon.json 元数据 sidecar（URL / 时间 / 校验和）	Write a .siphon.json metadata sidecar (URL / time / checksum)
+冲突策略	Conflict policy
+冻结超过 30 秒会写入 logs/siphon.log 与 logs/freeze-*.txt（线程/句柄/IPC 状态，不生成转储）。	Freezes over 30 seconds are logged to logs/siphon.log and logs/freeze-*.txt (thread/handle/IPC state; no dump generated).
+出错	Error
+分享率	Share ratio
+分号或逗号分隔；<local> 表示无点号的内网主机，支持 * 与 ? 通配符。对系统代理与手动代理都生效。	Semicolon or comma separated; <local> covers dot-less intranet hosts; * and ? wildcards supported. Applies to both system and manual proxies.
+分块哈希 {0} 不是 16 字节	Chunk hash {0} is not 16 bytes
+分块复制本地文件并返回字节数与 SHA-256	Copy a local file in chunks, returning bytes and SHA-256
+分段 {0}	Segment {0}
+分段 {0} 已被抢占 {1} 次	Segment {0} has been preempted {1} times
+分段 {0} 被抢占 {1} 次，判定链路不可用	Segment {0} preempted {1} times; link deemed unavailable
+分段 {0} 返回 HTTP {1}	Segment {0} returned HTTP {1}
+分段 {0} 连接提前结束：{1}/{2} 字节	Segment {0} connection ended early: {1}/{2} bytes
+分段 {0} 重试 {1} 次后仍失败	Segment {0} still failed after {1} retries
+分段 {0} 长度不符：期望 {1}，响应 {2}	Segment {0} length mismatch: expected {1}, response {2}
+分段 {0}-{1} 长度不符：期望 {2}，实际 {3}	Segment {0}-{1} length mismatch: expected {2}, got {3}
+分段依据：{0}	Segmentation basis: {0}
+分段同时连接数	Concurrent segment connections
+分段请求返回 HTTP {0}	Segment request returned HTTP {0}
+分段调度提前退出，仍有未完成区间	Segment scheduler exited early with unfinished ranges
+分类 {0}	Category {0}
+分类名	Category name
+分类名，如 学习资料	Category name, e.g. Study materials
+分类独立保存目录（留空跟随全局）	Category-specific save directory (empty = follow global)
+分类键，可省略	Category key, optional
+切换 RTL 语言（如 ar、he、fa）时整窗布局随之镜像。	When switching to RTL languages (ar, he, fa), the whole window layout mirrors.
+切换失败：{0}	Switch failed: {0}
+切换当前界面语言并持久化到 localization.json	Switch the UI language and persist to localization.json
+列出 / 添加 / 删除站点登录（HTTP Basic 自动认证）	List / add / delete site logins (HTTP Basic auto-auth)
+列出 / 设置 / 添加 / 删除代理规则（持久化到 Siphon 数据目录）	List / set / add / delete proxy rules (persisted in the Siphon data directory)
+列出 7z/rar 归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。	Listing 7z/rar archives requires 7z (7z.exe / 7za / 7z), which was not found; install it and add to PATH.
+列出 WebDAV 目录失败：HTTP {0}	Failed to list WebDAV directory: HTTP {0}
+列出 plugins 目录中的插件、版本、权限与启用状态	List plugins in the plugins directory with version, permissions, and enabled state
+列出 zip/tar/7z/rar 归档内的条目	List entries inside zip/tar/7z/rar archives
+列出、添加或移除 eD2K 服务器（host:port 或列表 URL）	List, add, or remove eD2K servers (host:port or list URL)
+列出全部下载任务及其状态、进度与速度。	List all download tasks with status, progress, and speed.
+列出所有 TSV 语言目录（code / name / status / rtl）	List all TSV language catalogs (code / name / status / rtl)
+列出支持的 Debrid 服务提供商与注册地址	List supported debrid providers and their registration URLs
+列出更新记录（action=list）或从 .bak 回滚最近一次更新（action=rollback）	List update history (action=list) or roll back the last update from .bak (action=rollback)
+列出本机地址、设置出站绑定地址（网卡名或 IP）、带绑定做连通性自检	List local addresses, set the outbound binding address (adapter name or IP), and self-test connectivity with the binding
+列图片	List images
+列宽、列序、显隐、过滤与排序已重置	Column width, order, visibility, filters, and sorting have been reset
+列显示与过滤设置已保存	Column display and filter settings saved
+列条目	List entries
+列清单	List manifest
+列清单失败：	Failed to list manifest:
+列设置与过滤	Columns and filters
+创建消息窗口失败，无法注册全局热键	Failed to create the message window; cannot register global hotkeys
+删除任务并送入回收站	Delete task and move to Recycle Bin
+删除失败：	Delete failed:
+删除失败：{0}	Delete failed: {0}
+删除已添加的端口映射（NAT-PMP / UPnP）	Delete an added port mapping (NAT-PMP / UPnP)
+判定失败（fail）	Failed verdict (fail)
+判定空闲所需分钟数	Minutes of idleness required
+刷新健康度	Refresh health
+刷新列表	Refresh list
+刷新历史	Refresh history
+刷新队列	Refresh queue
+剩余 {0}	{0} remaining
+剪贴板中没有文本	No text in the clipboard
+剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。	No links in the clipboard; paste a page URL to grab download links from it.
+剪贴板发现 1 个可下载链接，可用 Link Grabber 导入	1 downloadable link found in the clipboard; import it with Link Grabber
+剪贴板发现 {0} 个可下载链接，可用 Link Grabber 导入	{0} downloadable links found in the clipboard; import them with Link Grabber
+剪贴板导入、回收站删除、来源 ADS 标记）。	clipboard import, Recycle Bin deletion, source ADS tagging).
+剪贴板监听已关闭	Clipboard monitoring disabled
+剪贴板自动添加	Clipboard auto-add
+加载 PAC 脚本并解析 URL 的代理决策（Node.js 执行，缺失时用内置解释器）	Load the PAC script and resolve proxy decisions for URLs (Node.js preferred, built-in interpreter as fallback)
+加载失败：	Load failed:
+动态字号：独立微调 {0:0}% × 界面缩放（已写入 config.json）	Dynamic font size: custom {0:0}% × UI scaling (written to config.json)
+动态字号：跟随系统（{0:0}%）× 界面缩放（已写入 config.json）	Dynamic font size: follow system ({0:0}%) × UI scaling (written to config.json)
+勾选要下载的条目后点「下载所选」。不支持的压缩方法条目已标出。	Check the entries to download, then click "Download selected". Entries with unsupported compression methods are flagged.
+勾选要显示的列；在右侧输入该列的过滤文本（留空表示不过滤）。	Check the columns to show; enter filter text for a column on the right (empty = no filter).
+包式抓取清单：Hugging Face 仓库 / GitHub release / Index-of 目录 / FTP 目录 → 文件清单（含大小与 SHA-256）	Bundle grab manifests: Hugging Face repo / GitHub release / Index-of directory / FTP directory → file manifest (with sizes and SHA-256)
+包抓取	Bundle grab
+包抓取：{0} 个已入队，{1} 个失败：{2}	Bundle grab: {0} queued, {1} failed: {2}
+包抓取：{0} 个文件已入队{1}	Bundle grab: {0} files queued{1}
+包抓取：没有选择文件	Bundle grab: no files selected
+匹配	Match
+区域与语言	Region and language
+协议	Protocol
+协议 {0} 不在系统 curl 支持列表内	Protocol {0} is not in the system curl support list
+协议：http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k	Protocols: http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k
+单个镜像超时或报错就换下一个；全部失败才把最后一次的真实错误交给调度器。	A single mirror timing out or erroring switches to the next; only when all fail does the last real error reach the scheduler.
+单镜像超时（秒）	Per-mirror timeout (seconds)
+压缩包	Archives
+原始来源	Original source
+原生 HTTP 引擎：单流 Range 下载，共 1 个活动段；已下载 {0}。	Native HTTP engine: single-stream Range download, 1 active segment; downloaded {0}.
+原生引擎不提供	Not provided by the native engine
+原生（Native）	Native
+发现新版本 {0}	New version found: {0}
+发送测试事件	Send test event
+取消关机失败：{0}	Failed to cancel shutdown: {0}
+取消选择	Clear selection
+变化会实时应用（UISettings.TextScaleFactorChanged）。	Changes apply in real time (UISettings.TextScaleFactorChanged).
+口令	Passphrase
+口令不匹配或数据损坏	Passphrase mismatch or data corrupted
+口令（可选）	Passphrase (optional)
+句柄数：{0}	Handle count: {0}
+只作用于 aria2 / BT 做种（max-overall-upload-limit）；aria2 运行中立即生效。	Only affects aria2 / BT seeding (max-overall-upload-limit); applies immediately while aria2 is running.
+只有 BT 任务支持做种参数	Only BT tasks support seeding parameters
+只有 BT 任务支持做种参数。	Only BT tasks support seeding parameters.
+吊销	Revoke
+吊销全部设备	Revoke all devices
+同时下载数	Concurrent downloads
+名称	Name
+名称/来源关键字	Name/source keyword
+名称与订阅地址不能为空。	Name and feed URL cannot be empty.
+后台剪贴板监听（每 1.5 秒检测链接变化）	Background clipboard monitoring (checks for link changes every 1.5 seconds)
+启动 HTTPS 远程控制服务（自签证书 + 8 位配对码）	Start the HTTPS remote-control service (self-signed certificate + 8-digit pairing code)
+启动仅暴露单一文件的本机回环预览服务，返回可 Range 访问的 URL	Start a loopback preview service exposing a single file, returning a Range-capable URL
+启动关机计划失败：{0}	Failed to start the shutdown plan: {0}
+启动失败：{0}	Start failed: {0}
+启动时已启动队列	Queue started at launch
+启动时开始队列	Start queue at launch
+启动更新检查发现新版本，可在设置 → 关于中查看	Update check at launch found a new version; see Settings → About
+启动队列	Start queue
+启动队列调度。	Start queue scheduling.
+启动队列：恢复队列调度，让排队中的任务开始下载	Start queue: resume queue scheduling so queued tasks begin downloading
+启用	Enable
+启用/停用选中	Enable/disable selected
+启用事件音效（未配置 .wav 或关闭时使用可区分的系统提示音）	Enable event sounds (a distinct system sound plays when no .wav is set or sounds are off)
+启用全局热键（任意界面唤起 Siphon 主窗口）	Enable global hotkeys (summon the Siphon main window from anywhere)
+启用或禁用指定插件（状态持久化到 plugins-state.json）	Enable or disable a plugin (state persisted to plugins-state.json)
+启用调度器	Enable scheduler
+启用远程控制	Enable remote control
+命中排除站点时网关返回 403 site_excluded，扩展不会把下载交过来。	When an excluded site is hit the gateway returns 403 site_excluded and the extension does not hand over the download.
+命令行	Command line
+响应不是 JSON 对象：	Response is not a JSON object:
+响应无法解析：	Response could not be parsed:
+回滚到上一版	Roll back to the previous version
+回滚失败：	Rollback failed:
+回环	Loopback
+回环地址 + Bearer 令牌；令牌文件已收紧为仅当前用户可读。	Loopback address + Bearer token; the token file is locked down to the current user only.
+固定小窗（不自动收起）	Pin the mini window (no auto-collapse)
+固定：固定后不会自动收起	Pinned: it will not auto-collapse
+图库 / 相册地址	Gallery / album URL
+图库已添加	Gallery added
+图库抓取	Gallery grab
+图库抓取：没有选择图片	Gallery grab: no images selected
+图片	Images
+图片加载失败：{0}	Image failed to load: {0}
+在 GitHub 查看这次发布	View this release on GitHub
+在 LAN 内用浏览器控制 Siphon（D11）。自签证书 + 8 位配对码；配对成功后签发 Bearer 令牌。	Control Siphon from a browser on the LAN (D11). Self-signed certificate + 8-digit pairing code; a Bearer token is issued after successful pairing.
+在 {0} 个镜像（{1:0.#}–{2:0.#} KB/s）内随机选	Pick randomly among {0} mirrors ({1:0.#}–{2:0.#} KB/s)
+在前部数据中未找到合法的 sidx 盒（扫描 {0}..{1}）；	No valid sidx box found in the leading data (scanned {0}..{1});
+在文件尾部找不到 ZIP EOCD，可能不是有效的 ZIP 文件	No ZIP EOCD found at the end of the file; this may not be a valid ZIP
+在浏览器打开	Open in browser
+地址格式可能不完整，仍可尝试开始下载。	The address format may be incomplete, but the download can still be attempted.
+域名	Domain
+域名无效	Invalid domain
+域名标签长度无效	Invalid domain label length
+域名长度无效	Invalid domain length
+填入手动代理	Fill in a manual proxy
+备份可用	Backup available
+备份缺失	Backup missing
+备注	Note
+复制下载地址	Copy download URL
+复制失败：{0}	Copy failed: {0}
+复制扩展目录路径	Copy extension directory path
+外网端口	External port
+外观已应用：{0} · {1}	Appearance applied: {0} · {1}
+外部工具路径已保存	External tool paths saved
+外部工具（yt-dlp / gallery-dl）探测与版本查询	Probe and version query for external tools (yt-dlp / gallery-dl)
+多段并发下载（B2，对齐 macOS）：新 HTTP(S) 任务使用分段引擎；断点续传/限速请用单流引擎	Multi-segment concurrent download (B2, aligned with macOS): new HTTP(S) tasks use the segmented engine; for resume/throttling use the single-stream engine
+多段并发原生 HTTP 下载（work-stealing + 慢段抢占），返回字节数、分段数与 SHA256	Multi-segment concurrent native HTTP download (work-stealing + slow-segment preemption), returning bytes, segment count, and SHA256
+多镜像故障转移	Multi-mirror failover
+大小未知	Size unknown
+失败回退系统 DNS	Fall back to system DNS on failure
+失败直接报错	Fail with an error directly
+失败直接报错（不回退）	Fail with an error directly (no fallback)
+子目录（可空=用名称）	Subdirectory (empty = use name)
+字幕嵌入视频（需 ffmpeg）	Burn subtitles into video (requires ffmpeg)
+字段按服务商返回格式自动适配（filename/name/title、progress、status）；没有 Key 或未生效时会明确报错。	Fields adapt automatically to each provider's response format (filename/name/title, progress, status); a clear error is raised when no key is set or it has not taken effect.
+存储在 %LOCALAPPDATA%\Siphon\site-logins.json（仅当前用户可读写）。	Stored in %LOCALAPPDATA%\Siphon\site-logins.json (readable/writable by the current user only).
+安装包与镜像	Installer and mirrors
+安装失败：	Install failed:
+安装扩展：Chrome / Edge 打开扩展页 → 开启「开发者模式」→「加载已解压的扩展程序」→ 选上面的扩展目录；	Install the extension: in Chrome / Edge open the extensions page → enable "Developer mode" → "Load unpacked" → pick the extension directory above;
+完成动作	Completion action
+完成动作已保存	Completion action saved
+完成动作执行失败	Failed to run the completion action
+完成后休眠（10 秒倒计时确认）	Hibernate after completion (10-second countdown to confirm)
+完成后关机（倒计时 + 30 秒延迟）	Shut down after completion (countdown + 30-second delay)
+完成后挂断拨号/VPN（J6）	Hang up dial-up/VPN after completion (J6)
+完成后按文件类型自动归档到下载目录下的分类子目录	Auto-file completed downloads into category subdirectories by file type
+完成后的动作	After-completion action
+完成后睡眠（10 秒倒计时确认）	Sleep after completion (10-second countdown to confirm)
+完成后退出 Siphon	Quit Siphon after completion
+完成时播放系统提示音	Play a system sound on completion
+完成时间	Completed at
+完成：{0} 个条目已写入 {1}	Finished: {0} entries written to {1}
+完整性设置已保存	Integrity settings saved
+定位	Locate
+实际字节数与服务器声明不符时的行为（B15）。	What to do when the actual byte count differs from the server's declaration (B15).
+密码	Password
+对每个已配置 Key 的提供商依次尝试，第一个成功即采纳；	Tries each provider with a configured key in order and adopts the first success;
+导入失败：{0}	Import failed: {0}
+导入自定义主题（JSON / Base16 / pywal）…	Import custom theme (JSON / Base16 / pywal)…
+小窗被固定时不生效。	Has no effect while the mini window is pinned.
+尚未实现（不会用假控件冒充）	Not implemented yet (no fake controls as placeholders)
+尺寸一致：{0} 字节	Size matches: {0} bytes
+尺寸不符策略	Size mismatch policy
+局域网	Local network
+属性/校验/列设置/最近任务/快捷键/Link Grabber 对话框、拖放与\n	Properties/verification/column settings/recent tasks/shortcuts/Link Grabber dialogs, drag-and-drop, and\n
+峰值 {0}/s · 平均 {1}/s · {2} 个活动中	Peak {0}/s · average {1}/s · {2} active
+工作集：{0} MB	Working set: {0} MB
+已下载	Downloaded
+已从列表移除 {0} 个任务（已下载文件保留）	Removed {0} tasks from the list (downloaded files kept)
+已从列表移除：{0}（已下载文件保留）	Removed from list: {0} (downloaded files kept)
+已从剪贴板添加	Added from clipboard
+已从拖放的文本添加	Added from dropped text
+已保存 Key	Key saved
+已保存到 config.json — 	Saved to config.json —
+已保存站点登录：{0}	Site login saved: {0}
+已保存，但代理地址无法识别，请检查主机与端口。	Saved, but the proxy address is unrecognized; check the host and port.
+已保存：故障转移关闭（有镜像的任务也会直接用主地址）	Saved: failover off (tasks with mirrors also use the primary URL directly)
+已保存：故障转移开启，单镜像超时 {0}s	Saved: failover on, per-mirror timeout {0}s
+已停止	Stopped
+已停止 {0:0}%	Stopped at {0:0}%
+已停止 {0} 个任务	Stopped {0} tasks
+已停止 {0} 个预览服务	Stopped {0} preview services
+已停止全部任务	Stopped all tasks
+已停止：{0}	Stopped: {0}
+已停用事件音效（回退系统提示音）	Event sounds disabled (falling back to the system sound)
+已关闭	Off
+已关闭下载气泡通知	Download balloon notifications disabled
+已关闭开机启动	Launch at startup disabled
+已关闭更新检查	Update checks disabled
+已关闭磁力自动解锁	Magnet auto-unlock disabled
+已切换为不限上传	Switched to unlimited upload
+已切换为不限速	Switched to no speed limit
+已删除 Key	Key deleted
+已删除站点登录：{0}	Site login deleted: {0}
+已删除自定义分类：{0}（{1} 个任务已迁回通用分类）	Custom category deleted: {0} ({1} tasks moved back to the general category)
+已删除规则 {0}。	Rule {0} deleted.
+已吊销 {0} 台设备	Revoked {0} devices
+已吊销该设备	Device revoked
+已启用事件音效	Event sounds enabled
+已回滚到 {0}；重启 Siphon 后生效	Rolled back to {0}; takes effect after restarting Siphon
+已固定：点击后恢复自动收起	Pinned: click to restore auto-collapse
+已在 {0:yyyy-MM-dd HH:mm} 启动队列	Queue started at {0:yyyy-MM-dd HH:mm}
+已在资源管理器中显示 {0} 个完成的文件	Showed {0} finished files in File Explorer
+已填入 {0}；点「应用代理设置」保存。	Filled in {0}; click "Apply proxy settings" to save.
+已复制	Copied
+已复制扩展目录路径	Extension directory path copied
+已复制：{0}	Copied: {0}
+已安装并校验 {0}：{1}	Installed and verified {0}: {1}
+已完成：{0}	Finished: {0}
+已定位：{0}	Located: {0}
+已导入自定义主题：{0}（{1}）	Custom theme imported: {0} ({1})
+已应用上传限速：{0}	Upload limit applied: {0}
+已应用限速：{0}	Speed limit applied: {0}
+已应用：保留 {0} 个文件的下载。	Applied: keeping downloads for {0} files.
+已开启下载气泡通知	Download balloon notifications enabled
+已开启开机启动	Launch at startup enabled
+已开启磁力自动解锁	Magnet auto-unlock enabled
+已恢复	Restored
+已恢复为跟随全局代理	Restored to follow the global proxy
+已截断到前 {0} 条（超过上限 {1}）。	Truncated to the first {0} entries (over the {1} limit).
+已打开扩展目录	Opened the extension directory
+已拒绝解压：{0}	Extraction rejected: {0}
+已拒绝解压：归档包含特殊条目 {0}	Extraction rejected: the archive contains a special entry {0}
+已按任务写入 aria2。	Written to aria2 per task.
+已按批量序列添加 {0} 个任务	Added {0} tasks from the batch sequence
+已按范围选择 {0} 项。	Selected {0} items by range.
+已接管 {0} 种类型。	Intercepting {0} types.
+已接管，点击取消	Intercepting; click to cancel
+已播放 {0}	Played {0}
+已映射：{0} · 外网 {1}:{2}	Mapped: {0} · external {1}:{2}
+已是最新版本（{0}）	Already the latest version ({0})
+已暂停全部任务	All tasks paused
+已校验并启动替换脚本：{0}	Verified and started the replacement script: {0}
+已添加元链接：{0}	Metalink added: {0}
+已添加元链接：{0}（aria2.addMetalink）	Metalink added: {0} (aria2.addMetalink)
+已添加种子：{0}	Torrent added: {0}
+已添加种子：{0}（aria2）	Torrent added: {0} (aria2)
+已添加订阅「{0}」；下个轮询周期或手动检查时生效。	Subscribed to "{0}"; it takes effect at the next poll or manual check.
+已添加：{0}	Added: {0}
+已清理 {0} 个已完成任务	Cleaned up {0} completed tasks
+已清除查找条件	Search criteria cleared
+已生成回滚脚本，Siphon 退出后替换为 {0}（{1}）	Rollback script generated; Siphon will be replaced with {0} after exit ({1})
+已移除「{0}」。	Removed "{0}".
+已移除自定义主题，恢复 Siphon 默认配色	Custom theme removed; Siphon default colors restored
+已绑定 {0}（{1}）· {2}	Bound {0} ({1}) · {2}
+已绑定源地址 {0}	Source address bound: {0}
+已继续 {0} 个任务	Resumed {0} tasks
+已继续全部任务	Resumed all tasks
+已解压 {0} 个文件到 {1}	Extracted {0} files to {1}
+已设置 {0:yyyy-MM-dd HH:mm:ss}	Set to {0:yyyy-MM-dd HH:mm:ss}
+已设置本任务代理：{0}	Per-task proxy set: {0}
+已连接但 12 帧内没有收到服务器握手（可能不是 eD2K 服务器或需要更高协议版本）	Connected but no server handshake within 12 frames (may not be an eD2K server or a higher protocol version is needed)
+已送入回收站并从列表移除：{0}	Moved to Recycle Bin and removed from list: {0}
+已选 {0} 项	{0} items selected
+已配对设备	Paired devices
+已重建完好归档：{0}	Rebuilt a healthy archive: {0}
+已重新加载 {0} 个插件	Reloaded {0} plugins
+已重新注册浏览器接管	Browser interception re-registered
+已重新注册；扩展目录有更新，请在浏览器扩展页点一次「重新加载」	Re-registered; the extension directory has updates, click "Reload" once on the browser extensions page
+已重置主机健康度与冷却状态	Host health and cooldown state reset
+帮助\n	Help\n
+常规	General
+常规设置已保存并生效	General settings saved and applied
+并行	Parallel
+应用 BT 安全开关	Apply BT safety switches
+应用 Click'n'Load 设置	Apply Click'n'Load settings
+应用上传限速	Apply upload limit
+应用代理设置	Apply proxy settings
+应用剪贴板监听设置	Apply clipboard monitoring settings
+应用动态字号	Apply dynamic font size
+应用启动	App launch
+应用外观设置	Apply appearance settings
+应用失败：	Apply failed:
+应用完整性设置	Apply integrity settings
+应用接管规则	Apply interception rules
+应用绑定	Apply binding
+应用自动化设置	Apply automation settings
+应用设置	Apply settings
+应用调度器设置	Apply scheduler settings
+应用重试设置	Apply retry settings
+开启	On
+开始于 {0:hh\:mm}	Starts at {0:hh\:mm}
+开机启动	Launch at startup
+引擎初始化失败：{0}	Engine initialization failed: {0}
+引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。	The engine reads the latest config.json when starting tasks; after saving, new tasks pick it up immediately.
+引擎尚未就绪	Engine not ready yet
+弹出时把主窗口带到前台	Bring the main window to the front when the balloon pops
+归档	Archives
+归档中不存在条目：{0}	Entry does not exist in the archive: {0}
+归档包含盘符路径：{0}	Archive contains a drive-letter path: {0}
+归档包含绝对路径条目：{0}	Archive contains an absolute-path entry: {0}
+归档包含路径穿越条目：{0}	Archive contains a path-traversal entry: {0}
+归档完整路径，例如 D:\Downloads\pack.7z	Full archive path, e.g. D:\Downloads\pack.7z
+归档密码	Archive password
+归档密码（可留空）	Archive password (may be empty)
+归档密码（无密码可留空）	Archive password (leave empty if none)
+归档工具	Archive tool
+归档文件不存在：{0}	Archive file does not exist: {0}
+归档条目包含控制字符	Archive entry contains control characters
+归档条目数超过 {0} 上限	Archive entry count exceeds the {0} limit
+归档条目越界：{0}	Archive entry out of range: {0}
+归档设置已保存并生效	Archive settings saved and applied
+归档路径	Archive path
+当前下载目录：{0}	Current download directory: {0}
+当前不限速，点击设置全局限速	No speed limit now; click to set a global limit
+当前令牌	Current token
+当前全局限速 {0}/s，点击切换档位	Global limit {0}/s; click to switch preset
+当前可执行文件不存在，无法回滚	The current executable does not exist; cannot roll back
+当前没有任务记录。	No task records yet.
+当前没有任务队列；有任务后这里会出现每个队列的调度设置。	No task queues yet; per-queue schedule settings will appear here once tasks exist.
+当前没有可查找的任务	No tasks to search
+当前没有端口映射。	No port mappings yet.
+当前没有运行中的预览服务	No preview services running
+当前版本 {0}	Current version {0}
+当前版本 {0} 已是最新，如需强制安装请指定 assetName	Version {0} is already the latest; specify assetName to force installation
+当前连接 / 做种数	Current connections / seeds
+待启动	Pending start
+待处理 {0}，已完成 {1}	{0} pending, {1} completed
+待签名文件不存在	File to sign does not exist
+待验证文件不存在	File to verify does not exist
+心跳定时器运行中：{0}	Heartbeat timer running: {0}
+必须提供 script（脚本内容）或 path（脚本文件路径）	Provide either script (script content) or path (script file path)
+快捷键与菜单	Shortcuts and menus
+忽略（ignore）	Ignore
+总大小	Total size
+恢复用户输入，还原常驻限速	User input resumed; restoring the persistent speed limit
+悬浮小窗显示实时速度、总进度与分段进度。入口：工具栏「小窗」、Ctrl+Shift+D、	The floating mini window shows live speed, overall progress, and segment progress. Entry points: the "Mini window" toolbar button, Ctrl+Shift+D,
+所有下载已结束，30 秒后关机（可运行 shutdown /a 取消）。	All downloads finished; shutdown in 30 seconds (run shutdown /a to cancel).
+所有下载已结束，{0}将在倒计时结束后执行。	All downloads finished; {0} will run after the countdown.
+所有设置写入 config.json，对之后添加的任务立即生效。	All settings are written to config.json and apply immediately to tasks added afterwards.
+手动	Manual
+手动代理配置无效：{0}	Invalid manual proxy configuration: {0}
+手动代理需要填写主机与有效端口（1–65535）。	Manual proxy needs a host and a valid port (1–65535).
+手动代理（HTTP / SOCKS5）	Manual proxy (HTTP / SOCKS5)
+手动代理：{0}	Manual proxy: {0}
+手动启停不会改变调度器配置；每日窗口内手动停止后不会在同一次窗口内被重新启动。	Manual start/stop does not change scheduler settings; after a manual stop inside a daily window, it will not restart within the same window.
+打开 / 退出 / 睡眠 / 关机均真实生效；关机为 30 秒延迟，可 shutdown /a 取消。	Open / quit / sleep / shutdown all take effect for real; shutdown has a 30-second delay and can be cancelled with shutdown /a.
+打开下载的文件	Open the downloaded file
+打开失败：{0}	Open failed: {0}
+打开所在文件夹	Open containing folder
+打开扩展目录	Open extension directory
+打开扩展目录失败：{0}	Failed to open the extension directory: {0}
+打开数据目录	Open data directory
+打开文件夹失败：{0}	Failed to open folder: {0}
+打开日志目录	Open logs directory
+托盘图标初始化失败：{0}	Tray icon initialization failed: {0}
+托盘左键速览、任务栏缩略图工具栏按钮、siphon://popup。	Tray left-click quick view, taskbar thumbnail toolbar buttons, siphon://popup.
+托盘气泡、四事件音效（C9）与后台剪贴板监听（C13）均真实生效。	Tray balloons, four event sounds (C9), and background clipboard monitoring (C13) all work for real.
+托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S	Tray: Shell_NotifyIcon · taskbar progress · global hotkey Ctrl+Alt+S
+执行 MDXP JSON-RPC 2.0 调用（request 字符串或 method+params）	Execute an MDXP JSON-RPC 2.0 call (request string or method+params)
+执行（{0}）	Execute ({0})
+扩展侧：与 macOS 共用 macos/Resources/BrowserExtension（Manifest V3，含 downloads 接管、Native Messaging、媒体嗅探）。	Extension side: shares macos/Resources/BrowserExtension with macOS (Manifest V3, with downloads interception, Native Messaging, and media sniffing).
+扩展名	Extensions
+扩展名，逗号分隔：pdf, djvu, epub	Extensions, comma-separated: pdf, djvu, epub
+扩展清单更新后，需要在浏览器扩展页点一次「重新加载」才会生效。	After the extension manifest is updated, click "Reload" once on the browser extensions page for it to take effect.
+扩展版本：{0}（内置源 {1}）	Extension version: {0} (bundled source {1})
+批量序列展开超过 {0} 条上限	Batch sequence expansion exceeds the {0} limit
+找不到默认网关	Default gateway not found
+把 ipfs:// 与 ipns:// 链接转换为网关 URL	Convert ipfs:// and ipns:// links into gateway URLs
+把本地插件目录复制到 %LOCALAPPDATA%\Siphon\plugins	Copy the local plugins directory to %LOCALAPPDATA%\Siphon\plugins
+把站点页面解析为直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）	Resolve site pages into direct links (Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive)
+把链接或 .torrent 文件拖进窗口，也可以直接粘贴地址。	Drag links or .torrent files into the window, or simply paste an address.
+抓取失败：	Grab failed:
+抓取清单失败：HTTP {0} {1}	Failed to grab the manifest: HTTP {0} {1}
+抓取网页链接	Grab links from web page
+拒绝访问：当前账户没有关机权限（可能被组策略限制）	Access denied: the current account lacks shutdown privileges (possibly restricted by Group Policy)
+拒绝访问：缺少关机/休眠特权	Access denied: missing shutdown/hibernate privilege
+拖入的文件不是 .torrent / .metalink：{0}	Dropped file is not a .torrent / .metalink: {0}
+拖放失败：{0}	Drag-and-drop failed: {0}
+挂断失败：{0}	Hang-up failed: {0}
+挂载点中找不到文件：{0}	File not found at the mount point: {0}
+按 9500 KiB 分块计算本地文件的 eD2K MD4 哈希列表	Compute the eD2K MD4 chunk-hash list of a local file in 9500 KiB chunks
+按 SizeMismatchPolicy（ignore/warn/fail）评估预期尺寸与实际尺寸差异	Evaluate expected vs. actual size per SizeMismatchPolicy (ignore/warn/fail)
+按 URL / 域名规则解析直连、HTTP 或 SOCKS 代理	Resolve direct, HTTP, or SOCKS proxy per URL / domain rules
+按 URL 或 token 停止预览服务	Stop a preview service by URL or token
+按 macOS 口径校验文件（crc32/md5/sha1/sha256/sha384/sha512，spec=algorithm:hex）	Verify a file the macOS way (crc32/md5/sha1/sha256/sha384/sha512, spec=algorithm:hex)
+按「{0}」过滤，留空清除	Filter by "{0}"; leave empty to clear
+按任务 ID 删除任务。	Delete a task by ID.
+按任务 ID 暂停下载。	Pause a download by task ID.
+按任务 ID 继续下载。	Resume a download by task ID.
+按任务实际新增字节累计；超限后暂停活动任务，下一个整点自动恢复。	Counted by each task's actual added bytes; when exceeded, active tasks pause and auto-resume at the next hour.
+按健康度、吞吐、延迟与权重对镜像排序，返回首选与故障转移候选	Sort mirrors by health, throughput, latency, and weight, returning the primary and failover candidates
+按分类筛选	Filter by category
+按域名：	By domain:
+按当前来源（GitHub Releases / 自定义 feed / 关闭）检查更新	Check for updates from the current channel (GitHub Releases / custom feed / disabled)
+按扩展名把文件归类到视频/音频/图片/文档/压缩包/其它目录	File files into video/audio/images/documents/archives/other directories by extension
+按文件大小、CPU 核数与历史吞吐自动决定段数。	Decide the segment count automatically from file size, CPU cores, and historical throughput.
+按条目读取远端 ZIP 的压缩数据，解压校验后写入目标目录（防 zip slip）	Read a remote ZIP's compressed data per entry, inflate and verify, then write to the target directory (zip-slip protected)
+按段计划顺序下载（init → media 拼接）落盘，返回字节数与 SHA256	Download in segment-plan order (init → media concatenation) to disk, returning bytes and SHA256
+按状态筛选	Filter by status
+按自适应 URI 选择挑选镜像下载，失败自动切换，超时后倍增 timeout 重试	Pick mirrors via adaptive URI selection, auto-switch on failure, and retry with a doubled timeout
+按范围选择	Select by range
+按语言查询文案，缺失键回退英文再回退键名	Look up strings by language; missing keys fall back to English, then to the key name
+按队列筛选	Filter by queue
+换个关键词，或者切回「全部下载」。	Try a different keyword, or switch back to "All downloads".
+排队中	Queued
+排除站点	Excluded sites
+探测 Authenticode 签名能力：signtool 路径与代码签名证书列表	Probe Authenticode signing capability: signtool path and code-signing certificate list
+探测 Windows 系统代理（注册表 / PAC / WPAD），或按 URL 求值出实际代理	Probe the Windows system proxy (registry / PAC / WPAD), or evaluate the effective proxy for a URL
+探测 Windows 默认浏览器并返回 User-Agent、引擎与版本	Probe the Windows default browser and return its User-Agent, engine, and version
+探测失败：{0}	Probe failed: {0}
+探测系统 curl.exe 可用性与 URL 协议支持（available/supported/scheme）	Probe system curl.exe availability and URL scheme support (available/supported/scheme)
+接收端已停止	Receiver stopped
+接收端未启动	Receiver not started
+接收端运行中 · 端口 {0}	Receiver running · port {0}
+接管规则已保存：{0} 种类型 · 	Interception rules saved: {0} types ·
+描述	Description
+提取失败：	Extraction failed:
+提示音使用系统 MessageBeep；退出动作会在所有任务结束后生效。	Sounds use the system MessageBeep; the quit action runs after all tasks finish.
+提示：Delete / Ctrl+R 等快捷键在文本输入框获得焦点时会暂时让位给输入。\n	Tip: shortcuts like Delete / Ctrl+R yield to text input while a text box has focus.\n
+提示：aria2 正在运行时通过 RPC 立即调整；未运行时下次启动带上 --max-overall-download-limit。	Tip: while aria2 is running this is adjusted immediately via RPC; otherwise it is passed as --max-overall-download-limit on the next start.
+插件	Plugins
+插件 name 含非法路径字符	Plugin name contains illegal path characters
+插件 {0} 已禁用	Plugin {0} disabled
+插件 {0} 未声明权限 {1}	Plugin {0} does not declare permission {1}
+插件 {0} 访问 {1} 被白名单拒绝（设置 SIPHON_PLUGIN_HTTP_ALLOWLIST 或在 permissions 中声明 http:host）	Plugin {0} access to {1} denied by the allowlist (set SIPHON_PLUGIN_HTTP_ALLOWLIST or declare http:host in permissions)
+插件 {0}.{1} 调用超时（{2} ms）	Plugin {0}.{1} call timed out ({2} ms)
+插件不存在或加载失败：{0}（可用 plugin-list 查看 error）	Plugin missing or failed to load: {0} (see error via plugin-list)
+插件子进程失败：{0}	Plugin child process failed: {0}
+插件文件越界：{0}	Plugin file out of bounds: {0}
+插件目录不存在：path	Plugins directory does not exist: path
+插件目录：{0}	Plugins directory: {0}
+插件脚本超过 1 MiB	Plugin script exceeds 1 MiB
+插件调用失败	Plugin call failed
+插件进程未按时返回结果	The plugin process did not return a result in time
+握手成功：opcode=0x{0:X2}，载荷 {1} 字节	Handshake succeeded: opcode=0x{0:X2}, payload {1} bytes
+播放列表 / 频道地址	Playlist / channel URL
+播放列表为空或该地址不是播放列表/频道	The playlist is empty or the address is not a playlist/channel
+播放列表已添加	Playlist added
+播放列表文件不存在	Playlist file does not exist
+播放列表选集	Playlist selection
+播放列表：没有选择条目	Playlist: no entries selected
+播放失败（winmm 返回 false），已回退系统提示音	Playback failed (winmm returned false); fell back to the system sound
+播放失败：{0}（已回退系统提示音）	Playback failed: {0} (fell back to the system sound)
+支持 *.example.com 通配子域。	Supports *.example.com wildcards for subdomains.
+支持 .torrent / .metalink / .meta4，可一次拖入多个文件。	Supports .torrent / .metalink / .meta4; multiple files can be dropped at once.
+支持 1048576 / 1M / 512K / 0。	Accepts 1048576 / 1M / 512K / 0.
+支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。	Supports HTTP/HTTPS, FTP, magnet, .torrent, and ed2k links.
+支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接；批量序列 {001..010} / {a,b,c}。	Supports HTTP/HTTPS, FTP, magnet, .torrent, and ed2k links; batch sequences {001..010} / {a,b,c}.
+支持链接、magnet 与 .torrent / .metalink 文件。	Supports links, magnets, and .torrent / .metalink files.
+收集诊断信息失败：{0}	Failed to collect diagnostics: {0}
+数据目录、运行路径、外部工具、完整性守卫与更新通道。	Data directory, runtime paths, external tools, integrity guards, and update channel.
+文件	Files
+文件 {0} B ≤ {1} B，单段更划算	File {0} B ≤ {1} B; a single segment is more efficient
+文件 {0} B，按 1 MB/段与 {1} 核算得 1 段	File {0} B; with 1 MB/segment and {1} the result is 1 segment
+文件\n	Files\n
+文件不存在	File does not exist
+文件不存在，请先填写完整路径。	File does not exist; fill in the full path first.
+文件不存在：{0}	File does not exist: {0}
+文件名	File name
+文件名冲突策略	Filename conflict policy
+文件名过滤（通配，分号分隔；可空）	Filename filter (wildcards, semicolon-separated; optional)
+文件名，可省略	File name, optional
+文件大小不能为负	File size cannot be negative
+文件大小未知，单流避免错误切分	File size unknown; single stream avoids bad splitting
+文件尚未下载完成或已被移动	The file has not finished downloading or has been moved
+文件已不存在，已打开所在目录	The file no longer exists; its folder was opened instead
+文件类型	File type
+文本读取失败：{0}	Failed to read text: {0}
+文档	Documents
+文档与电子书	Documents and e-books
+断开 {0} 失败（退出码 {1}）	Failed to disconnect {0} (exit code {1})
+新任务出现时自动弹出	Auto-pop when a new task appears
+新建任务使用默认浏览器 User-Agent（E16）	New tasks use the default browser User-Agent (E16)
+新种子任务顺序下载（H10）	Sequential download for new torrent tasks (H10)
+新订阅源	New feed
+新配对码：{0}（5 分钟有效）	New pairing code: {0} (valid for 5 minutes)
+方向预览	Direction preview
+无心跳时长：{0:0.0} 秒	No-heartbeat duration: {0:0.0} seconds
+无操作	No action
+无效的 IPFS/IPNS URI	Invalid IPFS/IPNS URI
+无效的 IPFS/IPNS URI：{0}	Invalid IPFS/IPNS URI: {0}
+无效的 URL：{0}	Invalid URL: {0}
+无效的 WebDAV URL：{0}	Invalid WebDAV URL: {0}
+无效的 ed2k 链接：{0}	Invalid ed2k link: {0}
+无效的 ed2k:// 链接	Invalid ed2k:// link
+无效的 url	Invalid url
+无效的 {0} 地址：{1}	Invalid {0} address: {1}
+无权写入服务器列表文件：{0}	No permission to write the server list file: {0}
+无法为已存在的文件生成新名称：{0}	Could not generate a new name for an existing file: {0}
+无法从 URL 推断 host，请显式传入 host	Could not infer the host from the URL; pass host explicitly
+无法从 URL 提取主机	Could not extract the host from the URL
+无法从源推导传输类型：{0}	Could not derive the transfer type from the source: {0}
+无法写入服务器列表文件：{0}	Could not write the server list file: {0}
+无法创建 COM 实例 {0}	Could not create the COM instance {0}
+无法创建托盘宿主窗口	Could not create the tray host window
+无法启动 Node.js 子进程	Could not start the Node.js child process
+无法启动 Node.js 进程：{0}	Could not start the Node.js process: {0}
+无法启动 curl.exe	Could not start curl.exe
+无法启动 {0}	Could not start {0}
+无法启动外部工具 {0}：{1}	Could not start the external tool {0}: {1}
+无法启动外部工具：{0}	Could not start the external tool: {0}
+无法启动进程：{0}	Could not start the process: {0}
+无法启用 SeShutdownPrivilege（可能被组策略禁用）	Could not enable SeShutdownPrivilege (may be disabled by Group Policy)
+无法定位 COM 类型 {0}	Could not locate the COM type {0}
+无法打开文件夹：{0}	Could not open folder: {0}
+无法打开文件：{0}	Could not open file: {0}
+无法执行 {0}：{1}	Could not execute {0}: {1}
+无法注册托盘窗口类	Could not register the tray window class
+无法添加托盘图标	Could not add the tray icon
+无法确定当前可执行文件（Environment.ProcessPath 不可用），拒绝生成替换脚本	Could not determine the current executable (Environment.ProcessPath unavailable); refusing to generate the replacement script
+无法确定用于 UPnP 映射的本机 IPv4 地址	Could not determine the local IPv4 address for the UPnP mapping
+无法确定目标路径所在磁盘：{0}	Could not determine the drive for the target path: {0}
+无法确认任务状态：	Could not confirm task status:
+无法解析专用链	Could not parse the proprietary link
+无法解析热键手势：{0}（形如 Ctrl+Alt+S）	Could not parse the hotkey gesture: {0} (e.g. Ctrl+Alt+S)
+无法解析（draft/prerelease、缺 tag 或格式不符）	Could not resolve (draft/prerelease, missing tag, or bad format)
+无法识别的 PAC 结果：{0}	Unrecognized PAC result: {0}
+无法识别的主题格式；支持 role map JSON、Base16（JSON/YAML）与 pywal colors.json	Unrecognized theme format; role map JSON, Base16 (JSON/YAML), and pywal colors.json are supported
+无法连接本地 API：	Could not connect to the local API:
+日志文件：{0}（2 MB 轮转）	Log file: {0} (2 MB rotation)
+时段开始	Window start
+时段结束	Window end
+明暗模式	Light/dark mode
+映射只对当前路由器有效，租期 2 小时；重启后请重新添加。	The mapping is only valid on the current router with a 2-hour lease; re-add it after a reboot.
+显示下载小窗	Show the mini download window
+显示主窗口	Show the main window
+显示主窗口 (Ctrl+Alt+S)	Show the main window (Ctrl+Alt+S)
+显示令牌	Show token
+暂不支持拖入文件夹：{0}	Dropping folders is not supported yet: {0}
+暂停	Pause
+暂停全部	Pause all
+暂无事件记录。	No event records yet.
+暂无进行中的任务	No tasks in progress
+暂无速度观测，随机起步	No speed observations yet; starting at random
+更新包 SHA-256 校验失败，已取消安装	Update package SHA-256 verification failed; installation cancelled
+更新包大小不匹配：feed={0}，服务器={1}	Update package size mismatch: feed={0}, server={1}
+更新包字节数不匹配：feed={0}，实际={1}	Update package byte count mismatch: feed={0}, actual={1}
+更新包已校验但无法启动替换脚本：{0}	Update package verified but the replacement script could not be started: {0}
+更新来源	Update channel
+更新来源已设为 GitHub Releases（{0}）	Update channel set to GitHub Releases ({0})
+更新来源已设为自定义 JSON 更新源	Update channel set to a custom JSON feed
+更新检查已关闭	Update checks are off
+更新源 Ed25519 签名校验失败，已拒绝更新	Update feed Ed25519 signature verification failed; update rejected
+更新源中没有可用的 HTTPS .exe 资产（或 SHA-256 无效）	No usable HTTPS .exe asset in the update feed (or invalid SHA-256)
+更新源必须是可信 HTTPS 地址（不接受本地/内网地址与嵌入凭据）	The update feed must be a trusted HTTPS address (local/intranet addresses and embedded credentials are not accepted)
+更新源缺少 assets[]	Update feed is missing assets[]
+更新源缺少 version	Update feed is missing version
+更新源返回的不是 JSON 对象	The update feed did not return a JSON object
+更新资产 signature 既不是 Base64 也不是 64 位十六进制	The update asset signature is neither Base64 nor 64-char hex
+更新资产地址必须是可信 HTTPS 地址	The update asset URL must be a trusted HTTPS address
+更新资产必须是 .exe 文件（本实现按单文件自替换，不支持 zip 包）	The update asset must be an .exe file (this implementation self-replaces a single file and does not support zip packages)
+最优镜像 {0:0.#} KB/s，其余至少慢 25%	Best mirror {0:0.#} KB/s, the rest at least 25% slower
+最佳	Best
+最大并发（0=跟随全局）	Max concurrency (0 = follow global)
+最大重试次数	Max retries
+最小体积（KB，0 表示不限制）	Min size (KB, 0 = unlimited)
+有镜像的任务（本地接口 /add 的 mirrors 或 CLI --mirror）会按主机健康度排序后逐个尝试，	Tasks with mirrors (via the local API /add mirrors or CLI --mirror) are tried in host-health order one by one;
+服务器不支持 HTTP Range（探测响应 {0}），无法分段下载	The server does not support HTTP Range (probe response {0}); segmented download unavailable
+服务器不支持 HTTP Range（探测状态 {0}），无法远端读取 ZIP	The server does not support HTTP Range (probe status {0}); cannot read the ZIP remotely
+服务器没有返回 ZIP 文件总长度	The server did not return the ZIP's total length
+服务器没有返回有效的文件长度	The server did not return a valid file length
+服务端不支持 Range，强制单流	The server does not support Range; forcing single stream
+服务返回错误 HTTP {0}：{1}	The service returned HTTP {0}: {1}
+未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。	Unencrypted plaintext POST is rejected; cross-site pages cannot inject tasks without knowing the passphrase.
+未发现可用的 NAT 网关（NAT-PMP / UPnP 均失败）：	No usable NAT gateway found (both NAT-PMP / UPnP failed):
+未启动	Not started
+未启动。开启后仅监听局域网，配对码 5 分钟内有效。	Not started. When on, it listens on the LAN only and the pairing code is valid for 5 minutes.
+未启用	Disabled
+未在文本中找到可下载链接（http/https/ftp/sftp/magnet）	No downloadable links found in the text (http/https/ftp/sftp/magnet)
+未找到	Not found
+未找到 7z.exe：7z / rar 解压与校验会明确报错。	7z.exe not found: 7z / rar extraction and verification will error out clearly.
+未找到 Node.js；请安装 Node 或设置 SIPHON_NODE_PATH	Node.js not found; install Node or set SIPHON_NODE_PATH
+未找到 Siphon.BrowserHost.exe，无法注册浏览器接管。	Siphon.BrowserHost.exe not found; browser interception cannot be registered.
+未找到 Siphon.Cli.exe；请先构建 windows/src/Siphon.Cli。	Siphon.Cli.exe not found; build windows/src/Siphon.Cli first.
+未找到 aria2c.exe。请把 aria2 放入 windows/tools/aria2/ 或安装到 PATH 后重试。	aria2c.exe not found. Put aria2 in windows/tools/aria2/ or install it on PATH, then retry.
+未找到 yt-dlp	yt-dlp not found
+未找到 {0} 可执行文件；请安装对应工具（OpenSSH / rsync / 系统挂载工具）并加入 PATH。	{0} executable not found; install the tool (OpenSSH / rsync / system mount tools) and add it to PATH.
+未找到 {0}。请安装后把可执行文件路径填入选项 → 高级；未安装时不会伪造下载结果。	{0} not found. Install it and fill the executable path in Options → Advanced; without it no fake download results are produced.
+未找到内置扩展目录，请重新安装 Siphon。	Bundled extension directory not found; reinstall Siphon.
+未找到本地令牌文件，请在 Siphon 中开启本地控制接口	Local token file not found; enable the local control API in Siphon
+未找到系统 curl.exe。Win11 通常自带 C:\Windows\System32\curl.exe；	System curl.exe not found. Win11 usually ships C:\Windows\System32\curl.exe;
+未找到系统 curl.exe（Win11 自带 C:\Windows\System32\curl.exe）	System curl.exe not found (Win11 ships C:\Windows\System32\curl.exe)
+未找到系统 curl.exe（Win11 自带 C:\Windows\System32\curl.exe），缺失时不会伪造下载结果	System curl.exe not found (Win11 ships C:\Windows\System32\curl.exe); without it no fake download results
+未持有必需特权（ERROR_NOT_ALL_ASSIGNED）	Required privilege not held (ERROR_NOT_ALL_ASSIGNED)
+未接管，点击加入	Not intercepting; click to join
+未提供	Not provided
+未提供预期尺寸，跳过尺寸校验	No expected size provided; size check skipped
+未检测到受支持的浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Opera / Firefox 系）。	No supported browser detected (Chrome / Edge / Brave / Chromium / Vivaldi / Opera / Firefox family).
+未添加：URL 为空	Not added: URL is empty
+未知	Unknown
+未知 Debrid 服务提供商：{0}	Unknown debrid provider: {0}
+未知 action：{0}	Unknown action: {0}
+未知 action：{0}（hf-list / gh-release / index-list / ftp-list）	Unknown action: {0} (hf-list / gh-release / index-list / ftp-list)
+未知 action：{0}（list / add / remove / set / check）	Unknown action: {0} (list / add / remove / set / check)
+未知 action：{0}（可用：list / set / remove）	Unknown action: {0} (available: list / set / remove)
+未知 action：{0}（可用：status）	Unknown action: {0} (available: status)
+未知工具：{0}	Unknown tool: {0}
+未知方案	Unknown scheme
+未知方法：{0}	Unknown method: {0}
+未知桥接方法：{0}	Unknown bridge method: {0}
+未知的更新来源：{0}（支持 github / feed / disabled）	Unknown update channel: {0} (github / feed / disabled supported)
+未绑定时完全走系统默认路由，行为与旧版本一致。	When not bound, traffic follows the system default route exactly as in previous versions.
+未绑定：使用系统默认路由（由操作系统按目标地址选网卡）	Not bound: the system default route is used (the OS picks the adapter by destination)
+未能从地址推断文件名，将按服务器返回的名字保存。	Could not infer the file name from the address; the server-provided name will be used.
+未观察的任务异常	Unobserved task exception
+未设置	Not set
+未设置白名单：{0} 种类型全部接管。	No whitelist set: all {0} types are intercepted.
+未设置（当前模式无唤醒点）	Not set (no wake point in the current mode)
+未选择任务	No task selected
+未配置 Key	Key not configured
+未配置更新源（请在设置里填入 HTTPS 更新源 JSON）	Update feed not configured (fill in the HTTPS feed JSON in settings)
+未配置有效 .wav 路径，已播放系统提示音	No valid .wav path configured; the system sound was played
+本任务代理（留空 = 跟随全局）	Per-task proxy (empty = follow global)
+本地 API HTTP {0}：{1}	Local API HTTP {0}: {1}
+本地 API 令牌不存在，无法执行 tasks.list	Local API token missing; cannot run tasks.list
+本地 API 令牌不存在：请先启动 Siphon 主程序	Local API token missing: start the Siphon main program first
+本地 API 令牌不存在：请先启动 Siphon 主程序（LoopbackApiServer）	Local API token missing: start the Siphon main program first (LoopbackApiServer)
+本地 API 返回不是 JSON 对象	Local API response is not a JSON object
+本地 API 返回的不是 JSON 对象	The local API response is not a JSON object
+本地令牌无效，请在 Siphon 中确认本地控制接口已开启	Local token invalid; confirm the local control API is enabled in Siphon
+本地接口	Local API
+本地接口 127.0.0.1:{0} 运行中	Local API running on 127.0.0.1:{0}
+本地接口令牌已轮换；浏览器扩展需要重新读取令牌	The local API token rotated; the browser extension needs to re-read it
+本地接口启动失败（端口 17801 可能被占用）：{0}	Local API failed to start (port 17801 may be in use): {0}
+本地接口就绪 · 127.0.0.1:{0}	Local API ready · 127.0.0.1:{0}
+本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接	Local API: 127.0.0.1:17801 · MCP: 127.0.0.1:17802/mcp · single-instance named pipe · siphon:// control links
+本地文件不存在：{0}	Local file does not exist: {0}
+本地时间：{0:yyyy-MM-dd HH:mm:ss zzz}	Local time: {0:yyyy-MM-dd HH:mm:ss zzz}
+本地网关与 Click'n'Load 2 均只监听回环地址；扩展本体复用 macos/Resources/BrowserExtension（Chromium / Firefox MV3）。	Both the local gateway and Click'n'Load 2 listen on loopback only; the extension reuses macos/Resources/BrowserExtension (Chromium / Firefox MV3).
+本小时用量（{0}）：{1}	Usage this hour ({0}): {1}
+本机引擎 · 实时更新	Local engine · live updates
+本来就没有保存 Key	No key was saved in the first place
+权限不受支持：{0}	Unsupported permission: {0}
+权限不足（ERROR_PRIVILEGE_NOT_HELD），可能需要以管理员身份运行	Insufficient privileges (ERROR_PRIVILEGE_NOT_HELD); running as administrator may be required
+权限白名单：log / config.get / tasks.list / http.get；未知权限在加载时直接拒绝。	Permission allowlist: log / config.get / tasks.list / http.get; unknown permissions are rejected at load time.
+条目 {0} CRC 校验失败（期望 {1:X8}，实际 {2:X8}）	Entry {0} CRC check failed (expected {1:X8}, got {2:X8})
+条目 {0} 的压缩数据不完整	Entry {0} compressed data incomplete
+条目 {0} 的本地文件头无效	Entry {0} local file header invalid
+条目解压后大小超出支持范围	Inflated entry size exceeds the supported range
+来源	Source
+来源：{0}；探测时间 {1:HH:mm:ss}	Source: {0}; probed at {1:HH:mm:ss}
+松开以添加下载	Release to add a download
+松开以添加种子文件	Release to add a torrent file
+松开以添加链接	Release to add a link
+枚举失败：	Enumeration failed:
+枚举本机网卡、状态与本地 IP 地址	Enumerate local adapters, their state, and local IP addresses
+枚举网卡失败：	Failed to enumerate adapters:
+查找	Search
+查找下一个：{0}/{1} · {2}	Find next: {0}/{1} · {2}
+查找任务	Find tasks
+查找：{0} · 匹配 {1} 个任务	Search: {0} · {1} tasks match
+查看\n	View\n
+查看账户任务	View account tasks
+查询	Query
+查询 Debrid 账户状态（并列出当前种子/transfer）	Query debrid account status (and list current torrents/transfers)
+查询 HTTPS 远程控制服务运行状态	Query the HTTPS remote-control service status
+查询中…	Querying…
+查询失败：	Query failed:
+标题正则（可空=全部）	Title regex (empty = all)
+校验出错：	Verification error:
+校验和	Checksum
+校验和不匹配（{0}）	Checksum mismatch ({0})
+校验和不匹配（{0}）：期望 {1}，实际 {2}	Checksum mismatch ({0}): expected {1}, got {2}
+校验失败：{0} 项损坏 —— 	Verification failed: {0} entries corrupted —
+校验完整性	Verify integrity
+校验文件	Verify file
+校验文件中找不到 {0} 的哈希，拒绝安装	No hash for {0} found in the checksum file; installation rejected
+校验文件哈希	Verify file hash
+校验通过（{0}）	Verification passed ({0})
+校验通过：{0} 项全部完好。	Verification passed: all {0} entries intact.
+格式：http(s)://host:port 或 socks5://host:port；可带 用户名:口令@。改成直连请填 direct。	Format: http(s)://host:port or socks5://host:port; may include user:pass@. Enter direct for no proxy.
+检查中…	Checking…
+检查失败：	Check failed:
+检查完成：新增 {0} 个任务。	Check finished: {0} new tasks added.
+检查完成：没有新的匹配条目。	Check finished: no new matching entries.
+检查更新	Check for updates
+检查更新失败：GitHub 返回 HTTP {0}	Update check failed: GitHub returned HTTP {0}
+检查更新失败：{0}	Update check failed: {0}
+检查目标路径所在盘剩余空间是否满足要求（配合 MinFreeDiskBytes）	Check free space on the target drive against the requirement (with MinFreeDiskBytes)
+检测到 7z：{0}	Detected 7z: {0}
+检测到系统休眠/挂起结束，重新评估调度器与限额状态	System hibernate/suspend ended; re-evaluating scheduler and quota state
+检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。	The probe only confirms the executables exist; tasks actually call them when engine is set to ytdlp / gallery-dl.
+模式	Mode
+正则可用 (?<ep>\d+) 提取集数；非法正则会按普通关键字匹配。	A regex like (?<ep>\d+) can extract episode numbers; invalid regexes fall back to plain keyword matching.
+正在修复…	Repairing…
+正在向网关申请映射…	Requesting the mapping from the gateway…
+正在安装 {0}…	Installing {0}…
+正在安装 {0}（下载 + 校验 SHA-256）…	Installing {0} (download + SHA-256 verification)…
+正在抓取网页…	Grabbing the web page…
+正在提取 {0}/{1}：{2}	Extracting {0}/{1}: {2}
+正在枚举图库…	Enumerating the gallery…
+正在枚举播放列表（不下载媒体）…	Enumerating the playlist (media not downloaded)…
+正在查询账户状态…	Querying account status…
+正在校验…	Verifying…
+正在检查订阅源…	Checking feeds…
+正在用 Range 读取中央目录（不下载整包）…	Reading the central directory via Range (full archive not downloaded)…
+正在获取…	Fetching…
+正在获取文件大小	Fetching file size
+正在获取清单…	Fetching the manifest…
+正在解压…	Extracting…
+正在计算 MD5 / SHA-1 / SHA-256 / SHA-512…	Computing MD5 / SHA-1 / SHA-256 / SHA-512…
+正在退出…	Exiting…
+段 {0} @{1} 长度不符：期望 {2}，实际 {3}	Segment {0} @{1} length mismatch: expected {2}, got {3}
+段 {0}：{1}–{2} · {3:P0}	Segment {0}: {1}–{2} · {3:P0}
+段计划为空：既没有 init 也没有 segments	The segment plan is empty: neither init nor segments present
+每小时下载配额（C6）	Per-hour download quota (C6)
+每小时配额	Hourly quota
+每小时配额已用尽（{0} / 	Hourly quota exhausted ({0} /
+每日停止时间	Daily stop time
+每日开始/停止时间格式无效（需要 HH:mm，且二者不能相同）	Invalid daily start/stop time (HH:mm required, and the two must differ)
+每日开始时间	Daily start time
+每日时间窗口	Daily time window
+每次上限	Per-run cap
+每次重试前等待（秒）	Wait before each retry (seconds)
+每行一个域名后缀，例如 example.com	One domain suffix per line, e.g. example.com
+水蓝（Aqua）	Aqua
+求值失败退化为直连并在日志记录 pac-error。	Evaluation failures degrade to direct connection and are logged as pac-error.
+没有匹配的任务	No matching tasks
+没有匹配的地址记录。	No matching address records.
+没有可吊销的设备	No devices to revoke
+没有可回滚的更新备份（.bak 不存在）	No update backup to roll back to (.bak does not exist)
+没有可用的 eD2K 源：链接未携带 |sources,host:port|，且已配置的服务器均不可用；	No eD2K sources available: the link carries no |sources,host:port| and all configured servers are unreachable;
+没有可用的盘符用于挂载网络共享	No free drive letter to mount the network share
+没有可继续的任务	No tasks to resume
+没有找到订阅源：{0}	Feed not found: {0}
+没有更多匹配「{0}」的任务	No more tasks matching "{0}"
+没有正在下载或排队的任务	No tasks downloading or queued
+没有活动的拨号/VPN 连接	No active dial-up/VPN connection
+注册 / 获取 Key：{0}	Register / get a key: {0}
+注册热键失败（Win32 错误码 {0}）	Hotkey registration failed (Win32 error code {0})
+流式引擎使用代理 {0}（来源 {1}）	Streaming engine using proxy {0} (source {1})
+流量额度已用尽（HTTP 429）	Traffic quota exhausted (HTTP 429)
+测试 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。	Testing 7z/rar or encrypted archives requires 7z (7z.exe / 7za / 7z), which was not found; install it and add to PATH.
+测试成功：HTTP {0}	Test succeeded: HTTP {0}
+测试账户	Test account
+浏览器式 TLS 指纹（反爬重试）：yt-dlp 下载或枚举被 403/429/挑战页拒绝时，自动借本机 yt-dlp 自带的 	Browser-like TLS fingerprint (anti-bot retry): when yt-dlp download or enumeration is refused with 403/429/a challenge page, it automatically uses yt-dlp's built-in
+浏览器扩展	Browser extension
+浏览器接管：原生网关注册失败	Browser interception: native messaging host registration failed
+浏览器接管：已更新 {0} 项原生网关注册	Browser interception: updated {0} native messaging host registrations
+浏览器接管：扩展目录同步失败	Browser interception: extension directory sync failed
+浏览器接管：未找到 Siphon.BrowserHost.exe，跳过原生网关注册	Browser interception: Siphon.BrowserHost.exe not found; skipping native messaging host registration
+浏览器接管：未找到内置扩展目录，跳过扩展同步	Browser interception: bundled extension directory not found; skipping extension sync
+浏览器接管：未检测到已安装的受支持浏览器	Browser interception: no installed supported browser detected
+浏览器接管：生成 Firefox .xpi 失败	Browser interception: failed to generate the Firefox .xpi
+浏览器接管：生成 Windows 扩展清单失败	Browser interception: failed to generate the Windows extension manifest
+浏览器接管：移除原生网关注册失败	Browser interception: failed to remove the native messaging host registration
+浏览器视频按钮	Browser video button
+添加一个下载任务（http/https/magnet/torrent URL）。	Add a download task (http/https/magnet/torrent URL).
+添加下载	Add download
+添加任务	Add task
+添加元链接失败：{0}	Failed to add metalink: {0}
+添加分类	Add category
+添加到 Siphon	Add to Siphon
+添加失败：	Add failed:
+添加失败：{0}	Add failed: {0}
+添加失败：需要分类名与至少一个扩展名	Add failed: a category name and at least one extension are required
+添加时间	Added at
+添加映射	Add mapping
+添加种子失败：{0}	Failed to add torrent: {0}
+添加类型，例如 ISO	Add a type, e.g. ISO
+添加规则	Add rule
+添加订阅	Add feed
+添加选中	Add selected
+清单中没有 SegmentList 元素	No SegmentList element in the manifest
+清空列过滤	Clear column filters
+源目录缺少 manifest.json	The source directory is missing manifest.json
+点标签切换是否接管；白名单为空时等于不限制。扩展读取 /rules 握手，改完无需重启浏览器。	Click a tag to toggle interception; an empty whitelist means no restriction. The extension reads /rules on handshake, so no browser restart is needed after changes.
+热键 {0} 已被其他程序占用	Hotkey {0} is already taken by another program
+热键手势	Hotkey gesture
+热键注册失败（被其他程序占用等）只记录日志，不影响应用启动。	Hotkey registration failures (e.g. taken by another program) are only logged and do not affect app startup.
+热键设置已保存并即时生效	Hotkey settings saved and applied instantly
+父队列	Parent queue
+片段终点（同上，可空）	Clip end (same format, optional)
+片段起点（如 00:01:30 或 90，可空）	Clip start (e.g. 00:01:30 or 90; optional)
+版本：{0}	Version: {0}
+独立字号微调	Independent font size adjustment
+玻璃（近似 Liquid Glass）	Glass (approximating Liquid Glass)
+生成 AWS Signature V4 请求头	Generate AWS Signature V4 request headers
+用 7z 提取并重建损坏归档（无 7z 时明确失败）	Extract with 7z and rebuild a corrupted archive (fails clearly without 7z)
+用 AWS 官方示例校验 Signature V4 实现	Validate the Signature V4 implementation against AWS official examples
+用 Debrid 服务把 magnet/链接解锁为直链列表	Unlock magnets/links into direct-link lists via a debrid service
+用 HTTP Range 读取远端 ZIP 的中央目录并列出条目	Read the central directory of a remote ZIP via HTTP Range and list entries
+用 Siphon 下载	Download with Siphon
+用 signtool /fd SHA256 /tr RFC3161 对 Windows 可执行文件进行 Authenticode 签名	Sign Windows executables with Authenticode using signtool /fd SHA256 /tr RFC3161
+用户名	Username
+用户名不能为空	Username cannot be empty
+画质档位	Quality preset
+界面缩放（50%–200%）与动态字号在「外观」页调整，两者与语言独立组合。	UI scaling (50%–200%) and dynamic font size are adjusted on the "Appearance" page; both combine independently of language.
+界面语言（含 RTL）	UI language (including RTL)
+留空=不限，如 1G	Empty = unlimited, e.g. 1G
+留空=同内网	Empty = same as intranet
+留空则从地址推导	Leave empty to infer from the address
+留空或 0 表示不限上传	Empty or 0 = unlimited upload
+留空或 0 表示不限速	Empty or 0 = no speed limit
+留空时在 PATH 中查找	Leave empty to search PATH
+留空时在 PATH 中查找，例如 C:\tools\yt-dlp.exe	Leave empty to search PATH, e.g. C:\tools\yt-dlp.exe
+留空用默认：{0}	Leave empty for default: {0}
+留空表示代理不需要认证	Empty means the proxy needs no authentication
+白名单为空即不限制；取消勾选不会关闭接管，只会缩小范围。	An empty whitelist means no restriction; unchecking narrows the scope but does not turn interception off.
+白名单扩展 ID：{0}（Chromium）/ {1}（Firefox 系）	Whitelisted extension IDs: {0} (Chromium) / {1} (Firefox family)
+目录地址（ftp/ftps）	Directory URL (ftp/ftps)
+目录页地址（http/https）	Directory page URL (http/https)
+目录页没有匹配的文件链接	No matching file links on the directory page
+目标已存在，已按冲突策略跳过：{0}	Target exists; skipped per conflict policy: {0}
+目标文件不存在，可能尚未完成或已被移动。	The target file does not exist; it may not be finished or has been moved.
+目标文件已存在且冲突策略为 {0}：{1}	The target file exists and the conflict policy is {0}: {1}
+目标格式应为 host:port，例如 www.microsoft.com:443	The target should be host:port, e.g. www.microsoft.com:443
+目标盘低于该值时拒绝启动任务（B15）；对分段与 DASH 引擎同样生效。	Tasks are refused when the target drive falls below this value (B15); it also applies to the segmented and DASH engines.
+目标磁盘 {0} 未就绪，无法检查剩余空间	The target disk {0} is not ready; cannot check free space
+直播录制（--hls-use-mpegts，live-from-start）	Live recording (--hls-use-mpegts, live-from-start)
+直播播放列表拉取失败，继续跟播：{0}	Failed to fetch the live playlist; continuing live follow: {0}
+直播结束（ENDLIST），本次共追加 {0} 个分片	Live stream ended (ENDLIST); {0} segments appended in total this run
+直播跟播开始：首屏 {0} 个分片，每 {1:0} 秒轮询播放列表	Live follow started: {0} segments in the first window, polling the playlist every {1:0} seconds
+直播跟播追加 {0} 个分片，累计 {1} 段 / {2} 字节	Live follow appended {0} segments; {1} segments / {2} bytes total
+直连	Direct
+直连（不使用代理）	Direct (no proxy)
+直链引擎不内置 curl-impersonate（与 macOS 同决策）；用 siphon feature tls-fingerprint 可查询本机桥接状态。	The direct-link engine does not bundle curl-impersonate (same decision as macOS); check the local bridge status with siphon feature tls-fingerprint.
+睡眠使用 PowrProf SetSuspendState；关机执行 shutdown /s /t 30，运行 shutdown /a 可取消。	Sleep uses PowrProf SetSuspendState; shutdown runs shutdown /s /t 30 and can be cancelled with shutdown /a.
+知道了	Got it
+磁力任务自动解锁（I1）	Magnet task auto-unlock (I1)
+磁盘 {0} 可用	Disk {0} available
+磁盘 —	Disk —
+磁盘剩余空间不足	Insufficient disk space
+磁盘剩余空间不足：{0} 剩余 {1} 字节，需要 {2} 字节	Insufficient disk space: {0} has {1} bytes free, needs {2} bytes
+磁盘空间检查失败：{0}	Disk space check failed: {0}
+磁贴（Metro）	Metro
+禁用	Disable
+种子	Torrents
+种子任务尚未在 aria2 中启动	The torrent task has not started in aria2 yet
+种子任务尚未在 aria2 中启动，无法重新校验	The torrent task has not started in aria2 yet; cannot re-verify
+种子文件	Torrent file
+种子文件为空	Torrent file is empty
+移除自定义主题	Remove custom theme
+移除选中	Remove selected
+稀疏预分配自测（FSCTL_SET_SPARSE + SetEndOfFile，对齐 macOS F_PREALLOCATE）	Sparse preallocation self-test (FSCTL_SET_SPARSE + SetEndOfFile, aligned with macOS F_PREALLOCATE)
+空闲 {0:0.#} 分钟，切换到空闲限速 {1}	Idle {0:0.#} minutes; switching to the idle speed limit {1}
+空闲时自动降速（C5）	Auto-throttle when idle (C5)
+空闲限速	Idle speed limit
+窗口外（{0:hh\:mm}–{1:hh\:mm}）	Outside the window ({0:hh\:mm}–{1:hh\:mm})
+窗口材质	Window material
+立即停止队列	Stop the queue now
+立即启动队列	Start the queue now
+立即检查全部	Check all now
+站点分享页自动解析直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）	Auto-resolve direct links from site share pages (Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive)
+站点登录	Site logins
+站点直链已解析（{0}）：{1} → {2}	Site direct link resolved ({0}): {1} → {2}
+站点直链解析失败（{0}），保留原地址：{1}	Site direct-link resolution failed ({0}); keeping the original address: {1}
+站点解析只对上面五个站点生效，失败会保留原地址继续下载，普通直链完全不受影响。	Site resolution applies only to the five sites above; on failure the original address is kept and normal direct links are completely unaffected.
+站点返回 HTTP {0}：{1}	The site returned HTTP {0}: {1}
+章节关键字（逗号分隔，可空）	Chapter keywords (comma-separated, optional)
+端口必须在 0-65535 之间	Port must be between 0 and 65535
+端口必须在 1-65535 之间	Port must be between 1 and 65535
+端口映射已删除	Port mapping deleted
+端口映射已添加	Port mapping added
+第 {0} 个镜像尚未探测，先试它	Mirror {0} has not been probed yet; trying it first
+第 {0} 次重试：{1}	Retry #{0}: {1}
+第 {0} 项	Item {0}
+等待 {0:yyyy-MM-dd HH:mm}	Waiting until {0:yyyy-MM-dd HH:mm}
+等待下次判定	Waiting for the next evaluation
+等待数据	Waiting for data
+策略估算	Policy estimate
+签名密钥	Signing key
+简中+英文	Simplified Chinese + English
+简体中文	Simplified Chinese
+粘贴	Paste
+粘贴 {0} 的 API Key	Paste the API key for {0}
+粘贴网页 URL（http/https），抓取页面中的链接	Paste a page URL (http/https) to grab links from the page
+系统 DNS	System DNS
+系统 curl.exe 不可用	System curl.exe unavailable
+系统代理已启用但没有代理服务器	System proxy is enabled but no proxy server is set
+系统代理求值超过 {0:0} 秒，本次按直连处理	System proxy evaluation exceeded {0:0} seconds; treated as direct this time
+系统代理：	System proxy:
+系统使用 PAC / 自动检测，无法静态填入手动代理；请把模式设为「使用系统代理」。	The system uses PAC / auto-detection; a static manual proxy cannot be filled in. Set the mode to "Use system proxy".
+系统文本缩放当前值：{0:0}%；	Current system text scaling: {0:0}%;
+系统未启用代理（直连）	The system has no proxy enabled (direct)
+系统没有可用的静态代理，请先在 Windows「Internet 选项」里配置。	The system has no static proxy available; configure one in Windows "Internet Options" first.
+系统默认路由（由操作系统选网卡）	System default route (the OS picks the adapter)
+纯色（Solid）	Solid
+纯色（Solid，省电）	Solid (power saving)
+线程数：{0}	Thread count: {0}
+线程池：工作线程 {0}，	Thread pool: {0} worker threads,
+经典（Classic）	Classic
+绑定的是一次连接的源地址：多段/单流/流式引擎、aria2（--interface）、curl（--interface）、	The binding is the source address of one connection: the segmented/single-stream/streaming engines, aria2 (--interface), curl (--interface),
+绑定：127.0.0.1:17801（仅回环，校验 Host 防 DNS rebinding）	Binding: 127.0.0.1:17801 (loopback only, Host checked to prevent DNS rebinding)
+结束序号（0=末尾）	End index (0 = end)
+绕过列表	Bypass list
+继续	Resume
+继续全部	Resume all
+继续：{0}	Resume: {0}
+编辑\n	Edit\n
+缺失键会回退英文基线；翻译文件与 macOS 共享同一份 manifest.tsv。	Missing keys fall back to the English baseline; translation files share manifest.tsv with macOS.
+缺少 URL	Missing URL
+缺少 jsonrpc="2.0" 或 method	Missing jsonrpc="2.0" or method
+缺少 manifest.json	manifest.json missing
+缺少 url	Missing url
+缺少参数 key	Missing argument key
+缺少参数 language	Missing argument language
+缺少可下载段：args.segments 必须是非空数组	No downloadable segments: args.segments must be a non-empty array
+缺少合法 id	Missing a valid id
+缺少合法 url	Missing a valid url
+缺少合法任务 id（GUID）	Missing a valid task id (GUID)
+缺少文件序号	Missing file index
+网关拒绝删除（映射可能已过期）	The gateway refused the deletion (the mapping may have expired)
+网关端口：127.0.0.1:17801（Bearer 令牌）	Gateway port: 127.0.0.1:17801 (Bearer token)
+网关：{0}	Gateway: {0}
+网盘解锁（Debrid）	Debrid unlock
+网络、空闲限速与每小时配额已保存并生效	Network, idle speed limit, and hourly quota saved and applied
+网络与限速	Network and speed limits
+网络已恢复	Network restored
+网络已恢复：继续 {0} 个任务	Network restored: resuming {0} tasks
+网络已断开：已自动暂停 {0} 个任务	Network lost: auto-paused {0} tasks
+网络恢复，继续 {0} 个任务	Network back; resuming {0} tasks
+网络断开，自动暂停 {0} 个任务	Network lost; auto-pausing {0} tasks
+网络正常	Network normal
+网络离线	Network offline
+网络请求失败（{0}）：{1}	Network request failed ({0}): {1}
+网页中没有解析到链接。	No links parsed from the page.
+网页解析到 {0} 个链接，新增 {1} 个，共 {2} 个。	Parsed {0} links from the page; {1} new, {2} total.
+翡翠（Emerald）	Emerald
+自动化检查失败	Automation check failed
+自动回落 Atom，只提示版本并打开发布页。安装前校验资产 SHA-256，校验失败即取消。	Automatically falls back to Atom, only announcing the version and opening the release page. Asset SHA-256 is verified before install; failure cancels it.
+自动归档失败	Auto-filing failed
+自动归档目录：{0} → {1}	Auto-filing directory: {0} → {1}
+自动归档：{0} → {1}	Auto-filed: {0} → {1}
+自动检测（WPAD）已启用	Auto-detect (WPAD) enabled
+自动添加发现的链接（关闭时仅弹托盘提示）	Auto-add discovered links (when off, only a tray balloon shows)
+自动解压会把归档解压到同名子目录（例如 pack.7z → pack\）；失败只记日志，不影响任务状态。	Auto-extract unpacks the archive into a subdirectory named after it (e.g. pack.7z → pack\); failures are only logged and do not affect task status.
+自动解压失败：{0}：{1}	Auto-extract failed: {0}: {1}
+自动解压完成：{0} → {1}（{2} 个文件）	Auto-extract finished: {0} → {1} ({2} files)
+自动识别文本里的 HTTP/HTTPS、FTP、magnet 与 ed2k 链接。	Auto-detect HTTP/HTTPS, FTP, magnet, and ed2k links in text.
+自动重命名（追加 (n)）	Auto-rename (append (n))
+自动重试已关闭	Auto-retry disabled
+自动重试已开启：最多 {0} 次，每次间隔 {1} 秒	Auto-retry enabled: up to {0} times with {1}-second intervals
+自定义 DNS 解析 {0} 失败，且已关闭系统 DNS 回退：{1}	Custom DNS resolution of {0} failed with system DNS fallback disabled: {1}
+自定义 DNS 解析 {0} 失败，且已关闭系统 DNS 回退：{1} 刚刚解析失败（负缓存）	Custom DNS resolution of {0} failed with system DNS fallback disabled: {1} just failed (negative cache)
+自定义 DNS 解析 {0} 失败，回退系统解析：{1}	Custom DNS resolution of {0} failed; falling back to system resolution: {1}
+自定义 DNS：{0} 的 AAAA 查询无结果（{1}）	Custom DNS: no AAAA results for {0} ({1})
+自定义 JSON 更新源	Custom JSON update feed
+自定义 PAC 脚本（按 URL 求值）	Custom PAC script (evaluated per URL)
+自定义…	Custom…
+自定义全局限速	Custom global speed limit
+自定义更新源已保存	Custom update feed saved
+自定义更新源已清空	Custom update feed cleared
+自定义（Custom）	Custom
+自更新在替换前会把当前可执行文件备份为 .bak；回滚优先直接覆盖，正在运行时改为等待本进程退出的回滚脚本。	Self-update backs up the current executable as .bak before replacing; rollback prefers direct overwrite, switching to a rollback script that waits for this process to exit when running.
+自检	Self-test
+自检中…	Self-testing…
+自检失败：{0}	Self-test failed: {0}
+自检成功：{0} 使用本地端点 {1}（{2:0} ms）	Self-test passed: {0} using local endpoint {1} ({2:0} ms)
+自测失败：exitCode={0}，stdout={1}，stderr={2}	Self-test failed: exitCode={0}, stdout={1}, stderr={2}
+自签证书首次访问时浏览器会警告「不安全」，这是预期的：接受后即受指纹保护。	The browser warns "not secure" on first visit to the self-signed certificate; that is expected. After accepting, the connection is protected by fingerprint pinning.
+自适应	Adaptive
+若被精简移除，请安装 curl 或将其目录加入 PATH，缺失时不会伪造下载结果。	If stripped from the system, install curl or add its directory to PATH; without it no fake download results are produced.
+范围（gallery-dl --range 语法，如 1-30；可空）	Range (gallery-dl --range syntax, e.g. 1-30; optional)
+获取失败：	Fetch failed:
+菜单依次为：文件、编辑、查看、任务、帮助。	The menus are, in order: File, Edit, View, Tasks, Help.
+补充连接探测未测镜像	Probe untested mirrors with supplementary connections
+覆盖已有文件	Overwrite existing files
+规则按优先级匹配完整 URL 或主机名；命中即覆盖全局代理，回环地址永远直连。规则保存在 proxy-rules.json。	Rules match full URLs or host names by priority; a hit overrides the global proxy, and loopback addresses always go direct. Rules are saved in proxy-rules.json.
+规则需要匹配模式（域名或 URL，支持 * 与 ?）。	A rule needs a match pattern (domain or URL; * and ? supported).
+视频	Videos
+视频选项下载	Video options download
+视频选项任务已添加（直播录制模式）	Video options task added (live recording mode)
+视频选项：地址为空	Video options: URL is empty
+视频页中没有可下载的媒体	No downloadable media on the video page
+视频页地址（走 yt-dlp 引擎）	Video page URL (yt-dlp engine)
+解压 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。	Extracting 7z/rar or encrypted archives requires 7z (7z.exe / 7za / 7z), which was not found; install it and add to PATH.
+解压到同名子目录	Extract to a subdirectory named after the archive
+解压到（留空 = 下载目录\ZIP 名）	Extract to (empty = download directory\ZIP name)
+解压失败：	Extraction failed:
+解压归档（含 Zip Slip 防护）并返回落盘文件列表	Extract an archive (with Zip Slip protection) and return the list of written files
+解密口令	Decryption passphrase
+解密失败	Decryption failed
+解析 DASH SegmentBase（sidx 盒真实字节解析），返回 init + 各 media 段字节区间	Parse a DASH SegmentBase (real byte-level sidx box parsing), returning init + byte ranges of each media segment
+解析 DASH SegmentList（Initialization/SegmentURL），返回 init + media 段 URL 序列	Parse a DASH SegmentList (Initialization/SegmentURL), returning init + the URL sequence of media segments
+解析 GitHub release JSON 或 releases.atom（离线自测）	Parse GitHub release JSON or releases.atom (offline self-test)
+解析 ed2k:// 文件链接为名称、大小与哈希	Parse an ed2k:// file link into name, size, and hash
+解析 m3u/m3u8、pls、xspf 播放列表为条目列表	Parse m3u/m3u8, pls, and xspf playlists into an entry list
+解析列表	Parse list
+解析失败：	Parsing failed:
+解析按任务代理（direct/继承/URL/host:port）到 aria2 选项值与全局代理	Resolve the per-task proxy (direct/inherit/URL/host:port) into aria2 option values and the global proxy
+解析结果为空	Parse result is empty
+解析结果缓存 5 分钟；回退开启时，自定义 DNS 解析失败会自动改用系统解析，不会让下载直接失败。	Parse results are cached for 5 minutes; with fallback on, custom DNS failures switch to system resolution automatically so downloads do not fail outright.
+解码 data: URI（base64 或百分号编码）并落盘	Decode a data: URI (base64 or percent-encoded) and write to disk
+解码 thunder / flashget / qqdl 专用链，直通 magnet 与普通 URL	Decode thunder / flashget / qqdl proprietary links, passing through magnets and plain URLs
+触发点：任务完成、任务失败、全部队列完成、应用启动；每个事件可单独关闭（关闭后回退系统提示音）；播放失败会自动回退系统提示音。	Triggers: task finished, task failed, all queues finished, app launch; each event can be disabled individually (falling back to the system sound); playback failure also falls back to the system sound.
+计划中存在相对 URL 且未提供可解析的 baseUrl	The plan contains relative URLs and no resolvable baseUrl was provided
+计算失败：{0}	Computation failed: {0}
+计算完成 · {0}	Computation finished · {0}
+计算文件摘要（crc32/sha256/sha1/md5/sha384/sha512），返回十六进制与 base64	Compute file digests (crc32/sha256/sha1/md5/sha384/sha512), returning hex and base64
+订阅地址	Feed URL
+订阅源不是有效 XML：	The feed is not valid XML:
+订阅源列表	Feed list
+订阅源每 15 分钟自动轮询；新条目按标题正则过滤后入队，任务备注标记 RSS 来源。	Feeds are polled automatically every 15 minutes; new entries pass the title regex filter and queue up, with the task note tagged with the RSS source.
+记录	Records
+设备已不在列表中	The device is no longer in the list
+设置失败：{0}	Setting failed: {0}
+证书指纹：{0}	Certificate fingerprint: {0}
+识别 http/https/ftp/sftp/magnet 链接；主窗口关闭时监听随之停止。	Detects http/https/ftp/sftp/magnet links; monitoring stops when the main window closes.
+识别为 FTP 下载。	Recognized as an FTP download.
+识别为 ed2k 链接 · 文件名由链接携带。	Recognized as an ed2k link · the file name is carried by the link.
+识别为 {0} · 保存为 {1}	Recognized as {0} · saving as {1}
+识别为 磁力链接 · 任务名会在拿到元数据后确定。	Recognized as a magnet · the task name is decided after metadata arrives.
+该任务不是种子 / Magnet	This task is not a torrent / magnet
+该引擎不提供分段数据（单路或外部进程传输）	This engine provides no segment data (single-stream or external-process transfer)
+该站点已被用户规则排除接管	The site has been excluded from interception by user rules
+该站点已被用户规则排除接管（excludedSites）	The site has been excluded from interception by user rules (excludedSites)
+该账户当前没有任何种子 / transfer。	The account currently has no torrents / transfers.
+语言码（逗号分隔，如 zh-Hans,en）	Language codes (comma-separated, e.g. zh-Hans,en)
+请传 json 或 atom	Pass json or atom
+请先勾选至少一个文件。	Check at least one file first.
+请先在列表中选择一个订阅源。	Select a feed in the list first.
+请先选择一个任务	Select a task first
+请先选择一个任务。	Select a task first.
+请勾选至少一个支持的条目。	Check at least one supported entry.
+请把全局代理改成 HTTP，或为该任务单独设置 direct。	Change the global proxy to HTTP, or set this task's proxy to direct individually.
+请提供 request 或 method	Provide request or method
+请求 {0} 超时	Request {0} timed out
+请求休眠失败：{0}	Requesting sleep failed: {0}
+请求体必须是 JSON 对象	The request body must be a JSON object
+请求体签名放在 X-Siphon-Signature: sha256=<hex>。	The request body signature goes in X-Siphon-Signature: sha256=<hex>.
+请求必须是 JSON 对象	The request must be a JSON object
+请求睡眠失败：{0}	Requesting sleep failed: {0}
+请至少填写一个参数。	Fill in at least one argument.
+请输入合法的 http/https 地址。	Enter a valid http/https address.
+请输入域名。	Enter a domain.
+请输入有效的 http/https 网页地址。	Enter a valid http/https page address.
+请通过 indexRange 显式指定索引字节区间	Specify the index byte range explicitly via indexRange
+读取 debrid-keys.json 失败（请检查 JSON 格式）：{0}	Failed to read debrid-keys.json (check the JSON format): {0}
+读取 proxy-rules.json 失败：	Failed to read proxy-rules.json:
+读取代理规则失败：{0}	Failed to read proxy rules: {0}
+读取健康度失败：	Failed to read health:
+读取失败：	Read failed:
+读取归档目录失败：{0}	Failed to read the archive directory: {0}
+读取或设置更新来源（github / feed / disabled）与自定义 feed URL	Read or set the update channel (github / feed / disabled) and the custom feed URL
+读取插件失败：{0}	Failed to read plugins: {0}
+读取更新历史失败：	Failed to read update history:
+读取更新历史失败：{0}	Failed to read update history: {0}
+读取更新源失败：HTTP {0}	Failed to read the update feed: HTTP {0}
+调度器	Scheduler
+调度器已关闭，队列状态保持不变	The scheduler is off; queue state unchanged
+调度器设置已保存	Scheduler settings saved
+调度器：一次性启动（{0:yyyy-MM-dd HH:mm}）	Scheduler: one-shot start ({0:yyyy-MM-dd HH:mm})
+调度器：启动时启动队列	Scheduler: start the queue at launch
+调度器：离开运行窗口，停止队列	Scheduler: left the run window; stopping the queue
+调度器：进入运行窗口 {0:hh\:mm}–{1:hh\:mm}	Scheduler: entered the run window {0:hh\:mm}–{1:hh\:mm}
+调度模式	Schedule mode
+调用方显式指定段数	The caller specifies the segment count explicitly
+调用系统 curl.exe 下载（ftp/sftp/smb/rtsp/gopher/ldap 等协议族），返回字节数与退出码	Download via system curl.exe (ftp/sftp/smb/rtsp/gopher/ldap protocol families), returning bytes and exit code
+资产	Assets
+起始序号	Start index
+超时 {0:0.#}s：{1}	Timeout {0:0.#}s: {1}
+超时 {0}s：{1}	Timeout {0}s: {1}
+超限后只暂停该队列的任务，其他队列照常下载；整点自动恢复。	After exceeding the limit only this queue's tasks pause while other queues keep downloading; auto-resume at the next hour.
+跟随全局	Follow global
+跟随系统动态字号（Windows 设置 → 辅助功能 → 文本大小）	Follow system dynamic font size (Windows Settings → Accessibility → Text size)
+路径不存在：{0}	Path does not exist: {0}
+路径与上级目录都不存在：{0}	Neither the path nor its parent exists: {0}
+路径为空	Path is empty
+路径含 cmd 脚本不支持的字符，已拒绝生成自替换脚本：{0}	The path contains characters unsupported by cmd scripts; refused to generate the self-replacement script: {0}
+跳过已存在目标	Skip existing targets
+软件	Software
+过滤…	Filter…
+过滤后 {0} / {1} 个链接。	After filtering: {0} / {1} links.
+过滤（URL 含此关键字才显示）	Filter (only URLs containing this keyword are shown)
+过滤：{0}	Filter: {0}
+运营商内网	Carrier intranet
+运行 RFC 1320 MD4 标准向量自校验	Run RFC 1320 MD4 standard-vector self-verification
+运行 scp / rsync / nfs / afp 传输（外部工具必须可用）	Run scp / rsync / nfs / afp transfers (external tools must be available)
+运行中	Running
+运行中：{0}	Running: {0}
+运行外部进程（异步收集输出、超时整树回收、可选 Job Object 兜底）并返回退出码	Run an external process (async output collection, whole-tree timeout cleanup, optional Job Object fallback) and return the exit code
+运行环境：{0} · .NET {1}	Runtime: {0} · .NET {1}
+运行窗口 {0:hh\:mm}–{1:hh\:mm}	Run window {0:hh\:mm}–{1:hh\:mm}
+还没有保存任何站点登录。	No site logins saved yet.
+还没有可预览的数据（任务未开始，或文件已被移动）	No data to preview yet (the task has not started, or the file has been moved)
+还没有已配对设备。	No paired devices yet.
+还没有真实传输记录。任务下载成功或失败后，这里会出现按主机聚合的速度与错误率。	No real transfer records yet. After tasks succeed or fail, per-host aggregated speed and error rates appear here.
+还没有自动更新记录。手动覆盖安装不会写入这里；只有通过「下载并安装」完成的自更新会留下备份与可回滚记录。	No auto-update records yet. Manual overwrite installs are not logged here; only self-updates completed via "Download and install" leave backups and rollback records.
+还没有自定义分类；主窗口导航会按这里的配置动态生成。	No custom categories yet; the main window navigation is generated dynamically from this configuration.
+还没有规则；未命中的主机走上面的全局模式。	No rules yet; hosts without a match follow the global mode above.
+这是文件夹，无法在应用内预览。	This is a folder; in-app preview is not available.
+这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。	This decides which downloads are handed to Siphon automatically. Changes apply immediately; no browser restart needed.
+进程通道自测：cmd /c echo，验证输出收集与退出码	Process channel self-test: cmd /c echo verifying output collection and exit code
+进程：{0} (PID {1})	Process: {0} (PID {1})
+远程 ZIP	Remote ZIP
+远程控制	Remote control
+远程控制台与本地 REST 共用同一套任务操作，不额外开放端口。	The remote console shares the same task operations as the local REST API; no extra port is opened.
+远程控制失败：{0}	Remote control failed: {0}
+远程控制已停止	Remote control stopped
+远程控制已启动：{0}	Remote control started: {0}
+远端控制证书无法加载（{0}）：{1}	The remote-control certificate could not be loaded ({0}): {1}
+远端资源在续传过程中发生变化，已丢弃缓存，请重试任务	The remote resource changed during resume; cache discarded, please retry the task
+远端资源已变化（If-Range 未匹配），需清空续传记录后重新分段	The remote resource changed (If-Range mismatch); resume records must be cleared and re-segmented
+连接	Connections
+连接 / 做种数	Connections / seeds
+连接 eD2K 服务器并完成登录握手（不下载文件），用于验证服务器协议路径	Connect to an eD2K server and complete the login handshake (no files downloaded); validates the server protocol path
+连接提前结束：{0}/{1} 字节	Connection ended early: {0}/{1} bytes
+连接数 / 做种数	Connections / seeds
+退出 Siphon	Quit Siphon
+退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败	Exit codes: 0 success / 1 usage error / 2 not found / 3 server refused / 4 auth failed
+送入回收站	Move to Recycle Bin
+选择…	Select…
+逐项校验归档完整性（zip CRC / 7z t）	Verify archive integrity entry by entry (zip CRC / 7z t)
+通过 DoH 或 DoT 查询 A / AAAA 记录	Query A / AAAA records via DoH or DoT
+通过 NAT-PMP 或 UPnP 添加端口映射（无路由器时明确失败）	Add a port mapping via NAT-PMP or UPnP (fails clearly with no router)
+通过 Node.js 子进程调用插件方法（JSON-RPC over stdio）	Call plugin methods via a Node.js child process (JSON-RPC over stdio)
+速度上限	Speed cap
+速率必须为正数	The rate must be positive
+配对码已过期，点「重新生成配对码」。	The pairing code expired; click "Regenerate pairing code".
+配对码（5 分钟内有效）：{0}	Pairing code (valid for 5 minutes): {0}
+配置值「{0}」无法解析成本机地址，已回落到系统默认路由	The configured value "{0}" could not be parsed into a local address; falling back to the system default route
+配置文件：{0}	Config file: {0}
+配置的 {0} 路径不存在：{1}。请在选项 → 高级中修正，或清空后使用 PATH 查找。	The configured {0} path does not exist: {1}. Fix it in Options → Advanced, or clear it to search PATH.
+配额重置，恢复 {0} 个此前被配额暂停的任务	Quota reset; resuming {0} tasks previously paused by the quota
+重建归档失败：{0}	Failed to rebuild the archive: {0}
+重新加载插件	Reload plugins
+重新探测	Re-probe
+重新注册浏览器接管	Re-register browser interception
+重新生成令牌	Regenerate token
+重新生成配对码	Regenerate pairing code
+重置全部	Reset all
+重置列布局	Reset column layout
+重试设置已保存并生效	Retry settings saved and applied
+重试间隔（秒）	Retry interval (seconds)
+链接	Links
+链路本地	Link-local
+错误	Error
+错误：	Error:
+错误：{0}	Error: {0}
+镜像 {0} 在 {1}s 内未完成	Mirror {0} did not finish within {1}s
+镜像下载成功：{0}（第 {1}/{2} 个候选，{3:0.0}s）	Mirror download succeeded: {0} (candidate {1}/{2}, {3:0.0}s)
+镜像久未复测，重新采样速度	The mirror has not been re-probed for a while; re-sampling speed
+队列 {0}	Queue {0}
+队列 {0}（第 {1} 层）	Queue {0} (level {1})
+队列「{0}」每小时配额已用尽（{1} / 	Hourly quota for queue "{0}" exhausted ({1} /
+队列「{0}」策略已保存：{1}{2}	Policy for queue "{0}" saved: {1}{2}
+队列「{0}」策略已清除，恢复 {1} 个任务	Policy for queue "{0}" cleared; {1} tasks resumed
+队列「{0}」配额「{1}」无法识别，示例：1G / 500M / 0	The quota "{1}" for queue "{0}" is unrecognized; examples: 1G / 500M / 0
+队列「{0}」配额已关闭，恢复 {1} 个任务	The quota for queue "{0}" is off; {1} tasks resumed
+队列列表已刷新	Queue list refreshed
+队列名，可省略	Queue name, optional
+队列层级里有 {0} 条关系成环或自指，已移除	{0} queue-hierarchy relations form cycles or self-references and have been removed
+队列已停止	Queue stopped
+队列已停止（手动）	Queue stopped (manual)
+队列已启动	Queue started
+队列已启动（手动）	Queue started (manual)
+队列开关立即启停全部排队任务；每个队列可设父队列（层级）、并发模式、上限、时段窗口与独立每小时配额（C3/G05/G06）。	The queue switch starts/stops all queued tasks immediately; each queue can have a parent queue (hierarchy), concurrency mode, cap, time window, and its own hourly quota (C3/G05/G06).
+队列运行中	Queue running
+队列配额用量（本小时）	Queue quota usage (this hour)
+队列配额重置，恢复 {0} 个此前被队列配额暂停的任务	Queue quota reset; resuming {0} tasks previously paused by the queue quota
+附加请求头	Extra request headers
+限速 1 MB/s	Limit 1 MB/s
+限速 256 KB/s	Limit 256 KB/s
+限速 {0}/s	Limit {0}/s
+限速会同时作用于原生 HTTP 引擎与 aria2（changeGlobalOption）。	The speed limit applies to both the native HTTP engine and aria2 (changeGlobalOption).
+隐藏主窗口 (Ctrl+Alt+S)	Hide the main window (Ctrl+Alt+S)
+隐藏令牌	Hide token
+需要 Node.js：找不到 node 时加载会报错而不是静默跳过。	Requires Node.js: loading errors out when node is missing instead of silently skipping.
+需要 ftp/ftps 目录地址	An ftp/ftps directory URL is required
+需要 html，或 http(s) 的 url	Either html, or a url with http(s) is required
+需要 http/https 目录地址	An http/https directory URL is required
+需要 manifestXml 或 url 之一	Either manifestXml or url is required
+需要 url 或 token 参数	Either the url or token argument is required
+需要连接运行中的应用（rss 检查会真实入队）	Requires a connection to the running app (rss checks really enqueue)
+静态代理：{0}	Static proxy: {0}
+非 BT 任务没有 Peers / Trackers / 分片数据。	Non-BT tasks have no peers / trackers / piece data.
+非 Windows 平台无法读取注册表	The registry cannot be read on non-Windows platforms
+非「系统 DNS」时，下载引擎在建立 TCP 前先按 DoH/DoT 解析 A/AAAA，再连 IP。	When not on "system DNS", download engines resolve A/AAAA via DoH/DoT before opening TCP, then connect to the IP.
+非法校验值：{0}（{1} 需要 {2} 位十六进制）	Illegal checksum value: {0} ({1} requires {2} hex characters)
+音乐	Music
+音视频	Audio and video
+音频	Audio
+顺序	Sequential
+顺序下载按分片顺序连续落盘，边下边看更流畅；对机械硬盘可能略微增加碎片。	Sequential download writes segments contiguously, making stream-while-downloading smoother; on HDDs it may slightly increase fragmentation.
+顺序模式一次只放行一个任务；最大并发为 0 时跟随全局单任务数。时段留空表示不限制，支持跨午夜（如 22:00–06:00）。	Sequential mode releases one task at a time; with max concurrency 0 it follows the global single-task count. An empty window means no limit, and it may cross midnight (e.g. 22:00–06:00).
+预期 {0} 字节，实际 {1} 字节	Expected {0} bytes, got {1} bytes
+预览失败：{0}	Preview failed: {0}
+预览文件不存在	The preview file does not exist
+预览服务已启动：{0}（完成前播放的是已下载部分）	Preview service started: {0} (before completion, only the downloaded portion plays)
+预览服务无法在 127.0.0.1:{0} 启动：{1}	The preview service could not start on 127.0.0.1:{0}: {1}
+预设校验和为 SHA-384，本对话框暂未计算该算法。	The preset checksum is SHA-384, which this dialog does not compute yet.
+验证文件签名（signtool verify /pa，NuGet 包可退回 dotnet nuget verify）	Verify a file signature (signtool verify /pa; NuGet packages may fall back to dotnet nuget verify)
+验证更新源 Ed25519 签名（version\nsha256\nurl）	Verify the update feed Ed25519 signature (version\nsha256\nurl)
+默认	Default
+默认下载目录	Default download directory
+默认从 {0} 的 Releases 取最新版本；REST 接口限流（60 次/小时）时	By default the latest version is taken from {0} Releases; when the REST API is rate-limited (60 per hour)
+（休眠恢复补判定）	(catch-up evaluation after hibernate resume)
+（匿名配额可能已用完，可设置 SIPHON_GITHUB_TOKEN）	(anonymous quota may be exhausted; set SIPHON_GITHUB_TOKEN)
+（原生引擎逐请求附带，aria2 任务通过 http-user / http-passwd 下发）。	(attached per request by the native engine; aria2 tasks receive it via http-user / http-passwd).
+（已用尽，已暂停）	(exhausted, paused)
+（已用尽，本队列已暂停）	(exhausted, this queue is paused)
+（归一化 {0}）	(normalized {0})
+（文件 {0} + 最小保留 {1}）	(files {0} + minimum reserved {1})
+（无密码）	(no password)
+（未知策略 '{0}'，按 warn 处理）	(unknown policy '{0}', treated as warn)
+（超时 {0}s 或速率 < {1} B/s），判定链路不可用	(timeout {0}s or rate < {1} B/s); link deemed unavailable
+（顶层）	(top level)
+），其余链接并入镜像	), remaining links merged as mirrors
+，{0} 个失败：{1}	, {0} failed: {1}
+，{0} 个带 SHA-256 校验	, {0} with SHA-256 verification
+，{0} 字节	, {0} bytes
+，另有 {0} 个候选	, plus {0} more candidates
+，回环	, loopback
+，平均 {0}/s {1}	, average {0}/s {1}
+，未连接	, not connected
+，部分处于冷却	, some cooling down
+，配额 {0}/小时	, quota {0}/hour
+，错误率 {0:0.0}%	, error rate {0:0.0}%
+；单连接起步、渐进加连（E3）	; start with one connection and ramp up (E3)
+；绕过：{0}	; bypass: {0}
+ · 带字幕	 · with subtitles
+ · 章节	 · chapters
+ 已禁用	 disabled
+ 等	 etc.
+ 解析 · {0} · 	resolution · {0} ·
+(未命名)	(unnamed)
+Debrid 解锁成功（{0}）：{1} → {2}	Debrid unlock succeeded ({0}): {1} → {2}
+PAC 不支持对 {0} 调用 .{1}()	PAC does not support calling .{1}() on {0}
+RightToLeft（从右到左）	RightToLeft
+gofile：contents API 无 data	gofile: the contents API response has no data
+gofile：contents API 返回 {0}	gofile: the contents API returned {0}
+pywal 缺少 special.background	pywal is missing special.background
+{0} {1}  ·  已入队 {2}	{0} {1}  ·  {2} queued
+… 文件较大，仅显示前 {0} KB。	… The file is large; only the first {0} KB is shown.
+「{0}」已{1}。	"{0}" is now {1}.
+上次冻结 {0}	Last freeze {0}
+下一次：{0}	Next: {0}
+下载目录：{0}	Download directory: {0}
+不内置 curl-impersonate：借本机 yt-dlp 的 curl_cffi 桥接（--impersonate）做一次性反爬重试，与 macOS 同决策	curl-impersonate is not bundled; a one-shot anti-bot retry borrows the local yt-dlp curl_cffi bridge (--impersonate), same decision as macOS
+代理服务器：{0}	Proxy server: {0}
+任务已创建：{0}（{1}，{2}）	Task created: {0} ({1}, {2})
+休眠	Hibernate
+停用	disabled
+免费	Free
+全局限速已设为 {0}/s	Global speed limit set to {0}/s
+全部 {0} 个镜像均失败。{1}	All {0} mirrors failed. {1}
+共 {0} 项{1}。	{0} entries in total{1}.
+剪贴板监听已开启：发现链接将弹托盘提示	Clipboard monitoring on: discovered links show a tray balloon
+剪贴板监听已开启：发现链接将自动添加	Clipboard monitoring on: discovered links are added automatically
+否	No
+将任务“{0}”从列表移除，并把已下载内容送入回收站。	Remove the task "{0}" from the list and move its downloaded content to the Recycle Bin.
+尚未填写 {0} 的 API key（请传 apiKey 或写入 {1}）	The API key for {0} is not set (pass apiKey or write it to {1})
+已保存自定义分类：{0}（{1}）	Custom category saved: {0} ({1})
+已取消全局限速	Global speed limit removed
+已完成 {0} 个任务：{1}	{0} tasks finished: {1}
+已恢复系统默认路由	Restored to the system default route
+已排队	queued
+已注册浏览器：{0}	Registered browsers: {0}
+已添加：{0} → {1}	Added: {0} → {1}
+已绑定出站地址 {0}	Outbound address bound: {0}
+已限速到 {0}	Speed limited to {0}
+已随扩展预授权	pre-authorized with the extension
+应用完成动作	Apply completion action
+应用常规设置	Apply general settings
+应用热键	Apply hotkey
+应用限速	Apply speed limit
+开始下载（引擎 {0}，第 {1} 次尝试）	Download started (engine {0}, attempt {1})
+引擎：{0}	Engine: {0}
+当前生效限速：{0}	Effective speed limit: {0}
+当前语言 {0} · 布局方向 {1} · 目录 {2} 个	Current language {0} · layout direction {1} · {2} catalogs
+待定	pending
+所有镜像均失败：{0}	All mirrors failed: {0}
+插件「{0}」不存在（先确认 %LOCALAPPDATA%\Siphon\plugins 下有该目录）	The plugin "{0}" does not exist (check the directory under %LOCALAPPDATA%\Siphon\plugins)
+插件「{0}」已{1}	Plugin "{0}" is now {1}
+数据目录：{0}	Data directory: {0}
+无	None
+无地址	no address
+是	Yes
+最近错误：{0}	Last error: {0}
+未安装	not installed
+未找到符合版本形态的发布	no release matching the expected version shape
+未标注方案	scheme unspecified
+未知 Debrid 服务提供商：{0}（可选：{1}）	Unknown debrid provider: {0} (available: {1})
+未知功能：{0}（可用：{1}）	Unknown capability: {0} (available: {1})
+未触发	inactive
+未预授权，请点「重新注册浏览器接管」	not pre-authorized; click "Re-register browser interception"
+本地接口 127.0.0.1:{0} · MCP{1}	Local API 127.0.0.1:{0} · MCP{1}
+本地接口：http://127.0.0.1:{0}	Local API: http://127.0.0.1:{0}
+测试失败：{0}{1}	Test failed: {0}{1}
+浏览器接管：已同步扩展目录（{0}）	Browser interception: extension directory synced ({0})
+版本查询失败：{0}	Version query failed: {0}
+状态：{0}	State: {0}
+界面语言已切换：{0}	UI language switched: {0}
+界面语言：{0}	UI language: {0}
+目标被 SSRF 防护拒绝 · 	target rejected by SSRF protection ·
+睡眠	Sleep
+磁力已通过 {0} 解锁为直链（{1}，	Magnet unlocked to direct links via {0} ({1},
+空闲 {0:0} 秒 · 空闲降速：{1} · 	Idle {0:0}s · idle throttle: {1} ·
+绕过列表：{0}	Bypass list: {0}
+网站访问：{0}	Site access: {0}
+自动检测（WPAD）：{0}	Auto-detect (WPAD): {0}
+视频选项任务已添加（{0}{1}{2}）	Video options task added ({0}{1}{2})
+调度器：{0}	Scheduler: {0}
+账户 {0} · {1}	Account {0} · {1}
+配对码无效、已过期或尝试次数过多	Pairing code invalid, expired, or too many attempts
+队列：{0}	Queue: {0}
+（便携模式：数据随程序目录走，整目录拷走即迁移）	(portable mode: data lives next to the program; copy the whole folder to migrate)
+（已截断到 {0}）	(truncated to {0})

@@ -51,14 +51,14 @@ public sealed class ProcessRunner : IDisposable
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start())
         {
-            throw new InvalidOperationException($"无法启动进程：{startInfo.FileName}");
+            throw new InvalidOperationException(L10n.T("无法启动进程：{0}", startInfo.FileName));
         }
 
         var jobKilled = false;
         if (_jobHandle != IntPtr.Zero && !AssignProcessToJobObject(_jobHandle, process.Handle))
         {
             // 分配失败（例如宿主自身在受限作业里）时退化为普通进程树 Kill。
-            SiphonLog.Warn("AssignProcessToJobObject 失败，Job Object 兜底回收不可用");
+            SiphonLog.Warn(L10n.T("AssignProcessToJobObject 失败，Job Object 兜底回收不可用"));
         }
 
         var stdout = new StringBuilder();
@@ -277,14 +277,14 @@ public sealed class ProcessRunner : IDisposable
 public sealed class ProcessRunService : IFeatureService
 {
     public string Name => "proc-run";
-    public string Description => "运行外部进程（异步收集输出、超时整树回收、可选 Job Object 兜底）并返回退出码";
+    public string Description => L10n.T("运行外部进程（异步收集输出、超时整树回收、可选 Job Object 兜底）并返回退出码");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var file = FeatureResult.String(args, "file");
         if (string.IsNullOrWhiteSpace(file))
         {
-            return FeatureResult.Fail("file 不能为空");
+            return FeatureResult.Fail(L10n.T("file 不能为空"));
         }
 
         var arguments = new List<string>();
@@ -332,7 +332,7 @@ public sealed class ProcessEchoService : IFeatureService
     public const string EchoToken = "siphon-ok";
 
     public string Name => "proc-echo";
-    public string Description => "进程通道自测：cmd /c echo，验证输出收集与退出码";
+    public string Description => L10n.T("进程通道自测：cmd /c echo，验证输出收集与退出码");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -350,7 +350,7 @@ public sealed class ProcessEchoService : IFeatureService
             if (result.ExitCode != 0 || !contains)
             {
                 return FeatureResult.Fail(
-                    $"自测失败：exitCode={result.ExitCode}，stdout={result.StdOut.Trim()}，stderr={result.StdErr.Trim()}");
+                    L10n.T("自测失败：exitCode={0}，stdout={1}，stderr={2}", result.ExitCode, result.StdOut.Trim(), result.StdErr.Trim()));
             }
 
             return FeatureResult.Ok(node =>

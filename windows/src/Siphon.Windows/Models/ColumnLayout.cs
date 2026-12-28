@@ -26,6 +26,8 @@ public sealed class ColumnLayout : INotifyPropertyChanged
     private readonly bool[] _visible = Enumerable.Repeat(true, ColumnCount).ToArray();
     private int[] _order = Enumerable.Range(0, ColumnCount).ToArray();
     private readonly int[] _positionOf = Enumerable.Range(0, ColumnCount).ToArray();
+    /// <summary>A2/A3：每列过滤文本（逻辑列索引 → 过滤串），随 ui-state.json 持久化。</summary>
+    private readonly string[] _filters = new string[ColumnCount];
 
     public ColumnLayout()
     {
@@ -209,6 +211,27 @@ public sealed class ColumnLayout : INotifyPropertyChanged
         Save();
     }
 
+    public string GetFilter(int index) => index >= 0 && index < ColumnCount ? _filters[index] ?? "" : "";
+
+    public bool HasAnyFilter => _filters.Any(f => !string.IsNullOrWhiteSpace(f));
+
+    public void SetFilter(int index, string? text)
+    {
+        if (index < 0 || index >= ColumnCount)
+        {
+            return;
+        }
+
+        _filters[index] = (text ?? "").Trim();
+        Save();
+    }
+
+    public void ClearFilters()
+    {
+        Array.Clear(_filters);
+        Save();
+    }
+
     /// <summary>恢复默认列宽、列序、显隐与排序，并立即落盘。</summary>
     public void Reset()
     {
@@ -246,7 +269,8 @@ public sealed class ColumnLayout : INotifyPropertyChanged
                 Hidden = _visible.Select(visible => !visible).ToArray(),
                 Order = _order.ToArray(),
                 SortColumn = SortColumn,
-                SortDescending = SortDescending
+                SortDescending = SortDescending,
+                Filters = (string[])_filters.Clone()
             };
             File.WriteAllText(StatePath, JsonSerializer.Serialize(state));
         }
@@ -305,6 +329,10 @@ public sealed class ColumnLayout : INotifyPropertyChanged
 
             SortColumn = state.SortColumn is >= -1 and < ColumnCount ? state.SortColumn : -1;
             SortDescending = state.SortDescending;
+            if (state.Filters is { Length: ColumnCount })
+            {
+                Array.Copy(state.Filters, _filters, ColumnCount);
+            }
 
             if (state.Order is { Length: ColumnCount }
                 && state.Order.Distinct().Count() == ColumnCount
@@ -333,5 +361,6 @@ public sealed class ColumnLayout : INotifyPropertyChanged
         public int[]? Order { get; set; }
         public int SortColumn { get; set; } = -1;
         public bool SortDescending { get; set; }
+        public string[]? Filters { get; set; }
     }
 }

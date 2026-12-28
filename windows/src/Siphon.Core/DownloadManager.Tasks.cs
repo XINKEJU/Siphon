@@ -8,7 +8,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         var source = (url ?? "").Trim();
         if (source.Length == 0)
         {
-            throw new ArgumentException("缺少 URL", nameof(url));
+            throw new ArgumentException(L10n.T("缺少 URL"), nameof(url));
         }
 
         // 迅雷 / 快车 / QQ 旋风等专用链先还原成真实 URL，避免把包装壳当普通文件下载。
@@ -21,8 +21,30 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             }
         }
 
+        // ipfs:// 与 ipns:// 重写为网关 URL 后交给原生 HTTP 引擎拉取（对齐 macOS URINormalizer）。
+        if (source.StartsWith("ipfs://", StringComparison.OrdinalIgnoreCase)
+            || source.StartsWith("ipns://", StringComparison.OrdinalIgnoreCase))
+        {
+            source = IpfsResolver.Resolve(source, string.IsNullOrWhiteSpace(Config.IpfsGateway) ? null : Config.IpfsGateway);
+        }
+
+        // webdav:// / webdavs:// 单文件改写为 http(s)，由原生 HTTP / curl 引擎接管；
+        // 目录列举走 webdav-list feature（本地 REST / CLI 可用）。
+        if (source.StartsWith("webdav://", StringComparison.OrdinalIgnoreCase))
+        {
+            source = "http://" + source["webdav://".Length..];
+        }
+        else if (source.StartsWith("webdavs://", StringComparison.OrdinalIgnoreCase))
+        {
+            source = "https://" + source["webdavs://".Length..];
+        }
+
         var protocol = TaskNaming.DetectProtocol(source);
-        var directory = ExpandDirectory(options.Directory) ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
+        // C2：没有显式指定目录时，优先使用分类独立保存目录。
+        var categoryDir = string.IsNullOrWhiteSpace(options.Category) ? null
+            : Config.CategoryDirectories.TryGetValue(options.Category.Trim(), out var configured) ? configured : null;
+        var directory = ExpandDirectory(options.Directory) ?? ExpandDirectory(categoryDir)
+            ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
         var name = TaskNaming.SanitizeFileName(
             string.IsNullOrWhiteSpace(options.Name) ? InferTaskName(source, protocol) : options.Name.Trim());
         var policy = NormalizeConflictPolicy(Config.ConflictPolicy);
@@ -64,7 +86,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         if (torrent.Length == 0)
         {
-            throw new ArgumentException("种子文件为空", nameof(torrent));
+            throw new ArgumentException(L10n.T("种子文件为空"), nameof(torrent));
         }
 
         options ??= new AddOptions();
@@ -114,7 +136,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         if (metalink.Length == 0)
         {
-            throw new ArgumentException("Metallink 文件为空", nameof(metalink));
+            throw new ArgumentException(L10n.T("Metallink 文件为空"), nameof(metalink));
         }
 
         options ??= new AddOptions();
@@ -171,7 +193,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
 
         TaskEventLog.Append(task.Id, "created",
-            $"任务已创建：{task.Name}（{task.Protocol}，{(later ? "已排队" : "已加入队列")}）");
+            L10n.T("任务已创建：{0}（{1}，{2}）", task.Name, task.Protocol, later ? L10n.T("已排队") : L10n.T("已加入队列")));
         SaveNow();
         RaiseChanged();
 
@@ -194,18 +216,21 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             if (_retryTokens.Remove(id, out retry))
             {
                 task.State = DownloadState.Stopped;
+                task.WasActive = false;
                 task.Speed = 0;
                 _dirty = true;
             }
             else if (_running.TryGetValue(id, out cts))
             {
                 task.State = DownloadState.Stopped;
+                task.WasActive = false;
                 task.Speed = 0;
                 _dirty = true;
             }
             else if (task.State is DownloadState.Queued or DownloadState.Downloading)
             {
                 task.State = DownloadState.Stopped;
+                task.WasActive = false;
                 task.Speed = 0;
                 _dirty = true;
             }
@@ -221,13 +246,21 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         CancellationTokenSource? retry = null;
         lock (_gate)
         {
-            if (!_tasks.TryGetValue(id, out var task) || task.State == DownloadState.Complete)
+            if (!_tasks.TryGetValue(id, out var task) || task.State is DownloadState.Removed or DownloadState.Downloading)
             {
                 return;
             }
 
+            // state-machine.v1.md §2.1：completed → pending 允许用户重新开始，必须清空 completedAt。
+            if (task.State == DownloadState.Complete)
+            {
+                task.CompletedAt = null;
+            }
+
+            _checksumFailed.Remove(id);
             _retryTokens.Remove(id, out retry);
             task.State = DownloadState.Queued;
+            task.WasActive = false;
             task.Error = null;
             task.RetryCount = 0;
             _dirty = true;
@@ -249,12 +282,15 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 return;
             }
 
+            // removed 为吸收态：此后任何引擎回调都不得改写该任务。
+            task.State = DownloadState.Removed;
+            task.WasActive = false;
+            _checksumFailed.Remove(id);
+            _removed.Add(id);
             _lastBytes.Remove(id);
             _retryTokens.Remove(id, out retry);
             if (_running.Remove(id, out cts))
             {
-                // 只有仍在运行的引擎需要靠这个集合避免“取消后又被写成完成/错误”。
-                _removed.Add(id);
                 cts.Cancel();
             }
 
@@ -297,6 +333,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (task.State is DownloadState.Queued or DownloadState.Downloading or DownloadState.Error)
                 {
                     task.State = DownloadState.Stopped;
+                    task.WasActive = false;
                     task.Speed = 0;
                     _dirty = true;
                 }
@@ -331,8 +368,10 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 if (task.State is DownloadState.Stopped or DownloadState.Error)
                 {
                     task.State = DownloadState.Queued;
+                    task.WasActive = false;
                     task.Error = null;
                     task.RetryCount = 0;
+                    _checksumFailed.Remove(task.Id);
                     _dirty = true;
                     if (_retryTokens.Remove(task.Id, out var retry))
                     {
@@ -419,7 +458,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                     _dirty = true;
                 }
 
-                SiphonLog.Info($"自动归档：{Path.GetFileName(target)} → {folder}");
+                SiphonLog.Info(L10n.T("自动归档：{0} → {1}", Path.GetFileName(target), folder));
             }
             else if (Directory.Exists(task.Destination))
             {
@@ -433,12 +472,12 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                     _dirty = true;
                 }
 
-                SiphonLog.Info($"自动归档目录：{name} → {folder}");
+                SiphonLog.Info(L10n.T("自动归档目录：{0} → {1}", name, folder));
             }
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("自动归档失败", ex);
+            SiphonLog.Exception(L10n.T("自动归档失败"), ex);
         }
     }
     private static string UniqueDirectoryPath(string parent, string name)
@@ -540,7 +579,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 File.Exists(candidate + NativeHttpEngine.PartSuffix) ||
                 Directory.Exists(candidate))
             {
-                throw new InvalidOperationException($"目标已存在，已按冲突策略跳过：{candidate}");
+                throw new InvalidOperationException(L10n.T("目标已存在，已按冲突策略跳过：{0}", candidate));
             }
 
             return candidate;
@@ -565,6 +604,58 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             return Config.DownloadDirectory;
         }
     }
+    /// <summary>C1：删除自定义分类时把归属该分类的任务迁回通用分类（磁盘文件不动）。</summary>
+    public int MigrateCategory(string oldCategory, string? newCategory = null)
+    {
+        var target = string.IsNullOrWhiteSpace(newCategory) ? null : newCategory.Trim();
+        var migrated = 0;
+        lock (_gate)
+        {
+            foreach (var task in _tasks.Values)
+            {
+                if (string.Equals(task.Category, oldCategory, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(task.Category, "custom:" + oldCategory, StringComparison.OrdinalIgnoreCase))
+                {
+                    task.Category = target;
+                    migrated++;
+                }
+            }
+
+            if (migrated > 0)
+            {
+                _dirty = true;
+            }
+        }
+
+        if (migrated > 0)
+        {
+            SaveNow();
+            RaiseChanged();
+        }
+
+        return migrated;
+    }
+
+    /// <summary>C2：设置或清除分类独立保存目录（仅影响之后新建的任务）。</summary>
+    public void SetCategoryDirectory(string category, string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(category))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            Config.CategoryDirectories.Remove(category.Trim());
+        }
+        else
+        {
+            Config.CategoryDirectories[category.Trim()] = directory.Trim();
+        }
+
+        Config.Save();
+    }
+
     private static string SanitizeText(string value)
         => new(value.Where(ch => ch >= 0x20 || ch == '\t').ToArray());
 }

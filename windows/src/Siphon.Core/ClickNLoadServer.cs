@@ -63,7 +63,7 @@ public sealed class ClickNLoadServer : IDisposable
     {
         _listener.Start();
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
-        SiphonLog.Info($"Click'n'Load 2 已监听 127.0.0.1:{Port}");
+        SiphonLog.Info(L10n.T("Click'n'Load 2 已监听 127.0.0.1:{0}", Port));
     }
 
     public void Stop()
@@ -143,7 +143,7 @@ public sealed class ClickNLoadServer : IDisposable
             }
             catch (Exception ex)
             {
-                SiphonLog.Exception("Click'n'Load 请求失败", ex);
+                SiphonLog.Exception(L10n.T("Click'n'Load 请求失败"), ex);
             }
         }
     }
@@ -184,7 +184,7 @@ public sealed class ClickNLoadServer : IDisposable
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"Click'n'Load 解密失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("Click'n'Load 解密失败：{0}", ex.Message));
             return ("400 Bad Request", Error("decrypt_failed"));
         }
 
@@ -211,11 +211,11 @@ public sealed class ClickNLoadServer : IDisposable
             catch (Exception ex)
             {
                 failed++;
-                SiphonLog.Warn($"Click'n'Load 添加失败（{link}）：{ex.Message}");
+                SiphonLog.Warn(L10n.T("Click'n'Load 添加失败（{0}）：{1}", link, ex.Message));
             }
         }
 
-        SiphonLog.Info($"Click'n'Load：收到 {links.Count} 个链接，添加 {added.Count}，跳过 {skipped}，失败 {failed}");
+        SiphonLog.Info(L10n.T("Click'n'Load：收到 {0} 个链接，添加 {1}，跳过 {2}，失败 {3}", links.Count, added.Count, skipped, failed));
         return ("200 OK", Json.ToJson(new
         {
             ok = true,
@@ -262,11 +262,11 @@ public sealed class ClickNLoadServer : IDisposable
             }
             catch (Exception ex)
             {
-                last = new InvalidDataException("口令不匹配或数据损坏", ex);
+                last = new InvalidDataException(L10n.T("口令不匹配或数据损坏"), ex);
             }
         }
 
-        throw last ?? new InvalidDataException("解密失败");
+        throw last ?? new InvalidDataException(L10n.T("解密失败"));
     }
 
     private static List<string> ExtractLinks(string plaintext)

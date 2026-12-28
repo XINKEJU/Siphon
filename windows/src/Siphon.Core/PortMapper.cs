@@ -57,13 +57,13 @@ public sealed class PortMapper
         var proto = NormalizeProtocol(protocol);
         if (internalPort is < 1 or > 65535)
         {
-            throw new ArgumentOutOfRangeException(nameof(internalPort), internalPort, "端口必须在 1-65535 之间");
+            throw new ArgumentOutOfRangeException(nameof(internalPort), internalPort, L10n.T("端口必须在 1-65535 之间"));
         }
 
         var external = externalPort ?? internalPort;
         if (external is < 1 or > 65535)
         {
-            throw new ArgumentOutOfRangeException(nameof(externalPort), externalPort, "端口必须在 1-65535 之间");
+            throw new ArgumentOutOfRangeException(nameof(externalPort), externalPort, L10n.T("端口必须在 1-65535 之间"));
         }
 
         var ttl = Math.Clamp(lifetimeSeconds <= 0 ? 7200 : lifetimeSeconds, 1, int.MaxValue);
@@ -89,7 +89,7 @@ public sealed class PortMapper
             failures.Add("UPnP：" + ex.Message);
         }
 
-        LastError = "未发现可用的 NAT 网关（NAT-PMP / UPnP 均失败）：" + string.Join(" ", failures);
+        LastError = L10n.T("未发现可用的 NAT 网关（NAT-PMP / UPnP 均失败）：") + string.Join(" ", failures);
         throw new InvalidOperationException(LastError);
     }
 
@@ -98,7 +98,7 @@ public sealed class PortMapper
         var proto = NormalizeProtocol(protocol);
         if (externalPort is < 1 or > 65535)
         {
-            throw new ArgumentOutOfRangeException(nameof(externalPort), externalPort, "端口必须在 1-65535 之间");
+            throw new ArgumentOutOfRangeException(nameof(externalPort), externalPort, L10n.T("端口必须在 1-65535 之间"));
         }
 
         int internalPort;
@@ -145,7 +145,7 @@ public sealed class PortMapper
         {
             "tcp" => "tcp",
             "udp" => "udp",
-            _ => throw new ArgumentException("protocol 仅支持 tcp 或 udp", nameof(protocol))
+            _ => throw new ArgumentException(L10n.T("protocol 仅支持 tcp 或 udp"), nameof(protocol))
         };
 
     private PortMapping Register(PortMapping mapping)
@@ -213,7 +213,7 @@ public sealed class PortMapper
     private static async Task<string> NatPmpMapAsync(
         string protocol, int internalPort, int externalPort, int lifetime, CancellationToken cancellationToken)
     {
-        var gateway = DefaultGateway() ?? throw new InvalidOperationException("找不到默认网关");
+        var gateway = DefaultGateway() ?? throw new InvalidOperationException(L10n.T("找不到默认网关"));
         var opcode = protocol == "udp" ? 1 : 2;
         var request = new byte[12];
         request[0] = 0;
@@ -227,13 +227,13 @@ public sealed class PortMapper
         var response = await NatPmpExchangeAsync(gateway, request, cancellationToken).ConfigureAwait(false);
         if (response.Length < 16 || response[0] != 0 || response[1] != (byte)(128 + opcode))
         {
-            throw new InvalidOperationException("NAT-PMP 网关无有效响应或协议版本不支持");
+            throw new InvalidOperationException(L10n.T("NAT-PMP 网关无有效响应或协议版本不支持"));
         }
 
         var code = (response[2] << 8) | response[3];
         if (code != 0)
         {
-            throw new InvalidOperationException($"NAT-PMP 拒绝映射（result code {code}）");
+            throw new InvalidOperationException(L10n.T("NAT-PMP 拒绝映射（result code {0}）", code));
         }
 
         return FormatIp(response, 8);
@@ -242,7 +242,7 @@ public sealed class PortMapper
     private static async Task<bool> NatPmpUnmapAsync(
         string protocol, int internalPort, int externalPort, CancellationToken cancellationToken)
     {
-        var gateway = DefaultGateway() ?? throw new InvalidOperationException("找不到默认网关");
+        var gateway = DefaultGateway() ?? throw new InvalidOperationException(L10n.T("找不到默认网关"));
         var opcode = protocol == "udp" ? 1 : 2;
         var request = new byte[12];
         request[0] = 0;
@@ -319,7 +319,7 @@ public sealed class PortMapper
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"UPnP 设备描述读取失败：{ex.Message}", ex);
+                throw new InvalidOperationException(L10n.T("UPnP 设备描述读取失败：{0}", ex.Message), ex);
             }
         }
     }
@@ -372,7 +372,7 @@ public sealed class PortMapper
         var client = LocalIPv4()?.ToString() ?? "";
         if (string.IsNullOrWhiteSpace(client))
         {
-            throw new InvalidOperationException("无法确定用于 UPnP 映射的本机 IPv4 地址");
+            throw new InvalidOperationException(L10n.T("无法确定用于 UPnP 映射的本机 IPv4 地址"));
         }
 
         var response = await SoapPostAsync(service, "AddPortMapping", new[]
@@ -442,7 +442,7 @@ public sealed class PortMapper
         if (!response.IsSuccessStatusCode || text.Contains("<fault", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                $"UPnP {action} 失败（HTTP {(int)response.StatusCode}）：{Trim(text, 240)}");
+                L10n.T("UPnP {0} 失败（HTTP {1}）：{2}", action, (int)response.StatusCode, Trim(text, 240)));
         }
 
         return text;
@@ -486,7 +486,7 @@ public sealed class PortMapper
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 端口映射持久化失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 端口映射持久化失败：{0}", ex.Message));
         }
     }
 
@@ -513,7 +513,7 @@ public sealed class PortMapper
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 端口映射读取失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 端口映射读取失败：{0}", ex.Message));
         }
     }
 }
@@ -523,7 +523,7 @@ public sealed class PortMapper
 public sealed class PortmapAddService : IFeatureService
 {
     public string Name => "portmap-add";
-    public string Description => "通过 NAT-PMP 或 UPnP 添加端口映射（无路由器时明确失败）";
+    public string Description => L10n.T("通过 NAT-PMP 或 UPnP 添加端口映射（无路由器时明确失败）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -555,7 +555,7 @@ public sealed class PortmapAddService : IFeatureService
 public sealed class PortmapRemoveService : IFeatureService
 {
     public string Name => "portmap-remove";
-    public string Description => "删除已添加的端口映射（NAT-PMP / UPnP）";
+    public string Description => L10n.T("删除已添加的端口映射（NAT-PMP / UPnP）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -563,7 +563,7 @@ public sealed class PortmapRemoveService : IFeatureService
         var externalPort = FeatureResult.Int(args, "externalPort");
         if (externalPort <= 0)
         {
-            return FeatureResult.Fail("externalPort 必须大于 0");
+            return FeatureResult.Fail(L10n.T("externalPort 必须大于 0"));
         }
 
         try

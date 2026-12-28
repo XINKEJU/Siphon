@@ -19,7 +19,7 @@ public sealed class UiWatchdog : IDisposable
     private long _lastBeatTicks;
     private int _stalled;
     private int _disposed;
-    private volatile string _ipcStatus = "未提供";
+    private volatile string _ipcStatus = L10n.T("未提供");
 
     public static UiWatchdog? Current { get; private set; }
 
@@ -35,14 +35,14 @@ public sealed class UiWatchdog : IDisposable
 
         _monitor = new Timer(_ => Check(), null, 3000, 3000);
         Current = this;
-        SiphonLog.Info("UI 冻结看门狗已启动（阈值 30 秒）");
+        SiphonLog.Info(L10n.T("UI 冻结看门狗已启动（阈值 30 秒）"));
     }
 
     public DateTimeOffset? LastBeat { get; private set; } = DateTimeOffset.Now;
 
     public DateTimeOffset? LastStall { get; private set; }
 
-    public string Status { get; private set; } = "运行中";
+    public string Status { get; private set; } = L10n.T("运行中");
 
     public void SetIpcStatus(string status) => _ipcStatus = status;
 
@@ -53,13 +53,13 @@ public sealed class UiWatchdog : IDisposable
 
         if (Interlocked.Exchange(ref _stalled, 0) == 1)
         {
-            Status = "已恢复";
+            Status = L10n.T("已恢复");
             LastBeat = DateTimeOffset.Now;
-            SiphonLog.Info("UI 心跳恢复，界面重新响应");
+            SiphonLog.Info(L10n.T("UI 心跳恢复，界面重新响应"));
         }
         else if (Status == "已恢复")
         {
-            Status = "运行中";
+            Status = L10n.T("运行中");
         }
     }
 
@@ -81,7 +81,7 @@ public sealed class UiWatchdog : IDisposable
             return;
         }
 
-        Status = $"UI 已冻结约 {idleSeconds:0} 秒";
+        Status = L10n.T("UI 已冻结约 {0:0} 秒", idleSeconds);
         LastStall = DateTimeOffset.Now;
 
         var report = BuildReport(idleSeconds);
@@ -95,16 +95,16 @@ public sealed class UiWatchdog : IDisposable
         try
         {
             using var process = Process.GetCurrentProcess();
-            builder.AppendLine($"UI 冻结诊断 {DateTimeOffset.Now:O}");
-            builder.AppendLine($"无心跳时长：{idleSeconds:0.0} 秒");
-            builder.AppendLine($"进程：{process.ProcessName} (PID {process.Id})");
-            builder.AppendLine($"工作集：{process.WorkingSet64 / 1024 / 1024} MB");
-            builder.AppendLine($"句柄数：{process.HandleCount}");
-            builder.AppendLine($"线程数：{process.Threads.Count}");
-            builder.AppendLine($"线程池：工作线程 {ThreadPool.ThreadCount}，" +
-                               $"待处理 {ThreadPool.PendingWorkItemCount}，已完成 {ThreadPool.CompletedWorkItemCount}");
-            builder.AppendLine($"心跳定时器运行中：{_heartbeat.IsRunning}");
-            builder.AppendLine($"IPC 状态：{_ipcStatus}");
+            builder.AppendLine(L10n.T("UI 冻结诊断 {0:O}", DateTimeOffset.Now));
+            builder.AppendLine(L10n.T("无心跳时长：{0:0.0} 秒", idleSeconds));
+            builder.AppendLine(L10n.T("进程：{0} (PID {1})", process.ProcessName, process.Id));
+            builder.AppendLine(L10n.T("工作集：{0} MB", process.WorkingSet64 / 1024 / 1024));
+            builder.AppendLine(L10n.T("句柄数：{0}", process.HandleCount));
+            builder.AppendLine(L10n.T("线程数：{0}", process.Threads.Count));
+            builder.AppendLine(L10n.T("线程池：工作线程 {0}，", ThreadPool.ThreadCount) +
+                               L10n.T("待处理 {0}，已完成 {1}", ThreadPool.PendingWorkItemCount, ThreadPool.CompletedWorkItemCount));
+            builder.AppendLine(L10n.T("心跳定时器运行中：{0}", _heartbeat.IsRunning));
+            builder.AppendLine(L10n.T("IPC 状态：{0}", _ipcStatus));
 
             foreach (ProcessThread thread in process.Threads)
             {
@@ -114,17 +114,17 @@ public sealed class UiWatchdog : IDisposable
                         ? thread.WaitReason.ToString()
                         : "—";
                     builder.AppendLine(
-                        $"  线程 {thread.Id} 状态={thread.ThreadState} 等待原因={waitReason} CPU={thread.TotalProcessorTime}");
+                        L10n.T("  线程 {0} 状态={1} 等待原因={2} CPU={3}", thread.Id, thread.ThreadState, waitReason, thread.TotalProcessorTime));
                 }
                 catch (Exception ex)
                 {
-                    builder.AppendLine($"  线程 {thread.Id} 信息读取失败：{ex.Message}");
+                    builder.AppendLine(L10n.T("  线程 {0} 信息读取失败：{1}", thread.Id, ex.Message));
                 }
             }
         }
         catch (Exception ex)
         {
-            builder.AppendLine($"收集诊断信息失败：{ex.Message}");
+            builder.AppendLine(L10n.T("收集诊断信息失败：{0}", ex.Message));
         }
 
         return builder.ToString();

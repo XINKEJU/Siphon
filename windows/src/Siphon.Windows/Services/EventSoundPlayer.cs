@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Siphon.Windows.Interop;
+using Siphon.Core;
 
 namespace Siphon.Windows.Services;
 
@@ -46,10 +47,10 @@ public static class EventSoundPlayer
     /// <summary>事件 → 用户可见名称，用于日志、Options 标签与提示。</summary>
     public static string DisplayName(string key) => key switch
     {
-        CompleteKey => "任务完成",
-        ErrorKey => "任务失败",
-        QueueDoneKey => "全部队列完成",
-        AppStartKey => "应用启动",
+        CompleteKey => L10n.T("任务完成"),
+        ErrorKey => L10n.T("任务失败"),
+        QueueDoneKey => L10n.T("全部队列完成"),
+        AppStartKey => L10n.T("应用启动"),
         _ => key
     };
 
@@ -85,7 +86,7 @@ public static class EventSoundPlayer
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"事件音效播放失败（{DisplayName(key)}：{path}）：{ex.Message}");
+            Debug.WriteLine(L10n.T("事件音效播放失败（{0}：{1}）：{2}", DisplayName(key), path, ex.Message));
             Beep(FallbackBeep(key));
         }
     }
@@ -99,24 +100,24 @@ public static class EventSoundPlayer
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             Beep(FallbackBeep(key));
-            return "未配置有效 .wav 路径，已播放系统提示音";
+            return L10n.T("未配置有效 .wav 路径，已播放系统提示音");
         }
 
         try
         {
             if (PlaySound(path, IntPtr.Zero, SND_FILENAME | SND_SYNC))
             {
-                return $"已播放 {Path.GetFileName(path)}";
+                return L10n.T("已播放 {0}", Path.GetFileName(path));
             }
 
             Beep(FallbackBeep(key));
-            return "播放失败（winmm 返回 false），已回退系统提示音";
+            return L10n.T("播放失败（winmm 返回 false），已回退系统提示音");
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"事件音效测试失败（{DisplayName(key)}：{path}）：{ex.Message}");
+            Debug.WriteLine(L10n.T("事件音效测试失败（{0}：{1}）：{2}", DisplayName(key), path, ex.Message));
             Beep(FallbackBeep(key));
-            return $"播放失败：{ex.Message}（已回退系统提示音）";
+            return L10n.T("播放失败：{0}（已回退系统提示音）", ex.Message);
         }
     }
 

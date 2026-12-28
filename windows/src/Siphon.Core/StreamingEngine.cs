@@ -68,7 +68,7 @@ public sealed class StreamingEngine : IDownloadEngine
             var variant = ParseMaster(playlist, playlistUri);
             if (variant is null)
             {
-                throw new InvalidDataException("HLS master playlist 中没有可用码率");
+                throw new InvalidDataException(L10n.T("HLS master playlist 中没有可用码率"));
             }
 
             playlistUri = variant;
@@ -78,12 +78,12 @@ public sealed class StreamingEngine : IDownloadEngine
         var (segments, init) = ParseMediaPlaylist(playlist, playlistUri);
         if (segments.Count == 0)
         {
-            throw new InvalidDataException("HLS media playlist 中没有分片");
+            throw new InvalidDataException(L10n.T("HLS media playlist 中没有分片"));
         }
 
         if (!playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
         {
-            SiphonLog.Info("HLS 播放列表没有 ENDLIST，判定为直播：先下当前窗口，再持续跟播新分片");
+            SiphonLog.Info(L10n.T("HLS 播放列表没有 ENDLIST，判定为直播：先下当前窗口，再持续跟播新分片"));
         }
 
         var destination = PrepareDestination(task);
@@ -147,7 +147,7 @@ public sealed class StreamingEngine : IDownloadEngine
             known.Add(segment.Uri.AbsoluteUri);
         }
 
-        SiphonLog.Info($"直播跟播开始：首屏 {known.Count} 个分片，每 {LivePollInterval.TotalSeconds:0} 秒轮询播放列表");
+        SiphonLog.Info(L10n.T("直播跟播开始：首屏 {0} 个分片，每 {1:0} 秒轮询播放列表", known.Count, LivePollInterval.TotalSeconds));
         var appended = 0;
 
         while (!cancellationToken.IsCancellationRequested)
@@ -165,7 +165,7 @@ public sealed class StreamingEngine : IDownloadEngine
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"直播播放列表拉取失败，继续跟播：{ex.Message}");
+                SiphonLog.Warn(L10n.T("直播播放列表拉取失败，继续跟播：{0}", ex.Message));
                 continue;
             }
 
@@ -191,12 +191,12 @@ public sealed class StreamingEngine : IDownloadEngine
             if (added > 0)
             {
                 await file.FlushAsync(cancellationToken).ConfigureAwait(false);
-                SiphonLog.Info($"直播跟播追加 {added} 个分片，累计 {segmentsDone} 段 / {downloaded} 字节");
+                SiphonLog.Info(L10n.T("直播跟播追加 {0} 个分片，累计 {1} 段 / {2} 字节", added, segmentsDone, downloaded));
             }
 
             if (text.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
             {
-                SiphonLog.Info($"直播结束（ENDLIST），本次共追加 {appended} 个分片");
+                SiphonLog.Info(L10n.T("直播结束（ENDLIST），本次共追加 {0} 个分片", appended));
                 break;
             }
         }
@@ -378,7 +378,7 @@ public sealed class StreamingEngine : IDownloadEngine
             // SAMPLE-AES / SAMPLE-AES-CTR 是 FairPlay / Widevine 这类 DRM 的信令，
             // 需要 CDM 才能解，直接返回密文会产出坏文件，所以明确拒绝。
             throw new NotSupportedException(
-                $"HLS 分片使用 {segment.KeyMethod} 加密（DRM，需 CDM 解密），Windows 版不提供该能力");
+                L10n.T("HLS 分片使用 {0} 加密（DRM，需 CDM 解密），Windows 版不提供该能力", segment.KeyMethod));
         }
 
         if (!string.Equals(segment.KeyMethod, "AES-128", StringComparison.OrdinalIgnoreCase))
@@ -388,7 +388,7 @@ public sealed class StreamingEngine : IDownloadEngine
 
         if (segment.KeyUri is null)
         {
-            throw new InvalidDataException("HLS AES-128 缺少密钥 URI");
+            throw new InvalidDataException(L10n.T("HLS AES-128 缺少密钥 URI"));
         }
 
         var key = await GetKeyAsync(segment.KeyUri, cancellationToken).ConfigureAwait(false);
@@ -521,12 +521,12 @@ public sealed class StreamingEngine : IDownloadEngine
         var xml = await GetStringAsync(mpdUri, cancellationToken).ConfigureAwait(false);
         XDocument document = XDocument.Parse(xml);
 
-        var root = document.Root ?? throw new InvalidDataException("MPD 为空");
+        var root = document.Root ?? throw new InvalidDataException(L10n.T("MPD 为空"));
         var baseUri = ResolveBase(mpdUri, null, root);
 
         var mediaPresentationDuration = ParseDuration(root.Attribute("mediaPresentationDuration")?.Value);
         var period = root.Elements().FirstOrDefault(e => e.Name.LocalName == "Period")
-                     ?? throw new InvalidDataException("MPD 中没有 Period");
+                     ?? throw new InvalidDataException(L10n.T("MPD 中没有 Period"));
         var periodDuration = ParseDuration(period.Attribute("duration")?.Value) ?? mediaPresentationDuration;
 
         var adaptationSets = period.Elements().Where(e => e.Name.LocalName == "AdaptationSet").ToList();
@@ -558,9 +558,9 @@ public sealed class StreamingEngine : IDownloadEngine
             adaptation.Elements().Any(e => e.Name.LocalName == "ContentProtection"))
         {
             var schemes = DetectDrmSchemes(representation, adaptation, period);
-            var detail = schemes.Count > 0 ? string.Join(" / ", schemes) : "未知方案";
+            var detail = schemes.Count > 0 ? string.Join(" / ", schemes) : L10n.T("未知方案");
             throw new NotSupportedException(
-                $"DASH 内容受 DRM 保护（{detail}），需要 CDM 解密；Windows 版与 macOS 版一样不提供 DRM 解密");
+                L10n.T("DASH 内容受 DRM 保护（{0}），需要 CDM 解密；Windows 版与 macOS 版一样不提供 DRM 解密", detail));
         }
 
         var representationBase = ResolveBase(mpdUri, baseUri, representation);
@@ -593,14 +593,14 @@ public sealed class StreamingEngine : IDownloadEngine
                 return;
             }
 
-            throw new NotSupportedException("DASH 仅支持 SegmentTemplate（含 SegmentTimeline）、SegmentList 或 SegmentBase");
+            throw new NotSupportedException(L10n.T("DASH 仅支持 SegmentTemplate（含 SegmentTimeline）、SegmentList 或 SegmentBase"));
         }
 
         var representationId = representation.Attribute("id")?.Value ?? "";
         var bandwidth = ParseLong(representation.Attribute("bandwidth")?.Value);
         var initTemplate = template.Attribute("initialization")?.Value;
         var mediaTemplate = template.Attribute("media")?.Value
-                            ?? throw new InvalidDataException("SegmentTemplate 缺少 media 属性");
+                            ?? throw new InvalidDataException(L10n.T("SegmentTemplate 缺少 media 属性"));
         var startNumber = ParseLong(template.Attribute("startNumber")?.Value, 1);
         var timescale = Math.Max(1, ParseLong(template.Attribute("timescale")?.Value, 1));
         var segmentDuration = ParseLong(template.Attribute("duration")?.Value);
@@ -632,7 +632,7 @@ public sealed class StreamingEngine : IDownloadEngine
         {
             if (segmentDuration <= 0 || periodDuration is null)
             {
-                throw new InvalidDataException("DASH SegmentTemplate 缺少 duration 或 Period 时长");
+                throw new InvalidDataException(L10n.T("DASH SegmentTemplate 缺少 duration 或 Period 时长"));
             }
 
             var count = (long)Math.Ceiling(periodDuration.Value.TotalSeconds * timescale / segmentDuration);
@@ -644,7 +644,7 @@ public sealed class StreamingEngine : IDownloadEngine
 
         if (references.Count == 0)
         {
-            throw new InvalidDataException("DASH 没有解析出任何分片");
+            throw new InvalidDataException(L10n.T("DASH 没有解析出任何分片"));
         }
 
         var destination = PrepareDestination(task, ".mp4");
@@ -756,7 +756,7 @@ public sealed class StreamingEngine : IDownloadEngine
         var destination = task.Destination;
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new InvalidOperationException("任务缺少保存路径");
+            throw new InvalidOperationException(L10n.T("任务缺少保存路径"));
         }
 
         if (!string.IsNullOrWhiteSpace(defaultExtension))
@@ -772,7 +772,7 @@ public sealed class StreamingEngine : IDownloadEngine
         var directory = Path.GetDirectoryName(destination);
         if (string.IsNullOrWhiteSpace(directory))
         {
-            throw new InvalidOperationException("任务保存路径无效");
+            throw new InvalidOperationException(L10n.T("任务保存路径无效"));
         }
 
         Directory.CreateDirectory(directory);
@@ -824,7 +824,7 @@ public sealed class StreamingEngine : IDownloadEngine
                     "urn:mpeg:dash:mp4protection:2011" => value.Length == 0
                         ? "MP4Protection"
                         : $"MP4Protection({value})",
-                    _ => uri.Length == 0 ? "未标注方案" : uri
+                    _ => uri.Length == 0 ? L10n.T("未标注方案") : uri
                 };
 
                 if (!found.Contains(name))
@@ -921,7 +921,7 @@ public sealed class StreamingEngine : IDownloadEngine
             .ConfigureAwait(false);
         if (bytes.Length != 16)
         {
-            throw new InvalidDataException($"HLS AES-128 密钥长度不是 16 字节：{uri}");
+            throw new InvalidDataException(L10n.T("HLS AES-128 密钥长度不是 16 字节：{0}", uri));
         }
 
         lock (KeyCache)

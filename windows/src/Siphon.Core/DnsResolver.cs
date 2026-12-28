@@ -58,7 +58,7 @@ public static class DnsResolver
     {
         if (string.IsNullOrWhiteSpace(name) || name.Contains('/'))
         {
-            throw new ArgumentException("域名无效", nameof(name));
+            throw new ArgumentException(L10n.T("域名无效"), nameof(name));
         }
 
         var query = BuildQuery(name.Trim().TrimEnd('.'), type);
@@ -66,7 +66,7 @@ public static class DnsResolver
         {
             DnsQueryMode.Doh => await QueryDohAsync(query, endpoint ?? DefaultDohEndpoint, cancellationToken).ConfigureAwait(false),
             DnsQueryMode.Dot => await QueryDotAsync(query, endpoint ?? DefaultDotEndpoint, cancellationToken).ConfigureAwait(false),
-            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "仅支持 doh / dot")
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, L10n.T("仅支持 doh / dot"))
         };
 
         return ParseResponse(response, type);
@@ -77,7 +77,7 @@ public static class DnsResolver
         var ascii = new IdnMapping().GetAscii(name);
         if (ascii.Length == 0 || ascii.Length > 253)
         {
-            throw new ArgumentException("域名长度无效", nameof(name));
+            throw new ArgumentException(L10n.T("域名长度无效"), nameof(name));
         }
 
         using var stream = new MemoryStream();
@@ -91,7 +91,7 @@ public static class DnsResolver
         {
             if (label.Length is 0 or > 63)
             {
-                throw new ArgumentException("域名标签长度无效", nameof(name));
+                throw new ArgumentException(L10n.T("域名标签长度无效"), nameof(name));
             }
 
             var bytes = Encoding.ASCII.GetBytes(label);
@@ -116,7 +116,7 @@ public static class DnsResolver
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
         {
-            throw new ArgumentException("DoH endpoint 必须是 http(s) URL", nameof(endpoint));
+            throw new ArgumentException(L10n.T("DoH endpoint 必须是 http(s) URL"), nameof(endpoint));
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, uri)
@@ -128,7 +128,7 @@ public static class DnsResolver
         using var response = await DoHClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if ((int)response.StatusCode is < 200 or >= 300)
         {
-            throw new InvalidOperationException($"DoH 查询失败：HTTP {(int)response.StatusCode}");
+            throw new InvalidOperationException(L10n.T("DoH 查询失败：HTTP {0}", (int)response.StatusCode));
         }
 
         return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
@@ -139,7 +139,7 @@ public static class DnsResolver
         var (host, port) = SplitHostPort(endpoint, 853);
         if (string.IsNullOrWhiteSpace(host))
         {
-            throw new ArgumentException("DoT endpoint 必须是 host 或 host:port", nameof(endpoint));
+            throw new ArgumentException(L10n.T("DoT endpoint 必须是 host 或 host:port"), nameof(endpoint));
         }
 
         using var client = new TcpClient();
@@ -176,7 +176,7 @@ public static class DnsResolver
         var length = (prefix[0] << 8) | prefix[1];
         if (length is < 12 or > 65535)
         {
-            throw new InvalidOperationException($"DoT 响应长度异常：{length}");
+            throw new InvalidOperationException(L10n.T("DoT 响应长度异常：{0}", length));
         }
 
         var payload = new byte[length];
@@ -259,7 +259,7 @@ public static class DnsResolver
             var count = await stream.ReadAsync(buffer.AsMemory(read, buffer.Length - read), cancellationToken).ConfigureAwait(false);
             if (count == 0)
             {
-                throw new EndOfStreamException("DNS 连接在响应完成前关闭");
+                throw new EndOfStreamException(L10n.T("DNS 连接在响应完成前关闭"));
             }
 
             read += count;
@@ -270,13 +270,13 @@ public static class DnsResolver
     {
         if (data.Length < 12)
         {
-            throw new InvalidDataException("DNS 响应过短");
+            throw new InvalidDataException(L10n.T("DNS 响应过短"));
         }
 
         var rcode = data[3] & 0x0F;
         if (rcode != 0)
         {
-            throw new InvalidOperationException($"DNS 服务器返回错误码 {rcode}");
+            throw new InvalidOperationException(L10n.T("DNS 服务器返回错误码 {0}", rcode));
         }
 
         var questions = ReadUInt16(data, 4);
@@ -288,7 +288,7 @@ public static class DnsResolver
             offset += 4;
             if (offset > data.Length)
             {
-                throw new InvalidDataException("DNS 问题段损坏");
+                throw new InvalidDataException(L10n.T("DNS 问题段损坏"));
             }
         }
 
@@ -300,7 +300,7 @@ public static class DnsResolver
             var owner = ReadName(data, ref offset);
             if (offset + 10 > data.Length)
             {
-                throw new InvalidDataException("DNS 回答段损坏");
+                throw new InvalidDataException(L10n.T("DNS 回答段损坏"));
             }
 
             var type = ReadUInt16(data, offset);
@@ -309,7 +309,7 @@ public static class DnsResolver
             offset += 10;
             if (offset + length > data.Length)
             {
-                throw new InvalidDataException("DNS 记录长度越界");
+                throw new InvalidDataException(L10n.T("DNS 记录长度越界"));
             }
 
             var rdata = data.AsSpan(offset, length).ToArray();
@@ -369,11 +369,11 @@ public static class DnsResolver
             offset += length + 1;
             if (++jumps > 128)
             {
-                throw new InvalidDataException("DNS 名称压缩链过深");
+                throw new InvalidDataException(L10n.T("DNS 名称压缩链过深"));
             }
         }
 
-        throw new InvalidDataException("DNS 名称段损坏");
+        throw new InvalidDataException(L10n.T("DNS 名称段损坏"));
     }
 
     private static string ReadName(byte[] data, ref int offset)
@@ -399,13 +399,13 @@ public static class DnsResolver
             {
                 if (position + 1 >= data.Length)
                 {
-                    throw new InvalidDataException("DNS 名称指针损坏");
+                    throw new InvalidDataException(L10n.T("DNS 名称指针损坏"));
                 }
 
                 var pointer = ((length & 0x3F) << 8) | data[position + 1];
                 if (pointer >= data.Length || ++jumps > 128)
                 {
-                    throw new InvalidDataException("DNS 名称指针越界");
+                    throw new InvalidDataException(L10n.T("DNS 名称指针越界"));
                 }
 
                 if (!jumped)
@@ -420,7 +420,7 @@ public static class DnsResolver
 
             if (position + length + 1 > data.Length)
             {
-                throw new InvalidDataException("DNS 名称标签越界");
+                throw new InvalidDataException(L10n.T("DNS 名称标签越界"));
             }
 
             sb.Append(Encoding.ASCII.GetString(data, position + 1, length)).Append('.');
@@ -435,26 +435,26 @@ public static class DnsResolver
 public sealed class DnsQueryService : IFeatureService
 {
     public string Name => "dns-query";
-    public string Description => "通过 DoH 或 DoT 查询 A / AAAA 记录";
+    public string Description => L10n.T("通过 DoH 或 DoT 查询 A / AAAA 记录");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var name = FeatureResult.String(args, "name");
         if (string.IsNullOrWhiteSpace(name))
         {
-            return FeatureResult.Fail("name 不能为空");
+            return FeatureResult.Fail(L10n.T("name 不能为空"));
         }
 
         var typeText = FeatureResult.String(args, "type", "A").ToUpperInvariant();
         var modeText = FeatureResult.String(args, "mode", "doh").ToLowerInvariant();
         if (typeText is not ("A" or "AAAA"))
         {
-            return FeatureResult.Fail("type 仅支持 A 或 AAAA");
+            return FeatureResult.Fail(L10n.T("type 仅支持 A 或 AAAA"));
         }
 
         if (modeText is not ("doh" or "dot"))
         {
-            return FeatureResult.Fail("mode 仅支持 doh 或 dot");
+            return FeatureResult.Fail(L10n.T("mode 仅支持 doh 或 dot"));
         }
 
         try

@@ -55,7 +55,7 @@ public static class ProxyHttpScope
         Current.Value = client;
         if (webProxy is not null)
         {
-            SiphonLog.Info($"流式引擎使用代理 {decision.ProxyUrl}（来源 {decision.Source}）");
+            SiphonLog.Info(L10n.T("流式引擎使用代理 {0}（来源 {1}）", decision.ProxyUrl, decision.Source));
         }
 
         return new Lease(client, previous);

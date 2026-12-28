@@ -144,7 +144,7 @@ public static class TlsFingerprintSupport
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[tls-fp] yt-dlp impersonation 探测失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[tls-fp] yt-dlp impersonation 探测失败：{0}", ex.Message));
             return null;
         }
     }
@@ -178,7 +178,7 @@ public static class TlsFingerprintSupport
 public sealed class TlsFingerprintService : IFeatureService
 {
     public string Name => "tls-fingerprint";
-    public string Description => "E17 浏览器式 TLS 指纹重试：yt-dlp curl_cffi 桥接探测（不内置 curl-impersonate）";
+    public string Description => L10n.T("E17 浏览器式 TLS 指纹重试：yt-dlp curl_cffi 桥接探测（不内置 curl-impersonate）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -210,7 +210,7 @@ public sealed class TlsFingerprintService : IFeatureService
             {
                 node["strategy"] = "borrow-ytdlp-curl_cffi";
                 node["bundled"] = false;
-                node["decision"] = "不内置 curl-impersonate：借本机 yt-dlp 的 curl_cffi 桥接（--impersonate）做一次性反爬重试，与 macOS 同决策";
+                node["decision"] = L10n.T("不内置 curl-impersonate：借本机 yt-dlp 的 curl_cffi 桥接（--impersonate）做一次性反爬重试，与 macOS 同决策");
                 node["ytDlpPath"] = ytDlp;
                 node["impersonateTarget"] = target;
                 node["available"] = target is not null;

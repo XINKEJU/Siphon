@@ -46,7 +46,7 @@ public static class DiskGuard
             if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(full))
             {
                 return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                    $"无法确定目标路径所在磁盘：{destinationPath}");
+                    L10n.T("无法确定目标路径所在磁盘：{0}", destinationPath));
             }
 
             if (root.StartsWith(@"\\", StringComparison.Ordinal))
@@ -59,7 +59,7 @@ public static class DiskGuard
             if (!drive.IsReady)
             {
                 return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                    $"目标磁盘 {root} 未就绪，无法检查剩余空间");
+                    L10n.T("目标磁盘 {0} 未就绪，无法检查剩余空间", root));
             }
 
             var free = drive.AvailableFreeSpace;
@@ -70,13 +70,13 @@ public static class DiskGuard
             }
 
             return new DiskSpaceReport(false, free, requiredBytes, minFreeBytes,
-                $"磁盘剩余空间不足：{root} 剩余 {free} 字节，需要 {needed} 字节" +
-                $"（文件 {requiredBytes} + 最小保留 {minFreeBytes}）");
+                L10n.T("磁盘剩余空间不足：{0} 剩余 {1} 字节，需要 {2} 字节", root, free, needed) +
+                L10n.T("（文件 {0} + 最小保留 {1}）", requiredBytes, minFreeBytes));
         }
         catch (Exception ex) when (ex is not DiskGuardException)
         {
             return new DiskSpaceReport(false, 0, requiredBytes, minFreeBytes,
-                $"磁盘空间检查失败：{ex.Message}");
+                L10n.T("磁盘空间检查失败：{0}", ex.Message));
         }
     }
 }
@@ -85,14 +85,14 @@ public static class DiskGuard
 public sealed class IntegrityDiskService : IFeatureService
 {
     public string Name => "integrity-disk";
-    public string Description => "检查目标路径所在盘剩余空间是否满足要求（配合 MinFreeDiskBytes）";
+    public string Description => L10n.T("检查目标路径所在盘剩余空间是否满足要求（配合 MinFreeDiskBytes）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path))
         {
-            return Task.FromResult(FeatureResult.Fail("path 不能为空"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("path 不能为空")));
         }
 
         var config = SiphonConfig.Load();
@@ -113,7 +113,7 @@ public sealed class IntegrityDiskService : IFeatureService
             return Task.FromResult(node);
         }
 
-        node["error"] = report.Error ?? "磁盘剩余空间不足";
+        node["error"] = report.Error ?? L10n.T("磁盘剩余空间不足");
         node["code"] = "insufficient_disk";
         return Task.FromResult(node);
     }

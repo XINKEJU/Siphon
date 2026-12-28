@@ -53,7 +53,7 @@ public sealed class RemoteZipReader
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out _))
         {
-            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+            throw new ArgumentException(L10n.T("url 必须是绝对地址"), nameof(url));
         }
 
         _url = url;
@@ -75,13 +75,13 @@ public sealed class RemoteZipReader
         var probe = await FetchRangeAsync(0, 0, cancellationToken).ConfigureAwait(false);
         if (probe.Status != (int)HttpStatusCode.PartialContent)
         {
-            throw new InvalidOperationException($"服务器不支持 HTTP Range（探测状态 {probe.Status}），无法远端读取 ZIP");
+            throw new InvalidOperationException(L10n.T("服务器不支持 HTTP Range（探测状态 {0}），无法远端读取 ZIP", probe.Status));
         }
 
         var total = probe.Total ?? probe.ContentLength;
         if (total <= 0)
         {
-            throw new InvalidDataException("服务器没有返回 ZIP 文件总长度");
+            throw new InvalidDataException(L10n.T("服务器没有返回 ZIP 文件总长度"));
         }
 
         var tailLength = (int)Math.Min(total, TailProbe);
@@ -90,7 +90,7 @@ public sealed class RemoteZipReader
         var eocd = FindEocd(tail.Data);
         if (eocd is null)
         {
-            throw new InvalidDataException("在文件尾部找不到 ZIP EOCD，可能不是有效的 ZIP 文件");
+            throw new InvalidDataException(L10n.T("在文件尾部找不到 ZIP EOCD，可能不是有效的 ZIP 文件"));
         }
 
         var (entryCount, cdSize, cdOffset, _) = eocd.Value;
@@ -105,7 +105,7 @@ public sealed class RemoteZipReader
                 .ConfigureAwait(false);
             if (zip64 is null)
             {
-                throw new InvalidDataException("ZIP64 EOCD 定位失败，无法读取该归档");
+                throw new InvalidDataException(L10n.T("ZIP64 EOCD 定位失败，无法读取该归档"));
             }
 
             entryCount = zip64.Value.Count;
@@ -115,14 +115,14 @@ public sealed class RemoteZipReader
 
         if (cdSize <= 0 || cdOffset < 0 || cdOffset + cdSize > total)
         {
-            throw new InvalidDataException($"中央目录范围无效（offset={cdOffset}, size={cdSize}, total={total}）");
+            throw new InvalidDataException(L10n.T("中央目录范围无效（offset={0}, size={1}, total={2}）", cdOffset, cdSize, total));
         }
 
         var directory = await ReadDirectoryAsync(cdOffset, cdSize, entryCount, cancellationToken).ConfigureAwait(false);
         var entries = ParseCentralDirectory(directory, entryCount);
         if (entries.Count == 0)
         {
-            throw new InvalidDataException("中央目录没有可识别的条目");
+            throw new InvalidDataException(L10n.T("中央目录没有可识别的条目"));
         }
 
         return new RemoteZipArchive
@@ -194,7 +194,7 @@ public sealed class RemoteZipReader
                 .ConfigureAwait(false);
             if (part.Data.Length != length)
             {
-                throw new InvalidDataException("中央目录分块读取不完整");
+                throw new InvalidDataException(L10n.T("中央目录分块读取不完整"));
             }
 
             stream.Write(part.Data, 0, part.Data.Length);
@@ -313,7 +313,7 @@ public sealed class RemoteZipReader
     {
         if (!entry.IsSupported)
         {
-            throw new NotSupportedException($"不支持的 ZIP 压缩方式：{entry.Method}");
+            throw new NotSupportedException(L10n.T("不支持的 ZIP 压缩方式：{0}", entry.Method));
         }
 
         var relative = SafeRelativePath(entry.Path);
@@ -321,7 +321,7 @@ public sealed class RemoteZipReader
         var full = Path.GetFullPath(Path.Combine(root, relative));
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"ZIP Slip 防护：条目路径越界（{entry.Path}）");
+            throw new InvalidDataException(L10n.T("ZIP Slip 防护：条目路径越界（{0}）", entry.Path));
         }
 
         if (entry.IsDirectory)
@@ -340,14 +340,14 @@ public sealed class RemoteZipReader
     {
         if (!entry.IsSupported)
         {
-            throw new NotSupportedException($"不支持的 ZIP 压缩方式：{entry.Method}");
+            throw new NotSupportedException(L10n.T("不支持的 ZIP 压缩方式：{0}", entry.Method));
         }
 
         var header = await FetchRangeAsync(
             entry.LocalHeaderOffset, entry.LocalHeaderOffset + 29, cancellationToken).ConfigureAwait(false);
         if (header.Data.Length < 30 || U32(header.Data, 0) != LocalSignature)
         {
-            throw new InvalidDataException($"条目 {entry.Path} 的本地文件头无效");
+            throw new InvalidDataException(L10n.T("条目 {0} 的本地文件头无效", entry.Path));
         }
 
         var nameLength = U16(header.Data, 26);
@@ -363,14 +363,14 @@ public sealed class RemoteZipReader
             dataOffset, dataOffset + entry.CompressedSize - 1, cancellationToken).ConfigureAwait(false);
         if (compressed.Data.LongLength != entry.CompressedSize)
         {
-            throw new InvalidDataException($"条目 {entry.Path} 的压缩数据不完整");
+            throw new InvalidDataException(L10n.T("条目 {0} 的压缩数据不完整", entry.Path));
         }
 
         var payload = entry.Method switch
         {
             0 => compressed.Data,
             8 => Inflate(compressed.Data, entry.UncompressedSize),
-            _ => throw new NotSupportedException($"不支持的 ZIP 压缩方式：{entry.Method}")
+            _ => throw new NotSupportedException(L10n.T("不支持的 ZIP 压缩方式：{0}", entry.Method))
         };
         VerifyCrc(entry, payload);
         return payload;
@@ -380,7 +380,7 @@ public sealed class RemoteZipReader
     {
         if (expectedSize is < 0 or > int.MaxValue)
         {
-            throw new InvalidDataException("条目解压后大小超出支持范围");
+            throw new InvalidDataException(L10n.T("条目解压后大小超出支持范围"));
         }
 
         var attempts = data.Length > 2 && data[0] == 0x78
@@ -408,7 +408,7 @@ public sealed class RemoteZipReader
             }
         }
 
-        throw new InvalidDataException("DEFLATE 数据无法解压到预期大小");
+        throw new InvalidDataException(L10n.T("DEFLATE 数据无法解压到预期大小"));
     }
 
     private static void VerifyCrc(RemoteZipEntry entry, byte[] payload)
@@ -417,7 +417,7 @@ public sealed class RemoteZipReader
         if (actual != entry.Crc32)
         {
             throw new InvalidDataException(
-                $"条目 {entry.Path} CRC 校验失败（期望 {entry.Crc32:X8}，实际 {actual:X8}）");
+                L10n.T("条目 {0} CRC 校验失败（期望 {1:X8}，实际 {2:X8}）", entry.Path, entry.Crc32, actual));
         }
     }
 
@@ -426,7 +426,7 @@ public sealed class RemoteZipReader
         var normalized = (entryName ?? "").Replace('\\', '/');
         if (normalized.Length == 0 || Path.IsPathRooted(normalized) || normalized.Contains(':'))
         {
-            throw new InvalidDataException($"ZIP Slip 防护：非法的条目路径（{entryName}）");
+            throw new InvalidDataException(L10n.T("ZIP Slip 防护：非法的条目路径（{0}）", entryName));
         }
 
         var parts = new List<string>();
@@ -434,7 +434,7 @@ public sealed class RemoteZipReader
         {
             if (segment == "..")
             {
-                throw new InvalidDataException($"ZIP Slip 防护：条目包含上级目录跳转（{entryName}）");
+                throw new InvalidDataException(L10n.T("ZIP Slip 防护：条目包含上级目录跳转（{0}）", entryName));
             }
 
             if (segment != ".")
@@ -445,7 +445,7 @@ public sealed class RemoteZipReader
 
         if (parts.Count == 0)
         {
-            throw new InvalidDataException($"ZIP Slip 防护：条目没有有效文件名（{entryName}）");
+            throw new InvalidDataException(L10n.T("ZIP Slip 防护：条目没有有效文件名（{0}）", entryName));
         }
 
         return Path.Combine(parts.ToArray());
@@ -458,7 +458,7 @@ public sealed class RemoteZipReader
     {
         if (end < start)
         {
-            throw new ArgumentException($"Range 区间无效：{start}-{end}");
+            throw new ArgumentException(L10n.T("Range 区间无效：{0}-{1}", start, end));
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, _url);
@@ -545,14 +545,14 @@ public sealed class RemoteZipReader
 public sealed class RemoteZipListService : IFeatureService
 {
     public string Name => "remote-zip-list";
-    public string Description => "用 HTTP Range 读取远端 ZIP 的中央目录并列出条目";
+    public string Description => L10n.T("用 HTTP Range 读取远端 ZIP 的中央目录并列出条目");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var url = FeatureResult.String(args, "url");
         if (string.IsNullOrWhiteSpace(url))
         {
-            return FeatureResult.Fail("url 不能为空");
+            return FeatureResult.Fail(L10n.T("url 不能为空"));
         }
 
         try
@@ -607,7 +607,7 @@ public sealed class RemoteZipListService : IFeatureService
 public sealed class RemoteZipExtractService : IFeatureService
 {
     public string Name => "remote-zip-extract";
-    public string Description => "按条目读取远端 ZIP 的压缩数据，解压校验后写入目标目录（防 zip slip）";
+    public string Description => L10n.T("按条目读取远端 ZIP 的压缩数据，解压校验后写入目标目录（防 zip slip）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -616,7 +616,7 @@ public sealed class RemoteZipExtractService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(wanted) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("url、entry 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("url、entry 与 dest 不能为空"));
         }
 
         try
@@ -629,7 +629,7 @@ public sealed class RemoteZipExtractService : IFeatureService
                     string.Equals(e.Path, wanted.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
             if (entry is null)
             {
-                return FeatureResult.Fail($"归档中不存在条目：{wanted}", "EntryNotFound");
+                return FeatureResult.Fail(L10n.T("归档中不存在条目：{0}", wanted), "EntryNotFound");
             }
 
             var reader = new RemoteZipReader(url, RemoteZipListService.ReadHeaders(args));

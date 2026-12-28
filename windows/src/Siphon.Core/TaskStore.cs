@@ -47,7 +47,7 @@ public sealed class TaskStore
             if (fallback is not null)
             {
                 TryRestoreBackupToMain();
-                System.Diagnostics.Debug.WriteLine("[Siphon] tasks.json 损坏，已回滚到 tasks.json.bak");
+                System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] tasks.json 损坏，已回滚到 tasks.json.bak"));
                 return fallback;
             }
 
@@ -64,7 +64,7 @@ public sealed class TaskStore
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 回滚 .bak 失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 回滚 .bak 失败：{0}", ex.Message));
         }
     }
 
@@ -83,33 +83,44 @@ public sealed class TaskStore
                 return new List<DownloadTask>();
             }
 
-            var tasks = Json.FromJson<List<DownloadTask>>(text) ?? new List<DownloadTask>();
-            foreach (var task in tasks)
+            var records = Json.FromJson<List<TaskRecord>>(text) ?? new List<TaskRecord>();
+            var tasks = new List<DownloadTask>();
+            foreach (var record in records)
             {
+                // removed 是吸收态：界面层不展示已移除任务，重启也不得把它们复活为 stopped。
+                if (TaskStateContract.FromPersisted(record.State) == DownloadState.Removed)
+                {
+                    continue;
+                }
+
+                var task = record.ToTask();
                 task.Headers ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 if (string.IsNullOrWhiteSpace(task.Name))
                 {
                     task.Name = TaskNaming.InferName(task.Source);
                 }
 
-                if (string.IsNullOrWhiteSpace(task.ConflictPolicy))
-                {
-                    task.ConflictPolicy = "rename";
-                }
-
-                // 上次退出时仍在下载的任务不可能还活着，统一落到“已停止”。
+                // 崩溃恢复：wasActive=true（应用退出打断）恢复入队；false（用户主动暂停）保持停止。
+                // 见 shared/contracts/state-machine.v1.md §3。
                 if (task.State == DownloadState.Downloading)
                 {
-                    task.State = DownloadState.Stopped;
+                    task.State = task.WasActive ? DownloadState.Queued : DownloadState.Stopped;
                     task.Speed = 0;
+                    task.WasActive = false;
                 }
+                else
+                {
+                    task.WasActive = false;
+                }
+
+                tasks.Add(task);
             }
 
             return tasks;
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 读取 {path} 失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 读取 {0} 失败：{1}", path, ex.Message));
             return null;
         }
     }
@@ -121,7 +132,7 @@ public sealed class TaskStore
             try
             {
                 SiphonPaths.EnsureCreated();
-                var snapshot = tasks.Select(t => t.Clone()).ToList();
+                var snapshot = tasks.Select(TaskRecord.FromTask).ToList();
                 var payload = Json.ToJson(snapshot, indented: true);
                 var temp = FilePath + ".tmp";
                 File.WriteAllText(temp, payload, new UTF8Encoding(false));
@@ -157,7 +168,7 @@ public sealed class TaskStore
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[Siphon] tasks.json 写入失败：{ex.Message}");
+                System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] tasks.json 写入失败：{0}", ex.Message));
             }
         }
     }

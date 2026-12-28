@@ -45,18 +45,18 @@ public static class SegmentAdvisor
     {
         if (!supportsRange)
         {
-            return new SegmentAdvice(1, "服务端不支持 Range，强制单流");
+            return new SegmentAdvice(1, L10n.T("服务端不支持 Range，强制单流"));
         }
 
         if (totalBytes <= 0)
         {
-            return new SegmentAdvice(1, "文件大小未知，单流避免错误切分");
+            return new SegmentAdvice(1, L10n.T("文件大小未知，单流避免错误切分"));
         }
 
         if (totalBytes <= SingleSegmentThreshold)
         {
             return new SegmentAdvice(MinSegments,
-                $"文件 {totalBytes} B ≤ {SingleSegmentThreshold} B，单段更划算");
+                L10n.T("文件 {0} B ≤ {1} B，单段更划算", totalBytes, SingleSegmentThreshold));
         }
 
         var cores = Math.Max(1, cpuCores ?? Environment.ProcessorCount);
@@ -67,7 +67,7 @@ public static class SegmentAdvisor
 
         if (staticCount <= 1)
         {
-            return new SegmentAdvice(1, $"文件 {totalBytes} B，按 1 MB/段与 {cores} 核算得 1 段");
+            return new SegmentAdvice(1, L10n.T("文件 {0} B，按 1 MB/段与 {1} 核算得 1 段", totalBytes, cores));
         }
 
         if (bandwidthBytesPerSecond <= 0)

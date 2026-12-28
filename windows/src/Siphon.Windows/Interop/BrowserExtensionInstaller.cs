@@ -102,7 +102,7 @@ internal static class BrowserExtensionInstaller
             var source = SourceDirectory();
             if (source is null)
             {
-                SiphonLog.Warn("浏览器接管：未找到内置扩展目录，跳过扩展同步");
+                SiphonLog.Warn(L10n.T("浏览器接管：未找到内置扩展目录，跳过扩展同步"));
                 return changed;
             }
 
@@ -157,12 +157,12 @@ internal static class BrowserExtensionInstaller
 
             if (changed.Count > 0)
             {
-                SiphonLog.Info($"浏览器接管：已同步扩展目录（{string.Join("、", changed.Select(Path.GetFileName))}）");
+                SiphonLog.Info(L10n.T("浏览器接管：已同步扩展目录（{0}）", string.Join("、", changed.Select(Path.GetFileName))));
             }
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("浏览器接管：扩展目录同步失败", ex);
+            SiphonLog.Exception(L10n.T("浏览器接管：扩展目录同步失败"), ex);
         }
 
         return changed;
@@ -174,13 +174,13 @@ internal static class BrowserExtensionInstaller
         var source = SourceDirectory();
         var builder = new StringBuilder();
         builder.AppendLine(source is null
-            ? "未找到内置扩展目录，请重新安装 Siphon。"
-            : $"扩展版本：{ExtensionVersion()}（内置源 {source}）");
-        builder.AppendLine($"Chromium 目录：{ChromiumDirectory}");
-        builder.AppendLine($"网站访问：{(HasSiteAccess(Path.Combine(ChromiumDirectory, "manifest.json")) ? "已随扩展预授权" : "未预授权，请点「重新注册浏览器接管」")}");
-        builder.AppendLine($"Firefox 目录：{FirefoxDirectory}");
-        builder.AppendLine($"Firefox 临时载入包：{XpiPath}");
-        builder.Append("扩展清单更新后，需要在浏览器扩展页点一次「重新加载」才会生效。");
+            ? L10n.T("未找到内置扩展目录，请重新安装 Siphon。")
+            : L10n.T("扩展版本：{0}（内置源 {1}）", ExtensionVersion(), source));
+        builder.AppendLine(L10n.T("Chromium 目录：{0}", ChromiumDirectory));
+        builder.AppendLine(L10n.T("网站访问：{0}", HasSiteAccess(Path.Combine(ChromiumDirectory, "manifest.json")) ? L10n.T("已随扩展预授权") : L10n.T("未预授权，请点「重新注册浏览器接管」")));
+        builder.AppendLine(L10n.T("Firefox 目录：{0}", FirefoxDirectory));
+        builder.AppendLine(L10n.T("Firefox 临时载入包：{0}", XpiPath));
+        builder.Append(L10n.T("扩展清单更新后，需要在浏览器扩展页点一次「重新加载」才会生效。"));
         return builder.ToString();
     }
 
@@ -228,7 +228,7 @@ internal static class BrowserExtensionInstaller
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("浏览器接管：生成 Windows 扩展清单失败", ex);
+            SiphonLog.Exception(L10n.T("浏览器接管：生成 Windows 扩展清单失败"), ex);
             return null;
         }
     }
@@ -333,7 +333,7 @@ internal static class BrowserExtensionInstaller
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("浏览器接管：生成 Firefox .xpi 失败", ex);
+            SiphonLog.Exception(L10n.T("浏览器接管：生成 Firefox .xpi 失败"), ex);
             return false;
         }
     }

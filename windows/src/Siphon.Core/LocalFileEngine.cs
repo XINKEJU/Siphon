@@ -69,11 +69,11 @@ public sealed class LocalFileEngine : IDownloadEngine
                     }
                 }
 
-                throw new IOException($"无法为已存在的文件生成新名称：{destination}");
+                throw new IOException(L10n.T("无法为已存在的文件生成新名称：{0}", destination));
             case "refuse":
             case "ask":
             default:
-                throw new IOException($"目标文件已存在且冲突策略为 {policy}：{destination}");
+                throw new IOException(L10n.T("目标文件已存在且冲突策略为 {0}：{1}", policy, destination));
         }
     }
 
@@ -110,13 +110,13 @@ public sealed class LocalFileEngine : IDownloadEngine
 
         if (!task.Source.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"LocalFileEngine 不支持的源：{task.Source}");
+            throw new InvalidOperationException(L10n.T("LocalFileEngine 不支持的源：{0}", task.Source));
         }
 
         var sourcePath = Uri.UnescapeDataString(new Uri(task.Source).LocalPath);
         if (!File.Exists(sourcePath))
         {
-            throw new FileNotFoundException($"本地文件不存在：{sourcePath}");
+            throw new FileNotFoundException(L10n.T("本地文件不存在：{0}", sourcePath));
         }
 
         var result = await CopyFileAsync(sourcePath, target, _chunkSize, progress, cancellationToken).ConfigureAwait(false);
@@ -131,7 +131,7 @@ public sealed class LocalFileEngine : IDownloadEngine
     {
         if (!File.Exists(sourcePath))
         {
-            throw new FileNotFoundException($"本地文件不存在：{sourcePath}");
+            throw new FileNotFoundException(L10n.T("本地文件不存在：{0}", sourcePath));
         }
 
         if (chunkSize <= 0)

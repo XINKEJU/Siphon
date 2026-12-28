@@ -56,7 +56,7 @@ public static class NetworkInterfaces
         ArgumentNullException.ThrowIfNull(local);
         if (port is < 0 or > 65535)
         {
-            throw new ArgumentOutOfRangeException(nameof(port), port, "端口必须在 0-65535 之间");
+            throw new ArgumentOutOfRangeException(nameof(port), port, L10n.T("端口必须在 0-65535 之间"));
         }
 
         var socket = new Socket(local.AddressFamily, socketType, protocolType);
@@ -84,7 +84,7 @@ public static class NetworkInterfaces
 public sealed class NetworkInterfacesService : IFeatureService
 {
     public string Name => "network-interfaces";
-    public string Description => "枚举本机网卡、状态与本地 IP 地址";
+    public string Description => L10n.T("枚举本机网卡、状态与本地 IP 地址");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {

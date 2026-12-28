@@ -26,16 +26,15 @@ public sealed partial class LoopbackApiServer : IDisposable
     private readonly DownloadManager _manager;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
-    private readonly ConcurrentDictionary<string, IdempotencyEntry> _idempotency = new(StringComparer.Ordinal);
+    private readonly IdempotencyStore _idempotency;
     private Task? _acceptTask;
     private bool _disposed;
-    private const int IdempotencyTtlMinutes = 60;
-    private const int IdempotencyMaxEntries = 512;
     public LoopbackApiServer(DownloadManager manager, int port = DefaultPort)
     {
         _manager = manager;
         Port = port;
         _listener = new TcpListener(IPAddress.Loopback, port);
+        _idempotency = new IdempotencyStore();
     }
     public int Port { get; }
     public bool IsRunning => _acceptTask is { IsCompleted: false };
@@ -174,9 +173,4 @@ public sealed partial class LoopbackApiServer : IDisposable
         string Query,
         Dictionary<string, string> Headers,
         byte[] Body);
-    private sealed record IdempotencyEntry(
-        string Fingerprint,
-        string Status,
-        string Body,
-        DateTimeOffset Expires);
 }

@@ -11,7 +11,7 @@ namespace Siphon.Core;
 public sealed class UpdateCheckService : IFeatureService
 {
     public string Name => "update-check";
-    public string Description => "按当前来源（GitHub Releases / 自定义 feed / 关闭）检查更新";
+    public string Description => L10n.T("按当前来源（GitHub Releases / 自定义 feed / 关闭）检查更新");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -48,7 +48,7 @@ public sealed class UpdateCheckService : IFeatureService
 public sealed class UpdateSourceService : IFeatureService
 {
     public string Name => "update-source";
-    public string Description => "读取或设置更新来源（github / feed / disabled）与自定义 feed URL";
+    public string Description => L10n.T("读取或设置更新来源（github / feed / disabled）与自定义 feed URL");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -60,7 +60,7 @@ public sealed class UpdateSourceService : IFeatureService
             {
                 if (!Enum.TryParse<UpdateSource>(requested.Trim(), ignoreCase: true, out var source))
                 {
-                    return Task.FromResult(FeatureResult.Fail($"未知的更新来源：{requested}（支持 github / feed / disabled）"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("未知的更新来源：{0}（支持 github / feed / disabled）", requested)));
                 }
 
                 checker.SetSource(source);
@@ -101,7 +101,7 @@ public sealed class UpdateSourceService : IFeatureService
 public sealed class UpdateParseReleaseService : IFeatureService
 {
     public string Name => "update-parse-release";
-    public string Description => "解析 GitHub release JSON 或 releases.atom（离线自测）";
+    public string Description => L10n.T("解析 GitHub release JSON 或 releases.atom（离线自测）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -118,12 +118,12 @@ public sealed class UpdateParseReleaseService : IFeatureService
         }
         else
         {
-            return Task.FromResult(FeatureResult.Fail("请传 json 或 atom"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("请传 json 或 atom")));
         }
 
         if (release is null)
         {
-            return Task.FromResult(FeatureResult.Fail("无法解析（draft/prerelease、缺 tag 或格式不符）"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("无法解析（draft/prerelease、缺 tag 或格式不符）")));
         }
 
         return Task.FromResult(FeatureResult.Ok(node =>
@@ -143,7 +143,7 @@ public sealed class UpdateParseReleaseService : IFeatureService
 public sealed class UpdateInstallService : IFeatureService
 {
     public string Name => "update-install";
-    public string Description => "下载并校验更新资产，生成 Windows 自替换脚本（dryRun 只生成不执行）";
+    public string Description => L10n.T("下载并校验更新资产，生成 Windows 自替换脚本（dryRun 只生成不执行）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -181,7 +181,7 @@ public sealed class UpdateInstallService : IFeatureService
 public sealed class UpdateStatusService : IFeatureService
 {
     public string Name => "update-status";
-    public string Description => "列出更新记录（action=list）或从 .bak 回滚最近一次更新（action=rollback）";
+    public string Description => L10n.T("列出更新记录（action=list）或从 .bak 回滚最近一次更新（action=rollback）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -205,7 +205,7 @@ public sealed class UpdateStatusService : IFeatureService
 
             if (action != "list")
             {
-                return Task.FromResult(FeatureResult.Fail("action 必须是 list 或 rollback"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("action 必须是 list 或 rollback")));
             }
 
             return Task.FromResult(FeatureResult.Ok(node =>
@@ -251,7 +251,7 @@ public sealed class UpdateStatusService : IFeatureService
 public sealed class UpdateVerifySignatureService : IFeatureService
 {
     public string Name => "update-verify-signature";
-    public string Description => "验证更新源 Ed25519 签名（version\\nsha256\\nurl）";
+    public string Description => L10n.T("验证更新源 Ed25519 签名（version\\nsha256\\nurl）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
     {

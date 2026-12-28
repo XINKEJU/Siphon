@@ -36,14 +36,14 @@ public sealed partial class MainWindow : Window{
         var row = _selected;
         if (row is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
         var package = new DataPackage();
         package.SetText(row.Snapshot.Source);
         Clipboard.SetContent(package);
-        CommandHint.Text = $"已复制：{row.Snapshot.Source}";
+        CommandHint.Text = L10n.T("已复制：{0}", row.Snapshot.Source);
     }
     private void Resume_Click(object sender, RoutedEventArgs e) => ResumeSelected();
     private void Stop_Click(object sender, RoutedEventArgs e) => StopSelected();
@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window{
             .Where(row => row.Status is DownloadState.Stopped or DownloadState.Error).ToList();
         if (rows.Count == 0)
         {
-            CommandHint.Text = "没有可继续的任务";
+            CommandHint.Text = L10n.T("没有可继续的任务");
             return;
         }
 
@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window{
         }
 
         CommandHint.Text = rows.Count == 1
-            ? $"继续：{rows[0].FileName}" : $"已继续 {rows.Count} 个任务";
+            ? L10n.T("继续：{0}", rows[0].FileName) : L10n.T("已继续 {0} 个任务", rows.Count);
     }
     private void StopSelected()
     {
@@ -88,7 +88,7 @@ public sealed partial class MainWindow : Window{
             .Where(row => row.Status is DownloadState.Downloading or DownloadState.Queued).ToList();
         if (rows.Count == 0)
         {
-            CommandHint.Text = "没有正在下载或排队的任务";
+            CommandHint.Text = L10n.T("没有正在下载或排队的任务");
             return;
         }
 
@@ -98,7 +98,7 @@ public sealed partial class MainWindow : Window{
         }
 
         CommandHint.Text = rows.Count == 1
-            ? $"已停止：{rows[0].FileName}" : $"已停止 {rows.Count} 个任务";
+            ? L10n.T("已停止：{0}", rows[0].FileName) : L10n.T("已停止 {0} 个任务", rows.Count);
     }
     private void StopAll_Click(object sender, RoutedEventArgs e)
     {
@@ -108,7 +108,7 @@ public sealed partial class MainWindow : Window{
         }
 
         _manager.PauseAll();
-        CommandHint.Text = "已停止全部任务";
+        CommandHint.Text = L10n.T("已停止全部任务");
     }
     private void RemoveSelected()
     {
@@ -120,7 +120,7 @@ public sealed partial class MainWindow : Window{
         var rows = SelectedRows();
         if (rows.Count == 0)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
@@ -134,8 +134,8 @@ public sealed partial class MainWindow : Window{
         _selected = null;
         TaskList.SelectedItem = null;
         CommandHint.Text = ids.Count == 1
-            ? $"已从列表移除：{firstName}（已下载文件保留）"
-            : $"已从列表移除 {ids.Count} 个任务（已下载文件保留）";
+            ? L10n.T("已从列表移除：{0}（已下载文件保留）", firstName)
+            : L10n.T("已从列表移除 {0} 个任务（已下载文件保留）", ids.Count);
     }
     private void RemoveCompleted_Click(object sender, RoutedEventArgs e)
     {
@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window{
         }
 
         var count = _manager.RemoveCompleted();
-        CommandHint.Text = $"已清理 {count} 个已完成任务";
+        CommandHint.Text = L10n.T("已清理 {0} 个已完成任务", count);
     }
     private void StartQueue_Click(object sender, RoutedEventArgs e)
     {
@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window{
         }
 
         _manager.StartQueue();
-        CommandHint.Text = "队列已启动";
+        CommandHint.Text = L10n.T("队列已启动");
         UpdateCommandState();
     }
     private void StopQueue_Click(object sender, RoutedEventArgs e)
@@ -171,7 +171,7 @@ public sealed partial class MainWindow : Window{
         }
 
         _manager.StopQueue();
-        CommandHint.Text = "队列已停止";
+        CommandHint.Text = L10n.T("队列已停止");
         UpdateCommandState();
     }
     /// <summary>工具栏上的队列切换按钮：按当前状态启动或停止队列。</summary>
@@ -185,12 +185,12 @@ public sealed partial class MainWindow : Window{
         if (_manager.Config.QueueRunning)
         {
             _manager.StopQueue();
-            CommandHint.Text = "队列已停止";
+            CommandHint.Text = L10n.T("队列已停止");
         }
         else
         {
             _manager.StartQueue();
-            CommandHint.Text = "队列已启动";
+            CommandHint.Text = L10n.T("队列已启动");
         }
 
         UpdateCommandState();
@@ -205,13 +205,13 @@ public sealed partial class MainWindow : Window{
         var path = SiphonPaths.NormalizePath(_selected.Snapshot.Destination, "");
         if (!File.Exists(path))
         {
-            CommandHint.Text = "文件尚未下载完成或已被移动";
+            CommandHint.Text = L10n.T("文件尚未下载完成或已被移动");
             return;
         }
 
         if (!ShellLauncher.OpenPath(path, out var error))
         {
-            CommandHint.Text = $"无法打开文件：{error}";
+            CommandHint.Text = L10n.T("无法打开文件：{0}", error);
         }
     }
     private void OpenFolder_Click(object sender, RoutedEventArgs e) => OpenSelectedFolder();
@@ -225,7 +225,7 @@ public sealed partial class MainWindow : Window{
         if (!ShellLauncher.RevealInExplorer(_selected.Snapshot.Destination, out var error) &&
             !string.IsNullOrEmpty(error))
         {
-            CommandHint.Text = $"无法打开文件夹：{error}";
+            CommandHint.Text = L10n.T("无法打开文件夹：{0}", error);
         }
         else if (!string.IsNullOrEmpty(error))
         {
@@ -255,7 +255,7 @@ public sealed partial class MainWindow : Window{
             {
                 if (!ShellLauncher.OpenPath(path, out var error) && !string.IsNullOrEmpty(error))
                 {
-                    CommandHint.Text = $"无法打开文件：{error}";
+                    CommandHint.Text = L10n.T("无法打开文件：{0}", error);
                 }
 
                 e.Handled = true;
@@ -272,7 +272,7 @@ public sealed partial class MainWindow : Window{
         {
             if (_selected is null)
             {
-                CommandHint.Text = "请先选择一个任务";
+                CommandHint.Text = L10n.T("请先选择一个任务");
             }
 
             return;
@@ -285,12 +285,12 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "删除任务并送入回收站",
-            Content = $"将任务“{task.Name}”从列表移除，并把已下载内容送入回收站。\n\n"
+            Title = L10n.T("删除任务并送入回收站"),
+            Content = L10n.T("将任务“{0}”从列表移除，并把已下载内容送入回收站。", task.Name) + "\n\n"
                       + task.Destination
                       + (partExists ? $"\n{partPath}" : ""),
-            PrimaryButtonText = "送入回收站",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("送入回收站"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -314,8 +314,8 @@ public sealed partial class MainWindow : Window{
         _manager.Remove(task.Id);
         _selected = null;
         CommandHint.Text = failed == 0
-            ? $"已送入回收站并从列表移除：{task.Name}"
-            : $"{task.Name}：{failed} 个路径未能送入回收站";
+            ? L10n.T("已送入回收站并从列表移除：{0}", task.Name)
+            : L10n.T("{0}：{1} 个路径未能送入回收站", task.Name, failed);
     }
     private void MenuResumeAll_Click(object sender, RoutedEventArgs e)
     {
@@ -325,7 +325,7 @@ public sealed partial class MainWindow : Window{
         }
 
         _manager.ResumeAll();
-        CommandHint.Text = "已继续全部任务";
+        CommandHint.Text = L10n.T("已继续全部任务");
     }
     private void Priority_Click(object sender, RoutedEventArgs e)
     {
@@ -337,7 +337,7 @@ public sealed partial class MainWindow : Window{
         }
 
         _manager.SetPriority(_selected.Id, priority);
-        CommandHint.Text = $"优先级：{item.Text} · {_selected.FileName}";
+        CommandHint.Text = L10n.T("优先级：{0} · {1}", item.Text, _selected.FileName);
     }
     /// <summary>小窗「文件夹」：成品还不存在时退回下载目录。</summary>
     private void RevealTask(Guid id)
@@ -351,7 +351,7 @@ public sealed partial class MainWindow : Window{
         if (!ShellLauncher.RevealInExplorer(task.Destination, out var error) &&
             !string.IsNullOrEmpty(error))
         {
-            CommandHint.Text = $"无法打开文件夹：{error}";
+            CommandHint.Text = L10n.T("无法打开文件夹：{0}", error);
         }
     }
     private void CopyTaskLink(Guid id)
@@ -365,6 +365,6 @@ public sealed partial class MainWindow : Window{
         var package = new DataPackage();
         package.SetText(task.Source);
         Clipboard.SetContent(package);
-        CommandHint.Text = $"已复制：{task.Source}";
+        CommandHint.Text = L10n.T("已复制：{0}", task.Source);
     }
 }

@@ -13,47 +13,47 @@ namespace Siphon.Windows;
 public sealed partial class OptionsWindow : Window{
     private void BuildNetworkPage()
     {
-        AddHeader("网络与限速", "限速会同时作用于原生 HTTP 引擎与 aria2（changeGlobalOption）。");
+        AddHeader(L10n.T("网络与限速"), L10n.T("限速会同时作用于原生 HTTP 引擎与 aria2（changeGlobalOption）。"));
 
         var limitBox = new TextBox
         {
             Text = _manager.Config.SpeedLimit,
-            PlaceholderText = "留空或 0 表示不限速"
+            PlaceholderText = L10n.T("留空或 0 表示不限速")
         };
 
         var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (text, value) in new[] { ("不限速", ""), ("1 MB/s", "1M"), ("512 KB/s", "512K"), ("256 KB/s", "256K") })
+        foreach (var (text, value) in new[] { (L10n.T("不限速"), ""), ("1 MB/s", "1M"), ("512 KB/s", "512K"), ("256 KB/s", "256K") })
         {
             var button = new Button { Content = text };
             button.Click += (_, _) =>
             {
                 limitBox.Text = value;
-                StatusText.Text = value.Length == 0 ? "已切换为不限速" : $"已限速到 {text}";
+                StatusText.Text = value.Length == 0 ? L10n.T("已切换为不限速") : L10n.T("已限速到 {0}", text);
                 _manager.SetSpeedLimit(value);
             };
             presets.Children.Add(button);
         }
 
-        var apply = new Button { Content = "应用限速", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var apply = new Button { Content = L10n.T("应用限速"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         apply.Click += (_, _) =>
         {
             _manager.SetSpeedLimit(limitBox.Text.Trim());
             StatusText.Text = string.IsNullOrWhiteSpace(limitBox.Text)
-                ? "已切换为不限速"
-                : $"已应用限速：{limitBox.Text.Trim()}";
+                ? L10n.T("已切换为不限速")
+                : L10n.T("已应用限速：{0}", limitBox.Text.Trim());
         };
 
         var idleToggle = new ToggleSwitch
         {
-            Header = "空闲时自动降速（C5）",
+            Header = L10n.T("空闲时自动降速（C5）"),
             IsOn = _manager.Config.IdleLimitEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var idleLimitBox = new TextBox
         {
             Text = _manager.Config.IdleSpeedLimit,
-            PlaceholderText = "例如 256K"
+            PlaceholderText = L10n.T("例如 256K")
         };
         var idleMinutes = new NumberBox
         {
@@ -66,15 +66,15 @@ public sealed partial class OptionsWindow : Window{
 
         var quotaToggle = new ToggleSwitch
         {
-            Header = "每小时下载配额（C6）",
+            Header = L10n.T("每小时下载配额（C6）"),
             IsOn = _manager.Config.HourlyQuotaEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var quotaBox = new TextBox
         {
             Text = _manager.Config.HourlyQuota,
-            PlaceholderText = "例如 2G；达到后暂停到下一个整点"
+            PlaceholderText = L10n.T("例如 2G；达到后暂停到下一个整点")
         };
 
         var statusLine = new TextBlock
@@ -86,7 +86,7 @@ public sealed partial class OptionsWindow : Window{
 
         var applyAutomation = new Button
         {
-            Content = "应用自动化设置",
+            Content = L10n.T("应用自动化设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyAutomation.Click += (_, _) =>
@@ -96,21 +96,21 @@ public sealed partial class OptionsWindow : Window{
                 double.IsNaN(idleMinutes.Value) ? 5 : (int)idleMinutes.Value);
             _manager.SetHourlyQuota(quotaToggle.IsOn, quotaBox.Text.Trim());
             statusLine.Text = _manager.GetAutomationStatus().Describe();
-            StatusText.Text = "网络、空闲限速与每小时配额已保存并生效";
+            StatusText.Text = L10n.T("网络、空闲限速与每小时配额已保存并生效");
         };
 
         PagePanel.Children.Add(Card(
-            Field("速度上限", limitBox, "支持 1048576 / 1M / 512K / 0。"),
+            Field(L10n.T("速度上限"), limitBox, L10n.T("支持 1048576 / 1M / 512K / 0。")),
             presets,
             apply,
-            InfoLine("提示：aria2 正在运行时通过 RPC 立即调整；未运行时下次启动带上 --max-overall-download-limit。")));
+            InfoLine(L10n.T("提示：aria2 正在运行时通过 RPC 立即调整；未运行时下次启动带上 --max-overall-download-limit。"))));
 
         PagePanel.Children.Add(Card(
             idleToggle,
-            Field("空闲限速", idleLimitBox),
-            Field("判定空闲所需分钟数", idleMinutes, "使用 GetLastInputInfo 统计键鼠无输入时长。"),
+            Field(L10n.T("空闲限速"), idleLimitBox),
+            Field(L10n.T("判定空闲所需分钟数"), idleMinutes, L10n.T("使用 GetLastInputInfo 统计键鼠无输入时长。")),
             quotaToggle,
-            Field("每小时配额", quotaBox, "按任务实际新增字节累计；超限后暂停活动任务，下一个整点自动恢复。"),
+            Field(L10n.T("每小时配额"), quotaBox, L10n.T("按任务实际新增字节累计；超限后暂停活动任务，下一个整点自动恢复。")),
             applyAutomation,
             statusLine));
 
@@ -133,7 +133,7 @@ public sealed partial class OptionsWindow : Window{
         {
             Minimum = 1,
             Maximum = 65535,
-            PlaceholderText = "留空=同内网",
+            PlaceholderText = L10n.T("留空=同内网"),
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Width = 130
         };
@@ -147,14 +147,14 @@ public sealed partial class OptionsWindow : Window{
             var mappings = PortMapper.Shared.Mappings;
             if (mappings.Count == 0)
             {
-                mapList.Children.Add(InfoLine("当前没有端口映射。"));
+                mapList.Children.Add(InfoLine(L10n.T("当前没有端口映射。")));
                 mapStatus.Text = PortMapper.Shared.LastError ?? "";
                 return;
             }
 
             foreach (var mapping in mappings)
             {
-                var remove = new Button { Content = "删除", FontSize = 11 };
+                var remove = new Button { Content = L10n.T("删除"), FontSize = 11 };
                 var proto = mapping.Protocol;
                 var externalPort = mapping.ExternalPort;
                 remove.Click += async (_, _) =>
@@ -162,11 +162,11 @@ public sealed partial class OptionsWindow : Window{
                     try
                     {
                         var ok = await PortMapper.Shared.UnmapAsync(proto, externalPort);
-                        StatusText.Text = ok ? "端口映射已删除" : "网关拒绝删除（映射可能已过期）";
+                        StatusText.Text = ok ? L10n.T("端口映射已删除") : L10n.T("网关拒绝删除（映射可能已过期）");
                     }
                     catch (Exception ex)
                     {
-                        StatusText.Text = $"删除失败：{ex.Message}";
+                        StatusText.Text = L10n.T("删除失败：{0}", ex.Message);
                     }
 
                     RefreshMappings();
@@ -194,17 +194,17 @@ public sealed partial class OptionsWindow : Window{
             mapStatus.Text = "";
         }
 
-        var mapAdd = new Button { Content = "添加映射" };
+        var mapAdd = new Button { Content = L10n.T("添加映射") };
         mapAdd.Click += async (_, _) =>
         {
             if (double.IsNaN(mapInternal.Value) || mapInternal.Value <= 0)
             {
-                mapStatus.Text = "先填内网端口";
+                mapStatus.Text = L10n.T("先填内网端口");
                 return;
             }
 
             mapAdd.IsEnabled = false;
-            mapStatus.Text = "正在向网关申请映射…";
+            mapStatus.Text = L10n.T("正在向网关申请映射…");
             try
             {
                 var protocol = mapProtocol.SelectedIndex == 1 ? "udp" : "tcp";
@@ -213,8 +213,8 @@ public sealed partial class OptionsWindow : Window{
                     ? null
                     : (int)mapExternal.Value;
                 var mapping = await PortMapper.Shared.MapAsync(protocol, internalPort, externalPort);
-                mapStatus.Text = $"已映射：{mapping.Method} · 外网 {mapping.ExternalIp}:{mapping.ExternalPort}";
-                StatusText.Text = "端口映射已添加";
+                mapStatus.Text = L10n.T("已映射：{0} · 外网 {1}:{2}", mapping.Method, mapping.ExternalIp, mapping.ExternalPort);
+                StatusText.Text = L10n.T("端口映射已添加");
             }
             catch (Exception ex)
             {
@@ -228,36 +228,36 @@ public sealed partial class OptionsWindow : Window{
         };
 
         PagePanel.Children.Add(Card(
-            Field("协议", mapProtocol),
-            Field("内网端口", mapInternal, "BT 做种默认监听 6881。"),
-            Field("外网端口", mapExternal),
+            Field(L10n.T("协议"), mapProtocol),
+            Field(L10n.T("内网端口"), mapInternal, L10n.T("BT 做种默认监听 6881。")),
+            Field(L10n.T("外网端口"), mapExternal),
             mapAdd,
             mapList,
             mapStatus,
-            InfoLine("先试 NAT-PMP（UDP 5351），再试 UPnP IGD；没有可用网关时明确报错，不会伪造成功。"),
-            InfoLine("映射只对当前路由器有效，租期 2 小时；重启后请重新添加。")));
+            InfoLine(L10n.T("先试 NAT-PMP（UDP 5351），再试 UPnP IGD；没有可用网关时明确报错，不会伪造成功。")),
+            InfoLine(L10n.T("映射只对当前路由器有效，租期 2 小时；重启后请重新添加。"))));
 
         // ---------------- H6 / H10 / H13 / E16：BT 与全局上传 ----------------
         var uploadBox = new TextBox
         {
             Text = _manager.Config.GlobalUploadLimit,
-            PlaceholderText = "留空或 0 表示不限上传"
+            PlaceholderText = L10n.T("留空或 0 表示不限上传")
         };
-        var uploadApply = new Button { Content = "应用上传限速" };
+        var uploadApply = new Button { Content = L10n.T("应用上传限速") };
         uploadApply.Click += (_, _) =>
         {
             _manager.SetGlobalUploadLimit(uploadBox.Text.Trim());
             StatusText.Text = string.IsNullOrWhiteSpace(uploadBox.Text)
-                ? "已切换为不限上传"
-                : $"已应用上传限速：{uploadBox.Text.Trim()}";
+                ? L10n.T("已切换为不限上传")
+                : L10n.T("已应用上传限速：{0}", uploadBox.Text.Trim());
         };
 
         var sequentialToggle = new ToggleSwitch
         {
-            Header = "新种子任务顺序下载（H10）",
+            Header = L10n.T("新种子任务顺序下载（H10）"),
             IsOn = _manager.Config.SequentialDownload,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         sequentialToggle.Toggled += (_, _) => _manager.SetSequentialDownload(sequentialToggle.IsOn);
 
@@ -265,49 +265,49 @@ public sealed partial class OptionsWindow : Window{
         {
             Header = "DHT",
             IsOn = _manager.Config.BtDhtEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var lsdToggle = new ToggleSwitch
         {
-            Header = "LSD（本地节点发现）",
+            Header = L10n.T("LSD（本地节点发现）"),
             IsOn = _manager.Config.BtLsdEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var pexToggle = new ToggleSwitch
         {
-            Header = "PEX（节点交换）",
+            Header = L10n.T("PEX（节点交换）"),
             IsOn = _manager.Config.BtPexEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
-        var btApply = new Button { Content = "应用 BT 安全开关" };
+        var btApply = new Button { Content = L10n.T("应用 BT 安全开关") };
         btApply.Click += (_, _) =>
         {
             _manager.SetBtSecurity(dhtToggle.IsOn, lsdToggle.IsOn, pexToggle.IsOn);
-            StatusText.Text = "BT 安全开关已保存；改动在 aria2 下次启动时生效";
+            StatusText.Text = L10n.T("BT 安全开关已保存；改动在 aria2 下次启动时生效");
         };
 
         var uaToggle = new ToggleSwitch
         {
-            Header = "新建任务使用默认浏览器 User-Agent（E16）",
+            Header = L10n.T("新建任务使用默认浏览器 User-Agent（E16）"),
             IsOn = _manager.Config.DefaultBrowserUserAgent,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         uaToggle.Toggled += (_, _) => _manager.SetDefaultBrowserUserAgent(uaToggle.IsOn);
 
         PagePanel.Children.Add(Card(
-            Field("全局上传限速", uploadBox, "只作用于 aria2 / BT 做种（max-overall-upload-limit）；aria2 运行中立即生效。"),
+            Field(L10n.T("全局上传限速"), uploadBox, L10n.T("只作用于 aria2 / BT 做种（max-overall-upload-limit）；aria2 运行中立即生效。")),
             uploadApply,
             sequentialToggle,
-            InfoLine("顺序下载按分片顺序连续落盘，边下边看更流畅；对机械硬盘可能略微增加碎片。"),
+            InfoLine(L10n.T("顺序下载按分片顺序连续落盘，边下边看更流畅；对机械硬盘可能略微增加碎片。")),
             dhtToggle,
             lsdToggle,
             pexToggle,
             btApply,
-            InfoLine("DHT / LSD / PEX 通过 aria2 启动参数生效，改动后需重启 aria2（重启应用即可）。"),
+            InfoLine(L10n.T("DHT / LSD / PEX 通过 aria2 启动参数生效，改动后需重启 aria2（重启应用即可）。")),
             uaToggle));
 
         RefreshMappings();
@@ -320,7 +320,7 @@ public sealed partial class OptionsWindow : Window{
     // 白名单全集 Default 由同一份分组平铺生成——单一事实来源，无需再校验一致性。
     private void BuildFileTypesPage()
     {
-        AddHeader("文件类型", "这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。");
+        AddHeader(L10n.T("文件类型"), L10n.T("这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。"));
 
         // 白名单为空表示不限制，等价于「全部接管」；这与扩展握手读到的语义一致。
         var configured = _manager.Config.CaptureExtensions;
@@ -335,10 +335,10 @@ public sealed partial class OptionsWindow : Window{
         {
             var current = _manager.Config.CaptureExtensions;
             status.Text = current.Count == 0
-                ? $"未设置白名单：{BrowserCaptureTypes.Default.Length} 种类型全部接管。"
+                ? L10n.T("未设置白名单：{0} 种类型全部接管。", BrowserCaptureTypes.Default.Length)
                 : enabled.Count == 0
-                    ? "白名单为空即不限制；取消勾选不会关闭接管，只会缩小范围。"
-                    : $"已接管 {enabled.Count} 种类型。";
+                    ? L10n.T("白名单为空即不限制；取消勾选不会关闭接管，只会缩小范围。")
+                    : L10n.T("已接管 {0} 种类型。", enabled.Count);
         }
 
         List<string> CurrentExtensions()
@@ -392,7 +392,7 @@ public sealed partial class OptionsWindow : Window{
                 chip.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
                     on ? "SiphonAccentBrush" : "SiphonTextSecondaryBrush"];
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
-                    chip, $"{type}：{(on ? "已接管，点击取消" : "未接管，点击加入")}");
+                    chip, $"{type}：{(on ? L10n.T("已接管，点击取消") : L10n.T("未接管，点击加入"))}");
             }
 
             chip.Click += (_, _) =>
@@ -437,7 +437,7 @@ public sealed partial class OptionsWindow : Window{
         var extrasSection = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
         extrasSection.Children.Add(new TextBlock
         {
-            Text = "自定义",
+            Text = L10n.T("自定义"),
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Opacity = 0.75
@@ -459,8 +459,8 @@ public sealed partial class OptionsWindow : Window{
             extrasSection.Visibility = extras.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        var newType = new TextBox { PlaceholderText = "添加类型，例如 ISO", Width = 200 };
-        var addType = new Button { Content = "添加" };
+        var newType = new TextBox { PlaceholderText = L10n.T("添加类型，例如 ISO"), Width = 200 };
+        var addType = new Button { Content = L10n.T("添加") };
         void AddType()
         {
             var type = BrowserCaptureTypes.Normalize(newType.Text);
@@ -489,7 +489,7 @@ public sealed partial class OptionsWindow : Window{
             }
         };
 
-        var allOn = new Button { Content = "全部接管" };
+        var allOn = new Button { Content = L10n.T("全部接管") };
         allOn.Click += (_, _) =>
         {
             enabled.Clear();
@@ -518,7 +518,7 @@ public sealed partial class OptionsWindow : Window{
             status,
             toolbar,
             groups,
-            InfoLine("点标签切换是否接管；白名单为空时等于不限制。扩展读取 /rules 握手，改完无需重启浏览器。")));
+            InfoLine(L10n.T("点标签切换是否接管；白名单为空时等于不限制。扩展读取 /rules 握手，改完无需重启浏览器。"))));
 
         // 排除站点与最小体积：与 macOS 同一页维护，扩展页不再重复。
         var sitesBox = new TextBox
@@ -527,7 +527,7 @@ public sealed partial class OptionsWindow : Window{
             Height = 96,
             TextWrapping = TextWrapping.Wrap,
             Text = string.Join(Environment.NewLine, _manager.Config.ExcludedSites),
-            PlaceholderText = "每行一个域名后缀，例如 example.com"
+            PlaceholderText = L10n.T("每行一个域名后缀，例如 example.com")
         };
         var minBox = new NumberBox
         {
@@ -538,7 +538,7 @@ public sealed partial class OptionsWindow : Window{
         };
         var applyRules = new Button
         {
-            Content = "应用接管规则",
+            Content = L10n.T("应用接管规则"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyRules.Click += (_, _) =>
@@ -551,17 +551,17 @@ public sealed partial class OptionsWindow : Window{
             var bytes = double.IsNaN(minBox.Value) ? 0 : (long)Math.Max(0, minBox.Value) * 1024;
             _manager.SetCaptureRules(CurrentExtensions(), sites, bytes);
             RefreshStatus();
-            StatusText.Text = $"接管规则已保存：{_manager.Config.CaptureExtensions.Count} 种类型 · "
-                              + $"{_manager.Config.ExcludedSites.Count} 个排除站点 · "
-                              + $"{bytes / 1024} KB 起";
+            StatusText.Text = L10n.T("接管规则已保存：{0} 种类型 · ", _manager.Config.CaptureExtensions.Count)
+                              + L10n.T("{0} 个排除站点 · ", _manager.Config.ExcludedSites.Count)
+                              + L10n.T("{0} KB 起", bytes / 1024);
         };
 
         PagePanel.Children.Add(Card(
-            new TextBlock { Text = "排除站点", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            new TextBlock { Text = L10n.T("排除站点"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
             sitesBox,
-            Field("最小体积（KB，0 表示不限制）", minBox),
+            Field(L10n.T("最小体积（KB，0 表示不限制）"), minBox),
             applyRules,
-            InfoLine("命中排除站点时网关返回 403 site_excluded，扩展不会把下载交过来。")));
+            InfoLine(L10n.T("命中排除站点时网关返回 403 site_excluded，扩展不会把下载交过来。"))));
     }
 
     // ------------------------------------------------------------------
@@ -569,34 +569,34 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildDebridPage()
     {
-        AddHeader("网盘解锁（Debrid）",
-            "保存 API Key 后可查询账户状态；开启自动解锁后，磁力任务开始时会先用网盘换成直链再下载。" +
-            "Key 保存在 %LOCALAPPDATA%\\Siphon\\debrid-keys.json（仅当前用户可读写）。");
+        AddHeader(L10n.T("网盘解锁（Debrid）"),
+            L10n.T("保存 API Key 后可查询账户状态；开启自动解锁后，磁力任务开始时会先用网盘换成直链再下载。") +
+            L10n.T("Key 保存在 %LOCALAPPDATA%\\Siphon\\debrid-keys.json（仅当前用户可读写）。"));
 
         var autoToggle = new ToggleSwitch
         {
-            Header = "磁力任务自动解锁（I1）",
+            Header = L10n.T("磁力任务自动解锁（I1）"),
             IsOn = _manager.Config.DebridAutoUnlock,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
-        var applyToggle = new Button { Content = "应用" };
+        var applyToggle = new Button { Content = L10n.T("应用") };
         applyToggle.Click += (_, _) =>
         {
             _manager.SetDebridAutoUnlock(autoToggle.IsOn);
-            StatusText.Text = autoToggle.IsOn ? "已开启磁力自动解锁" : "已关闭磁力自动解锁";
+            StatusText.Text = autoToggle.IsOn ? L10n.T("已开启磁力自动解锁") : L10n.T("已关闭磁力自动解锁");
         };
 
         PagePanel.Children.Add(Card(autoToggle, applyToggle,
-            InfoLine("对每个已配置 Key 的提供商依次尝试，第一个成功即采纳；" +
-                     "全部失败或未配置 Key 时按原磁力链接继续，不会阻塞任务。")));
+            InfoLine(L10n.T("对每个已配置 Key 的提供商依次尝试，第一个成功即采纳；") +
+                     L10n.T("全部失败或未配置 Key 时按原磁力链接继续，不会阻塞任务。"))));
 
         var service = new DebridService();
         foreach (var provider in DebridService.Providers)
         {
             var keyBox = new PasswordBox
             {
-                PlaceholderText = $"粘贴 {provider.DisplayName} 的 API Key"
+                PlaceholderText = L10n.T("粘贴 {0} 的 API Key", provider.DisplayName)
             };
             var saved = DebridService.ReadKey(provider.Id);
             if (!string.IsNullOrWhiteSpace(saved))
@@ -604,12 +604,12 @@ public sealed partial class OptionsWindow : Window{
                 keyBox.Password = saved;
             }
 
-            var hint = InfoLine(saved is null ? "未配置 Key" : "已保存 Key");
-            var save = new Button { Content = "保存" };
-            var remove = new Button { Content = "删除" };
+            var hint = InfoLine(saved is null ? L10n.T("未配置 Key") : L10n.T("已保存 Key"));
+            var save = new Button { Content = L10n.T("保存") };
+            var remove = new Button { Content = L10n.T("删除") };
             var test = new Button
             {
-                Content = "测试账户",
+                Content = L10n.T("测试账户"),
                 Style = (Style)Application.Current.Resources["AccentButtonStyle"]
             };
 
@@ -618,12 +618,12 @@ public sealed partial class OptionsWindow : Window{
                 try
                 {
                     service.SetKey(provider.Id, keyBox.Password.Trim());
-                    hint.Text = "已保存 Key";
-                    StatusText.Text = $"{provider.DisplayName} Key 已保存";
+                    hint.Text = L10n.T("已保存 Key");
+                    StatusText.Text = L10n.T("{0} Key 已保存", provider.DisplayName);
                 }
                 catch (Exception ex)
                 {
-                    hint.Text = "保存失败：" + ex.Message;
+                    hint.Text = L10n.T("保存失败：") + ex.Message;
                 }
             };
             remove.Click += (_, _) =>
@@ -636,28 +636,28 @@ public sealed partial class OptionsWindow : Window{
                         keyBox.Password = "";
                     }
 
-                    hint.Text = ok ? "已删除 Key" : "本来就没有保存 Key";
-                    StatusText.Text = $"{provider.DisplayName} Key 已删除";
+                    hint.Text = ok ? L10n.T("已删除 Key") : L10n.T("本来就没有保存 Key");
+                    StatusText.Text = L10n.T("{0} Key 已删除", provider.DisplayName);
                 }
                 catch (Exception ex)
                 {
-                    hint.Text = "删除失败：" + ex.Message;
+                    hint.Text = L10n.T("删除失败：") + ex.Message;
                 }
             };
             test.Click += async (_, _) =>
             {
                 test.IsEnabled = false;
-                hint.Text = "正在查询账户状态…";
+                hint.Text = L10n.T("正在查询账户状态…");
                 try
                 {
                     var account = await service.StatusAsync(provider.Id, null, CancellationToken.None);
-                    hint.Text = $"账户 {account.Username} · {(account.IsPremium ? "Premium" : "免费")}" +
-                                (string.IsNullOrWhiteSpace(account.Expires) ? "" : $" · 到期 {account.Expires}");
-                    StatusText.Text = $"{provider.DisplayName} 账户查询成功";
+                    hint.Text = L10n.T("账户 {0} · {1}", account.Username, account.IsPremium ? "Premium" : L10n.T("免费")) +
+                                (string.IsNullOrWhiteSpace(account.Expires) ? "" : L10n.T(" · 到期 {0}", account.Expires));
+                    StatusText.Text = L10n.T("{0} 账户查询成功", provider.DisplayName);
                 }
                 catch (Exception ex)
                 {
-                    hint.Text = "查询失败：" + ex.Message;
+                    hint.Text = L10n.T("查询失败：") + ex.Message;
                 }
                 finally
                 {
@@ -672,7 +672,7 @@ public sealed partial class OptionsWindow : Window{
                     FontSize = 14,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                 },
-                Field("API Key", keyBox, $"注册 / 获取 Key：{provider.SignupUrl}"),
+                Field("API Key", keyBox, L10n.T("注册 / 获取 Key：{0}", provider.SignupUrl)),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, remove, test } },
                 hint));
         }
@@ -687,26 +687,26 @@ public sealed partial class OptionsWindow : Window{
         transfersProvider.SelectedIndex = 0;
         var transfersList = new ListView { Height = 220 };
         var transfersStatus = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
-        var refreshTransfers = new Button { Content = "刷新列表" };
+        var refreshTransfers = new Button { Content = L10n.T("刷新列表") };
         refreshTransfers.Click += async (_, _) =>
         {
             refreshTransfers.IsEnabled = false;
             transfersList.Items.Clear();
-            transfersStatus.Text = "正在获取…";
+            transfersStatus.Text = L10n.T("正在获取…");
             try
             {
                 var providerId = transfersProvider.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "";
                 var node = await service.ListAsync(providerId, null, CancellationToken.None);
                 if (node is not JsonArray array || array.Count == 0)
                 {
-                    transfersStatus.Text = "该账户当前没有任何种子 / transfer。";
+                    transfersStatus.Text = L10n.T("该账户当前没有任何种子 / transfer。");
                     return;
                 }
 
                 foreach (var item in array.OfType<JsonObject>())
                 {
                     var name = item["filename"]?.ToString() ?? item["name"]?.ToString()
-                        ?? item["title"]?.ToString() ?? "(未命名)";
+                        ?? item["title"]?.ToString() ?? L10n.T("(未命名)");
                     var progress = item["progress"]?.ToString() ?? item["percent"]?.ToString() ?? "";
                     var state = item["status"]?.ToString() ?? "";
                     transfersList.Items.Add(new ComboBoxItem
@@ -716,11 +716,11 @@ public sealed partial class OptionsWindow : Window{
                     });
                 }
 
-                transfersStatus.Text = $"共 {array.Count} 项（仅展示，管理请在对应服务商网页操作）。";
+                transfersStatus.Text = L10n.T("共 {0} 项（仅展示，管理请在对应服务商网页操作）。", array.Count);
             }
             catch (Exception ex)
             {
-                transfersStatus.Text = "获取失败：" + ex.Message;
+                transfersStatus.Text = L10n.T("获取失败：") + ex.Message;
             }
             finally
             {
@@ -729,11 +729,11 @@ public sealed partial class OptionsWindow : Window{
         };
 
         PagePanel.Children.Add(Card(
-            Field("查看账户任务", transfersProvider),
+            Field(L10n.T("查看账户任务"), transfersProvider),
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { refreshTransfers } },
             transfersList,
             transfersStatus,
-            InfoLine("字段按服务商返回格式自动适配（filename/name/title、progress、status）；没有 Key 或未生效时会明确报错。")));
+            InfoLine(L10n.T("字段按服务商返回格式自动适配（filename/name/title、progress、status）；没有 Key 或未生效时会明确报错。"))));
     }
 
     // ------------------------------------------------------------------
@@ -741,52 +741,52 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildArchivesPage()
     {
-        AddHeader("归档",
-            "zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现；" +
-            "7z 与 rar 需要 7z.exe（留空则从 PATH 与 Program Files 自动查找）。");
+        AddHeader(L10n.T("归档"),
+            L10n.T("zip / tar / 7z / rar 的解压、校验与修复。zip 与 tar 用内置实现；") +
+            L10n.T("7z 与 rar 需要 7z.exe（留空则从 PATH 与 Program Files 自动查找）。"));
 
         var autoToggle = new ToggleSwitch
         {
-            Header = "下载完成后自动解压（D11）",
+            Header = L10n.T("下载完成后自动解压（D11）"),
             IsOn = _manager.Config.AutoExtractArchives,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var passwordBox = new TextBox
         {
             Text = _manager.Config.ArchivePassword,
-            PlaceholderText = "归档密码（无密码可留空）"
+            PlaceholderText = L10n.T("归档密码（无密码可留空）")
         };
         var sevenZipBox = new TextBox
         {
             Text = _manager.Config.SevenZipPath,
-            PlaceholderText = "7z.exe 路径，留空自动查找"
+            PlaceholderText = L10n.T("7z.exe 路径，留空自动查找")
         };
         var apply = new Button
         {
-            Content = "应用设置",
+            Content = L10n.T("应用设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         apply.Click += (_, _) =>
         {
             _manager.SetArchiveSettings(autoToggle.IsOn, passwordBox.Text, sevenZipBox.Text.Trim());
-            StatusText.Text = "归档设置已保存并生效";
+            StatusText.Text = L10n.T("归档设置已保存并生效");
         };
 
         var sevenZip = ArchiveManager.Resolve7z();
         PagePanel.Children.Add(Card(
             autoToggle,
-            Field("归档密码", passwordBox),
-            Field("7z 路径", sevenZipBox),
+            Field(L10n.T("归档密码"), passwordBox),
+            Field(L10n.T("7z 路径"), sevenZipBox),
             apply,
             InfoLine(sevenZip is null
-                ? "未找到 7z.exe：7z / rar 解压与校验会明确报错。"
-                : $"检测到 7z：{sevenZip}"),
-            InfoLine("自动解压会把归档解压到同名子目录（例如 pack.7z → pack\\）；失败只记日志，不影响任务状态。")));
+                ? L10n.T("未找到 7z.exe：7z / rar 解压与校验会明确报错。")
+                : L10n.T("检测到 7z：{0}", sevenZip)),
+            InfoLine(L10n.T("自动解压会把归档解压到同名子目录（例如 pack.7z → pack\\）；失败只记日志，不影响任务状态。"))));
 
         // ---------------- 归档工具：校验 / 解压 / 修复 ----------------
-        var pathBox = new TextBox { PlaceholderText = "归档完整路径，例如 D:\\Downloads\\pack.7z" };
-        var toolPassword = new TextBox { PlaceholderText = "归档密码（可留空）" };
+        var pathBox = new TextBox { PlaceholderText = L10n.T("归档完整路径，例如 D:\\Downloads\\pack.7z") };
+        var toolPassword = new TextBox { PlaceholderText = L10n.T("归档密码（可留空）") };
         var toolStatus = InfoLine("");
 
         async Task<string?> ToolTargetAsync()
@@ -794,14 +794,14 @@ public sealed partial class OptionsWindow : Window{
             var path = pathBox.Text.Trim();
             if (path.Length == 0 || !File.Exists(path))
             {
-                toolStatus.Text = "文件不存在，请先填写完整路径。";
+                toolStatus.Text = L10n.T("文件不存在，请先填写完整路径。");
                 return null;
             }
 
             return path;
         }
 
-        var testButton = new Button { Content = "校验完整性" };
+        var testButton = new Button { Content = L10n.T("校验完整性") };
         testButton.Click += async (_, _) =>
         {
             var path = await ToolTargetAsync();
@@ -811,18 +811,18 @@ public sealed partial class OptionsWindow : Window{
             }
 
             testButton.IsEnabled = false;
-            toolStatus.Text = "正在校验…";
+            toolStatus.Text = L10n.T("正在校验…");
             try
             {
                 var report = await ArchiveManager.TestAsync(path,
                     string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
                 toolStatus.Text = report.Ok
-                    ? $"校验通过：{report.Passed.Count} 项全部完好。"
-                    : $"校验失败：{report.Errors.Count} 项损坏 —— " + string.Join("; ", report.Errors.Take(3));
+                    ? L10n.T("校验通过：{0} 项全部完好。", report.Passed.Count)
+                    : L10n.T("校验失败：{0} 项损坏 —— ", report.Errors.Count) + string.Join("; ", report.Errors.Take(3));
             }
             catch (Exception ex)
             {
-                toolStatus.Text = "校验出错：" + ex.Message;
+                toolStatus.Text = L10n.T("校验出错：") + ex.Message;
             }
             finally
             {
@@ -830,7 +830,7 @@ public sealed partial class OptionsWindow : Window{
             }
         };
 
-        var extractButton = new Button { Content = "解压到同名子目录" };
+        var extractButton = new Button { Content = L10n.T("解压到同名子目录") };
         extractButton.Click += async (_, _) =>
         {
             var path = await ToolTargetAsync();
@@ -840,7 +840,7 @@ public sealed partial class OptionsWindow : Window{
             }
 
             extractButton.IsEnabled = false;
-            toolStatus.Text = "正在解压…";
+            toolStatus.Text = L10n.T("正在解压…");
             try
             {
                 var output = Path.Combine(
@@ -848,11 +848,11 @@ public sealed partial class OptionsWindow : Window{
                     ArchiveManager.OutputDirectoryName(path));
                 var written = await ArchiveManager.ExtractAsync(path, output,
                     string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
-                toolStatus.Text = $"已解压 {written.Count} 个文件到 {output}";
+                toolStatus.Text = L10n.T("已解压 {0} 个文件到 {1}", written.Count, output);
             }
             catch (Exception ex)
             {
-                toolStatus.Text = "解压失败：" + ex.Message;
+                toolStatus.Text = L10n.T("解压失败：") + ex.Message;
             }
             finally
             {
@@ -860,7 +860,7 @@ public sealed partial class OptionsWindow : Window{
             }
         };
 
-        var repairButton = new Button { Content = "修复归档" };
+        var repairButton = new Button { Content = L10n.T("修复归档") };
         repairButton.Click += async (_, _) =>
         {
             var path = await ToolTargetAsync();
@@ -870,7 +870,7 @@ public sealed partial class OptionsWindow : Window{
             }
 
             repairButton.IsEnabled = false;
-            toolStatus.Text = "正在修复…";
+            toolStatus.Text = L10n.T("正在修复…");
             try
             {
                 var output = Path.Combine(
@@ -878,11 +878,11 @@ public sealed partial class OptionsWindow : Window{
                     Path.GetFileNameWithoutExtension(path) + ".repair");
                 var destination = await ArchiveManager.RepairAsync(path, output,
                     string.IsNullOrWhiteSpace(toolPassword.Text) ? null : toolPassword.Text);
-                toolStatus.Text = $"已重建完好归档：{destination}";
+                toolStatus.Text = L10n.T("已重建完好归档：{0}", destination);
             }
             catch (Exception ex)
             {
-                toolStatus.Text = "修复失败：" + ex.Message;
+                toolStatus.Text = L10n.T("修复失败：") + ex.Message;
             }
             finally
             {
@@ -893,12 +893,12 @@ public sealed partial class OptionsWindow : Window{
         PagePanel.Children.Add(Card(
             new TextBlock
             {
-                Text = "归档工具",
+                Text = L10n.T("归档工具"),
                 FontSize = 14,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             },
-            Field("归档路径", pathBox),
-            Field("密码", toolPassword),
+            Field(L10n.T("归档路径"), pathBox),
+            Field(L10n.T("密码"), toolPassword),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -913,14 +913,14 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildSitesPage()
     {
-        AddHeader("站点登录",
-            "为需要 HTTP Basic 认证的站点保存凭据。下载请求命中主机时自动附加 Authorization 头" +
-            "（原生引擎逐请求附带，aria2 任务通过 http-user / http-passwd 下发）。" +
-            "存储在 %LOCALAPPDATA%\\Siphon\\site-logins.json（仅当前用户可读写）。");
+        AddHeader(L10n.T("站点登录"),
+            L10n.T("为需要 HTTP Basic 认证的站点保存凭据。下载请求命中主机时自动附加 Authorization 头") +
+            L10n.T("（原生引擎逐请求附带，aria2 任务通过 http-user / http-passwd 下发）。") +
+            L10n.T("存储在 %LOCALAPPDATA%\\Siphon\\site-logins.json（仅当前用户可读写）。"));
 
-        var hostBox = new TextBox { PlaceholderText = "例如 example.com 或 *.example.com" };
-        var userBox = new TextBox { PlaceholderText = "用户名" };
-        var passBox = new PasswordBox { PlaceholderText = "密码" };
+        var hostBox = new TextBox { PlaceholderText = L10n.T("例如 example.com 或 *.example.com") };
+        var userBox = new TextBox { PlaceholderText = L10n.T("用户名") };
+        var passBox = new PasswordBox { PlaceholderText = L10n.T("密码") };
         var listPanel = new StackPanel { Spacing = 6 };
         var listStatus = InfoLine("");
 
@@ -930,18 +930,18 @@ public sealed partial class OptionsWindow : Window{
             var logins = SiteLogins.All();
             if (logins.Count == 0)
             {
-                listPanel.Children.Add(InfoLine("还没有保存任何站点登录。"));
+                listPanel.Children.Add(InfoLine(L10n.T("还没有保存任何站点登录。")));
                 return;
             }
 
             foreach (var login in logins)
             {
-                var remove = new Button { Content = "删除", FontSize = 11 };
+                var remove = new Button { Content = L10n.T("删除"), FontSize = 11 };
                 var host = login.Host;
                 remove.Click += (_, _) =>
                 {
                     SiteLogins.Remove(host);
-                    StatusText.Text = $"已删除站点登录：{host}";
+                    StatusText.Text = L10n.T("已删除站点登录：{0}", host);
                     RefreshList();
                 };
 
@@ -954,7 +954,7 @@ public sealed partial class OptionsWindow : Window{
                         new TextBlock
                         {
                             Text = $"{login.Host} · {login.Username}" +
-                                   (string.IsNullOrEmpty(login.Password) ? "（无密码）" : ""),
+                                   (string.IsNullOrEmpty(login.Password) ? L10n.T("（无密码）") : ""),
                             FontSize = 12,
                             VerticalAlignment = VerticalAlignment.Center
                         },
@@ -966,7 +966,7 @@ public sealed partial class OptionsWindow : Window{
 
         var add = new Button
         {
-            Content = "保存登录",
+            Content = L10n.T("保存登录"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         add.Click += (_, _) =>
@@ -974,14 +974,14 @@ public sealed partial class OptionsWindow : Window{
             try
             {
                 var normalized = SiteLogins.Set(hostBox.Text, userBox.Text.Trim(), passBox.Password);
-                StatusText.Text = $"已保存站点登录：{normalized}";
+                StatusText.Text = L10n.T("已保存站点登录：{0}", normalized);
                 hostBox.Text = "";
                 userBox.Text = "";
                 passBox.Password = "";
             }
             catch (Exception ex)
             {
-                StatusText.Text = "保存失败：" + ex.Message;
+                StatusText.Text = L10n.T("保存失败：") + ex.Message;
                 return;
             }
 
@@ -989,43 +989,43 @@ public sealed partial class OptionsWindow : Window{
         };
 
         PagePanel.Children.Add(Card(
-            Field("主机", hostBox, "支持 *.example.com 通配子域。"),
-            Field("用户名", userBox),
-            Field("密码", passBox),
+            Field(L10n.T("主机"), hostBox, L10n.T("支持 *.example.com 通配子域。")),
+            Field(L10n.T("用户名"), userBox),
+            Field(L10n.T("密码"), passBox),
             add,
             listPanel,
-            InfoLine("下一次下载请求即生效（凭据表按文件修改时间自动刷新），无需重启应用。")));
+            InfoLine(L10n.T("下一次下载请求即生效（凭据表按文件修改时间自动刷新），无需重启应用。"))));
 
         RefreshList();
     }
     private void BuildBrowserPage()
     {
-        AddHeader("浏览器扩展", "本地网关与 Click'n'Load 2 均只监听回环地址；扩展本体位于 windows/browser-extension。");
+        AddHeader(L10n.T("浏览器扩展"), L10n.T("本地网关与 Click'n'Load 2 均只监听回环地址；扩展本体复用 macos/Resources/BrowserExtension（Chromium / Firefox MV3）。"));
 
         var cnlToggle = new ToggleSwitch
         {
-            Header = "Click'n'Load 2 接收端（127.0.0.1:9666）",
+            Header = L10n.T("Click'n'Load 2 接收端（127.0.0.1:9666）"),
             IsOn = _manager.Config.ClickNLoadEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var passwordBox = new TextBox
         {
             Text = _manager.Config.ClickNLoadPassword,
-            PlaceholderText = "解密口令"
+            PlaceholderText = L10n.T("解密口令")
         };
         var cnlStatus = new TextBlock
         {
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Text = ClickNLoadServer.Current is null
-                ? "接收端未启动"
-                : $"接收端运行中 · 端口 {ClickNLoadServer.Current.Port}"
+                ? L10n.T("接收端未启动")
+                : L10n.T("接收端运行中 · 端口 {0}", ClickNLoadServer.Current.Port)
         };
 
         var applyCnl = new Button
         {
-            Content = "应用 Click'n'Load 设置",
+            Content = L10n.T("应用 Click'n'Load 设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyCnl.Click += (_, _) =>
@@ -1048,14 +1048,14 @@ public sealed partial class OptionsWindow : Window{
                 }
 
                 cnlStatus.Text = cnlToggle.IsOn
-                    ? $"接收端运行中 · 端口 {server?.Port ?? 9666}"
-                    : "接收端已停止";
-                StatusText.Text = "Click'n'Load 设置已保存";
+                    ? L10n.T("接收端运行中 · 端口 {0}", server?.Port ?? 9666)
+                    : L10n.T("接收端已停止");
+                StatusText.Text = L10n.T("Click'n'Load 设置已保存");
             }
             catch (Exception ex)
             {
-                cnlStatus.Text = $"启动失败：{ex.Message}";
-                StatusText.Text = "Click'n'Load 启动失败";
+                cnlStatus.Text = L10n.T("启动失败：{0}", ex.Message);
+                StatusText.Text = L10n.T("Click'n'Load 启动失败");
             }
         };
 
@@ -1068,7 +1068,7 @@ public sealed partial class OptionsWindow : Window{
                    BrowserExtensionInstaller.Describe()
         };
 
-        var reregister = new Button { Content = "重新注册浏览器接管" };
+        var reregister = new Button { Content = L10n.T("重新注册浏览器接管") };
         reregister.Click += (_, _) =>
         {
             NativeMessagingRegistrar.EnsureRegistered();
@@ -1076,11 +1076,11 @@ public sealed partial class OptionsWindow : Window{
             nmStatus.Text = NativeMessagingRegistrar.Describe() + Environment.NewLine + Environment.NewLine +
                             BrowserExtensionInstaller.Describe();
             StatusText.Text = changed.Count > 0
-                ? "已重新注册；扩展目录有更新，请在浏览器扩展页点一次「重新加载」"
-                : "已重新注册浏览器接管";
+                ? L10n.T("已重新注册；扩展目录有更新，请在浏览器扩展页点一次「重新加载」")
+                : L10n.T("已重新注册浏览器接管");
         };
 
-        var openExtensionFolder = new Button { Content = "打开扩展目录" };
+        var openExtensionFolder = new Button { Content = L10n.T("打开扩展目录") };
         openExtensionFolder.Click += (_, _) =>
         {
             try
@@ -1088,15 +1088,15 @@ public sealed partial class OptionsWindow : Window{
                 Directory.CreateDirectory(BrowserExtensionInstaller.ChromiumDirectory);
                 Process.Start(new ProcessStartInfo("explorer.exe",
                     $"\"{BrowserExtensionInstaller.ChromiumDirectory}\""));
-                StatusText.Text = "已打开扩展目录";
+                StatusText.Text = L10n.T("已打开扩展目录");
             }
             catch (Exception ex)
             {
-                StatusText.Text = $"打开扩展目录失败：{ex.Message}";
+                StatusText.Text = L10n.T("打开扩展目录失败：{0}", ex.Message);
             }
         };
 
-        var copyExtensionPath = new Button { Content = "复制扩展目录路径" };
+        var copyExtensionPath = new Button { Content = L10n.T("复制扩展目录路径") };
         copyExtensionPath.Click += (_, _) =>
         {
             try
@@ -1104,21 +1104,21 @@ public sealed partial class OptionsWindow : Window{
                 var package = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
                 package.SetText(BrowserExtensionInstaller.ChromiumDirectory);
                 global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-                StatusText.Text = "已复制扩展目录路径";
+                StatusText.Text = L10n.T("已复制扩展目录路径");
             }
             catch (Exception ex)
             {
-                StatusText.Text = $"复制失败：{ex.Message}";
+                StatusText.Text = L10n.T("复制失败：{0}", ex.Message);
             }
         };
 
         PagePanel.Children.Add(Card(
-            InfoLine("网关端口：127.0.0.1:17801（Bearer 令牌）"),
-            InfoLine($"令牌文件：{SiphonPaths.TokenFile}"),
-            InfoLine($"Native Messaging 目录：{SiphonPaths.NativeMessagingDir}"),
+            InfoLine(L10n.T("网关端口：127.0.0.1:17801（Bearer 令牌）")),
+            InfoLine(L10n.T("令牌文件：{0}", SiphonPaths.TokenFile)),
+            InfoLine(L10n.T("Native Messaging 目录：{0}", SiphonPaths.NativeMessagingDir)),
             nmStatus,
-            InfoLine("安装扩展：Chrome / Edge 打开扩展页 → 开启「开发者模式」→「加载已解压的扩展程序」→ 选上面的扩展目录；" +
-                     "Firefox 打开 about:debugging → 临时载入附加组件 → 选 Firefox 目录或 .xpi。"),
+            InfoLine(L10n.T("安装扩展：Chrome / Edge 打开扩展页 → 开启「开发者模式」→「加载已解压的扩展程序」→ 选上面的扩展目录；") +
+                     L10n.T("Firefox 打开 about:debugging → 临时载入附加组件 → 选 Firefox 目录或 .xpi。")),
             reregister,
             openExtensionFolder,
             copyExtensionPath));
@@ -1126,12 +1126,12 @@ public sealed partial class OptionsWindow : Window{
 
         PagePanel.Children.Add(Card(
             cnlToggle,
-            Field("Click'n'Load 口令", passwordBox,
-                "AES-128-CBC；密钥 = SHA256(口令) 前 16 字节，IV = 密钥。兼容旧实现时会再尝试 MD5(口令)。"),
+            Field(L10n.T("Click'n'Load 口令"), passwordBox,
+                L10n.T("AES-128-CBC；密钥 = SHA256(口令) 前 16 字节，IV = 密钥。兼容旧实现时会再尝试 MD5(口令)。")),
             applyCnl,
             cnlStatus,
-            InfoLine("扩展侧：与 macOS 共用 macos/Resources/BrowserExtension（Manifest V3，含 downloads 接管、Native Messaging、媒体嗅探）。"),
-            InfoLine("未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。")));
+            InfoLine(L10n.T("扩展侧：与 macOS 共用 macos/Resources/BrowserExtension（Manifest V3，含 downloads 接管、Native Messaging、媒体嗅探）。")),
+            InfoLine(L10n.T("未加密的明文 POST 会被拒绝；跨站页面不知道口令就无法注入任务。"))));
     }
 
     // ------------------------------------------------------------------
@@ -1139,8 +1139,8 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildRemotePage()
     {
-        AddHeader("远程控制",
-            "在 LAN 内用浏览器控制 Siphon（D11）。自签证书 + 8 位配对码；配对成功后签发 Bearer 令牌。");
+        AddHeader(L10n.T("远程控制"),
+            L10n.T("在 LAN 内用浏览器控制 Siphon（D11）。自签证书 + 8 位配对码；配对成功后签发 Bearer 令牌。"));
 
         var server = RemoteControlServer.Shared;
         var status = server.Status;
@@ -1178,25 +1178,25 @@ public sealed partial class OptionsWindow : Window{
         {
             var current = server.Status;
             stateText.Text = current.Running
-                ? $"运行中：{current.Url}"
-                : "未启动。开启后仅监听局域网，配对码 5 分钟内有效。";
+                ? L10n.T("运行中：{0}", current.Url)
+                : L10n.T("未启动。开启后仅监听局域网，配对码 5 分钟内有效。");
             urlText.Text = current.Running ? current.Url : "";
             var devices = server.Devices;
             deviceList.Children.Clear();
             if (devices.Count == 0)
             {
-                deviceList.Children.Add(InfoLine("还没有已配对设备。"));
+                deviceList.Children.Add(InfoLine(L10n.T("还没有已配对设备。")));
             }
             else
             {
                 foreach (var device in devices)
                 {
-                    var remove = new Button { Content = "吊销", FontSize = 11 };
+                    var remove = new Button { Content = L10n.T("吊销"), FontSize = 11 };
                     var id = device.Id;
                     remove.Click += (_, _) =>
                     {
                         var removed = server.RevokeDevices(id);
-                        StatusText.Text = removed > 0 ? "已吊销该设备" : "设备已不在列表中";
+                        StatusText.Text = removed > 0 ? L10n.T("已吊销该设备") : L10n.T("设备已不在列表中");
                         Refresh();
                     };
 
@@ -1219,14 +1219,14 @@ public sealed partial class OptionsWindow : Window{
             }
 
             pairText.Text = current.Running && !string.IsNullOrEmpty(current.PairCode)
-                ? $"配对码（5 分钟内有效）：{current.PairCode}"
+                ? L10n.T("配对码（5 分钟内有效）：{0}", current.PairCode)
                 : current.Running
-                    ? "配对码已过期，点「重新生成配对码」。"
+                    ? L10n.T("配对码已过期，点「重新生成配对码」。")
                     : "";
-            fingerText.Text = current.Fingerprint.Length > 0 ? $"证书指纹：{current.Fingerprint}" : "";
+            fingerText.Text = current.Fingerprint.Length > 0 ? L10n.T("证书指纹：{0}", current.Fingerprint) : "";
         }
 
-        var toggle = new ToggleSwitch { Header = "启用远程控制", IsOn = status.Running };
+        var toggle = new ToggleSwitch { Header = L10n.T("启用远程控制"), IsOn = status.Running };
         toggle.Toggled += async (_, _) =>
         {
             try
@@ -1236,44 +1236,44 @@ public sealed partial class OptionsWindow : Window{
                     server.RegisterManager(_manager);
                     var value = double.IsNaN(portBox.Value) ? RemoteControlServer.DefaultPort : (int)portBox.Value;
                     var started = await server.StartAsync(value);
-                    StatusText.Text = $"远程控制已启动：{started.Url}";
+                    StatusText.Text = L10n.T("远程控制已启动：{0}", started.Url);
                 }
                 else
                 {
                     await server.StopAsync();
-                    StatusText.Text = "远程控制已停止";
+                    StatusText.Text = L10n.T("远程控制已停止");
                 }
             }
             catch (Exception ex)
             {
                 toggle.IsOn = server.Status.Running;
-                StatusText.Text = $"远程控制失败：{ex.Message}";
+                StatusText.Text = L10n.T("远程控制失败：{0}", ex.Message);
             }
 
             Refresh();
         };
 
-        var regenerate = new Button { Content = "重新生成配对码" };
+        var regenerate = new Button { Content = L10n.T("重新生成配对码") };
         regenerate.Click += (_, _) =>
         {
             if (!server.Status.Running)
             {
-                StatusText.Text = "先启用远程控制";
+                StatusText.Text = L10n.T("先启用远程控制");
                 return;
             }
 
             var code = server.BeginPairing();
-            StatusText.Text = $"新配对码：{code}（5 分钟有效）";
+            StatusText.Text = L10n.T("新配对码：{0}（5 分钟有效）", code);
             Refresh();
         };
 
-        var openInBrowser = new Button { Content = "在浏览器打开" };
+        var openInBrowser = new Button { Content = L10n.T("在浏览器打开") };
         openInBrowser.Click += (_, _) =>
         {
             var url = server.Status.Url;
             if (string.IsNullOrEmpty(url))
             {
-                StatusText.Text = "先启用远程控制";
+                StatusText.Text = L10n.T("先启用远程控制");
                 return;
             }
 
@@ -1283,21 +1283,21 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                StatusText.Text = $"打开失败：{ex.Message}";
+                StatusText.Text = L10n.T("打开失败：{0}", ex.Message);
             }
         };
 
-        var revokeAll = new Button { Content = "吊销全部设备" };
+        var revokeAll = new Button { Content = L10n.T("吊销全部设备") };
         revokeAll.Click += (_, _) =>
         {
             var removed = server.RevokeDevices();
-            StatusText.Text = removed > 0 ? $"已吊销 {removed} 台设备" : "没有可吊销的设备";
+            StatusText.Text = removed > 0 ? L10n.T("已吊销 {0} 台设备", removed) : L10n.T("没有可吊销的设备");
             Refresh();
         };
 
         PagePanel.Children.Add(Card(
             toggle,
-            Field("端口", portBox),
+            Field(L10n.T("端口"), portBox),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1310,14 +1310,14 @@ public sealed partial class OptionsWindow : Window{
             fingerText));
 
         PagePanel.Children.Add(Card(
-            new TextBlock { Text = "已配对设备", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            new TextBlock { Text = L10n.T("已配对设备"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
             deviceList,
-            InfoLine("令牌保存在 paired.json（仅当前用户可读）；吊销后该设备的请求立即 401。")));
+            InfoLine(L10n.T("令牌保存在 paired.json（仅当前用户可读）；吊销后该设备的请求立即 401。"))));
 
         PagePanel.Children.Add(Card(
-            InfoLine("自签证书首次访问时浏览器会警告「不安全」，这是预期的：接受后即受指纹保护。"),
-            InfoLine("远程控制台与本地 REST 共用同一套任务操作，不额外开放端口。"),
-            InfoLine("也可以用 CLI 启动：siphon feature remote-start --port 17803")));
+            InfoLine(L10n.T("自签证书首次访问时浏览器会警告「不安全」，这是预期的：接受后即受指纹保护。")),
+            InfoLine(L10n.T("远程控制台与本地 REST 共用同一套任务操作，不额外开放端口。")),
+            InfoLine(L10n.T("也可以用 CLI 启动：siphon feature remote-start --port 17803"))));
 
         Refresh();
     }

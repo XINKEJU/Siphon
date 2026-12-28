@@ -223,7 +223,7 @@ public sealed class ResumeStateStore
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 续传状态写入失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 续传状态写入失败：{0}", ex.Message));
         }
     }
 

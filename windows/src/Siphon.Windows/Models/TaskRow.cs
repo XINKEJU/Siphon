@@ -226,12 +226,12 @@ public sealed class TaskRow : INotifyPropertyChanged
     /// </summary>
     private static string StatusTextOf(DownloadTask task) => task.State switch
     {
-        DownloadState.Downloading => $"下载中 {task.ProgressPercent:0}%",
-        DownloadState.Stopped when task.Total > 0 => $"已停止 {task.ProgressPercent:0}%",
-        DownloadState.Queued => "排队中",
-        DownloadState.Complete => "已完成",
-        DownloadState.Error => "错误",
-        _ => "未知"
+        DownloadState.Downloading => L10n.T("下载中 {0:0}%", task.ProgressPercent),
+        DownloadState.Stopped when task.Total > 0 => L10n.T("已停止 {0:0}%", task.ProgressPercent),
+        DownloadState.Queued => L10n.T("排队中"),
+        DownloadState.Complete => L10n.T("已完成"),
+        DownloadState.Error => L10n.T("错误"),
+        _ => L10n.T("未知")
     };
 
     private static string RemainingText(DownloadTask task)

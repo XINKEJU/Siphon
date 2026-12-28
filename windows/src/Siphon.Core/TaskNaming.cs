@@ -200,13 +200,13 @@ public static class TaskNaming
             "sha256" => SHA256.HashData(stream),
             "sha384" => SHA384.HashData(stream),
             "sha512" => SHA512.HashData(stream),
-            _ => throw new NotSupportedException($"不支持的校验算法：{algorithm}")
+            _ => throw new NotSupportedException(L10n.T("不支持的校验算法：{0}", algorithm))
         };
 
         var actualHex = Convert.ToHexString(actual).ToLowerInvariant();
         if (!string.Equals(actualHex, expected.Replace(" ", "").ToLowerInvariant(), StringComparison.Ordinal))
         {
-            throw new InvalidDataException($"校验和不匹配（{algorithm}）");
+            throw new InvalidDataException(L10n.T("校验和不匹配（{0}）", algorithm));
         }
     }
 

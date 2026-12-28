@@ -125,15 +125,15 @@ public sealed partial class MainWindow : Window{
                 {
                     var enable = !StartupRegistration.IsEnabled;
                     StartupRegistration.SetEnabled(enable);
-                    CommandHint.Text = enable ? "已开启开机启动" : "已关闭开机启动";
+                    CommandHint.Text = enable ? L10n.T("已开启开机启动") : L10n.T("已关闭开机启动");
                 },
                 getSpeedLimit: () => _manager?.Config.SpeedLimit ?? "",
                 setSpeedLimit: limit =>
                 {
                     _manager?.SetSpeedLimit(limit);
                     CommandHint.Text = string.IsNullOrEmpty(limit)
-                        ? "已切换为不限速"
-                        : $"已限速到 {(limit == "1M" ? "1 MB/s" : "256 KB/s")}";
+                        ? L10n.T("已切换为不限速")
+                        : L10n.T("已限速到 {0}", limit == "1M" ? L10n.T("1 MB/s") : L10n.T("256 KB/s"));
                 });
             _tray.Show();
             _tray.BalloonClicked += RevealCompletedBatch;
@@ -142,7 +142,7 @@ public sealed partial class MainWindow : Window{
         {
             _tray?.Dispose();
             _tray = null;
-            CommandHint.Text = $"托盘图标初始化失败：{ex.Message}";
+            CommandHint.Text = L10n.T("托盘图标初始化失败：{0}", ex.Message);
         }
     }
     /// <summary>托盘左键：速览小窗（鼠标离开 4 秒或失焦后自动收起）。</summary>
@@ -263,11 +263,11 @@ public sealed partial class MainWindow : Window{
         {
             case TaskbarThumbBar.CommandResumeAll:
                 _manager?.ResumeAll();
-                CommandHint.Text = "已继续全部任务";
+                CommandHint.Text = L10n.T("已继续全部任务");
                 break;
             case TaskbarThumbBar.CommandPauseAll:
                 _manager?.PauseAll();
-                CommandHint.Text = "已暂停全部任务";
+                CommandHint.Text = L10n.T("已暂停全部任务");
                 break;
             case TaskbarThumbBar.CommandMini:
                 ToggleMiniWindow();

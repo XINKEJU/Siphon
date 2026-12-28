@@ -44,6 +44,18 @@ public static class Assert
         }
     }
 
+    /// <summary>集合按序相等（自定义 runner 无 xUnit 的深度集合比较，这里补齐）。</summary>
+    public static void Equal<T>(IEnumerable<T> expected, IEnumerable<T> actual, string? message = null)
+    {
+        var e = expected as IReadOnlyList<T> ?? expected.ToList();
+        var a = actual as IReadOnlyList<T> ?? actual.ToList();
+        if (e.Count != a.Count || !e.SequenceEqual(a))
+        {
+            throw new AssertionException(message ??
+                $"期望 [{string.Join(", ", e.Select(i => Format(i)))}]，实际 [{string.Join(", ", a.Select(i => Format(i)))}]");
+        }
+    }
+
     public static void EqualBytes(byte[] expected, byte[] actual, string? message = null)
     {
         if (!expected.AsSpan().SequenceEqual(actual))
@@ -92,6 +104,15 @@ public static class Assert
         {
             throw new AssertionException(
                 message ?? $"期望不包含 \"{unexpectedSubstring}\"，实际 \"{actual}\"");
+        }
+    }
+
+    public static void DoesNotContain<T>(T unexpected, IEnumerable<T> items, string? message = null)
+    {
+        if (items.Contains(unexpected))
+        {
+            throw new AssertionException(
+                message ?? $"期望集合不包含 {Format(unexpected)}，实际 [{string.Join(", ", items.Select(i => Format(i)))}]");
         }
     }
 

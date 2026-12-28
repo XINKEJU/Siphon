@@ -201,7 +201,7 @@ internal static class NativeMessagingRegistrar
             var gateway = GatewayPath();
             if (gateway is null)
             {
-                SiphonLog.Warn("浏览器接管：未找到 Siphon.BrowserHost.exe，跳过原生网关注册");
+                SiphonLog.Warn(L10n.T("浏览器接管：未找到 Siphon.BrowserHost.exe，跳过原生网关注册"));
                 return results;
             }
 
@@ -224,17 +224,17 @@ internal static class NativeMessagingRegistrar
 
             if (results.Count == 0)
             {
-                SiphonLog.Info("浏览器接管：未检测到已安装的受支持浏览器");
+                SiphonLog.Info(L10n.T("浏览器接管：未检测到已安装的受支持浏览器"));
             }
             else if (results.Any(r => r.Changed))
             {
-                SiphonLog.Info($"浏览器接管：已更新 {results.Count(r => r.Changed)} 项原生网关注册");
+                SiphonLog.Info(L10n.T("浏览器接管：已更新 {0} 项原生网关注册", results.Count(r => r.Changed)));
             }
         }
         catch (Exception ex)
         {
             // 注册表/文件系统不可用时只是失去浏览器接管，其余功能照常。
-            SiphonLog.Exception("浏览器接管：原生网关注册失败", ex);
+            SiphonLog.Exception(L10n.T("浏览器接管：原生网关注册失败"), ex);
         }
 
         return results;
@@ -270,7 +270,7 @@ internal static class NativeMessagingRegistrar
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("浏览器接管：移除原生网关注册失败", ex);
+            SiphonLog.Exception(L10n.T("浏览器接管：移除原生网关注册失败"), ex);
         }
     }
 
@@ -282,20 +282,20 @@ internal static class NativeMessagingRegistrar
 
         if (gateway is null)
         {
-            return "未找到 Siphon.BrowserHost.exe，无法注册浏览器接管。";
+            return L10n.T("未找到 Siphon.BrowserHost.exe，无法注册浏览器接管。");
         }
 
         if (installed.Count == 0)
         {
-            return "未检测到受支持的浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Opera / Firefox 系）。";
+            return L10n.T("未检测到受支持的浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Opera / Firefox 系）。");
         }
 
         var builder = new StringBuilder();
-        builder.AppendLine($"已注册浏览器：{string.Join("、", installed.Select(b => b.Name))}");
-        builder.AppendLine($"网关：{gateway}");
-        builder.AppendLine($"Chromium 清单：{ChromiumManifestPath}");
-        builder.AppendLine($"Firefox 清单：{FirefoxManifestPath}");
-        builder.Append($"白名单扩展 ID：{ChromiumExtensionId}（Chromium）/ {FirefoxExtensionId}（Firefox 系）");
+        builder.AppendLine(L10n.T("已注册浏览器：{0}", string.Join("、", installed.Select(b => b.Name))));
+        builder.AppendLine(L10n.T("网关：{0}", gateway));
+        builder.AppendLine(L10n.T("Chromium 清单：{0}", ChromiumManifestPath));
+        builder.AppendLine(L10n.T("Firefox 清单：{0}", FirefoxManifestPath));
+        builder.Append(L10n.T("白名单扩展 ID：{0}（Chromium）/ {1}（Firefox 系）", ChromiumExtensionId, FirefoxExtensionId));
         return builder.ToString();
     }
 

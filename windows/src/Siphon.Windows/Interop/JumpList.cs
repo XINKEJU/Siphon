@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Siphon.Core;
 
 namespace Siphon.Windows.Interop;
 
@@ -67,10 +68,10 @@ internal static class JumpList
 
             var tasks = new (string Name, string Arguments)[]
             {
-                ("显示主窗口", "siphon://show"),
-                ("显示下载小窗", "siphon://popup"),
-                ("暂停全部", "siphon://pause"),
-                ("继续全部", "siphon://resume")
+                (L10n.T("显示主窗口"), "siphon://show"),
+                (L10n.T("显示下载小窗"), "siphon://popup"),
+                (L10n.T("暂停全部"), "siphon://pause"),
+                (L10n.T("继续全部"), "siphon://resume")
             };
 
             foreach (var (name, arguments) in tasks)
@@ -98,9 +99,9 @@ internal static class JumpList
     private static object CreateComObject(Guid clsid)
     {
         var type = Type.GetTypeFromCLSID(clsid)
-                   ?? throw new InvalidOperationException($"无法定位 COM 类型 {clsid}");
+                   ?? throw new InvalidOperationException(L10n.T("无法定位 COM 类型 {0}", clsid));
         return Activator.CreateInstance(type)
-               ?? throw new InvalidOperationException($"无法创建 COM 实例 {clsid}");
+               ?? throw new InvalidOperationException(L10n.T("无法创建 COM 实例 {0}", clsid));
     }
 
     /// <summary>

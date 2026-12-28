@@ -1,0 +1,41 @@
+name: windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Windows solution
+        run: dotnet build windows/Siphon.sln --configuration Release
+
+      - name: Run core unit + shared contract tests
+        # The test project is a self-contained Exe runner, not VSTest.
+        # `dotnet test` silently succeeds without executing any test.
+        env:
+          SIPHON_DATA_DIR: ${{ runner.temp }}\siphon-ci-data
+        run: dotnet run --project windows/tests/Siphon.Core.Tests/Siphon.Core.Tests.csproj --configuration Release --no-build
+
+      - name: i18n literal ratchet
+        run: python tools/i18n/audit.py --platform windows --check
+
+      - name: Forbidden dead paths
+        shell: pwsh
+        run: |
+          $hits = Select-String -Path 'windows/src/**/*.cs' -Pattern 'RenameTorrentFileAsync|/torrent/rename|torrent-rename' -ErrorAction SilentlyContinue
+          if ($hits) {
+            $hits | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            exit 1
+          }

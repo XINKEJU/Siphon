@@ -35,6 +35,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
         proxyMode = _manager.Config.ProxyMode,
         proxyUrl = _manager.Config.ProxyUrl,
         proxyBypass = _manager.Config.ProxyBypass,
+        proxyPacUrl = _manager.Config.ProxyPacUrl,
         outboundInterface = _manager.Config.OutboundInterface,
         dnsMode = _manager.Config.DnsMode,
         dnsEndpoint = _manager.Config.DnsEndpoint,
@@ -104,15 +105,8 @@ public sealed partial class LoopbackApiServer : IDisposable{
             ? proxy.Replace(uri.UserInfo, "***:***", StringComparison.Ordinal)
             : proxy;
     }
-    public static string StateText(DownloadState state) => state switch
-    {
-        DownloadState.Queued => "queued",
-        DownloadState.Downloading => "downloading",
-        DownloadState.Stopped => "stopped",
-        DownloadState.Complete => "complete",
-        DownloadState.Error => "error",
-        _ => "unknown"
-    };
+    /// <summary>用户可见五态投影：removed 与 paused 同投影为 stopped（state-machine.v1.md）。</summary>
+    public static string StateText(DownloadState state) => TaskStateContract.ToUserVisible(state);
     private static bool IsTorrentProtocol(string protocol)
         => protocol is "torrent" or "bittorrent" or "magnet";
     private static (string Status, string Body) Ok(object payload)

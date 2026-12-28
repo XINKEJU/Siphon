@@ -336,7 +336,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             _schedulerWindowActive = false;
             _schedulerOnceFired = false;
             _schedulerStartupFired = false;
-            _schedulerState = enabled ? "等待下次判定" : "未启用";
+            _schedulerState = enabled ? L10n.T("等待下次判定") : L10n.T("未启用");
             _rtcDue = null;
         }
 
@@ -359,7 +359,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     /// B13：保存全局代理模式（direct / system / manual）与手动地址、绕过列表。
     /// 返回归一化后的手动代理 URL（null 表示无效或不适用），供设置页显示提示。
     /// </summary>
-    public string? SetProxy(string mode, string manualUrl, string bypass)
+    public string? SetProxy(string mode, string manualUrl, string bypass, string? pacUrl = null)
     {
         var parsedMode = ProxyModeExtensions.Parse(mode);
         var url = (manualUrl ?? "").Trim();
@@ -371,6 +371,11 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             Config.ProxyMode = parsedMode.ToId();
             Config.ProxyUrl = url;
             Config.ProxyBypass = bypassList;
+            if (pacUrl is not null)
+            {
+                Config.ProxyPacUrl = pacUrl.Trim();
+            }
+
             Config.Save();
         }
 
@@ -394,7 +399,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         var normalized = OutboundBinding.Normalize(raw);
         if (normalized.Length == 0 && raw.Length > 0)
         {
-            return $"「{raw}」不是本机地址，也不是已存在的网卡名";
+            return L10n.T("「{0}」不是本机地址，也不是已存在的网卡名", raw);
         }
 
         lock (_gate)
@@ -416,7 +421,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         var normalizedMode = (mode ?? "system").Trim().ToLowerInvariant();
         if (normalizedMode is not ("system" or "doh" or "dot"))
         {
-            return "DNS 模式只能是 system / doh / dot";
+            return L10n.T("DNS 模式只能是 system / doh / dot");
         }
 
         var value = (endpoint ?? "").Trim();
@@ -424,12 +429,12 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
              (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
         {
-            return "DoH 端点必须是 http(s):// 地址";
+            return L10n.T("DoH 端点必须是 http(s):// 地址");
         }
 
         if (normalizedMode == "dot" && value.Contains("://", StringComparison.Ordinal))
         {
-            return "DoT 端点写成 host 或 host:853，不要带协议前缀";
+            return L10n.T("DoT 端点写成 host 或 host:853，不要带协议前缀");
         }
 
         lock (_gate)
@@ -496,6 +501,17 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         RaiseChanged();
     }
+    /// <summary>ipfs:// / ipns:// 重写用的 HTTP 网关；留空回退公共网关。</summary>
+    public void SetIpfsGateway(string? gateway)
+    {
+        lock (_gate)
+        {
+            Config.IpfsGateway = (gateway ?? "").Trim();
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
     public void SetTheme(string themeId, string mode, double uiScale)
     {
         lock (_gate)
@@ -547,7 +563,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         var sample = new DownloadTask
         {
-            Name = "Webhook 测试",
+            Name = L10n.T("Webhook 测试"),
             Source = "https://example.com/test.bin",
             Destination = Path.Combine(Config.DownloadDirectory, "test.bin"),
             State = DownloadState.Complete,
@@ -613,7 +629,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             normalized = SystemProxy.NormalizeProxyUrl(raw);
             if (normalized is null)
             {
-                return "代理地址无法识别（示例：http://127.0.0.1:7890 / socks5://127.0.0.1:1080 / direct）";
+                return L10n.T("代理地址无法识别（示例：http://127.0.0.1:7890 / socks5://127.0.0.1:1080 / direct）");
             }
         }
 
@@ -621,7 +637,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         {
             if (!_tasks.TryGetValue(id, out var task))
             {
-                return "任务不存在";
+                return L10n.T("任务不存在");
             }
 
             task.Proxy = normalized;

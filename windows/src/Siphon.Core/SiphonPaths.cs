@@ -153,7 +153,7 @@ public static class SiphonPaths
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 收紧目录 ACL 失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 收紧目录 ACL 失败：{0}", ex.Message));
         }
     }
 
@@ -367,7 +367,7 @@ public static class LocalAuthToken
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 收紧 ACL 失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 收紧 ACL 失败：{0}", ex.Message));
         }
     }
 }

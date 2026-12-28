@@ -278,9 +278,10 @@ pwsh -File windows\installer\build-installer.ps1 -Arch x64 -Version 0.6.2
   pywal `colors.json`，归一化为角色色板写入 `custom-theme.json`；Options → 外观页提供
   「导入自定义主题」与「移除自定义主题」，也可从 CLI 执行 `siphon theme-import <file>`。
   导入后选择 `Custom` 配色即可生效，重启后保持。
-- **D10 清理**：CLI 的 `torrents / torrent-info / torrent-select / torrent-rename /
-  torrent-recheck / video-info` 对应服务端路由均已存在；`video-info` 已接入 yt-dlp 可用，
-  `torrent-rename` / `torrent-recheck` 仍返回 501 + 退出码 3，不再是 404。
+- **D10 清理**：CLI 的 `torrents / torrent-info / torrent-select / torrent-recheck /
+  video-info` 对应服务端路由均已存在；`video-info` 已接入 yt-dlp 可用，
+  `torrent-recheck` 按 aria2 `check-integrity=true` + `unpause` 真实实现。
+  `torrent-rename` 已从 CLI 与 REST 移除（aria2 无单文件重命名 RPC，与 macOS `10edccf` 一致）。
 - **D9 幂等与事件流**：`POST /add` 与 `POST /browser/add` 支持 `Idempotency-Key`：
   同键同请求体在 60 分钟内返回首次结果，同键不同请求体返回 409
   `idempotency_conflict`，避免浏览器/脚本重试时重复建任务。`GET /events` 为 SSE
@@ -304,8 +305,7 @@ siphon remove-completed
 siphon torrents                        # BT 任务列表
 siphon torrent-info <id>               # 含种子内文件清单与 gid
 siphon torrent-select <id> 0 2         # 只下载第 1、3 个文件
-siphon torrent-rename <id> ...         # 返回 not_implemented（退出码 3）
-siphon torrent-recheck <id>            # 返回 not_implemented（退出码 3）
+siphon torrent-recheck <id>            # aria2 check-integrity + unpause 重新校验
 siphon torrent-seed <id> --seed-ratio 1.5 --seed-minutes 60 --upload-limit 1048576
 siphon video-info <url>                # 用 yt-dlp 解析视频页，返回标题/时长/格式
 
@@ -564,8 +564,7 @@ Ed25519 签名向量真/篡改两例分别返回 `verified:true/false`；5 组�
   （`README.md` → `4e5a3cbc`）。RFC 3230 `Digest` 响应头校验已接入原生下载主流程（异步多算法）。
   新增 `siphon feature checksum-verify '{"path":...,"spec":"crc32:..."}' --local`。
 - **种子命令语义（D10）**：`torrent-recheck` 对齐 macOS aria2 后端——`changeOption(check-integrity=true)`
-  + `unpause`；`torrent-rename` 对齐 macOS「aria2 不支持单文件重命名时返回 upstream_failure」
-  语义（不再是 501）。CLI 帮助同步更新。
+  + `unpause`；`torrent-rename` 已从 CLI / REST / 核心三层移除（与 macOS `10edccf` 一致）。
 - **多段并发引擎（B2）**：`SegmentHttpEngine` 具备 Range 探测、work-stealing（取未开始段→
   抢占最慢段尾半段）、慢段抢占（超时/低于 64 KB/s 重新入队）、RandomAccess 随机写与完成校验。
   新增 Options「常规 → 多段并发下载」开关（`SegmentDownloadEnabled`，默认关闭）；开启后新建的

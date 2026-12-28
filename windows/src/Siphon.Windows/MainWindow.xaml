@@ -15,6 +15,7 @@
             <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="ToggleNavPaneAccelerator_Invoked" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="B" Invoked="ToggleDetailPaneAccelerator_Invoked" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="D" Invoked="MiniWindowAccelerator_Invoked" />
+            <KeyboardAccelerator Modifiers="Menu" Key="P" Invoked="TogglePreviewPaneAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -121,6 +122,11 @@
                             <KeyboardAccelerator Modifiers="Control" Key="F" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="查找下一个" Click="FindNext_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="G" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Link Grabber（从剪贴板提取链接）…" Click="LinkGrabber_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Modifiers="Control,Shift" Key="L" />
@@ -162,6 +168,8 @@
                                           KeyboardAcceleratorTextOverride="Ctrl+B" Click="ToggleNavPane_Click" />
                     <ToggleMenuFlyoutItem x:Name="ToggleDetailPaneItem" Text="显示任务详情面板" IsChecked="True"
                                           KeyboardAcceleratorTextOverride="Ctrl+Shift+B" Click="ToggleDetailPane_Click" />
+                    <ToggleMenuFlyoutItem x:Name="TogglePreviewPaneItem" Text="显示预览窗格" IsChecked="False"
+                                          KeyboardAcceleratorTextOverride="Alt+P" Click="TogglePreviewPane_Click" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Quick Look 预览" Click="QuickLook_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
@@ -329,12 +337,14 @@
                     <ColumnDefinition Width="*" />
                     <!-- 详情检查器：展开 300 DIP，折叠后留 44 DIP 竖条（由代码按配置切换）。 -->
                     <ColumnDefinition x:Name="DetailColumn" Width="300" />
+                    <!-- A5：预览窗格，Alt+P 切换 260 DIP / 0。 -->
+                    <ColumnDefinition x:Name="PreviewColumn" Width="0" />
                 </Grid.ColumnDefinitions>
 
                 <!-- 顶部工具栏：图标 + 常显标签，11 项直达，无「更多」折叠。
                      队列启停合成一个切换按钮（原来两个按钮里「停止队列」的图标是空心方框，
                      和「继续」又都是三角形，纯图标分不清）。 -->
-                <Border Grid.Row="0" Grid.ColumnSpan="2"
+                <Border Grid.Row="0" Grid.ColumnSpan="3"
                         Background="{ThemeResource SiphonSurfaceBrush}"
                         BorderBrush="{ThemeResource SiphonDividerBrush}"
                         BorderThickness="0,0,0,1">
@@ -451,6 +461,24 @@
                                     <ToggleMenuFlyoutItem Text="分享率" Tag="11" IsChecked="True" Click="ColumnVisibility_Click" />
                                     <ToggleMenuFlyoutItem Text="上传速率" Tag="12" IsChecked="True" Click="ColumnVisibility_Click" />
                                     <ToggleMenuFlyoutItem Text="保存到" Tag="13" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutSubItem Text="按列过滤…">
+                                        <MenuFlyoutItem Text="文件名" Tag="0" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="队列" Tag="1" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="大小" Tag="2" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="状态" Tag="3" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="剩余时间" Tag="4" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="传输速率" Tag="5" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="上次尝试" Tag="6" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="描述" Tag="7" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="添加时间" Tag="8" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="来源" Tag="9" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="连接" Tag="10" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="分享率" Tag="11" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="上传速率" Tag="12" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="保存到" Tag="13" Click="ColumnFilterMenu_Click" />
+                                    </MenuFlyoutSubItem>
+                                    <MenuFlyoutItem Text="清空列过滤" Click="ClearColumnFilters_Click" />
                                 </MenuFlyout>
                             </Grid.ContextFlyout>
                             <Grid.ColumnDefinitions>
@@ -959,8 +987,29 @@
                     </Grid>
                 </Border>
 
+                <!-- A5：预览窗格（图片缩略图 + 文件元信息） -->
+                <Border x:Name="PreviewPane" Grid.Row="1" Grid.Column="2" Visibility="Collapsed"
+                        Background="{ThemeResource SiphonSurfaceAltBrush}"
+                        BorderBrush="{ThemeResource SiphonDividerBrush}" BorderThickness="1,0,0,0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Padding="14" Spacing="10">
+                            <TextBlock Text="预览窗格" FontSize="13" FontWeight="SemiBold" />
+                            <Image x:Name="PreviewImage" Height="160" Stretch="Uniform"
+                                   HorizontalAlignment="Center" Visibility="Collapsed" />
+                            <FontIcon x:Name="PreviewGlyph" Glyph="&#xE8A5;" FontSize="48"
+                                      HorizontalAlignment="Center" Visibility="Collapsed"
+                                      Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                            <TextBlock x:Name="PreviewFileName" TextWrapping="Wrap" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMeta" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{ThemeResource SiphonTextSecondaryBrush}" />
+                            <TextBlock x:Name="PreviewSource" TextWrapping="Wrap" FontSize="11"
+                                       Foreground="{ThemeResource SiphonTextTertiaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
                 <!-- 状态栏 -->
-                <Border Grid.Row="2" Grid.ColumnSpan="2"
+                <Border Grid.Row="2" Grid.ColumnSpan="3"
                         Background="{ThemeResource SiphonSurfaceAltBrush}"
                         BorderBrush="{ThemeResource SiphonDividerBrush}"
                         BorderThickness="0,1,0,0">

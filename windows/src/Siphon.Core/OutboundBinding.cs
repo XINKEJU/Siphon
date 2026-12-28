@@ -349,14 +349,14 @@ public static class OutboundBinding
         if (address is null)
         {
             return Configured.Length == 0
-                ? "未绑定：使用系统默认路由（由操作系统按目标地址选网卡）"
-                : $"配置值「{Configured}」无法解析成本机地址，已回落到系统默认路由";
+                ? L10n.T("未绑定：使用系统默认路由（由操作系统按目标地址选网卡）")
+                : L10n.T("配置值「{0}」无法解析成本机地址，已回落到系统默认路由", Configured);
         }
 
         var nic = ListInterfaces().FirstOrDefault(i => i.Address == address.ToString());
         return nic is null
-            ? $"已绑定源地址 {address}"
-            : $"已绑定 {nic.Name}（{address}）· {nic.Description}";
+            ? L10n.T("已绑定源地址 {0}", address)
+            : L10n.T("已绑定 {0}（{1}）· {2}", nic.Name, address, nic.Description);
     }
 
     public static void Clear()
@@ -373,7 +373,7 @@ public static class OutboundBinding
 public sealed class NetworkBindService : IFeatureService
 {
     public string Name => "network-bind";
-    public string Description => "列出本机地址、设置出站绑定地址（网卡名或 IP）、带绑定做连通性自检";
+    public string Description => L10n.T("列出本机地址、设置出站绑定地址（网卡名或 IP）、带绑定做连通性自检");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
     {
@@ -392,7 +392,7 @@ public sealed class NetworkBindService : IFeatureService
                 var normalized = OutboundBinding.Normalize(raw);
                 if (normalized.Length == 0 && !string.IsNullOrWhiteSpace(raw))
                 {
-                    return FeatureResult.Fail($"「{raw}」不是本机地址，也不是已存在的网卡名");
+                    return FeatureResult.Fail(L10n.T("「{0}」不是本机地址，也不是已存在的网卡名", raw));
                 }
 
                 var config = SiphonConfig.Load();
@@ -419,7 +419,7 @@ public sealed class NetworkBindService : IFeatureService
                 var port = FeatureResult.Int(args, "port", 80);
                 if (port is <= 0 or > 65535)
                 {
-                    return FeatureResult.Fail("port 必须在 1–65535 之间");
+                    return FeatureResult.Fail(L10n.T("port 必须在 1–65535 之间"));
                 }
 
                 var probe = await OutboundBinding.ProbeAsync(host, port, cancellationToken).ConfigureAwait(false);
@@ -436,7 +436,7 @@ public sealed class NetworkBindService : IFeatureService
             case "list":
                 break;
             default:
-                return FeatureResult.Fail($"未知 action：{action}");
+                return FeatureResult.Fail(L10n.T("未知 action：{0}", action));
         }
 
         var interfaces = new JsonArray();

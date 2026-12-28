@@ -27,7 +27,7 @@ public static class VideoInfo
         var (exe, error) = ExternalToolEngine.LocateTool("yt-dlp", configuredTool ?? "");
         if (string.IsNullOrEmpty(exe))
         {
-            return VideoInfoResult.Fail("no-ytdlp:" + (error ?? "未找到 yt-dlp"));
+            return VideoInfoResult.Fail("no-ytdlp:" + (error ?? L10n.T("未找到 yt-dlp")));
         }
 
         try
@@ -45,7 +45,7 @@ public static class VideoInfo
             if (result.ExitCode != 0)
             {
                 var reason = string.IsNullOrWhiteSpace(result.StdErr)
-                    ? $"yt-dlp 退出码 {result.ExitCode}"
+                    ? L10n.T("yt-dlp 退出码 {0}", result.ExitCode)
                     : result.StdErr.Trim().Split('\n')[^1].Trim();
                 return VideoInfoResult.Fail("parse-failed:" + reason);
             }
@@ -53,7 +53,7 @@ public static class VideoInfo
             var node = JsonNode.Parse(result.StdOut) as JsonObject;
             if (node is null)
             {
-                return VideoInfoResult.Fail("parse-failed:yt-dlp 未返回 JSON");
+                return VideoInfoResult.Fail(L10n.T("parse-failed:yt-dlp 未返回 JSON"));
             }
 
             var duration = node["duration"] is JsonValue durationNode &&

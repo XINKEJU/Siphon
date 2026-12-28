@@ -135,7 +135,7 @@ public static class PeerGeoStore
     {
         if (IPAddress.IsLoopback(address))
         {
-            return "回环";
+            return L10n.T("回环");
         }
 
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
@@ -144,17 +144,17 @@ public static class PeerGeoStore
             if (bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
                 (bytes[0] == 192 && bytes[1] == 168))
             {
-                return "局域网";
+                return L10n.T("局域网");
             }
 
             if (bytes[0] == 100 && bytes[1] is >= 64 and <= 127)
             {
-                return "运营商内网";
+                return L10n.T("运营商内网");
             }
 
             if (bytes[0] == 169 && bytes[1] == 254)
             {
-                return "链路本地";
+                return L10n.T("链路本地");
             }
 
             return null;
@@ -164,7 +164,7 @@ public static class PeerGeoStore
         {
             if (address.IsIPv6LinkLocal || IsUla(address))
             {
-                return "局域网";
+                return L10n.T("局域网");
             }
         }
 
@@ -423,7 +423,7 @@ public static class PeerRttStore
 public sealed class PeerGeoService : IFeatureService
 {
     public string Name => "peer-geo";
-    public string Description => "B3 Peers 连接表 geo 国家（离线标签+缓存+批量解析）与 ICMP RTT 实测";
+    public string Description => L10n.T("B3 Peers 连接表 geo 国家（离线标签+缓存+批量解析）与 ICMP RTT 实测");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -443,7 +443,7 @@ public sealed class PeerGeoService : IFeatureService
 
         if (ipList.Count == 0)
         {
-            return FeatureResult.Fail("ips 不能为空（逗号分隔）");
+            return FeatureResult.Fail(L10n.T("ips 不能为空（逗号分隔）"));
         }
 
         if (action == "rtt")
@@ -480,7 +480,7 @@ public sealed class PeerGeoService : IFeatureService
             var results = new JsonObject();
             foreach (var (ip, code) in geo)
             {
-                results[ip] = code.Length > 0 ? code : "未知";
+                results[ip] = code.Length > 0 ? code : L10n.T("未知");
             }
 
             node["geo"] = results;

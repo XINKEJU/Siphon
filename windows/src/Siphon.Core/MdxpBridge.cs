@@ -43,12 +43,12 @@ public sealed class MdxpBridge
         }
         catch (Exception)
         {
-            return ErrorResponse(null, ParseError, "JSON 解析失败").ToJsonString();
+            return ErrorResponse(null, ParseError, L10n.T("JSON 解析失败")).ToJsonString();
         }
 
         if (parsed is not JsonObject request)
         {
-            return ErrorResponse(null, InvalidRequest, "请求必须是 JSON 对象").ToJsonString();
+            return ErrorResponse(null, InvalidRequest, L10n.T("请求必须是 JSON 对象")).ToJsonString();
         }
 
         var response = await HandleObjectAsync(request, cancellationToken).ConfigureAwait(false);
@@ -61,7 +61,7 @@ public sealed class MdxpBridge
         var id = request["id"]?.DeepClone();
         if (Value(request, "jsonrpc") != "2.0" || string.IsNullOrWhiteSpace(Value(request, "method")))
         {
-            return ErrorResponse(id, InvalidRequest, "缺少 jsonrpc=\"2.0\" 或 method");
+            return ErrorResponse(id, InvalidRequest, L10n.T("缺少 jsonrpc=\"2.0\" 或 method"));
         }
 
         var method = Value(request, "method");
@@ -78,7 +78,7 @@ public sealed class MdxpBridge
                 "tasks.remove" => await TaskActionAsync(parameters, "remove", cancellationToken).ConfigureAwait(false),
                 "config.get" => await ConfigGetAsync(cancellationToken).ConfigureAwait(false),
                 "config.set" => await ConfigSetAsync(parameters, cancellationToken).ConfigureAwait(false),
-                _ => throw new MdxpRpcException(MethodNotFound, $"未知方法：{method}")
+                _ => throw new MdxpRpcException(MethodNotFound, L10n.T("未知方法：{0}", method))
             };
 
             return new JsonObject
@@ -94,7 +94,7 @@ public sealed class MdxpBridge
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("[mdxp] 处理失败", ex);
+            SiphonLog.Exception(L10n.T("[mdxp] 处理失败"), ex);
             return ErrorResponse(id, InternalError, ex.Message);
         }
     }
@@ -142,7 +142,7 @@ public sealed class MdxpBridge
             !Uri.TryCreate(url, UriKind.Absolute, out var parsed) ||
             string.IsNullOrWhiteSpace(parsed.Scheme))
         {
-            throw new MdxpRpcException(InvalidParams, "缺少合法 url");
+            throw new MdxpRpcException(InvalidParams, L10n.T("缺少合法 url"));
         }
 
         var name = Value(parameters, "name");
@@ -198,14 +198,14 @@ public sealed class MdxpBridge
         var rawId = Value(parameters, "id");
         if (!Guid.TryParse(rawId, out var id))
         {
-            throw new MdxpRpcException(InvalidParams, "缺少合法任务 id（GUID）");
+            throw new MdxpRpcException(InvalidParams, L10n.T("缺少合法任务 id（GUID）"));
         }
 
         if (_manager is not null)
         {
             if (_manager.Find(id) is null)
             {
-                throw new MdxpRpcException(TaskNotFound, "任务不存在");
+                throw new MdxpRpcException(TaskNotFound, L10n.T("任务不存在"));
             }
 
             switch (action)
@@ -228,7 +228,7 @@ public sealed class MdxpBridge
         }
         catch (Exception ex)
         {
-            throw new MdxpRpcException(InternalError, "无法确认任务状态：" + ex.Message);
+            throw new MdxpRpcException(InternalError, L10n.T("无法确认任务状态：") + ex.Message);
         }
 
         var body = new JsonObject
@@ -298,7 +298,7 @@ public sealed class MdxpBridge
                 }
                 else
                 {
-                    throw new MdxpRpcException(InvalidParams, "queueRunning 必须是布尔值");
+                    throw new MdxpRpcException(InvalidParams, L10n.T("queueRunning 必须是布尔值"));
                 }
             }
 
@@ -313,7 +313,7 @@ public sealed class MdxpBridge
         HttpMethod method, string path, JsonObject? body, CancellationToken cancellationToken)
     {
         var token = LocalAuthToken.ReadExisting()
-            ?? throw new MdxpRpcException(InternalError, "本地 API 令牌不存在：请先启动 Siphon 主程序（LoopbackApiServer）");
+            ?? throw new MdxpRpcException(InternalError, L10n.T("本地 API 令牌不存在：请先启动 Siphon 主程序（LoopbackApiServer）"));
         using var request = new HttpRequestMessage(method, $"http://127.0.0.1:{_loopbackPort}{path}");
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
         if (body is not null)
@@ -328,7 +328,7 @@ public sealed class MdxpBridge
         }
         catch (Exception ex)
         {
-            throw new MdxpRpcException(InternalError, "无法连接本地 API：" + ex.Message);
+            throw new MdxpRpcException(InternalError, L10n.T("无法连接本地 API：") + ex.Message);
         }
 
         using (response)
@@ -336,16 +336,16 @@ public sealed class MdxpBridge
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if ((int)response.StatusCode == 404)
             {
-                throw new MdxpRpcException(TaskNotFound, "任务不存在");
+                throw new MdxpRpcException(TaskNotFound, L10n.T("任务不存在"));
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                throw new MdxpRpcException(InternalError, $"本地 API HTTP {(int)response.StatusCode}：{text}");
+                throw new MdxpRpcException(InternalError, L10n.T("本地 API HTTP {0}：{1}", (int)response.StatusCode, text));
             }
 
             return JsonNode.Parse(text) as JsonObject
-                ?? throw new MdxpRpcException(InternalError, "本地 API 返回的不是 JSON 对象");
+                ?? throw new MdxpRpcException(InternalError, L10n.T("本地 API 返回的不是 JSON 对象"));
         }
     }
 
@@ -413,7 +413,7 @@ public sealed class MdxpRpcException : Exception
 public sealed class MdxpCallService : IFeatureService
 {
     public string Name => "mdxp-call";
-    public string Description => "执行 MDXP JSON-RPC 2.0 调用（request 字符串或 method+params）";
+    public string Description => L10n.T("执行 MDXP JSON-RPC 2.0 调用（request 字符串或 method+params）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -425,7 +425,7 @@ public sealed class MdxpCallService : IFeatureService
                 var method = FeatureResult.String(args, "method");
                 if (string.IsNullOrWhiteSpace(method))
                 {
-                    return FeatureResult.Fail("请提供 request 或 method");
+                    return FeatureResult.Fail(L10n.T("请提供 request 或 method"));
                 }
 
                 var parameters = args["params"] as JsonObject ?? new JsonObject();

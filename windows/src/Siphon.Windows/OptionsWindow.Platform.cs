@@ -13,8 +13,8 @@ namespace Siphon.Windows;
 public sealed partial class OptionsWindow : Window{
     private void BuildPluginsPage()
     {
-        AddHeader("插件",
-            "Node.js 子进程插件（D13）。插件放在 plugins 目录，清单声明权限；调用走 stdio JSON-RPC。");
+        AddHeader(L10n.T("插件"),
+            L10n.T("Node.js 子进程插件（D13）。插件放在 plugins 目录，清单声明权限；调用走 stdio JSON-RPC。"));
 
         var host = new PluginHost(_manager);
         var list = new StackPanel { Spacing = 10 };
@@ -30,30 +30,30 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                list.Children.Add(InfoLine($"读取插件失败：{ex.Message}"));
+                list.Children.Add(InfoLine(L10n.T("读取插件失败：{0}", ex.Message)));
                 return;
             }
 
             if (plugins.Count == 0)
             {
-                list.Children.Add(InfoLine("plugins 目录里还没有插件。"));
+                list.Children.Add(InfoLine(L10n.T("plugins 目录里还没有插件。")));
                 return;
             }
 
             foreach (var plugin in plugins)
             {
-                var enable = new ToggleSwitch { IsOn = plugin.Enabled, OnContent = "启用", OffContent = "禁用" };
+                var enable = new ToggleSwitch { IsOn = plugin.Enabled, OnContent = L10n.T("启用"), OffContent = L10n.T("禁用") };
                 var name = plugin.Name;
                 enable.Toggled += (_, _) =>
                 {
                     try
                     {
                         host.SetEnabled(name, enable.IsOn);
-                        StatusText.Text = $"插件「{name}」已{(enable.IsOn ? "启用" : "禁用")}";
+                        StatusText.Text = L10n.T("插件「{0}」已{1}", name, enable.IsOn ? L10n.T("启用") : L10n.T("禁用"));
                     }
                     catch (Exception ex)
                     {
-                        StatusText.Text = $"切换失败：{ex.Message}";
+                        StatusText.Text = L10n.T("切换失败：{0}", ex.Message);
                     }
                 };
 
@@ -70,14 +70,14 @@ public sealed partial class OptionsWindow : Window{
                         },
                         new TextBlock
                         {
-                            Text = $"入口 {plugin.Entry} · 权限 {plugin.Permissions}",
+                            Text = L10n.T("入口 {0} · 权限 {1}", plugin.Entry, plugin.Permissions),
                             FontSize = 11,
                             Opacity = 0.7
                         },
                         plugin.Error.Length > 0
                             ? new TextBlock
                             {
-                                Text = $"错误：{plugin.Error}",
+                                Text = L10n.T("错误：{0}", plugin.Error),
                                 FontSize = 11,
                                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SiphonErrorBrush"],
                                 TextWrapping = TextWrapping.Wrap
@@ -89,14 +89,14 @@ public sealed partial class OptionsWindow : Window{
             }
         }
 
-        var reload = new Button { Content = "重新加载插件" };
+        var reload = new Button { Content = L10n.T("重新加载插件") };
         reload.Click += (_, _) =>
         {
             Refresh();
-            StatusText.Text = $"已重新加载 {host.List().Count} 个插件";
+            StatusText.Text = L10n.T("已重新加载 {0} 个插件", host.List().Count);
         };
 
-        var openFolder = new Button { Content = "打开插件目录" };
+        var openFolder = new Button { Content = L10n.T("打开插件目录") };
         openFolder.Click += (_, _) =>
         {
             try
@@ -106,7 +106,7 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                StatusText.Text = $"打开失败：{ex.Message}";
+                StatusText.Text = L10n.T("打开失败：{0}", ex.Message);
             }
         };
 
@@ -119,9 +119,9 @@ public sealed partial class OptionsWindow : Window{
             },
             list,
             status,
-            InfoLine($"插件目录：{host.PluginsDirectory}"),
-            InfoLine("权限白名单：log / config.get / tasks.list / http.get；未知权限在加载时直接拒绝。"),
-            InfoLine("需要 Node.js：找不到 node 时加载会报错而不是静默跳过。")));
+            InfoLine(L10n.T("插件目录：{0}", host.PluginsDirectory)),
+            InfoLine(L10n.T("权限白名单：log / config.get / tasks.list / http.get；未知权限在加载时直接拒绝。")),
+            InfoLine(L10n.T("需要 Node.js：找不到 node 时加载会报错而不是静默跳过。"))));
 
         Refresh();
     }
@@ -132,7 +132,7 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildApiPage()
     {
-        AddHeader("本地接口", "回环地址 + Bearer 令牌；令牌文件已收紧为仅当前用户可读。");
+        AddHeader(L10n.T("本地接口"), L10n.T("回环地址 + Bearer 令牌；令牌文件已收紧为仅当前用户可读。"));
 
         var token = LocalAuthToken.Current();
         var masked = MaskToken(token);
@@ -144,28 +144,28 @@ public sealed partial class OptionsWindow : Window{
             TextWrapping = TextWrapping.Wrap
         };
 
-        var reveal = new Button { Content = "显示令牌" };
+        var reveal = new Button { Content = L10n.T("显示令牌") };
         reveal.Click += (_, _) =>
         {
             _tokenRevealed = !_tokenRevealed;
             tokenText.Text = _tokenRevealed ? token : MaskToken(token);
-            reveal.Content = _tokenRevealed ? "隐藏令牌" : "显示令牌";
+            reveal.Content = _tokenRevealed ? L10n.T("隐藏令牌") : L10n.T("显示令牌");
         };
 
-        var rotate = new Button { Content = "重新生成令牌" };
+        var rotate = new Button { Content = L10n.T("重新生成令牌") };
         rotate.Click += (_, _) =>
         {
             var next = LocalAuthToken.Rotate();
             token = next;
             tokenText.Text = _tokenRevealed ? next : MaskToken(next);
-            StatusText.Text = "本地接口令牌已轮换；浏览器扩展需要重新读取令牌";
+            StatusText.Text = L10n.T("本地接口令牌已轮换；浏览器扩展需要重新读取令牌");
         };
 
         PagePanel.Children.Add(Card(
-            InfoLine("GET /ping 无需鉴权；其余端点需要 Authorization: Bearer <token>。"),
-            InfoLine("绑定：127.0.0.1:17801（仅回环，校验 Host 防 DNS rebinding）"),
-            InfoLine("MCP Server：http://127.0.0.1:17802/mcp（JSON-RPC，同一令牌；GET /mcp/card 查看服务器卡片）"),
-            Field("当前令牌", tokenText),
+            InfoLine(L10n.T("GET /ping 无需鉴权；其余端点需要 Authorization: Bearer <token>。")),
+            InfoLine(L10n.T("绑定：127.0.0.1:17801（仅回环，校验 Host 防 DNS rebinding）")),
+            InfoLine(L10n.T("MCP Server：http://127.0.0.1:17802/mcp（JSON-RPC，同一令牌；GET /mcp/card 查看服务器卡片）")),
+            Field(L10n.T("当前令牌"), tokenText),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -181,16 +181,16 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildCliPage()
     {
-        AddHeader("命令行", "CLI 与 UI / REST 共用同一份任务状态；会自动读取本地令牌。");
+        AddHeader(L10n.T("命令行"), L10n.T("CLI 与 UI / REST 共用同一份任务状态；会自动读取本地令牌。"));
 
         var cliPath = FindCli();
         if (cliPath is null)
         {
-            PagePanel.Children.Add(Card(InfoLine("未找到 Siphon.Cli.exe；请先构建 windows/src/Siphon.Cli。")));
+            PagePanel.Children.Add(Card(InfoLine(L10n.T("未找到 Siphon.Cli.exe；请先构建 windows/src/Siphon.Cli。"))));
         }
         else
         {
-            PagePanel.Children.Add(Card(InfoLine($"CLI 路径：{cliPath}")));
+            PagePanel.Children.Add(Card(InfoLine(L10n.T("CLI 路径：{0}", cliPath))));
         }
 
         PagePanel.Children.Add(Card(
@@ -200,14 +200,14 @@ public sealed partial class OptionsWindow : Window{
             InfoLine("siphon pause <id> / siphon resume <id>"),
             InfoLine("siphon config / siphon config-set speedLimit 1M"),
             InfoLine("siphon schema"),
-            InfoLine("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败")));
+            InfoLine(L10n.T("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败"))));
 
         PagePanel.Children.Add(Card(
-            InfoLine("siphon torrents / torrent-info / torrent-select / torrent-rename / torrent-recheck / torrent-seed"),
-            InfoLine("siphon video-info <url>（yt-dlp -J 解析标题、时长、可选格式）"),
-            InfoLine("siphon feature <能力名> · siphon features list（网络绑定、代理、远程控制、端口映射、插件、DNS、镜像健康度等）"),
+            InfoLine("siphon torrents / torrent-info / torrent-select / torrent-recheck / torrent-seed"),
+            InfoLine(L10n.T("siphon video-info <url>（yt-dlp -J 解析标题、时长、可选格式）")),
+            InfoLine(L10n.T("siphon feature <能力名> · siphon features list（网络绑定、代理、远程控制、端口映射、插件、DNS、镜像健康度等）")),
             InfoLine("siphon config / config-set speedLimit 1M · siphon schema · siphon theme-import <theme.json>"),
-            InfoLine("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败")));
+            InfoLine(L10n.T("退出码：0 成功 / 1 用法错误 / 2 未找到 / 3 服务端拒绝 / 4 鉴权失败"))));
     }
     private static string? FindCli()
     {
@@ -227,9 +227,9 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildAdvancedPage()
     {
-        AddHeader("高级", "数据目录、运行路径、外部工具、完整性守卫与更新通道。");
+        AddHeader(L10n.T("高级"), L10n.T("数据目录、运行路径、外部工具、完整性守卫与更新通道。"));
 
-        var openData = new Button { Content = "打开数据目录" };
+        var openData = new Button { Content = L10n.T("打开数据目录") };
         openData.Click += (_, _) =>
         {
             try
@@ -242,7 +242,7 @@ public sealed partial class OptionsWindow : Window{
             }
         };
 
-        var openLogs = new Button { Content = "打开日志目录", Margin = new Thickness(8, 0, 0, 0) };
+        var openLogs = new Button { Content = L10n.T("打开日志目录"), Margin = new Thickness(8, 0, 0, 0) };
         openLogs.Click += (_, _) =>
         {
             try
@@ -257,19 +257,19 @@ public sealed partial class OptionsWindow : Window{
 
         var watchdog = UiWatchdog.Current;
         var watchdogText = watchdog is null
-            ? "未启动"
-            : $"{watchdog.Status}；上次心跳 {watchdog.LastBeat:HH:mm:ss}；" +
-              $"上次冻结 {(watchdog.LastStall is { } stall ? stall.ToString("yyyy-MM-dd HH:mm:ss") : "无")}";
+            ? L10n.T("未启动")
+            : L10n.T("{0}；上次心跳 {1:HH:mm:ss}；", watchdog.Status, watchdog.LastBeat) +
+              L10n.T("上次冻结 {0}", watchdog.LastStall is { } stall ? stall.ToString("yyyy-MM-dd HH:mm:ss") : L10n.T("无"));
 
         PagePanel.Children.Add(Card(
-            InfoLine($"数据目录：{SiphonPaths.Root}{(SiphonPaths.IsPortable ? "（便携模式：数据随程序目录走，整目录拷走即迁移）" : "")}"),
-            InfoLine($"任务文件：{SiphonPaths.TasksFile}"),
-            InfoLine($"配置文件：{SiphonPaths.ConfigFile}"),
-            InfoLine($"日志文件：{SiphonLog.FilePath}（2 MB 轮转）"),
-            InfoLine($"aria2c：{SiphonPaths.FindAria2() ?? "未找到"}"),
-            InfoLine($"任务数量：{_manager.GetSnapshot().Count}"),
-            InfoLine($"UI 冻结看门狗（C15）：{watchdogText}"),
-            InfoLine("冻结超过 30 秒会写入 logs/siphon.log 与 logs/freeze-*.txt（线程/句柄/IPC 状态，不生成转储）。"),
+            InfoLine(L10n.T("数据目录：{0}", SiphonPaths.Root) + (SiphonPaths.IsPortable ? L10n.T("（便携模式：数据随程序目录走，整目录拷走即迁移）") : "")),
+            InfoLine(L10n.T("任务文件：{0}", SiphonPaths.TasksFile)),
+            InfoLine(L10n.T("配置文件：{0}", SiphonPaths.ConfigFile)),
+            InfoLine(L10n.T("日志文件：{0}（2 MB 轮转）", SiphonLog.FilePath)),
+            InfoLine($"aria2c：{SiphonPaths.FindAria2() ?? L10n.T("未找到")}"),
+            InfoLine(L10n.T("任务数量：{0}", _manager.GetSnapshot().Count)),
+            InfoLine(L10n.T("UI 冻结看门狗（C15）：{0}", watchdogText)),
+            InfoLine(L10n.T("冻结超过 30 秒会写入 logs/siphon.log 与 logs/freeze-*.txt（线程/句柄/IPC 状态，不生成转储）。")),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -278,15 +278,21 @@ public sealed partial class OptionsWindow : Window{
 
         var ytDlpPath = new TextBox
         {
-            Header = "yt-dlp 可执行文件",
+            Header = L10n.T("yt-dlp 可执行文件"),
             Text = _manager.Config.YtDlpPath,
-            PlaceholderText = "留空时在 PATH 中查找，例如 C:\\tools\\yt-dlp.exe"
+            PlaceholderText = L10n.T("留空时在 PATH 中查找，例如 C:\\tools\\yt-dlp.exe")
         };
         var galleryDlPath = new TextBox
         {
-            Header = "gallery-dl 可执行文件",
+            Header = L10n.T("gallery-dl 可执行文件"),
             Text = _manager.Config.GalleryDlPath,
-            PlaceholderText = "留空时在 PATH 中查找"
+            PlaceholderText = L10n.T("留空时在 PATH 中查找")
+        };
+        var ipfsGateway = new TextBox
+        {
+            Header = L10n.T("IPFS 网关"),
+            Text = _manager.Config.IpfsGateway,
+            PlaceholderText = L10n.T("留空时用默认公共网关，例如 http://127.0.0.1:8080")
         };
         var toolStatus = new TextBlock
         {
@@ -297,26 +303,78 @@ public sealed partial class OptionsWindow : Window{
         };
         var applyTools = new Button
         {
-            Content = "保存并检测工具路径",
+            Content = L10n.T("保存并检测工具路径"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyTools.Click += (_, _) =>
         {
             _manager.SetExternalTools(ytDlpPath.Text.Trim(), galleryDlPath.Text.Trim());
+            _manager.SetIpfsGateway(ipfsGateway.Text.Trim());
             toolStatus.Text = DescribeTool("yt-dlp", _manager.Config.YtDlpPath) + "\n" +
                               DescribeTool("gallery-dl", _manager.Config.GalleryDlPath);
-            StatusText.Text = "外部工具路径已保存";
+            StatusText.Text = L10n.T("外部工具路径已保存");
+        };
+
+        // G5：一键安装官方发布版，资产与官方校验文件双重 SHA-256 校验后才落盘。
+        var installTools = new Button { Content = L10n.T("一键安装官方版（SHA-256 校验）") };
+        installTools.Click += async (_, _) =>
+        {
+            installTools.IsEnabled = false;
+            applyTools.IsEnabled = false;
+            try
+            {
+                foreach (var spec in ExternalToolInstaller.Specs)
+                {
+                    toolStatus.Text = L10n.T("正在安装 {0}（下载 + 校验 SHA-256）…", spec.Key);
+                    StatusText.Text = L10n.T("正在安装 {0}…", spec.Key);
+                    try
+                    {
+                        var result = await ExternalToolInstaller.InstallAsync(spec, CancellationToken.None);
+                        if (spec.Key == "yt-dlp")
+                        {
+                            ytDlpPath.Text = result.Path;
+                        }
+                        else
+                        {
+                            galleryDlPath.Text = result.Path;
+                        }
+
+                        toolStatus.Text = L10n.T("已安装并校验 {0}：{1}", spec.Key, result.Path);
+                        StatusText.Text = L10n.T("{0} 安装成功（SHA-256 校验通过）", spec.Key);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        toolStatus.Text = L10n.T("{0} 安装失败：{1}", spec.Key, ex.Message);
+                        StatusText.Text = L10n.T("{0} 安装失败（未写入任何路径）", spec.Key);
+                    }
+                }
+
+                _manager.SetExternalTools(ytDlpPath.Text.Trim(), galleryDlPath.Text.Trim());
+                toolStatus.Text = DescribeTool("yt-dlp", _manager.Config.YtDlpPath) + "\n" +
+                                  DescribeTool("gallery-dl", _manager.Config.GalleryDlPath);
+            }
+            finally
+            {
+                installTools.IsEnabled = true;
+                applyTools.IsEnabled = true;
+            }
         };
 
         PagePanel.Children.Add(Card(
             ytDlpPath,
             galleryDlPath,
+            ipfsGateway,
             applyTools,
+            installTools,
             toolStatus,
-            InfoLine("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。"),
-            InfoLine("浏览器式 TLS 指纹（反爬重试）：yt-dlp 下载或枚举被 403/429/挑战页拒绝时，自动借本机 yt-dlp 自带的 " +
-                     "curl_cffi 桥接（--impersonate）换浏览器指纹重试一次；未安装 yt-dlp 或无桥接时按原始错误上报，不掩盖原因。" +
-                     "直链引擎不内置 curl-impersonate（与 macOS 同决策）；用 siphon feature tls-fingerprint 可查询本机桥接状态。")));
+            InfoLine(L10n.T("检测只确认可执行文件存在；添加任务时把 engine 设为 ytdlp / gallery-dl 才会真实调用。")),
+            InfoLine(L10n.T("浏览器式 TLS 指纹（反爬重试）：yt-dlp 下载或枚举被 403/429/挑战页拒绝时，自动借本机 yt-dlp 自带的 ") +
+                     L10n.T("curl_cffi 桥接（--impersonate）换浏览器指纹重试一次；未安装 yt-dlp 或无桥接时按原始错误上报，不掩盖原因。") +
+                     L10n.T("直链引擎不内置 curl-impersonate（与 macOS 同决策）；用 siphon feature tls-fingerprint 可查询本机桥接状态。"))));
 
         // B15/F3：磁盘守卫、尺寸策略与 sidecar 元数据。三项后端均已消费，此前无界面入口。
         var guardBox = new NumberBox
@@ -328,9 +386,9 @@ public sealed partial class OptionsWindow : Window{
             Width = 160
         };
         var sizePolicy = new ComboBox { Width = 200 };
-        sizePolicy.Items.Add(new ComboBoxItem { Content = "仅提示（warn）", Tag = "warn" });
-        sizePolicy.Items.Add(new ComboBoxItem { Content = "忽略（ignore）", Tag = "ignore" });
-        sizePolicy.Items.Add(new ComboBoxItem { Content = "判定失败（fail）", Tag = "fail" });
+        sizePolicy.Items.Add(new ComboBoxItem { Content = L10n.T("仅提示（warn）"), Tag = "warn" });
+        sizePolicy.Items.Add(new ComboBoxItem { Content = L10n.T("忽略（ignore）"), Tag = "ignore" });
+        sizePolicy.Items.Add(new ComboBoxItem { Content = L10n.T("判定失败（fail）"), Tag = "fail" });
         sizePolicy.SelectedIndex = _manager.Config.SizeMismatchPolicy switch
         {
             "ignore" => 1,
@@ -339,24 +397,24 @@ public sealed partial class OptionsWindow : Window{
         };
         var sidecar = new ToggleSwitch
         {
-            Header = "写入 .siphon.json 元数据 sidecar（URL / 时间 / 校验和）",
+            Header = L10n.T("写入 .siphon.json 元数据 sidecar（URL / 时间 / 校验和）"),
             IsOn = _manager.Config.SidecarMetadataEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
 
         // G09：站点分享页 → 直链解析的总开关。
         var siteResolve = new ToggleSwitch
         {
-            Header = "站点分享页自动解析直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）",
+            Header = L10n.T("站点分享页自动解析直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）"),
             IsOn = _manager.Config.ResolveSiteLinks,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
 
         var applyIntegrity = new Button
         {
-            Content = "应用完整性设置",
+            Content = L10n.T("应用完整性设置"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyIntegrity.Click += (_, _) =>
@@ -369,26 +427,26 @@ public sealed partial class OptionsWindow : Window{
             _manager.Config.SidecarMetadataEnabled = sidecar.IsOn;
             _manager.Config.ResolveSiteLinks = siteResolve.IsOn;
             SaveConfig();
-            StatusText.Text = "完整性设置已保存";
+            StatusText.Text = L10n.T("完整性设置已保存");
         };
 
         PagePanel.Children.Add(Card(
-            Field("下载前最小剩余空间（MB，0=不检查）", guardBox,
-                "目标盘低于该值时拒绝启动任务（B15）；对分段与 DASH 引擎同样生效。"),
-            Field("尺寸不符策略", sizePolicy,
-                "实际字节数与服务器声明不符时的行为（B15）。"),
+            Field(L10n.T("下载前最小剩余空间（MB，0=不检查）"), guardBox,
+                L10n.T("目标盘低于该值时拒绝启动任务（B15）；对分段与 DASH 引擎同样生效。")),
+            Field(L10n.T("尺寸不符策略"), sizePolicy,
+                L10n.T("实际字节数与服务器声明不符时的行为（B15）。")),
             sidecar,
             siteResolve,
             applyIntegrity,
-            InfoLine("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。"),
-            InfoLine("站点解析只对上面五个站点生效，失败会保留原地址继续下载，普通直链完全不受影响。")));
+            InfoLine(L10n.T("引擎在启动任务时读取最新的 config.json，保存后对新任务立即生效。")),
+            InfoLine(L10n.T("站点解析只对上面五个站点生效，失败会保留原地址继续下载，普通直链完全不受影响。"))));
     }
     private static string DescribeTool(string name, string configured)
     {
         var (path, error) = ExternalToolEngine.LocateTool(name, configured);
         return path is not null
-            ? $"{name}：已找到 {path}"
-            : $"{name}：未找到 — {error}";
+            ? L10n.T("{0}：已找到 {1}", name, path)
+            : L10n.T("{0}：未找到 — {1}", name, error);
     }
 
     // ------------------------------------------------------------------
@@ -396,7 +454,7 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     private void BuildAboutPage()
     {
-        AddHeader("关于 Siphon", "作者、版本与更新来源。");
+        AddHeader(L10n.T("关于 Siphon"), L10n.T("作者、版本与更新来源。"));
 
         // 作者区：问题反馈与新版本发布都在 GitHub 上。
         var authorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -411,10 +469,10 @@ public sealed partial class OptionsWindow : Window{
 
         PagePanel.Children.Add(Card(
             authorRow,
-            InfoLine("问题反馈与新版本发布都在 GitHub 上。"),
+            InfoLine(L10n.T("问题反馈与新版本发布都在 GitHub 上。")),
             new TextBlock
             {
-                Text = "许可证：MIT。aria2 以独立进程调用，不随本应用分发。",
+                Text = L10n.T("许可证：MIT。aria2 以独立进程调用，不随本应用分发。"),
                 FontSize = 11,
                 Opacity = 0.6,
                 TextWrapping = TextWrapping.Wrap
@@ -433,14 +491,14 @@ public sealed partial class OptionsWindow : Window{
             Visibility = Visibility.Collapsed,
             IsTextSelectionEnabled = true
         };
-        var releaseLink = new HyperlinkButton { Content = "在 GitHub 查看这次发布", Padding = new Thickness(0) };
+        var releaseLink = new HyperlinkButton { Content = L10n.T("在 GitHub 查看这次发布"), Padding = new Thickness(0) };
         releaseLink.Visibility = Visibility.Collapsed;
 
-        var checkButton = new Button { Content = "检查更新" };
-        var installButton = new Button { Content = "下载并安装", Visibility = Visibility.Collapsed };
+        var checkButton = new Button { Content = L10n.T("检查更新") };
+        var installButton = new Button { Content = L10n.T("下载并安装"), Visibility = Visibility.Collapsed };
         var currentLine = new TextBlock
         {
-            Text = $"当前版本 {UpdateChecker.CurrentVersion}",
+            Text = L10n.T("当前版本 {0}", UpdateChecker.CurrentVersion),
             FontSize = 12,
             Opacity = 0.7
         };
@@ -453,7 +511,7 @@ public sealed partial class OptionsWindow : Window{
         checkButton.Click += async (_, _) =>
         {
             checkButton.IsEnabled = false;
-            status.Text = "检查中…";
+            status.Text = L10n.T("检查中…");
             notes.Visibility = Visibility.Collapsed;
             releaseLink.Visibility = Visibility.Collapsed;
             installButton.Visibility = Visibility.Collapsed;
@@ -461,8 +519,8 @@ public sealed partial class OptionsWindow : Window{
             {
                 var result = await checker.CheckCurrentAsync(CancellationToken.None);
                 status.Text = result.Eligible
-                    ? $"发现新版本 {result.Latest}"
-                    : $"已是最新版本（{result.Current}）";
+                    ? L10n.T("发现新版本 {0}", result.Latest)
+                    : L10n.T("已是最新版本（{0}）", result.Current);
                 if (!string.IsNullOrWhiteSpace(result.Notes))
                 {
                     notes.Text = result.Notes;
@@ -481,7 +539,7 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                status.Text = "检查失败：" + ex.Message;
+                status.Text = L10n.T("检查失败：") + ex.Message;
             }
             finally
             {
@@ -492,15 +550,15 @@ public sealed partial class OptionsWindow : Window{
         installButton.Click += async (_, _) =>
         {
             installButton.IsEnabled = false;
-            status.Text = "下载并校验更新包…";
+            status.Text = L10n.T("下载并校验更新包…");
             try
             {
                 var result = await checker.InstallCurrentAsync(dryRun: false, CancellationToken.None);
-                status.Text = $"已校验并启动替换脚本：{result.Path}";
+                status.Text = L10n.T("已校验并启动替换脚本：{0}", result.Path);
             }
             catch (Exception ex)
             {
-                status.Text = "安装失败：" + ex.Message;
+                status.Text = L10n.T("安装失败：") + ex.Message;
             }
             finally
             {
@@ -510,10 +568,10 @@ public sealed partial class OptionsWindow : Window{
 
         var autoCheck = new ToggleSwitch
         {
-            Header = "启动时自动检查更新",
+            Header = L10n.T("启动时自动检查更新"),
             IsOn = _manager.Config.UpdateAutoCheckEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         autoCheck.Toggled += (_, _) =>
         {
@@ -521,10 +579,10 @@ public sealed partial class OptionsWindow : Window{
             SaveConfig();
         };
 
-        var sourceBox = new ComboBox { Width = 260, Header = "更新来源" };
+        var sourceBox = new ComboBox { Width = 260, Header = L10n.T("更新来源") };
         sourceBox.Items.Add(new ComboBoxItem { Content = "GitHub Releases", Tag = UpdateSource.GitHub });
-        sourceBox.Items.Add(new ComboBoxItem { Content = "自定义 JSON 更新源", Tag = UpdateSource.Feed });
-        sourceBox.Items.Add(new ComboBoxItem { Content = "不检查", Tag = UpdateSource.Disabled });
+        sourceBox.Items.Add(new ComboBoxItem { Content = L10n.T("自定义 JSON 更新源"), Tag = UpdateSource.Feed });
+        sourceBox.Items.Add(new ComboBoxItem { Content = L10n.T("不检查"), Tag = UpdateSource.Disabled });
         var currentSource = checker.ResolveSource();
         sourceBox.SelectedIndex = currentSource switch
         {
@@ -536,12 +594,12 @@ public sealed partial class OptionsWindow : Window{
         var feedBox = new TextBox
         {
             Text = checker.ResolveFeedUrl(),
-            PlaceholderText = "HTTPS 更新源 JSON",
+            PlaceholderText = L10n.T("HTTPS 更新源 JSON"),
             Visibility = currentSource == UpdateSource.Feed ? Visibility.Visible : Visibility.Collapsed
         };
         var feedHint = new TextBlock
         {
-            Text = "自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。",
+            Text = L10n.T("自定义更新源必须提供完整 SHA-256 与 Ed25519 签名，否则拒绝安装。"),
             FontSize = 11,
             Opacity = 0.6,
             TextWrapping = TextWrapping.Wrap,
@@ -558,19 +616,19 @@ public sealed partial class OptionsWindow : Window{
             feedHint.Visibility = feedBox.Visibility;
             StatusText.Text = source switch
             {
-                UpdateSource.GitHub => $"更新来源已设为 GitHub Releases（{UpdateChecker.GitHubRepo}）",
-                UpdateSource.Feed => "更新来源已设为自定义 JSON 更新源",
-                _ => "已关闭更新检查"
+                UpdateSource.GitHub => L10n.T("更新来源已设为 GitHub Releases（{0}）", UpdateChecker.GitHubRepo),
+                UpdateSource.Feed => L10n.T("更新来源已设为自定义 JSON 更新源"),
+                _ => L10n.T("已关闭更新检查")
             };
         };
 
-        var saveFeed = new Button { Content = "保存更新源" };
+        var saveFeed = new Button { Content = L10n.T("保存更新源") };
         saveFeed.Click += (_, _) =>
         {
             checker.SetFeedUrl(feedBox.Text);
             StatusText.Text = string.IsNullOrWhiteSpace(feedBox.Text)
-                ? "自定义更新源已清空"
-                : "自定义更新源已保存";
+                ? L10n.T("自定义更新源已清空")
+                : L10n.T("自定义更新源已保存");
         };
 
         var sourceRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -588,8 +646,8 @@ public sealed partial class OptionsWindow : Window{
             feedHint,
             new TextBlock
             {
-                Text = $"默认从 {UpdateChecker.GitHubRepo} 的 Releases 取最新版本；REST 接口限流（60 次/小时）时"
-                       + "自动回落 Atom，只提示版本并打开发布页。安装前校验资产 SHA-256，校验失败即取消。",
+                Text = L10n.T("默认从 {0} 的 Releases 取最新版本；REST 接口限流（60 次/小时）时", UpdateChecker.GitHubRepo)
+                       + L10n.T("自动回落 Atom，只提示版本并打开发布页。安装前校验资产 SHA-256，校验失败即取消。"),
                 FontSize = 11,
                 Opacity = 0.6,
                 TextWrapping = TextWrapping.Wrap
@@ -598,8 +656,8 @@ public sealed partial class OptionsWindow : Window{
         // 更新历史与回滚（后端自带 .bak 备份与等待退出的回滚脚本）。
         var historyPanel = new StackPanel { Spacing = 2 };
         var historyStatus = InfoLine("");
-        var historyRefresh = new Button { Content = "刷新历史" };
-        var rollbackButton = new Button { Content = "回滚到上一版" };
+        var historyRefresh = new Button { Content = L10n.T("刷新历史") };
+        var rollbackButton = new Button { Content = L10n.T("回滚到上一版") };
 
         void RefreshHistory()
         {
@@ -611,20 +669,20 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                historyPanel.Children.Add(InfoLine("读取更新历史失败：" + ex.Message));
+                historyPanel.Children.Add(InfoLine(L10n.T("读取更新历史失败：") + ex.Message));
                 return;
             }
 
             if (records.Count == 0)
             {
                 historyPanel.Children.Add(InfoLine(
-                    "还没有自动更新记录。手动覆盖安装不会写入这里；只有通过「下载并安装」完成的自更新会留下备份与可回滚记录。"));
+                    L10n.T("还没有自动更新记录。手动覆盖安装不会写入这里；只有通过「下载并安装」完成的自更新会留下备份与可回滚记录。")));
                 return;
             }
 
             foreach (var record in records.OrderByDescending(r => r.InstalledAt).Take(6))
             {
-                var backupState = File.Exists(record.Backup) ? "备份可用" : "备份缺失";
+                var backupState = File.Exists(record.Backup) ? L10n.T("备份可用") : L10n.T("备份缺失");
                 historyPanel.Children.Add(InfoLine(
                     $"• {record.Version} — {record.Status}，{record.InstalledAt}，{backupState}"
                     + (string.IsNullOrWhiteSpace(record.Asset) ? "" : $"，{record.Asset}")));
@@ -639,13 +697,13 @@ public sealed partial class OptionsWindow : Window{
             {
                 var record = checker.Rollback();
                 historyStatus.Text = record.Status.StartsWith("rollback-scheduled", StringComparison.Ordinal)
-                    ? $"已生成回滚脚本，Siphon 退出后替换为 {record.Version}（{record.Status}）"
-                    : $"已回滚到 {record.Version}；重启 Siphon 后生效";
+                    ? L10n.T("已生成回滚脚本，Siphon 退出后替换为 {0}（{1}）", record.Version, record.Status)
+                    : L10n.T("已回滚到 {0}；重启 Siphon 后生效", record.Version);
                 RefreshHistory();
             }
             catch (Exception ex)
             {
-                historyStatus.Text = "回滚失败：" + ex.Message;
+                historyStatus.Text = L10n.T("回滚失败：") + ex.Message;
             }
             finally
             {
@@ -663,20 +721,20 @@ public sealed partial class OptionsWindow : Window{
             historyRow,
             historyStatus,
             historyPanel,
-            InfoLine("自更新在替换前会把当前可执行文件备份为 .bak；回滚优先直接覆盖，正在运行时改为等待本进程退出的回滚脚本。")));
+            InfoLine(L10n.T("自更新在替换前会把当前可执行文件备份为 .bak；回滚优先直接覆盖，正在运行时改为等待本进程退出的回滚脚本。"))));
 
         var version = UpdateChecker.CurrentVersion;
         PagePanel.Children.Add(Card(
-            InfoLine($"版本：{version}"),
-            InfoLine($"运行环境：{Environment.OSVersion.VersionString} · .NET {Environment.Version}"),
-            InfoLine("下载引擎：原生 HTTP（单流 + 可选多段并发）+ aria2 + curl + 流式（HLS/DASH）+ 外部工具（yt-dlp/gallery-dl）"),
-            InfoLine("协议：http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k"),
-            InfoLine("本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接"),
-            InfoLine("托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S"),
-            InfoLine("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 16 页")));
+            InfoLine(L10n.T("版本：{0}", version)),
+            InfoLine(L10n.T("运行环境：{0} · .NET {1}", Environment.OSVersion.VersionString, Environment.Version)),
+            InfoLine(L10n.T("下载引擎：原生 HTTP（单流 + 可选多段并发）+ aria2 + curl + 流式（HLS/DASH）+ 外部工具（yt-dlp/gallery-dl）")),
+            InfoLine(L10n.T("协议：http / https / ftp / ftps / sftp / smb / tftp / rtsp / magnet / torrent / metalink / ed2k")),
+            InfoLine(L10n.T("本地接口：127.0.0.1:17801 · MCP：127.0.0.1:17802/mcp · 单实例命名管道 · siphon:// 控制链接")),
+            InfoLine(L10n.T("托盘：Shell_NotifyIcon · 任务栏进度 · 全局热键 Ctrl+Alt+S")),
+            InfoLine(L10n.T("产品壳层：五组菜单 + 20 快捷键 + 每任务进度窗口 + Options 12 页核心 + Windows 扩展页"))));
 
         AddNotImplemented(
-            "DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）",
-            "Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）");
+            L10n.T("DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）"),
+            L10n.T("Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）"));
     }
 }

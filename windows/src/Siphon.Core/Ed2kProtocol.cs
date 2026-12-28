@@ -117,12 +117,12 @@ public static class Ed2kUri
         ArgumentNullException.ThrowIfNull(link);
         if (link.Size < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(link), "文件大小不能为负");
+            throw new ArgumentOutOfRangeException(nameof(link), L10n.T("文件大小不能为负"));
         }
 
         if (!TryNormalizeHash(link.Hash, out var hash))
         {
-            throw new ArgumentException("eD2K 哈希必须是 16 字节（32 位十六进制）", nameof(link));
+            throw new ArgumentException(L10n.T("eD2K 哈希必须是 16 字节（32 位十六进制）"), nameof(link));
         }
 
         return $"ed2k://|file|{EscapeName(link.Name)}|{link.Size.ToString(CultureInfo.InvariantCulture)}|{hash}|/";
@@ -292,7 +292,7 @@ public sealed class Ed2kChunkHasher
             var digest = Convert.FromHexString(chunkHashes[i]);
             if (digest.Length != 16)
             {
-                throw new FormatException($"分块哈希 {i} 不是 16 字节");
+                throw new FormatException(L10n.T("分块哈希 {0} 不是 16 字节", i));
             }
 
             digest.CopyTo(concatenated, i * 16);
@@ -384,13 +384,13 @@ public static class Ed2kProtocol
         var marker = header[0];
         if (marker is not (MarkerEdonkey or MarkerEmule))
         {
-            throw new IOException($"eD2K 未知协议标记 0x{marker:X2}");
+            throw new IOException(L10n.T("eD2K 未知协议标记 0x{0:X2}", marker));
         }
 
         var size = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(1, 4));
         if (size < 1 || size > MaxFrameSize)
         {
-            throw new IOException($"eD2K 报文长度非法：{size}");
+            throw new IOException(L10n.T("eD2K 报文长度非法：{0}", size));
         }
 
         var body = new byte[size];
@@ -412,12 +412,12 @@ public static class Ed2kProtocol
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw new IOException("eD2K 读取超时");
+                throw new IOException(L10n.T("eD2K 读取超时"));
             }
 
             if (read == 0)
             {
-                throw new IOException("eD2K 连接被对端关闭");
+                throw new IOException(L10n.T("eD2K 连接被对端关闭"));
             }
 
             total += read;
@@ -566,11 +566,11 @@ public static class Ed2kServerList
         }
         catch (IOException)
         {
-            throw new InvalidOperationException($"无法写入服务器列表文件：{DefaultFile}");
+            throw new InvalidOperationException(L10n.T("无法写入服务器列表文件：{0}", DefaultFile));
         }
         catch (UnauthorizedAccessException)
         {
-            throw new InvalidOperationException($"无权写入服务器列表文件：{DefaultFile}");
+            throw new InvalidOperationException(L10n.T("无权写入服务器列表文件：{0}", DefaultFile));
         }
     }
 }
@@ -585,14 +585,14 @@ public static class Ed2kServerList
 public sealed class Ed2kParseService : IFeatureService
 {
     public string Name => "ed2k-parse";
-    public string Description => "解析 ed2k:// 文件链接为名称、大小与哈希";
+    public string Description => L10n.T("解析 ed2k:// 文件链接为名称、大小与哈希");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var uri = FeatureResult.String(args, "uri");
         if (!Ed2kUri.TryParse(uri, out var link))
         {
-            return Task.FromResult(FeatureResult.Fail("无效的 ed2k:// 链接"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("无效的 ed2k:// 链接")));
         }
 
         return Task.FromResult(FeatureResult.Ok(result =>
@@ -609,14 +609,14 @@ public sealed class Ed2kParseService : IFeatureService
 public sealed class Ed2kHashService : IFeatureService
 {
     public string Name => "ed2k-hash";
-    public string Description => "按 9500 KiB 分块计算本地文件的 eD2K MD4 哈希列表";
+    public string Description => L10n.T("按 9500 KiB 分块计算本地文件的 eD2K MD4 哈希列表");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            return FeatureResult.Fail("文件不存在", "fileNotFound");
+            return FeatureResult.Fail(L10n.T("文件不存在"), "fileNotFound");
         }
 
         try
@@ -647,7 +647,7 @@ public sealed class Ed2kHashService : IFeatureService
 public sealed class Ed2kServersService : IFeatureService
 {
     public string Name => "ed2k-servers";
-    public string Description => "列出、添加或移除 eD2K 服务器（host:port 或列表 URL）";
+    public string Description => L10n.T("列出、添加或移除 eD2K 服务器（host:port 或列表 URL）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -661,7 +661,7 @@ public sealed class Ed2kServersService : IFeatureService
                 case "add":
                     if (url.Length == 0)
                     {
-                        return Task.FromResult(FeatureResult.Fail("add 需要提供 url"));
+                        return Task.FromResult(FeatureResult.Fail(L10n.T("add 需要提供 url")));
                     }
 
                     Ed2kServerList.Add(url);
@@ -669,7 +669,7 @@ public sealed class Ed2kServersService : IFeatureService
                 case "remove":
                     if (url.Length == 0)
                     {
-                        return Task.FromResult(FeatureResult.Fail("remove 需要提供 url"));
+                        return Task.FromResult(FeatureResult.Fail(L10n.T("remove 需要提供 url")));
                     }
 
                     Ed2kServerList.Remove(url);
@@ -677,7 +677,7 @@ public sealed class Ed2kServersService : IFeatureService
                 case "list":
                     break;
                 default:
-                    return Task.FromResult(FeatureResult.Fail($"未知 action：{action}"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("未知 action：{0}", action)));
             }
 
             var servers = Ed2kServerList.List();
@@ -710,7 +710,7 @@ public sealed class Ed2kProbeService : IFeatureService
 {
     public string Name => "ed2k-probe";
 
-    public string Description => "连接 eD2K 服务器并完成登录握手（不下载文件），用于验证服务器协议路径";
+    public string Description => L10n.T("连接 eD2K 服务器并完成登录握手（不下载文件），用于验证服务器协议路径");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -718,12 +718,12 @@ public sealed class Ed2kProbeService : IFeatureService
         var port = FeatureResult.Int(args, "port", 4661);
         if (string.IsNullOrWhiteSpace(host))
         {
-            return FeatureResult.Fail("host 不能为空");
+            return FeatureResult.Fail(L10n.T("host 不能为空"));
         }
 
         if (port is <= 0 or > 65535)
         {
-            return FeatureResult.Fail("port 必须在 1-65535 之间");
+            return FeatureResult.Fail(L10n.T("port 必须在 1-65535 之间"));
         }
 
         using var engine = new Ed2kEngine();

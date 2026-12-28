@@ -37,8 +37,24 @@
             </StackPanel>
         </Grid>
 
-        <Pivot Grid.Row="1" Margin="8,0,8,0">
-            <PivotItem Header="概览">
+        <Pivot x:Name="TaskPivot" Grid.Row="1" Margin="8,0,8,0">
+            <Pivot.ContextFlyout>
+                <MenuFlyout>
+                    <MenuFlyoutItem Text="隐藏当前标签页" Click="HideCurrentTab_Click" />
+                    <MenuFlyoutItem Text="显示全部标签页" Click="ShowAllTabs_Click" />
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem Text="概览" Tag="0" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="分段" Tag="1" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="文件" Tag="2" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="做种" Tag="3" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="连接" Tag="4" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="Peers" Tag="5" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="Trackers" Tag="6" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="分片" Tag="7" Click="ToggleTab_Click" />
+                    <ToggleMenuFlyoutItem Text="事件" Tag="8" Click="ToggleTab_Click" />
+                </MenuFlyout>
+            </Pivot.ContextFlyout>
+            <PivotItem x:Name="TabOverview" Header="概览">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="14">
                         <ProgressBar x:Name="OverviewProgress" Height="8" Minimum="0" Maximum="100" />
@@ -58,7 +74,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="分段">
+            <PivotItem x:Name="TabSegments" Header="分段">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="SegmentInfoText" TextWrapping="Wrap" FontSize="12" />
@@ -71,7 +87,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="文件">
+            <PivotItem x:Name="TabFiles" Header="文件">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="FilesInfoText"
@@ -87,7 +103,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="做种">
+            <PivotItem x:Name="TabSeed" Header="做种">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock Text="按任务写入 aria2：只影响当前 BT 任务，不修改全局选项。aria2 对已完成的任务可能拒绝 changeOption，届时窗口会显示真实错误。"
@@ -104,7 +120,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="连接">
+            <PivotItem x:Name="TabConnections" Header="连接">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <Border Style="{StaticResource SiphonCardBorderStyle}">
@@ -116,7 +132,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="Peers">
+            <PivotItem x:Name="TabPeers" Header="Peers">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="PeersInfoText"
@@ -168,7 +184,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="Trackers">
+            <PivotItem x:Name="TabTrackers" Header="Trackers">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="TrackersInfoText"
@@ -212,7 +228,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="分片">
+            <PivotItem x:Name="TabPieces" Header="分片">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="PiecesInfoText"
@@ -225,7 +241,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <PivotItem Header="事件">
+            <PivotItem x:Name="TabEvents" Header="事件">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8,8,16">
                     <StackPanel Spacing="12">
                         <TextBlock Text="任务事件流（JSONL 持久化，重启后仍可回看）：最新在前。"

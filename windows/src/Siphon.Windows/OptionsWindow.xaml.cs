@@ -30,7 +30,7 @@ public sealed partial class OptionsWindow : Window
         _settingsSaved = settingsSaved;
 
         InitializeComponent();
-        Title = "Siphon 设置";
+        Title = L10n.T("Siphon 设置");
         // 14 个页面 + 卡片式内容，按 DIP 精确设定尺寸（避免高 DPI 下被折小），
         // 并居中到主窗口、夹进工作区——否则默认落在 (0,0)，标题栏被顶部任务栏盖住，拖不动。
         Siphon.Windows.Interop.WindowSizing.Apply(this, 900, 700, owner);
@@ -189,7 +189,7 @@ public sealed partial class OptionsWindow : Window
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(new TextBlock
         {
-            Text = "尚未实现（不会用假控件冒充）",
+            Text = L10n.T("尚未实现（不会用假控件冒充）"),
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         });

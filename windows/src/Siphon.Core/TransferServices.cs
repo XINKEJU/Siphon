@@ -12,7 +12,7 @@ namespace Siphon.Core;
 public sealed class LocalCopyService : IFeatureService
 {
     public string Name => "local-copy";
-    public string Description => "分块复制本地文件并返回字节数与 SHA-256";
+    public string Description => L10n.T("分块复制本地文件并返回字节数与 SHA-256");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -21,7 +21,7 @@ public sealed class LocalCopyService : IFeatureService
         var chunkSize = FeatureResult.Int(args, "chunkSize", 1024 * 1024);
         if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("source 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("source 与 dest 不能为空"));
         }
 
         try
@@ -44,7 +44,7 @@ public sealed class LocalCopyService : IFeatureService
 public sealed class TransferRunService : IFeatureService
 {
     public string Name => "transfer-run";
-    public string Description => "运行 scp / rsync / nfs / afp 传输（外部工具必须可用）";
+    public string Description => L10n.T("运行 scp / rsync / nfs / afp 传输（外部工具必须可用）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -54,7 +54,7 @@ public sealed class TransferRunService : IFeatureService
         var extra = args.TryGetPropertyValue("extra", out var extraNode) ? extraNode?.GetValue<string>() : null;
         if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("kind、source 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("kind、source 与 dest 不能为空"));
         }
 
         try

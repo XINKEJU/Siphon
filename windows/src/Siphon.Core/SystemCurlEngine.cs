@@ -54,13 +54,13 @@ public sealed class SystemCurlEngine : IDownloadEngine
         var forcedByTask = string.Equals(task.PreferredEngine, "curl", StringComparison.OrdinalIgnoreCase);
         if (!CanHandle(task) && !(forcedByTask && IsHttpSource(task.Source)))
         {
-            throw new NotSupportedException($"curl 引擎不支持该 URL：{task.Source}");
+            throw new NotSupportedException(L10n.T("curl 引擎不支持该 URL：{0}", task.Source));
         }
 
         var directory = Path.GetDirectoryName(task.Destination);
         if (string.IsNullOrWhiteSpace(directory))
         {
-            throw new InvalidOperationException("任务缺少保存路径");
+            throw new InvalidOperationException(L10n.T("任务缺少保存路径"));
         }
 
         Directory.CreateDirectory(directory);
@@ -117,8 +117,8 @@ public sealed class SystemCurlEngine : IDownloadEngine
         }
 
         throw new FileNotFoundException(
-            "未找到系统 curl.exe。Win11 通常自带 C:\\Windows\\System32\\curl.exe；" +
-            "若被精简移除，请安装 curl 或将其目录加入 PATH，缺失时不会伪造下载结果。");
+            L10n.T("未找到系统 curl.exe。Win11 通常自带 C:\\Windows\\System32\\curl.exe；") +
+            L10n.T("若被精简移除，请安装 curl 或将其目录加入 PATH，缺失时不会伪造下载结果。"));
     }
 
     public static string? TryResolveCurlPath()
@@ -146,12 +146,12 @@ public sealed class SystemCurlEngine : IDownloadEngine
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+            throw new ArgumentException(L10n.T("url 必须是绝对地址"), nameof(url));
         }
 
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new ArgumentException("destination 不能为空", nameof(destination));
+            throw new ArgumentException(L10n.T("destination 不能为空"), nameof(destination));
         }
 
         var curl = ResolveCurlPath();
@@ -166,7 +166,7 @@ public sealed class SystemCurlEngine : IDownloadEngine
         var disk = DiskGuard.Check(destination, total ?? 0, minFree);
         if (!disk.Ok)
         {
-            throw new DiskGuardException(disk.Error ?? "磁盘剩余空间不足");
+            throw new DiskGuardException(disk.Error ?? L10n.T("磁盘剩余空间不足"));
         }
 
         var stopwatch = Stopwatch.StartNew();
@@ -196,13 +196,13 @@ public sealed class SystemCurlEngine : IDownloadEngine
         if (exitCode != 0)
         {
             throw timedOut
-                ? new TimeoutException($"curl 超时退出（exitCode={exitCode}）：{stderr.Trim()}")
-                : new InvalidOperationException($"curl 退出码 {exitCode}：{stderr.Trim()}");
+                ? new TimeoutException(L10n.T("curl 超时退出（exitCode={0}）：{1}", exitCode, stderr.Trim()))
+                : new InvalidOperationException(L10n.T("curl 退出码 {0}：{1}", exitCode, stderr.Trim()));
         }
 
         if (!File.Exists(destination))
         {
-            throw new FileNotFoundException($"curl 报告成功但没有生成输出文件：{destination}");
+            throw new FileNotFoundException(L10n.T("curl 报告成功但没有生成输出文件：{0}", destination));
         }
 
         var bytes = new FileInfo(destination).Length;
@@ -249,7 +249,7 @@ public sealed class SystemCurlEngine : IDownloadEngine
             arguments.Add("--proxy");
             arguments.Add(curlProxy);
             // 供回归脚本断言「curl 真的拿到了代理」；口令不入日志。
-            SiphonLog.Info($"[curl] 走代理 {MaskProxyForLog(curlProxy)}");
+            SiphonLog.Info(L10n.T("[curl] 走代理 {0}", MaskProxyForLog(curlProxy)));
         }
         if (timeoutSeconds > 0)
         {
@@ -428,7 +428,7 @@ public sealed class SystemCurlEngine : IDownloadEngine
 public sealed class CurlDownloadService : IFeatureService
 {
     public string Name => "curl-download";
-    public string Description => "调用系统 curl.exe 下载（ftp/sftp/smb/rtsp/gopher/ldap 等协议族），返回字节数与退出码";
+    public string Description => L10n.T("调用系统 curl.exe 下载（ftp/sftp/smb/rtsp/gopher/ldap 等协议族），返回字节数与退出码");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -436,7 +436,7 @@ public sealed class CurlDownloadService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("url 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("url 与 dest 不能为空"));
         }
 
         try
@@ -444,7 +444,7 @@ public sealed class CurlDownloadService : IFeatureService
             var curl = SystemCurlEngine.TryResolveCurlPath();
             if (curl is null)
             {
-                return FeatureResult.Fail("未找到系统 curl.exe（Win11 自带 C:\\Windows\\System32\\curl.exe），缺失时不会伪造下载结果",
+                return FeatureResult.Fail(L10n.T("未找到系统 curl.exe（Win11 自带 C:\\Windows\\System32\\curl.exe），缺失时不会伪造下载结果"),
                     "curl_missing");
             }
 
@@ -499,14 +499,14 @@ public sealed class CurlDownloadService : IFeatureService
 public sealed class CurlProbeService : IFeatureService
 {
     public string Name => "curl-probe";
-    public string Description => "探测系统 curl.exe 可用性与 URL 协议支持（available/supported/scheme）";
+    public string Description => L10n.T("探测系统 curl.exe 可用性与 URL 协议支持（available/supported/scheme）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var url = FeatureResult.String(args, "url");
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            return FeatureResult.Fail("url 必须是绝对地址");
+            return FeatureResult.Fail(L10n.T("url 必须是绝对地址"));
         }
 
         var scheme = uri.Scheme.ToLowerInvariant();
@@ -517,7 +517,7 @@ public sealed class CurlProbeService : IFeatureService
 
         if (curlPath is null)
         {
-            note = "未找到系统 curl.exe（Win11 自带 C:\\Windows\\System32\\curl.exe）";
+            note = L10n.T("未找到系统 curl.exe（Win11 自带 C:\\Windows\\System32\\curl.exe）");
         }
         else
         {
@@ -529,12 +529,12 @@ public sealed class CurlProbeService : IFeatureService
                 available = version.ExitCode == 0;
                 if (!available)
                 {
-                    note = $"curl --version 退出码 {version.ExitCode}：{version.StdErr.Trim()}";
+                    note = L10n.T("curl --version 退出码 {0}：{1}", version.ExitCode, version.StdErr.Trim());
                 }
             }
             catch (Exception ex)
             {
-                note = $"curl --version 执行失败：{ex.Message}";
+                note = L10n.T("curl --version 执行失败：{0}", ex.Message);
             }
         }
 
@@ -558,8 +558,8 @@ public sealed class CurlProbeService : IFeatureService
         if (!available || !supported)
         {
             node["error"] = !supported
-                ? $"协议 {scheme} 不在系统 curl 支持列表内"
-                : note ?? "系统 curl.exe 不可用";
+                ? L10n.T("协议 {0} 不在系统 curl 支持列表内", scheme)
+                : note ?? L10n.T("系统 curl.exe 不可用");
         }
 
         return node;

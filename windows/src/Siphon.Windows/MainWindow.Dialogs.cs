@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window{
         var value = item.Tag as string ?? "";
         _manager.SetSpeedLimit(value);
         UpdateSpeedLimitButton();
-        CommandHint.Text = value.Length == 0 ? "已取消全局限速" : $"全局限速已设为 {value}/s";
+        CommandHint.Text = value.Length == 0 ? L10n.T("已取消全局限速") : L10n.T("全局限速已设为 {0}/s", value);
     }
     private async void SpeedLimitCustom_Click(object sender, RoutedEventArgs e)
     {
@@ -43,14 +43,14 @@ public sealed partial class MainWindow : Window{
         var box = new TextBox
         {
             Text = _manager.Config.SpeedLimit,
-            PlaceholderText = "例如 2M、512K；留空表示不限速"
+            PlaceholderText = L10n.T("例如 2M、512K；留空表示不限速")
         };
         var dialog = new ContentDialog
         {
-            Title = "自定义全局限速",
+            Title = L10n.T("自定义全局限速"),
             Content = box,
-            PrimaryButtonText = "应用",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("应用"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -63,7 +63,7 @@ public sealed partial class MainWindow : Window{
         var value = box.Text.Trim();
         _manager.SetSpeedLimit(value);
         UpdateSpeedLimitButton();
-        CommandHint.Text = value.Length == 0 ? "已取消全局限速" : $"全局限速已设为 {value}/s";
+        CommandHint.Text = value.Length == 0 ? L10n.T("已取消全局限速") : L10n.T("全局限速已设为 {0}/s", value);
     }
     private void ThemeItem_Click(object sender, RoutedEventArgs e)
     {
@@ -101,9 +101,9 @@ public sealed partial class MainWindow : Window{
         ApplyTitleBarColors(ThemeManager.ResolveDark(RootLayout, mode));
         ThemeLabel.Text = $"{ThemeManager.Find(themeId).DisplayName} · " + (mode switch
         {
-            "light" => "浅色",
-            "dark" => "深色",
-            _ => "跟随系统"
+            "light" => L10n.T("浅色"),
+            "dark" => L10n.T("深色"),
+            _ => L10n.T("跟随系统")
         });
 
         ApplyMetricsToControls();
@@ -170,7 +170,7 @@ public sealed partial class MainWindow : Window{
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return Task.CompletedTask;
         }
 
@@ -203,18 +203,18 @@ public sealed partial class MainWindow : Window{
     {
         var box = new TextBox
         {
-            Header = "查找",
+            Header = L10n.T("查找"),
             Text = _query,
-            PlaceholderText = "任务名或 URL 片段",
+            PlaceholderText = L10n.T("任务名或 URL 片段"),
             Width = 440
         };
 
         var dialog = new ContentDialog
         {
-            Title = "查找任务",
+            Title = L10n.T("查找任务"),
             Content = box,
-            PrimaryButtonText = "查找",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("查找"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -231,9 +231,45 @@ public sealed partial class MainWindow : Window{
         }
 
         ApplyFilter();
+        _findNextIndex = -1;
         CommandHint.Text = _query.Length == 0
-            ? "已清除查找条件"
-            : $"查找：{_query} · 匹配 {_visibleTasks.Count} 个任务";
+            ? L10n.T("已清除查找条件")
+            : L10n.T("查找：{0} · 匹配 {1} 个任务", _query, _visibleTasks.Count);
+    }
+
+    /// <summary>A4：独立 Find Next，按 _query 在可见任务里循环定位并滚动到命中行。</summary>
+    private void FindNext_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_query))
+        {
+            Find_Click(sender, e);
+            return;
+        }
+
+        var rows = _visibleTasks.ToList();
+        if (rows.Count == 0)
+        {
+            CommandHint.Text = L10n.T("当前没有可查找的任务");
+            return;
+        }
+
+        var start = _findNextIndex + 1;
+        for (var offset = 0; offset < rows.Count; offset++)
+        {
+            var index = (start + offset) % rows.Count;
+            var row = rows[index];
+            if (row.FileName.Contains(_query, StringComparison.OrdinalIgnoreCase) ||
+                row.Source.Contains(_query, StringComparison.OrdinalIgnoreCase))
+            {
+                _findNextIndex = index;
+                TaskList.SelectedItem = row;
+                TaskList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+                CommandHint.Text = L10n.T("查找下一个：{0}/{1} · {2}", index + 1, rows.Count, row.FileName);
+                return;
+            }
+        }
+
+        CommandHint.Text = L10n.T("没有更多匹配「{0}」的任务", _query);
     }
     private async void Recent_Click(object sender, RoutedEventArgs e)
     {
@@ -244,7 +280,7 @@ public sealed partial class MainWindow : Window{
 
         if (recent.Count == 0)
         {
-            await ShowMessageAsync("最近任务", "当前没有任务记录。");
+            await ShowMessageAsync(L10n.T("最近任务"), L10n.T("当前没有任务记录。"));
             return;
         }
 
@@ -258,10 +294,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "最近任务",
+            Title = L10n.T("最近任务"),
             Content = list,
-            PrimaryButtonText = "定位",
-            CloseButtonText = "关闭",
+            PrimaryButtonText = L10n.T("定位"),
+            CloseButtonText = L10n.T("关闭"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -286,7 +322,7 @@ public sealed partial class MainWindow : Window{
         TaskList.SelectedItem = target;
         TaskList.ScrollIntoView(target);
         UpdateDetail();
-        CommandHint.Text = $"已定位：{target.FileName}";
+        CommandHint.Text = L10n.T("已定位：{0}", target.FileName);
     }
     private static StackPanel CreateInfoList(IEnumerable<(string Label, string Value)> rows)
     {
@@ -323,50 +359,50 @@ public sealed partial class MainWindow : Window{
     {
         if (_selected is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
         var task = _selected.Snapshot;
         var rows = new List<(string, string)>
         {
-            ("任务 ID", task.Id.ToString()),
-            ("文件名", task.Name),
-            ("状态", _selected.StatusText),
-            ("协议", task.Protocol),
-            ("引擎", task.Engine ?? "待启动"),
-            ("来源", task.Source),
-            ("保存路径", task.Destination),
-            ("已下载", $"{TaskNaming.FormatBytes(task.Downloaded)} / "
-                        + (task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : "未知")),
-            ("队列", task.Queue),
-            ("优先级", task.Priority.ToString()),
-            ("冲突策略", task.ConflictPolicy),
-            ("添加时间", task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
-            ("完成时间", task.CompletedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
-            ("上次尝试", task.LastAttemptAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
-            ("校验和", task.Checksum ?? "—"),
-            ("备注", task.Note ?? "—"),
-            ("连接数 / 做种数", task.Peers.ToString()),
+            (L10n.T("任务 ID"), task.Id.ToString()),
+            (L10n.T("文件名"), task.Name),
+            (L10n.T("状态"), _selected.StatusText),
+            (L10n.T("协议"), task.Protocol),
+            (L10n.T("引擎"), task.Engine ?? L10n.T("待启动")),
+            (L10n.T("来源"), task.Source),
+            (L10n.T("保存路径"), task.Destination),
+            (L10n.T("已下载"), $"{TaskNaming.FormatBytes(task.Downloaded)} / "
+                        + (task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : L10n.T("未知"))),
+            (L10n.T("队列"), task.Queue),
+            (L10n.T("优先级"), task.Priority.ToString()),
+            (L10n.T("冲突策略"), task.ConflictPolicy),
+            (L10n.T("添加时间"), task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
+            (L10n.T("完成时间"), task.CompletedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
+            (L10n.T("上次尝试"), task.LastAttemptAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—"),
+            (L10n.T("校验和"), task.Checksum ?? "—"),
+            (L10n.T("备注"), task.Note ?? "—"),
+            (L10n.T("连接数 / 做种数"), task.Peers.ToString()),
             ("aria2 GID", task.EngineGid ?? "—"),
-            ("种子文件", task.TorrentFile ?? "—"),
-            ("元链接文件", task.MetalinkFile ?? "—"),
-            ("附加请求头", task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys)),
-            ("代理", string.IsNullOrWhiteSpace(task.Proxy) ? "跟随全局" : task.Proxy!),
-            ("错误", task.Error ?? "—")
+            (L10n.T("种子文件"), task.TorrentFile ?? "—"),
+            (L10n.T("元链接文件"), task.MetalinkFile ?? "—"),
+            (L10n.T("附加请求头"), task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys)),
+            (L10n.T("代理"), string.IsNullOrWhiteSpace(task.Proxy) ? L10n.T("跟随全局") : task.Proxy!),
+            (L10n.T("错误"), task.Error ?? "—")
         };
 
         // G14：单任务代理覆盖（原来只能在 CLI --proxy 或 REST /add 里设置）。
         var proxyBox = new TextBox
         {
-            Header = "本任务代理（留空 = 跟随全局）",
+            Header = L10n.T("本任务代理（留空 = 跟随全局）"),
             Text = task.Proxy ?? "",
-            PlaceholderText = "http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+            PlaceholderText = L10n.T("http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"),
             Width = 460
         };
         var proxyHint = new TextBlock
         {
-            Text = "格式：http(s)://host:port 或 socks5://host:port；可带 用户名:口令@。改成直连请填 direct。",
+            Text = L10n.T("格式：http(s)://host:port 或 socks5://host:port；可带 用户名:口令@。改成直连请填 direct。"),
             FontSize = 11,
             Opacity = 0.65,
             TextWrapping = TextWrapping.Wrap
@@ -384,10 +420,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "任务属性",
+            Title = L10n.T("任务属性"),
             Content = content,
-            PrimaryButtonText = "保存代理",
-            CloseButtonText = "关闭",
+            PrimaryButtonText = L10n.T("保存代理"),
+            CloseButtonText = L10n.T("关闭"),
             XamlRoot = RootLayout.XamlRoot
         };
 
@@ -406,27 +442,27 @@ public sealed partial class MainWindow : Window{
 
         var value = proxyBox.Text.Trim();
         CommandHint.Text = value.Length == 0
-            ? "已恢复为跟随全局代理"
-            : $"已设置本任务代理：{value}";
+            ? L10n.T("已恢复为跟随全局代理")
+            : L10n.T("已设置本任务代理：{0}", value);
         RefreshFromStore();
     }
     private async void Verify_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
         var task = _selected.Snapshot;
         if (!File.Exists(task.Destination))
         {
-            await ShowMessageAsync("校验文件哈希", "目标文件不存在，可能尚未完成或已被移动。");
+            await ShowMessageAsync(L10n.T("校验文件哈希"), L10n.T("目标文件不存在，可能尚未完成或已被移动。"));
             return;
         }
 
         var progress = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4 };
-        var status = new TextBlock { Text = "正在计算 MD5 / SHA-1 / SHA-256 / SHA-512…", FontSize = 11 };
+        var status = new TextBlock { Text = L10n.T("正在计算 MD5 / SHA-1 / SHA-256 / SHA-512…"), FontSize = 11 };
         var md5 = new TextBox { Header = "MD5", IsReadOnly = true };
         var sha1 = new TextBox { Header = "SHA-1", IsReadOnly = true };
         var sha256 = new TextBox { Header = "SHA-256", IsReadOnly = true };
@@ -451,9 +487,9 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "校验文件哈希",
+            Title = L10n.T("校验文件哈希"),
             Content = panel,
-            CloseButtonText = "关闭",
+            CloseButtonText = L10n.T("关闭"),
             XamlRoot = RootLayout.XamlRoot
         };
 
@@ -476,7 +512,7 @@ public sealed partial class MainWindow : Window{
                     sha256.Text = result.Sha256;
                     sha512.Text = result.Sha512;
                     progress.Value = 100;
-                    status.Text = $"计算完成 · {TaskNaming.FormatBytes(new FileInfo(path).Length)}";
+                    status.Text = L10n.T("计算完成 · {0}", TaskNaming.FormatBytes(new FileInfo(path).Length));
                     compare.Text = CompareChecksum(expected, result);
                 });
             }
@@ -486,7 +522,7 @@ public sealed partial class MainWindow : Window{
             }
             catch (Exception ex)
             {
-                DispatcherQueue.TryEnqueue(() => status.Text = $"计算失败：{ex.Message}");
+                DispatcherQueue.TryEnqueue(() => status.Text = L10n.T("计算失败：{0}", ex.Message));
             }
         }, token);
 
@@ -536,7 +572,7 @@ public sealed partial class MainWindow : Window{
     {
         if (string.IsNullOrWhiteSpace(expected))
         {
-            return "任务没有预设校验和；可复制上面的哈希值自行比对。";
+            return L10n.T("任务没有预设校验和；可复制上面的哈希值自行比对。");
         }
 
         var algorithm = "sha256";
@@ -550,7 +586,7 @@ public sealed partial class MainWindow : Window{
 
         if (algorithm == "sha384")
         {
-            return "预设校验和为 SHA-384，本对话框暂未计算该算法。";
+            return L10n.T("预设校验和为 SHA-384，本对话框暂未计算该算法。");
         }
 
         var actual = algorithm switch
@@ -562,26 +598,56 @@ public sealed partial class MainWindow : Window{
         };
 
         return string.Equals(actual, value.Replace(" ", "").ToLowerInvariant(), StringComparison.Ordinal)
-            ? $"与任务预设校验和一致（{algorithm.ToUpperInvariant()}）。"
-            : $"与任务预设校验和不一致（{algorithm.ToUpperInvariant()}）。";
+            ? L10n.T("与任务预设校验和一致（{0}）。", algorithm.ToUpperInvariant())
+            : L10n.T("与任务预设校验和不一致（{0}）。", algorithm.ToUpperInvariant());
     }
     private async void Columns_Click(object sender, RoutedEventArgs e)
     {
         var checks = new List<CheckBox>();
-        var panel = new StackPanel { Spacing = 4, Width = 420 };
+        var filters = new List<TextBox>();
+        var panel = new StackPanel { Spacing = 4, Width = 520 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = L10n.T("勾选要显示的列；在右侧输入该列的过滤文本（留空表示不过滤）。"),
+            FontSize = 11,
+            Opacity = 0.7,
+            TextWrapping = TextWrapping.Wrap
+        });
         for (var index = 0; index < ColumnNames.Length; index++)
         {
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
             var box = new CheckBox
             {
-                Content = ColumnNames[index],
                 IsChecked = _columns.IsVisible(index),
                 Tag = index
             };
+            Grid.SetColumn(box, 0);
             checks.Add(box);
-            panel.Children.Add(box);
+            row.Children.Add(box);
+
+            var label = new TextBlock { Text = ColumnNames[index], VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+
+            var filter = new TextBox
+            {
+                Text = _columns.GetFilter(index),
+                PlaceholderText = L10n.T("过滤…"),
+                Tag = index,
+                Height = 30
+            };
+            Grid.SetColumn(filter, 2);
+            filters.Add(filter);
+            row.Children.Add(filter);
+            panel.Children.Add(row);
         }
 
-        var reset = new Button { Content = "重置列布局", Margin = new Thickness(0, 8, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        var reset = new Button { Content = L10n.T("重置列布局") };
         reset.Click += (_, _) =>
         {
             _columns.Reset();
@@ -590,16 +656,31 @@ public sealed partial class MainWindow : Window{
                 box.IsChecked = true;
             }
 
-            CommandHint.Text = "列宽、列序、显隐与排序已重置";
+            foreach (var filter in filters)
+            {
+                filter.Text = "";
+            }
+
+            CommandHint.Text = L10n.T("列宽、列序、显隐、过滤与排序已重置");
         };
-        panel.Children.Add(reset);
+        buttons.Children.Add(reset);
+        var clearFilters = new Button { Content = L10n.T("清空列过滤") };
+        clearFilters.Click += (_, _) =>
+        {
+            foreach (var filter in filters)
+            {
+                filter.Text = "";
+            }
+        };
+        buttons.Children.Add(clearFilters);
+        panel.Children.Add(buttons);
 
         var dialog = new ContentDialog
         {
-            Title = "列设置",
+            Title = L10n.T("列设置与过滤"),
             Content = panel,
-            PrimaryButtonText = "应用",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("应用"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -617,20 +698,75 @@ public sealed partial class MainWindow : Window{
             }
         }
 
-        CommandHint.Text = "列显示设置已保存";
+        foreach (var filter in filters)
+        {
+            if (filter.Tag is int index)
+            {
+                _columns.SetFilter(index, filter.Text);
+            }
+        }
+
+        ApplyFilter();
+        CommandHint.Text = L10n.T("列显示与过滤设置已保存");
+    }
+
+    private void ColumnFilterMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item && int.TryParse(item.Tag?.ToString(), out var index))
+        {
+            ColumnFilter_Click(index);
+        }
+    }
+
+    private void ClearColumnFilters_Click(object sender, RoutedEventArgs e)
+    {
+        _columns.ClearFilters();
+        ApplyFilter();
+    }
+
+    /// <summary>A3：表头右键「过滤…」只编辑指定列的过滤文本。</summary>
+    private async void ColumnFilter_Click(int index)
+    {
+        if (index < 0 || index >= ColumnNames.Length)
+        {
+            return;
+        }
+
+        var box = new TextBox
+        {
+            Text = _columns.GetFilter(index),
+            PlaceholderText = L10n.T("按「{0}」过滤，留空清除", ColumnNames[index]),
+            Width = 360
+        };
+        var dialog = new ContentDialog
+        {
+            Title = L10n.T("过滤：{0}", ColumnNames[index]),
+            Content = box,
+            PrimaryButtonText = L10n.T("应用"),
+            CloseButtonText = L10n.T("取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        _columns.SetFilter(index, box.Text);
+        ApplyFilter();
     }
     private void QuickLook_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
         var path = SiphonPaths.NormalizePath(_selected.Snapshot.Destination, "");
         if (!File.Exists(path) && !Directory.Exists(path))
         {
-            CommandHint.Text = "文件尚未下载完成或已被移动";
+            CommandHint.Text = L10n.T("文件尚未下载完成或已被移动");
             return;
         }
 
@@ -645,7 +781,7 @@ public sealed partial class MainWindow : Window{
     {
         if (_selected is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
@@ -654,7 +790,7 @@ public sealed partial class MainWindow : Window{
         var path = File.Exists(part) ? part : task.Destination;
         if (!File.Exists(path))
         {
-            CommandHint.Text = "还没有可预览的数据（任务未开始，或文件已被移动）";
+            CommandHint.Text = L10n.T("还没有可预览的数据（任务未开始，或文件已被移动）");
             return;
         }
 
@@ -665,11 +801,11 @@ public sealed partial class MainWindow : Window{
             var server = await PreviewServer.StartForFileAsync(path, mime);
             _previewServers.Add(server);
             Process.Start(new ProcessStartInfo { FileName = server.BaseUri, UseShellExecute = true });
-            CommandHint.Text = $"预览服务已启动：{server.BaseUri}（完成前播放的是已下载部分）";
+            CommandHint.Text = L10n.T("预览服务已启动：{0}（完成前播放的是已下载部分）", server.BaseUri);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"预览失败：{ex.Message}";
+            CommandHint.Text = L10n.T("预览失败：{0}", ex.Message);
         }
     }
     /// <summary>G12：停止所有由本窗口启动的预览服务。</summary>
@@ -677,7 +813,7 @@ public sealed partial class MainWindow : Window{
     {
         if (_previewServers.Count == 0)
         {
-            CommandHint.Text = "当前没有运行中的预览服务";
+            CommandHint.Text = L10n.T("当前没有运行中的预览服务");
             return;
         }
 
@@ -695,13 +831,13 @@ public sealed partial class MainWindow : Window{
         }
 
         _previewServers.Clear();
-        CommandHint.Text = $"已停止 {count} 个预览服务";
+        CommandHint.Text = L10n.T("已停止 {0} 个预览服务", count);
     }
     private void ProgressWindow_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null || _selected is null)
         {
-            CommandHint.Text = "请先选择一个任务";
+            CommandHint.Text = L10n.T("请先选择一个任务");
             return;
         }
 
@@ -737,38 +873,38 @@ public sealed partial class MainWindow : Window{
     }
     private async void Shortcuts_Click(object sender, RoutedEventArgs e)
     {
-        const string body =
-            "文件\n" +
-            "  Ctrl+N            添加 URL\n" +
-            "  Ctrl+O            添加种子 / 元链接\n" +
-            "  Ctrl+V            从剪贴板添加\n" +
-            "  Ctrl+Shift+O      设置\n" +
-            "  Ctrl+Q            退出 Siphon\n\n" +
-            "编辑\n" +
-            "  Ctrl+F            查找任务\n" +
+        string body =
+            L10n.T("文件\n") +
+            L10n.T("  Ctrl+N            添加 URL\n") +
+            L10n.T("  Ctrl+O            添加种子 / 元链接\n") +
+            L10n.T("  Ctrl+V            从剪贴板添加\n") +
+            L10n.T("  Ctrl+Shift+O      设置\n") +
+            L10n.T("  Ctrl+Q            退出 Siphon\n\n") +
+            L10n.T("编辑\n") +
+            L10n.T("  Ctrl+F            查找任务\n") +
             "  Ctrl+Shift+L      Link Grabber\n" +
-            "  Alt+Enter         任务属性\n" +
-            "  Ctrl+Delete       从列表移除\n" +
-            "  Shift+Delete      删除任务并送入回收站\n" +
-            "  Ctrl+Shift+Delete 清理已完成任务\n\n" +
-            "查看\n" +
-            "  Ctrl+Y            Quick Look 预览\n" +
-            "  Ctrl+D            任务进度窗口\n\n" +
-            "任务\n" +
-            "  Ctrl+R            继续\n" +
-            "  Ctrl+P            停止\n" +
-            "  Ctrl+Shift+R      继续全部\n" +
-            "  Ctrl+Shift+P      停止全部\n" +
-            "  Ctrl+E            启动队列\n" +
-            "  Ctrl+Shift+E      停止队列\n\n" +
-            "帮助\n" +
-            "  F1                快捷键与菜单\n\n" +
-            "提示：Delete / Ctrl+R 等快捷键在文本输入框获得焦点时会暂时让位给输入。\n" +
-            "菜单依次为：文件、编辑、查看、任务、帮助。";
+            L10n.T("  Alt+Enter         任务属性\n") +
+            L10n.T("  Ctrl+Delete       从列表移除\n") +
+            L10n.T("  Shift+Delete      删除任务并送入回收站\n") +
+            L10n.T("  Ctrl+Shift+Delete 清理已完成任务\n\n") +
+            L10n.T("查看\n") +
+            L10n.T("  Ctrl+Y            Quick Look 预览\n") +
+            L10n.T("  Ctrl+D            任务进度窗口\n\n") +
+            L10n.T("任务\n") +
+            L10n.T("  Ctrl+R            继续\n") +
+            L10n.T("  Ctrl+P            停止\n") +
+            L10n.T("  Ctrl+Shift+R      继续全部\n") +
+            L10n.T("  Ctrl+Shift+P      停止全部\n") +
+            L10n.T("  Ctrl+E            启动队列\n") +
+            L10n.T("  Ctrl+Shift+E      停止队列\n\n") +
+            L10n.T("帮助\n") +
+            L10n.T("  F1                快捷键与菜单\n\n") +
+            L10n.T("提示：Delete / Ctrl+R 等快捷键在文本输入框获得焦点时会暂时让位给输入。\n") +
+            L10n.T("菜单依次为：文件、编辑、查看、任务、帮助。");
 
         var dialog = new ContentDialog
         {
-            Title = "快捷键与菜单",
+            Title = L10n.T("快捷键与菜单"),
             Content = new ScrollViewer
             {
                 Content = new TextBlock
@@ -780,7 +916,7 @@ public sealed partial class MainWindow : Window{
                 },
                 MaxHeight = 480
             },
-            CloseButtonText = "关闭",
+            CloseButtonText = L10n.T("关闭"),
             XamlRoot = RootLayout.XamlRoot
         };
 
@@ -790,16 +926,16 @@ public sealed partial class MainWindow : Window{
     {
         var version = typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "1.0.0";
         var text = $"Siphon for Windows {version}\n\n"
-                   + $"数据目录：{SiphonPaths.Root}\n"
-                   + $"下载目录：{_manager?.Config.DownloadDirectory ?? SiphonPaths.DefaultDownloadDirectory}\n"
-                   + $"aria2c：{SiphonPaths.FindAria2() ?? "未找到"}\n"
-                   + $"本地接口：http://127.0.0.1:{_server?.Port ?? 17801}\n"
+                   + L10n.T("数据目录：{0}", SiphonPaths.Root) + "\n"
+                   + L10n.T("下载目录：{0}", _manager?.Config.DownloadDirectory ?? SiphonPaths.DefaultDownloadDirectory) + "\n"
+                   + $"aria2c：{SiphonPaths.FindAria2() ?? L10n.T("未找到")}\n"
+                   + L10n.T("本地接口：http://127.0.0.1:{0}", _server?.Port ?? 17801) + "\n"
                    + $"MCP Server：http://127.0.0.1:{_mcp?.Port ?? 17802}/mcp\n"
-                   + $"令牌文件：{SiphonPaths.TokenFile}\n\n"
-                   + "P0 下载内核 + 产品壳层（五组菜单、20 个快捷键、任务进度窗口、\n"
-                   + "属性/校验/列设置/最近任务/快捷键/Link Grabber 对话框、拖放与\n"
-                   + "剪贴板导入、回收站删除、来源 ADS 标记）。";
+                   + L10n.T("令牌文件：{0}", SiphonPaths.TokenFile) + "\n\n"
+                   + L10n.T("P0 下载内核 + 产品壳层（五组菜单、20 个快捷键、任务进度窗口、\n")
+                   + L10n.T("属性/校验/列设置/最近任务/快捷键/Link Grabber 对话框、拖放与\n")
+                   + L10n.T("剪贴板导入、回收站删除、来源 ADS 标记）。");
 
-        await ShowMessageAsync("关于 Siphon", text);
+        await ShowMessageAsync(L10n.T("关于 Siphon"), text);
     }
 }

@@ -20,7 +20,7 @@ public partial class App : Application
         // C15：全局异常写入轮转日志，UI 线程异常尽量保活。
         UnhandledException += (_, e) =>
         {
-            SiphonLog.Exception("UI 线程未处理异常", e.Exception);
+            SiphonLog.Exception(L10n.T("UI 线程未处理异常"), e.Exception);
             e.Handled = true;
         };
 
@@ -28,31 +28,31 @@ public partial class App : Application
         {
             if (e.ExceptionObject is Exception exception)
             {
-                SiphonLog.Exception("AppDomain 未处理异常", exception);
+                SiphonLog.Exception(L10n.T("AppDomain 未处理异常"), exception);
             }
             else
             {
-                SiphonLog.Error($"AppDomain 未处理异常：{e.ExceptionObject}");
+                SiphonLog.Error(L10n.T("AppDomain 未处理异常：{0}", e.ExceptionObject));
             }
 
             // O1：进程即将终止（IsTerminating）时写 minidump——同步、尽快、尽力，
             // 失败不抛。非终止通知（如被 UI handler 兜住后手动上抛）不写，避免噪音。
             if (e.IsTerminating)
             {
-                MiniDumper.WriteDump("AppDomain 未处理异常（进程终止）");
+                MiniDumper.WriteDump(L10n.T("AppDomain 未处理异常（进程终止）"));
             }
         };
 
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            SiphonLog.Exception("未观察的任务异常", e.Exception);
+            SiphonLog.Exception(L10n.T("未观察的任务异常"), e.Exception);
             e.SetObserved();
         };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        SiphonLog.Info($"Siphon 启动 · 数据目录 {SiphonPaths.Root}");
+        SiphonLog.Info(L10n.T("Siphon 启动 · 数据目录 {0}", SiphonPaths.Root));
 
         var rawArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
 
@@ -103,7 +103,7 @@ public partial class App : Application
                 .ConfigureAwait(false);
             if (found)
             {
-                SiphonLog.Info("启动更新检查发现新版本，可在设置 → 关于中查看");
+                SiphonLog.Info(L10n.T("启动更新检查发现新版本，可在设置 → 关于中查看"));
             }
         });
 

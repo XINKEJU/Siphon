@@ -36,11 +36,11 @@ public sealed partial class MainWindow : Window{
                 Directory = string.IsNullOrWhiteSpace(request.Directory) ? null : request.Directory,
                 Later = request.AddOnly
             });
-            CommandHint.Text = $"已添加：{task.Name}";
+            CommandHint.Text = L10n.T("已添加：{0}", task.Name);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"添加失败：{ex.Message}";
+            CommandHint.Text = L10n.T("添加失败：{0}", ex.Message);
         }
     }
     private void AddTorrentFromPath(string path)
@@ -54,11 +54,11 @@ public sealed partial class MainWindow : Window{
         {
             var bytes = File.ReadAllBytes(path);
             var task = _manager.AddTorrent(bytes, Path.GetFileName(path));
-            CommandHint.Text = $"已添加种子：{task.Name}";
+            CommandHint.Text = L10n.T("已添加种子：{0}", task.Name);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"添加种子失败：{ex.Message}";
+            CommandHint.Text = L10n.T("添加种子失败：{0}", ex.Message);
         }
     }
     private void AddMetalinkFromPath(string path)
@@ -72,18 +72,18 @@ public sealed partial class MainWindow : Window{
         {
             var bytes = File.ReadAllBytes(path);
             var task = _manager.AddMetalink(bytes, Path.GetFileName(path));
-            CommandHint.Text = $"已添加元链接：{task.Name}";
+            CommandHint.Text = L10n.T("已添加元链接：{0}", task.Name);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"添加元链接失败：{ex.Message}";
+            CommandHint.Text = L10n.T("添加元链接失败：{0}", ex.Message);
         }
     }
     private async void AddUrl_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
@@ -91,13 +91,13 @@ public sealed partial class MainWindow : Window{
         // 底部实时显示识别出的文件名与类型，不用点开始才知道会存成什么。
         var urlBox = new TextBox
         {
-            Header = "下载地址",
-            PlaceholderText = "https://example.com/file.zip 或 magnet:?xt=…"
+            Header = L10n.T("下载地址"),
+            PlaceholderText = L10n.T("https://example.com/file.zip 或 magnet:?xt=…")
         };
 
         var pasteButton = new Button
         {
-            Content = "粘贴",
+            Content = L10n.T("粘贴"),
             Height = 32,
             Padding = new Thickness(12, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Bottom
@@ -120,18 +120,18 @@ public sealed partial class MainWindow : Window{
 
         var nameBox = new TextBox
         {
-            Header = "文件名（可选）",
-            PlaceholderText = "留空则从地址推导"
+            Header = L10n.T("文件名（可选）"),
+            PlaceholderText = L10n.T("留空则从地址推导")
         };
         var dirBox = new TextBox
         {
-            Header = "保存目录",
+            Header = L10n.T("保存目录"),
             Text = _manager.Config.DownloadDirectory
         };
 
         var browseButton = new Button
         {
-            Content = "浏览…",
+            Content = L10n.T("浏览…"),
             Height = 32,
             Padding = new Thickness(12, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Bottom
@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window{
         {
             Style = (Style)Application.Current.Resources["SiphonCaptionTextStyle"],
             TextWrapping = TextWrapping.Wrap,
-            Text = "支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。"
+            Text = L10n.T("支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接；批量序列 {001..010} / {a,b,c}。")
         };
 
         var panel = new StackPanel { Spacing = 10, Width = 460 };
@@ -171,10 +171,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "添加下载",
+            Title = L10n.T("添加下载"),
             Content = panel,
-            PrimaryButtonText = "开始下载",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("开始下载"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             IsPrimaryButtonEnabled = false,
             XamlRoot = RootLayout.XamlRoot
@@ -185,7 +185,7 @@ public sealed partial class MainWindow : Window{
             var url = urlBox.Text.Trim();
             dialog.IsPrimaryButtonEnabled = url.Length > 0;
             hint.Text = url.Length == 0
-                ? "支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。"
+                ? L10n.T("支持 HTTP/HTTPS、FTP、magnet、.torrent 与 ed2k 链接。")
                 : DescribeUrl(url);
         }
 
@@ -200,29 +200,41 @@ public sealed partial class MainWindow : Window{
         var url = urlBox.Text.Trim();
         if (url.Length == 0)
         {
-            CommandHint.Text = "未添加：URL 为空";
+            CommandHint.Text = L10n.T("未添加：URL 为空");
             return;
         }
 
         try
         {
-            var task = _manager.Add(url, new AddOptions
+            // A6：支持 {001..010} / {1..10..2} / {a,b,c} 批量序列展开（上限 1000）。
+            var urls = BatchSequence.Expand(url);
+            var explicitName = string.IsNullOrWhiteSpace(nameBox.Text) ? null : nameBox.Text.Trim();
+            var dir = string.IsNullOrWhiteSpace(dirBox.Text) ? null : dirBox.Text.Trim();
+            var added = 0;
+            foreach (var candidate in urls)
             {
-                Name = string.IsNullOrWhiteSpace(nameBox.Text) ? null : nameBox.Text.Trim(),
-                Directory = string.IsNullOrWhiteSpace(dirBox.Text) ? null : dirBox.Text.Trim()
-            });
-            CommandHint.Text = $"已添加：{task.Name}";
+                _manager.Add(candidate, new AddOptions
+                {
+                    Name = urls.Count == 1 ? explicitName : null,
+                    Directory = dir
+                });
+                added++;
+            }
+
+            CommandHint.Text = added == 1
+                ? L10n.T("已添加：{0}", _manager.GetSnapshot().LastOrDefault()?.Name ?? url)
+                : L10n.T("已按批量序列添加 {0} 个任务", added);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"添加失败：{ex.Message}";
+            CommandHint.Text = L10n.T("添加失败：{0}", ex.Message);
         }
     }
     private async void AddTorrent_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
@@ -251,12 +263,12 @@ public sealed partial class MainWindow : Window{
                 ? _manager.AddMetalink(bytes, file.Name)
                 : _manager.AddTorrent(bytes, file.Name);
             CommandHint.Text = isMetalink
-                ? $"已添加元链接：{task.Name}（aria2.addMetalink）"
-                : $"已添加种子：{task.Name}（aria2）";
+                ? L10n.T("已添加元链接：{0}（aria2.addMetalink）", task.Name)
+                : L10n.T("已添加种子：{0}（aria2）", task.Name);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"添加种子失败：{ex.Message}";
+            CommandHint.Text = L10n.T("添加种子失败：{0}", ex.Message);
         }
     }
     /// <summary>添加对话框底部的识别结果提示（逻辑在 Core 的 LinkScanner）。</summary>
@@ -297,15 +309,15 @@ public sealed partial class MainWindow : Window{
             }
         }
 
-        var suffix = errors.Count > 0 ? $"，{errors.Count} 个失败：{errors[0]}" : "";
-        CommandHint.Text = $"{prefix} {added} 个任务{suffix}";
+        var suffix = errors.Count > 0 ? L10n.T("，{0} 个失败：{1}", errors.Count, errors[0]) : "";
+        CommandHint.Text = L10n.T("{0} {1} 个任务{2}", prefix, added, suffix);
     }
     private bool AddLinksFromText(string text, string prefix)
     {
         var links = ExtractLinks(text);
         if (links.Count == 0)
         {
-            CommandHint.Text = "未在文本中找到可下载链接（http/https/ftp/sftp/magnet）";
+            CommandHint.Text = L10n.T("未在文本中找到可下载链接（http/https/ftp/sftp/magnet）");
             return false;
         }
 
@@ -327,7 +339,7 @@ public sealed partial class MainWindow : Window{
             || e.DataView.Contains(StandardDataFormats.Text))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "添加到 Siphon";
+            e.DragUIOverride.Caption = L10n.T("添加到 Siphon");
             e.DragUIOverride.IsCaptionVisible = true;
             e.DragUIOverride.IsGlyphVisible = true;
             ShowDropOverlay(e.DataView);
@@ -347,18 +359,18 @@ public sealed partial class MainWindow : Window{
         DropOverlay.Visibility = Visibility.Visible;
         if (view.Contains(StandardDataFormats.StorageItems))
         {
-            DropTitle.Text = "松开以添加种子文件";
-            DropSubtitle.Text = "支持 .torrent / .metalink / .meta4，可一次拖入多个文件。";
+            DropTitle.Text = L10n.T("松开以添加种子文件");
+            DropSubtitle.Text = L10n.T("支持 .torrent / .metalink / .meta4，可一次拖入多个文件。");
         }
         else if (view.Contains(StandardDataFormats.Text))
         {
-            DropTitle.Text = "松开以添加链接";
-            DropSubtitle.Text = "自动识别文本里的 HTTP/HTTPS、FTP、magnet 与 ed2k 链接。";
+            DropTitle.Text = L10n.T("松开以添加链接");
+            DropSubtitle.Text = L10n.T("自动识别文本里的 HTTP/HTTPS、FTP、magnet 与 ed2k 链接。");
         }
         else
         {
-            DropTitle.Text = "松开以添加下载";
-            DropSubtitle.Text = "支持链接、magnet 与 .torrent / .metalink 文件。";
+            DropTitle.Text = L10n.T("松开以添加下载");
+            DropSubtitle.Text = L10n.T("支持链接、magnet 与 .torrent / .metalink 文件。");
         }
     }
     private async void RootLayout_Drop(object sender, DragEventArgs e)
@@ -366,7 +378,7 @@ public sealed partial class MainWindow : Window{
         DropOverlay.Visibility = Visibility.Collapsed;
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
@@ -380,7 +392,7 @@ public sealed partial class MainWindow : Window{
                 {
                     if (item is not StorageFile file)
                     {
-                        CommandHint.Text = $"暂不支持拖入文件夹：{item.Name}";
+                        CommandHint.Text = L10n.T("暂不支持拖入文件夹：{0}", item.Name);
                         continue;
                     }
 
@@ -397,7 +409,7 @@ public sealed partial class MainWindow : Window{
                     }
                     else
                     {
-                        CommandHint.Text = $"拖入的文件不是 .torrent / .metalink：{file.Name}";
+                        CommandHint.Text = L10n.T("拖入的文件不是 .torrent / .metalink：{0}", file.Name);
                     }
                 }
             }
@@ -405,12 +417,12 @@ public sealed partial class MainWindow : Window{
             if (!acted && e.DataView.Contains(StandardDataFormats.Text))
             {
                 var text = await e.DataView.GetTextAsync();
-                acted = AddLinksFromText(text, "已从拖放的文本添加");
+                acted = AddLinksFromText(text, L10n.T("已从拖放的文本添加"));
             }
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"拖放失败：{ex.Message}";
+            CommandHint.Text = L10n.T("拖放失败：{0}", ex.Message);
         }
 
         if (!acted)
@@ -422,24 +434,24 @@ public sealed partial class MainWindow : Window{
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
         var text = await ReadClipboardTextAsync();
         if (string.IsNullOrWhiteSpace(text))
         {
-            CommandHint.Text = "剪贴板中没有文本";
+            CommandHint.Text = L10n.T("剪贴板中没有文本");
             return;
         }
 
-        AddLinksFromText(text, "已从剪贴板添加");
+        AddLinksFromText(text, L10n.T("已从剪贴板添加"));
     }
     private async void LinkGrabber_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
@@ -449,8 +461,8 @@ public sealed partial class MainWindow : Window{
         var hintText = new TextBlock
         {
             Text = links.Count == 0
-                ? "剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。"
-                : $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
+                ? L10n.T("剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。")
+                : L10n.T("从剪贴板提取到 {0} 个链接，默认全选：", links.Count),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap
         };
@@ -471,9 +483,9 @@ public sealed partial class MainWindow : Window{
         }
 
         // F10：按关键字过滤 + 按域名/扩展名分组统计 + 保存到子目录。
-        var filterBox = new TextBox { PlaceholderText = "过滤（URL 含此关键字才显示）", Width = 470 };
+        var filterBox = new TextBox { PlaceholderText = L10n.T("过滤（URL 含此关键字才显示）"), Width = 470 };
         var groupSummary = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
-        var subfolderBox = new TextBox { PlaceholderText = "保存到子目录（可空）", Width = 300 };
+        var subfolderBox = new TextBox { PlaceholderText = L10n.T("保存到子目录（可空）"), Width = 300 };
 
         string GroupSummaryText()
         {
@@ -483,7 +495,7 @@ public sealed partial class MainWindow : Window{
                 .OrderByDescending(group => group.Count())
                 .Take(4)
                 .Select(group => $"{group.Key}×{group.Count()}");
-            return "按域名：" + string.Join("，", byDomain);
+            return L10n.T("按域名：") + string.Join("，", byDomain);
         }
 
         groupSummary.Text = links.Count == 0 ? "" : GroupSummaryText();
@@ -504,28 +516,28 @@ public sealed partial class MainWindow : Window{
             }
 
             hintText.Text = keyword.Length == 0
-                ? $"从剪贴板提取到 {links.Count} 个链接，默认全选："
-                : $"过滤后 {list.Items.Count} / {links.Count} 个链接。";
+                ? L10n.T("从剪贴板提取到 {0} 个链接，默认全选：", links.Count)
+                : L10n.T("过滤后 {0} / {1} 个链接。", list.Items.Count, links.Count);
         };
 
         // F1：网页链接抓取——粘贴页面 URL，用 HtmlLinkExtractor 解析 href / src / meta refresh。
         var urlBox = new TextBox
         {
-            PlaceholderText = "粘贴网页 URL（http/https），抓取页面中的链接",
+            PlaceholderText = L10n.T("粘贴网页 URL（http/https），抓取页面中的链接"),
             Width = 470
         };
-        var fetchButton = new Button { Content = "抓取网页链接" };
+        var fetchButton = new Button { Content = L10n.T("抓取网页链接") };
         fetchButton.Click += async (_, _) =>
         {
             if (!Uri.TryCreate(urlBox.Text.Trim(), UriKind.Absolute, out var pageUri) ||
                 pageUri.Scheme is not ("http" or "https"))
             {
-                hintText.Text = "请输入有效的 http/https 网页地址。";
+                hintText.Text = L10n.T("请输入有效的 http/https 网页地址。");
                 return;
             }
 
             fetchButton.IsEnabled = false;
-            hintText.Text = "正在抓取网页…";
+            hintText.Text = L10n.T("正在抓取网页…");
             try
             {
                 using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
@@ -551,12 +563,12 @@ public sealed partial class MainWindow : Window{
                 }
 
                 hintText.Text = found.Count == 0
-                    ? "网页中没有解析到链接。"
-                    : $"网页解析到 {found.Count} 个链接，新增 {added} 个，共 {list.Items.Count} 个。";
+                    ? L10n.T("网页中没有解析到链接。")
+                    : L10n.T("网页解析到 {0} 个链接，新增 {1} 个，共 {2} 个。", found.Count, added, list.Items.Count);
             }
             catch (Exception ex)
             {
-                hintText.Text = "抓取失败：" + ex.Message;
+                hintText.Text = L10n.T("抓取失败：") + ex.Message;
             }
             finally
             {
@@ -580,8 +592,8 @@ public sealed partial class MainWindow : Window{
         {
             Title = "Link Grabber",
             Content = panel,
-            PrimaryButtonText = "添加选中",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("添加选中"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -594,7 +606,7 @@ public sealed partial class MainWindow : Window{
         var selected = list.SelectedItems.OfType<string>().ToList();
         if (selected.Count == 0)
         {
-            CommandHint.Text = "Link Grabber：没有选择链接";
+            CommandHint.Text = L10n.T("Link Grabber：没有选择链接");
             return;
         }
 
@@ -618,11 +630,11 @@ public sealed partial class MainWindow : Window{
                 }
             }
 
-            CommandHint.Text = $"Link Grabber 已添加 {added} 个任务到 {subfolder}";
+            CommandHint.Text = L10n.T("Link Grabber 已添加 {0} 个任务到 {1}", added, subfolder);
             return;
         }
 
-        AddLinks(selected, "Link Grabber 已添加");
+        AddLinks(selected, L10n.T("Link Grabber 已添加"));
     }
     /// <summary>
     /// F2/F3/F4 包抓取：Hugging Face 仓库 / GitHub release / Index-of / FTP 目录 →
@@ -632,45 +644,45 @@ public sealed partial class MainWindow : Window{
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
         var kindBox = new ComboBox { Width = 220, SelectedIndex = 0 };
-        kindBox.Items.Add(new ComboBoxItem { Content = "Hugging Face 仓库" });
+        kindBox.Items.Add(new ComboBoxItem { Content = L10n.T("Hugging Face 仓库") });
         kindBox.Items.Add(new ComboBoxItem { Content = "GitHub Release" });
-        kindBox.Items.Add(new ComboBoxItem { Content = "Index-of 目录页" });
-        kindBox.Items.Add(new ComboBoxItem { Content = "FTP 目录" });
+        kindBox.Items.Add(new ComboBoxItem { Content = L10n.T("Index-of 目录页") });
+        kindBox.Items.Add(new ComboBoxItem { Content = L10n.T("FTP 目录") });
 
-        var targetBox = new TextBox { PlaceholderText = "仓库（org/name 或 URL）", Width = 330 };
+        var targetBox = new TextBox { PlaceholderText = L10n.T("仓库（org/name 或 URL）"), Width = 330 };
         void OnKindChanged()
         {
             targetBox.PlaceholderText = kindBox.SelectedIndex switch
             {
-                0 => "仓库 org/name（可加 datasets/ 前缀）",
-                1 => "仓库 owner/name",
-                2 => "目录页地址（http/https）",
-                _ => "目录地址（ftp/ftps）"
+                0 => L10n.T("仓库 org/name（可加 datasets/ 前缀）"),
+                1 => L10n.T("仓库 owner/name"),
+                2 => L10n.T("目录页地址（http/https）"),
+                _ => L10n.T("目录地址（ftp/ftps）")
             };
         }
 
         kindBox.SelectionChanged += (_, _) => OnKindChanged();
 
-        var extraBox = new TextBox { PlaceholderText = "revision / tag（可空，HF 默认 main，GitHub 默认 latest）", Width = 330 };
-        var includeBox = new TextBox { PlaceholderText = "文件名过滤（通配，分号分隔；可空）", Width = 330 };
+        var extraBox = new TextBox { PlaceholderText = L10n.T("revision / tag（可空，HF 默认 main，GitHub 默认 latest）"), Width = 330 };
+        var includeBox = new TextBox { PlaceholderText = L10n.T("文件名过滤（通配，分号分隔；可空）"), Width = 330 };
 
         var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
         var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
-        var subfolderBox = new TextBox { PlaceholderText = "保存到子目录（可空；文件相对路径会保留）", Width = 330 };
+        var subfolderBox = new TextBox { PlaceholderText = L10n.T("保存到子目录（可空；文件相对路径会保留）"), Width = 330 };
 
         PackageListing? listing = null;
-        var listButton = new Button { Content = "列清单" };
+        var listButton = new Button { Content = L10n.T("列清单") };
         listButton.Click += async (_, _) =>
         {
             listButton.IsEnabled = false;
             list.Items.Clear();
             list.Visibility = Visibility.Collapsed;
-            status.Text = "正在获取清单…";
+            status.Text = L10n.T("正在获取清单…");
             try
             {
                 var kind = kindBox.SelectedIndex;
@@ -700,12 +712,12 @@ public sealed partial class MainWindow : Window{
                 }
 
                 status.Text = listing.Truncated
-                    ? $"已截断到前 {listing.Entries.Count} 条（超过上限 {PackageGrabber.MaxEntries}）。"
-                    : $"共 {listing.Entries.Count} 个文件。";
+                    ? L10n.T("已截断到前 {0} 条（超过上限 {1}）。", listing.Entries.Count, PackageGrabber.MaxEntries)
+                    : L10n.T("共 {0} 个文件。", listing.Entries.Count);
             }
             catch (Exception ex)
             {
-                status.Text = "列清单失败：" + ex.Message;
+                status.Text = L10n.T("列清单失败：") + ex.Message;
             }
             finally
             {
@@ -725,10 +737,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "包抓取",
+            Title = L10n.T("包抓取"),
             Content = panel,
-            PrimaryButtonText = "添加选中",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("添加选中"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -741,7 +753,7 @@ public sealed partial class MainWindow : Window{
         var selected = list.SelectedItems.OfType<PackageEntry>().ToList();
         if (selected.Count == 0)
         {
-            CommandHint.Text = "包抓取：没有选择文件";
+            CommandHint.Text = L10n.T("包抓取：没有选择文件");
             return;
         }
 
@@ -777,11 +789,11 @@ public sealed partial class MainWindow : Window{
         }
 
         var checksumNote = selected.Any(entry => !string.IsNullOrEmpty(entry.Sha256))
-            ? $"，{selected.Count(entry => !string.IsNullOrEmpty(entry.Sha256))} 个带 SHA-256 校验"
+            ? L10n.T("，{0} 个带 SHA-256 校验", selected.Count(entry => !string.IsNullOrEmpty(entry.Sha256)))
             : "";
             CommandHint.Text = errors.Count > 0
-                ? $"包抓取：{added} 个已入队，{errors.Count} 个失败：{errors[0]}"
-                : $"包抓取：{added} 个文件已入队{checksumNote}";
+                ? L10n.T("包抓取：{0} 个已入队，{1} 个失败：{2}", added, errors.Count, errors[0])
+                : L10n.T("包抓取：{0} 个文件已入队{1}", added, checksumNote);
     }
     /// <summary>G3：播放列表 / 频道选集——yt-dlp flat 枚举 → 勾选/范围 → 逐条入队。</summary>
     /// <summary>
@@ -792,43 +804,43 @@ public sealed partial class MainWindow : Window{
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
-        var urlBox = new TextBox { PlaceholderText = "视频页地址（走 yt-dlp 引擎）", Width = 420 };
+        var urlBox = new TextBox { PlaceholderText = L10n.T("视频页地址（走 yt-dlp 引擎）"), Width = 420 };
 
-        var qualityBox = new ComboBox { Width = 160, Header = "画质档位", SelectedIndex = 1 };
+        var qualityBox = new ComboBox { Width = 160, Header = L10n.T("画质档位"), SelectedIndex = 1 };
         foreach (var (label, value) in new[]
                  {
-                     ("最佳", "best"), ("4K（2160p）", "2160p"), ("2K（1440p）", "1440p"),
+                     (L10n.T("最佳"), "best"), ("4K（2160p）", "2160p"), ("2K（1440p）", "1440p"),
                      ("1080p", "1080p"), ("720p", "720p"), ("480p", "480p")
                  })
         {
             qualityBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         }
 
-        var subsBox = new ComboBox { Width = 160, Header = "字幕", SelectedIndex = 0 };
+        var subsBox = new ComboBox { Width = 160, Header = L10n.T("字幕"), SelectedIndex = 0 };
         foreach (var (label, value) in new[]
                  {
-                     ("不下载", ""), ("全部语言", "all"), ("简体中文", "zh-Hans,zh-CN"),
-                     ("简中+英文", "zh-Hans,zh-CN,en"), ("自定义…", "__custom__")
+                     (L10n.T("不下载"), ""), (L10n.T("全部语言"), "all"), (L10n.T("简体中文"), "zh-Hans,zh-CN"),
+                     (L10n.T("简中+英文"), "zh-Hans,zh-CN,en"), (L10n.T("自定义…"), "__custom__")
                  })
         {
             subsBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         }
 
-        var subsCustom = new TextBox { PlaceholderText = "语言码（逗号分隔，如 zh-Hans,en）", Width = 220, Visibility = Visibility.Collapsed };
+        var subsCustom = new TextBox { PlaceholderText = L10n.T("语言码（逗号分隔，如 zh-Hans,en）"), Width = 220, Visibility = Visibility.Collapsed };
         subsBox.SelectionChanged += (_, _) =>
             subsCustom.Visibility = (subsBox.SelectedItem as ComboBoxItem)?.Tag as string == "__custom__"
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-        var embedSubs = new CheckBox { Content = "字幕嵌入视频（需 ffmpeg）", VerticalAlignment = VerticalAlignment.Center };
+        var embedSubs = new CheckBox { Content = L10n.T("字幕嵌入视频（需 ffmpeg）"), VerticalAlignment = VerticalAlignment.Center };
 
-        var chaptersBox = new TextBox { PlaceholderText = "章节关键字（逗号分隔，可空）" };
-        var startBox = new TextBox { PlaceholderText = "片段起点（如 00:01:30 或 90，可空）", Width = 260 };
-        var endBox = new TextBox { PlaceholderText = "片段终点（同上，可空）", Width = 260 };
-        var liveBox = new CheckBox { Content = "直播录制（--hls-use-mpegts，live-from-start）" };
+        var chaptersBox = new TextBox { PlaceholderText = L10n.T("章节关键字（逗号分隔，可空）") };
+        var startBox = new TextBox { PlaceholderText = L10n.T("片段起点（如 00:01:30 或 90，可空）"), Width = 260 };
+        var endBox = new TextBox { PlaceholderText = L10n.T("片段终点（同上，可空）"), Width = 260 };
+        var liveBox = new CheckBox { Content = L10n.T("直播录制（--hls-use-mpegts，live-from-start）") };
 
         var panel = new StackPanel { Spacing = 10, Width = 580 };
         panel.Children.Add(urlBox);
@@ -850,10 +862,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "视频选项下载",
+            Title = L10n.T("视频选项下载"),
             Content = panel,
-            PrimaryButtonText = "添加任务",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("添加任务"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -866,7 +878,7 @@ public sealed partial class MainWindow : Window{
         var url = urlBox.Text.Trim();
         if (url.Length == 0)
         {
-            CommandHint.Text = "视频选项：地址为空";
+            CommandHint.Text = L10n.T("视频选项：地址为空");
             return;
         }
 
@@ -888,41 +900,48 @@ public sealed partial class MainWindow : Window{
             _manager.Add(url, new AddOptions
             {
                 Engine = "ytdlp",
-                Note = "视频选项下载",
+                Note = L10n.T("视频选项下载"),
                 YtDlpOptions = options.ToJson()
             });
             CommandHint.Text = options.Live
-                ? "视频选项任务已添加（直播录制模式）"
-                : $"视频选项任务已添加（{options.Quality ?? "最佳"}{(options.SubsLang is not null ? " · 带字幕" : "")}{(options.Chapters is not null ? " · 章节" : "")}）";
+                ? L10n.T("视频选项任务已添加（直播录制模式）")
+                : L10n.T("视频选项任务已添加（{0}{1}{2}）", options.Quality ?? L10n.T("最佳"),
+                    options.SubsLang is not null ? L10n.T(" · 带字幕") : "",
+                    options.Chapters is not null ? L10n.T(" · 章节") : "");
         }
         catch (Exception ex)
         {
-            CommandHint.Text = "添加失败：" + ex.Message;
+            CommandHint.Text = L10n.T("添加失败：") + ex.Message;
         }
     }
     private async void Playlist_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
-        var urlBox = new TextBox { PlaceholderText = "播放列表 / 频道地址", Width = 420 };
+        var urlBox = new TextBox { PlaceholderText = L10n.T("播放列表 / 频道地址"), Width = 420 };
         var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
-        var parseButton = new Button { Content = "解析列表" };
+        var parseButton = new Button { Content = L10n.T("解析列表") };
         var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
 
         IReadOnlyList<PlaylistEntry>? entries = null;
         parseButton.Click += async (_, _) =>
         {
             parseButton.IsEnabled = false;
-            status.Text = "正在枚举播放列表（不下载媒体）…";
+            status.Text = L10n.T("正在枚举播放列表（不下载媒体）…");
             list.Items.Clear();
             list.Visibility = Visibility.Collapsed;
             try
             {
-                entries = await PlaylistSupport.ListOnlineAsync(urlBox.Text.Trim());
+                // m3u/m3u8/pls/xspf 文本播放列表直接解析（本地文件或 http 文本），
+                // 其余地址走 yt-dlp --flat-playlist 在线枚举。
+                var input = urlBox.Text.Trim();
+                entries = PlaylistSupport.LooksLikeTextPlaylist(input)
+                    ? await PlaylistSupport.ListTextPlaylistAsync(input)
+                    : await PlaylistSupport.ListOnlineAsync(input);
                 foreach (var entry in entries)
                 {
                     var line = entry.Duration is { } duration
@@ -937,11 +956,11 @@ public sealed partial class MainWindow : Window{
                     list.SelectAll();
                 }
 
-                status.Text = $"共 {entries.Count} 项{(entries.Count >= PlaylistSupport.MaxEntries ? $"（已截断到 {PlaylistSupport.MaxEntries}）" : "")}。";
+                status.Text = L10n.T("共 {0} 项{1}。", entries.Count, entries.Count >= PlaylistSupport.MaxEntries ? L10n.T("（已截断到 {0}）", PlaylistSupport.MaxEntries) : "");
             }
             catch (Exception ex)
             {
-                status.Text = "解析失败：" + ex.Message;
+                status.Text = L10n.T("解析失败：") + ex.Message;
             }
             finally
             {
@@ -949,9 +968,9 @@ public sealed partial class MainWindow : Window{
             }
         };
 
-        var fromBox = new NumberBox { Header = "起始序号", Value = 1, Minimum = 1, Width = 110 };
-        var toBox = new NumberBox { Header = "结束序号（0=末尾）", Value = 0, Minimum = 0, Width = 150 };
-        var applyRange = new Button { Content = "按范围选择" };
+        var fromBox = new NumberBox { Header = L10n.T("起始序号"), Value = 1, Minimum = 1, Width = 110 };
+        var toBox = new NumberBox { Header = L10n.T("结束序号（0=末尾）"), Value = 0, Minimum = 0, Width = 150 };
+        var applyRange = new Button { Content = L10n.T("按范围选择") };
         applyRange.Click += (_, _) =>
         {
             if (entries is null)
@@ -967,7 +986,7 @@ public sealed partial class MainWindow : Window{
                 list.SelectedItems.Add(list.Items[i - 1]);
             }
 
-            status.Text = $"已按范围选择 {list.SelectedItems.Count} 项。";
+            status.Text = L10n.T("已按范围选择 {0} 项。", list.SelectedItems.Count);
         };
 
         var panel = new StackPanel { Spacing = 8, Width = 580 };
@@ -984,10 +1003,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "播放列表选集",
+            Title = L10n.T("播放列表选集"),
             Content = panel,
-            PrimaryButtonText = "添加选中",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("添加选中"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -1001,31 +1020,31 @@ public sealed partial class MainWindow : Window{
             .Select(item => item.Tag as string).Where(url => url is not null).ToList();
         if (selected.Count == 0)
         {
-            CommandHint.Text = "播放列表：没有选择条目";
+            CommandHint.Text = L10n.T("播放列表：没有选择条目");
             return;
         }
 
-        AddLinks(selected!, "播放列表已添加");
+        AddLinks(selected!, L10n.T("播放列表已添加"));
     }
     /// <summary>G7：图库抓取——gallery-dl -g 枚举直链 → 勾选 → 入队。</summary>
     private async void Gallery_Click(object sender, RoutedEventArgs e)
     {
         if (_manager is null)
         {
-            CommandHint.Text = "引擎尚未就绪";
+            CommandHint.Text = L10n.T("引擎尚未就绪");
             return;
         }
 
-        var urlBox = new TextBox { PlaceholderText = "图库 / 相册地址", Width = 420 };
-        var rangeBox = new TextBox { PlaceholderText = "范围（gallery-dl --range 语法，如 1-30；可空）", Width = 300 };
+        var urlBox = new TextBox { PlaceholderText = L10n.T("图库 / 相册地址"), Width = 420 };
+        var rangeBox = new TextBox { PlaceholderText = L10n.T("范围（gallery-dl --range 语法，如 1-30；可空）"), Width = 300 };
         var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
-        var listButton = new Button { Content = "列图片" };
+        var listButton = new Button { Content = L10n.T("列图片") };
         var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
 
         listButton.Click += async (_, _) =>
         {
             listButton.IsEnabled = false;
-            status.Text = "正在枚举图库…";
+            status.Text = L10n.T("正在枚举图库…");
             list.Items.Clear();
             list.Visibility = Visibility.Collapsed;
             try
@@ -1043,11 +1062,11 @@ public sealed partial class MainWindow : Window{
                     list.SelectAll();
                 }
 
-                status.Text = $"共 {urls.Count} 个直链。";
+                status.Text = L10n.T("共 {0} 个直链。", urls.Count);
             }
             catch (Exception ex)
             {
-                status.Text = "枚举失败：" + ex.Message;
+                status.Text = L10n.T("枚举失败：") + ex.Message;
             }
             finally
             {
@@ -1064,10 +1083,10 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "图库抓取",
+            Title = L10n.T("图库抓取"),
             Content = panel,
-            PrimaryButtonText = "添加选中",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.T("添加选中"),
+            CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootLayout.XamlRoot
         };
@@ -1080,11 +1099,11 @@ public sealed partial class MainWindow : Window{
         var selected = list.SelectedItems.OfType<string>().ToList();
         if (selected.Count == 0)
         {
-            CommandHint.Text = "图库抓取：没有选择图片";
+            CommandHint.Text = L10n.T("图库抓取：没有选择图片");
             return;
         }
 
-        AddLinks(selected, "图库已添加");
+        AddLinks(selected, L10n.T("图库已添加"));
     }
     /// <summary>
     /// G10/F5/F6：远端 ZIP。用 HTTP Range 读中央目录列条目（不下载整包），
@@ -1099,22 +1118,22 @@ public sealed partial class MainWindow : Window{
 
         var urlBox = new TextBox
         {
-            Header = "ZIP 地址（HTTP/HTTPS）",
+            Header = L10n.T("ZIP 地址（HTTP/HTTPS）"),
             PlaceholderText = "https://example.com/archive.zip",
             Width = 480
         };
-        var listButton = new Button { Content = "列条目", Margin = new Thickness(0, 4, 0, 0) };
+        var listButton = new Button { Content = L10n.T("列条目"), Margin = new Thickness(0, 4, 0, 0) };
         var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
         var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 320, Visibility = Visibility.Collapsed };
 
         var destBox = new TextBox
         {
-            Header = "解压到（留空 = 下载目录\\ZIP 名）",
+            Header = L10n.T("解压到（留空 = 下载目录\\ZIP 名）"),
             Text = "",
             PlaceholderText = _manager.Config.DownloadDirectory,
             Width = 480
         };
-        var browse = new Button { Content = "浏览…", VerticalAlignment = VerticalAlignment.Bottom };
+        var browse = new Button { Content = L10n.T("浏览…"), VerticalAlignment = VerticalAlignment.Bottom };
         browse.Click += async (_, _) =>
         {
             var picker = new FolderPicker();
@@ -1143,12 +1162,12 @@ public sealed partial class MainWindow : Window{
 
         var dialog = new ContentDialog
         {
-            Title = "远程 ZIP",
+            Title = L10n.T("远程 ZIP"),
             Content = panel,
-            PrimaryButtonText = "下载所选",
+            PrimaryButtonText = L10n.T("下载所选"),
             PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"],
             IsPrimaryButtonEnabled = false,
-            CloseButtonText = "关闭",
+            CloseButtonText = L10n.T("关闭"),
             XamlRoot = RootLayout.XamlRoot
         };
 
@@ -1160,12 +1179,12 @@ public sealed partial class MainWindow : Window{
             var url = urlBox.Text.Trim();
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             {
-                status.Text = "请输入合法的 http/https 地址。";
+                status.Text = L10n.T("请输入合法的 http/https 地址。");
                 return;
             }
 
             listButton.IsEnabled = false;
-            status.Text = "正在用 Range 读取中央目录（不下载整包）…";
+            status.Text = L10n.T("正在用 Range 读取中央目录（不下载整包）…");
             try
             {
                 var archive = await RemoteZipReader.OpenAsync(url, null, loadCts.Token);
@@ -1179,13 +1198,13 @@ public sealed partial class MainWindow : Window{
                 }
 
                 list.Visibility = Visibility.Visible;
-                status.Text = $"共 {archive.Entries.Count} 个条目（归档 {TaskNaming.FormatBytes(archive.Size)}）；"
-                              + "勾选要下载的条目后点「下载所选」。不支持的压缩方法条目已标出。";
+                status.Text = L10n.T("共 {0} 个条目（归档 {1}）；", archive.Entries.Count, TaskNaming.FormatBytes(archive.Size))
+                              + L10n.T("勾选要下载的条目后点「下载所选」。不支持的压缩方法条目已标出。");
                 dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
             }
             catch (Exception ex)
             {
-                status.Text = "读取失败：" + ex.Message;
+                status.Text = L10n.T("读取失败：") + ex.Message;
             }
             finally
             {
@@ -1208,7 +1227,7 @@ public sealed partial class MainWindow : Window{
             if (entries.Count == 0)
             {
                 args.Cancel = true;
-                status.Text = "请勾选至少一个支持的条目。";
+                status.Text = L10n.T("请勾选至少一个支持的条目。");
                 return;
             }
 
@@ -1250,11 +1269,11 @@ public sealed partial class MainWindow : Window{
                         continue;
                     }
 
-                    status.Text = $"正在提取 {++done}/{entries.Count}：{wanted}";
+                    status.Text = L10n.T("正在提取 {0}/{1}：{2}", ++done, entries.Count, wanted);
                     await reader.ExtractAsync(entry, dest, extractCts.Token);
                 }
 
-                status.Text = $"完成：{entries.Count} 个条目已写入 {dest}";
+                status.Text = L10n.T("完成：{0} 个条目已写入 {1}", entries.Count, dest);
                 await Task.Delay(400, CancellationToken.None);
                 dialog.Hide();
             }
@@ -1264,7 +1283,7 @@ public sealed partial class MainWindow : Window{
             }
             catch (Exception ex)
             {
-                status.Text = "提取失败：" + ex.Message;
+                status.Text = L10n.T("提取失败：") + ex.Message;
                 dialog.IsPrimaryButtonEnabled = true;
             }
         };

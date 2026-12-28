@@ -2,14 +2,19 @@ using System.Text.Json;
 
 namespace Siphon.Core;
 
-/// <summary>下载任务五态。与 macOS 版 queued/downloading/stopped/complete/error 对齐。</summary>
+/// <summary>
+/// 下载任务状态。持久化六态与 shared/contracts/state-machine.v1.md 对齐
+/// （pending / active / paused / completed / error / removed），界面五态由
+/// <see cref="LoopbackApiServer.StateText"/> 投影：removed 与 paused 同为 stopped。
+/// </summary>
 public enum DownloadState
 {
     Queued,
     Downloading,
     Stopped,
     Complete,
-    Error
+    Error,
+    Removed
 }
 
 /// <summary>
@@ -43,6 +48,18 @@ public sealed class DownloadTask
     public long Downloaded { get; set; }
 
     public long Total { get; set; }
+
+    /// <summary>做种上传字节数；非 BT 引擎为 null，避免伪造零值（task-record.v1.json）。</summary>
+    public long? Uploaded { get; set; }
+
+    /// <summary>用户提供的原始链接，在归一化之前保存（task-record.v1.json origin）。</summary>
+    public string? Origin { get; set; }
+
+    /// <summary>
+    /// 保存时任务是否处于 active / pending（应用退出打断，而非用户主动暂停）。
+    /// 驱动 TaskStore 崩溃恢复：true → 恢复入队，false → 保持停止。
+    /// </summary>
+    public bool WasActive { get; set; }
 
     /// <summary>由调度器定期采样得到的瞬时速度（字节/秒）。</summary>
     public double Speed { get; set; }
@@ -125,6 +142,9 @@ public sealed class DownloadTask
         State = State,
         Downloaded = Downloaded,
         Total = Total,
+        Uploaded = Uploaded,
+        Origin = Origin,
+        WasActive = WasActive,
         Speed = Speed,
         Peers = Peers,
         Queue = Queue,
@@ -237,6 +257,12 @@ public sealed class SiphonConfig
 
     /// <summary>左侧分类栏是否展开；折叠后只保留 48px 图标条。</summary>
     public bool NavPaneOpen { get; set; } = true;
+
+    /// <summary>
+    /// IPFS / IPNS 网关前缀；空表示用 IpfsResolver 的默认公共网关。
+    /// 添加 ipfs:// / ipns:// 任务时重写为 &lt;网关&gt;/ipfs/&lt;CID&gt; 交给原生 HTTP 引擎（对齐 macOS）。
+    /// </summary>
+    public string IpfsGateway { get; set; } = "";
 
     /// <summary>右侧任务详情检查器是否展开；折叠后只保留 44px 竖条。</summary>
     public bool DetailPaneOpen { get; set; } = true;
@@ -362,7 +388,7 @@ public sealed class SiphonConfig
     /// <summary>E10：独立字号微调系数 1.0–2.0（FollowSystemTextScale = false 时生效）。</summary>
     public double OverrideTextScale { get; set; } = 1.0;
 
-    /// <summary>B13：全局代理模式 direct / system / manual；默认直连，保持旧行为。</summary>
+    /// <summary>B13：全局代理模式 direct / system / manual / pac；默认直连，保持旧行为。</summary>
     public string ProxyMode { get; set; } = "direct";
 
     /// <summary>B13：手动代理地址（http://host:port 或 socks5://host:port，可含 user:pass）。</summary>
@@ -370,6 +396,9 @@ public sealed class SiphonConfig
 
     /// <summary>B13：代理绕过列表（分号分隔，支持 &lt;local&gt; 与通配符）。</summary>
     public string ProxyBypass { get; set; } = "";
+
+    /// <summary>B13：自定义 PAC 脚本 URL（ProxyMode = pac 时生效，http/https）。</summary>
+    public string ProxyPacUrl { get; set; } = "";
 
     /// <summary>
     /// B13：出站绑定地址（本机 IP，或网卡名/接口 ID；空表示按系统默认路由）。
@@ -396,6 +425,9 @@ public sealed class SiphonConfig
 
     /// <summary>A4：自定义分类（名称 → 扩展名列表，如 "设计" → [".psd", ".ai"]）。</summary>
     public Dictionary<string, List<string>> CustomCategories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>C2：每个分类独立的保存目录（分类名称 → 绝对路径）；空表示跟随全局下载目录。</summary>
+    public Dictionary<string, string> CategoryDirectories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>C9：四类事件音效文件路径；空用系统默认提示音。事件 = complete / error / queueDone / appStart。</summary>
     public Dictionary<string, string> EventSounds { get; set; } = new(StringComparer.OrdinalIgnoreCase);

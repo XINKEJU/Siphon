@@ -59,7 +59,7 @@ public sealed class HostHealthStore
         var host = HostFrom(url);
         if (string.IsNullOrWhiteSpace(host))
         {
-            throw new ArgumentException("无法从 URL 提取主机", nameof(url));
+            throw new ArgumentException(L10n.T("无法从 URL 提取主机"), nameof(url));
         }
 
         if (success)
@@ -139,6 +139,21 @@ public sealed class HostHealthStore
         }
     }
 
+    /// <summary>
+    /// 失败连击按 10 分钟衰减（对齐 macOS HostHealth 的学习衰减语义）：
+    /// 距上次失败每过 10 分钟，连击数减 1，冷却与连接建议随之放宽。
+    /// </summary>
+    internal static int EffectiveFailureStreak(Entry entry, DateTimeOffset now)
+    {
+        if (entry.FailureStreak <= 0 || entry.LastFailureAt == DateTimeOffset.MinValue)
+        {
+            return entry.FailureStreak;
+        }
+
+        var decaySteps = (int)((now - entry.LastFailureAt).TotalMinutes / 10);
+        return Math.Max(0, entry.FailureStreak - decaySteps);
+    }
+
     /// <summary>失败连击达到 2 次进入冷却，指数退避到最多 5 分钟。</summary>
     public bool IsInCooldown(string host, DateTimeOffset? now = null)
     {
@@ -155,7 +170,7 @@ public sealed class HostHealthStore
                 return false;
             }
 
-            return moment < CooldownUntil(entry);
+            return EffectiveFailureStreak(entry, moment) >= 2 && moment < CooldownUntil(entry);
         }
     }
 
@@ -174,12 +189,13 @@ public sealed class HostHealthStore
                 return requested;
             }
 
-            if (entry.FailureStreak >= 3)
+            var streak = EffectiveFailureStreak(entry, DateTimeOffset.UtcNow);
+            if (streak >= 3)
             {
                 return 1;
             }
 
-            if (entry.FailureStreak == 2)
+            if (streak == 2)
             {
                 return Math.Min(requested, 2);
             }
@@ -202,8 +218,8 @@ public sealed class HostHealthStore
 
         lock (_gate)
         {
-            return _entries.TryGetValue(host, out var entry) && entry.FailureStreak >= 2
-                ? -entry.FailureStreak
+            return _entries.TryGetValue(host, out var entry) && EffectiveFailureStreak(entry, DateTimeOffset.UtcNow) >= 2
+                ? -EffectiveFailureStreak(entry, DateTimeOffset.UtcNow)
                 : 0d;
         }
     }
@@ -328,7 +344,7 @@ public sealed class HostHealthStore
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] host health 持久化失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] host health 持久化失败：{0}", ex.Message));
         }
     }
 
@@ -364,7 +380,7 @@ public sealed class HostHealthStore
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] host health 读取失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] host health 读取失败：{0}", ex.Message));
         }
     }
 }
@@ -572,7 +588,7 @@ public sealed class MirrorHttpEngine : IDownloadEngine
 public sealed class MirrorHealthService : IFeatureService
 {
     public string Name => "mirror-health";
-    public string Description => "上报 / 列出 / 重置主机健康度与冷却状态";
+    public string Description => L10n.T("上报 / 列出 / 重置主机健康度与冷却状态");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -586,7 +602,7 @@ public sealed class MirrorHealthService : IFeatureService
                 case "report":
                     if (string.IsNullOrWhiteSpace(url))
                     {
-                        return Task.FromResult(FeatureResult.Fail("report 需要 url 参数"));
+                        return Task.FromResult(FeatureResult.Fail(L10n.T("report 需要 url 参数")));
                     }
 
                     store.Report(
@@ -602,7 +618,7 @@ public sealed class MirrorHealthService : IFeatureService
                     store.Reset(string.IsNullOrWhiteSpace(url) ? null : url);
                     break;
                 default:
-                    return Task.FromResult(FeatureResult.Fail($"未知 action：{action}"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("未知 action：{0}", action)));
             }
 
             var hosts = new JsonArray();
@@ -638,7 +654,7 @@ public sealed class MirrorHealthService : IFeatureService
 public sealed class MirrorSelectService : IFeatureService
 {
     public string Name => "mirror-select";
-    public string Description => "按健康度、吞吐、延迟与权重对镜像排序，返回首选与故障转移候选";
+    public string Description => L10n.T("按健康度、吞吐、延迟与权重对镜像排序，返回首选与故障转移候选");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -647,7 +663,7 @@ public sealed class MirrorSelectService : IFeatureService
             var urls = ReadStrings(args, "urls");
             if (urls.Count == 0)
             {
-                return Task.FromResult(FeatureResult.Fail("urls 不能为空"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("urls 不能为空")));
             }
 
             // mode=adaptive：aria2 的探索/利用策略（至少探测 3 个镜像、最优 25% 容差内

@@ -114,16 +114,16 @@ public sealed partial class MainWindow : Window{
             _completedForReveal.Clear();
             _completedForReveal.AddRange(completedDestinations);
             var preview = string.Join("、", completedNames.Take(3));
-            _tray?.ShowNotification("Siphon 下载完成",
+            _tray?.ShowNotification(L10n.T("Siphon 下载完成"),
                 (completed == 1
-                    ? $"已完成：{preview}"
-                    : $"已完成 {completed} 个任务：{preview}{(completed > 3 ? " 等" : "")}")
-                + "\n点击气泡可在资源管理器中查看");
+                    ? L10n.T("已完成：{0}", preview)
+                    : L10n.T("已完成 {0} 个任务：{1}", completed, preview) + (completed > 3 ? L10n.T(" 等") : ""))
+                + L10n.T("\n点击气泡可在资源管理器中查看"));
         }
 
         if (notify && failed > 0)
         {
-            _tray?.ShowNotification("Siphon 下载失败", $"{failed} 个任务出错");
+            _tray?.ShowNotification(L10n.T("Siphon 下载失败"), L10n.T("{0} 个任务出错", failed));
         }
 
         // C9：四事件音效 —— 完成 / 失败 / 全部队列完成。
@@ -191,11 +191,11 @@ public sealed partial class MainWindow : Window{
                 case "hibernate":
                 {
                     // J6：睡眠/休眠带 10 秒倒计时确认，倒计时内可取消，超时自动执行。
-                    var label = _manager.Config.CompletionAction == "hibernate" ? "休眠" : "睡眠";
-                    if (!await ConfirmWithCountdownAsync($"全部任务完成：{label}",
-                            $"所有下载已结束，{label}将在倒计时结束后执行。", 10))
+                    var label = _manager.Config.CompletionAction == "hibernate" ? L10n.T("休眠") : L10n.T("睡眠");
+                    if (!await ConfirmWithCountdownAsync(L10n.T("全部任务完成：{0}", label),
+                            L10n.T("所有下载已结束，{0}将在倒计时结束后执行。", label), 10))
                     {
-                        CommandHint.Text = $"{label}动作已取消";
+                        CommandHint.Text = L10n.T("{0}动作已取消", label);
                         break;
                     }
 
@@ -206,12 +206,12 @@ public sealed partial class MainWindow : Window{
                     {
                         var reason = SystemIntegration.LastPowerError;
                         CommandHint.Text = string.IsNullOrEmpty(reason)
-                            ? $"{label}请求未成功（可能被系统策略拒绝）"
-                            : $"{label}请求未成功：{reason}";
+                            ? L10n.T("{0}请求未成功（可能被系统策略拒绝）", label)
+                            : L10n.T("{0}请求未成功：{1}", label, reason);
                     }
                     else
                     {
-                        CommandHint.Text = $"全部任务完成，系统已进入{label}";
+                        CommandHint.Text = L10n.T("全部任务完成，系统已进入{0}", label);
                     }
 
                     break;
@@ -221,37 +221,37 @@ public sealed partial class MainWindow : Window{
                     if (SystemIntegration.DisconnectRas())
                     {
                         CommandHint.Text = SystemIntegration.LastPowerError.Length == 0
-                            ? "全部任务完成，已断开拨号/VPN 连接"
+                            ? L10n.T("全部任务完成，已断开拨号/VPN 连接")
                             : SystemIntegration.LastPowerError;
                     }
                     else
                     {
-                        CommandHint.Text = $"挂断失败：{SystemIntegration.LastPowerError}";
+                        CommandHint.Text = L10n.T("挂断失败：{0}", SystemIntegration.LastPowerError);
                     }
 
                     break;
                 case "shutdown":
                     // C8/F10：30 秒宽限期关机，期间可用 shutdown /a 取消；叠加 10 秒倒计时确认。
-                    if (!await ConfirmWithCountdownAsync("全部任务完成：关机",
-                            "所有下载已结束，30 秒后关机（可运行 shutdown /a 取消）。", 10))
+                    if (!await ConfirmWithCountdownAsync(L10n.T("全部任务完成：关机"),
+                            L10n.T("所有下载已结束，30 秒后关机（可运行 shutdown /a 取消）。"), 10))
                     {
-                        CommandHint.Text = "关机动作已取消";
+                        CommandHint.Text = L10n.T("关机动作已取消");
                         break;
                     }
 
                     if (SystemIntegration.BeginShutdown())
                     {
-                        CommandHint.Text = "全部任务完成：30 秒后关机，可运行 shutdown /a 取消";
-                        _tray?.ShowNotification("Siphon 计划关机",
-                            "全部任务完成，30 秒后关机；运行 shutdown /a 可取消。");
+                        CommandHint.Text = L10n.T("全部任务完成：30 秒后关机，可运行 shutdown /a 取消");
+                        _tray?.ShowNotification(L10n.T("Siphon 计划关机"),
+                            L10n.T("全部任务完成，30 秒后关机；运行 shutdown /a 可取消。"));
                     }
                     else
                     {
                         var reason = SystemIntegration.LastPowerError;
                         CommandHint.Text = string.IsNullOrEmpty(reason)
-                            ? "关机计划启动失败（shutdown 命令不可用）"
-                            : $"关机计划启动失败：{reason}";
-                        _tray?.ShowNotification("Siphon 无法关机", reason);
+                            ? L10n.T("关机计划启动失败（shutdown 命令不可用）")
+                            : L10n.T("关机计划启动失败：{0}", reason);
+                        _tray?.ShowNotification(L10n.T("Siphon 无法关机"), reason);
                     }
 
                     break;
@@ -259,7 +259,7 @@ public sealed partial class MainWindow : Window{
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("完成动作执行失败", ex);
+            SiphonLog.Exception(L10n.T("完成动作执行失败"), ex);
         }
     }
     /// <summary>
@@ -268,8 +268,8 @@ public sealed partial class MainWindow : Window{
     /// </summary>
     private async Task<bool> ConfirmWithCountdownAsync(string title, string message, int seconds)
     {
-        var confirm = new Button { Content = $"执行（{seconds}）" };
-        var cancel = new Button { Content = "取消" };
+        var confirm = new Button { Content = L10n.T("执行（{0}）", seconds) };
+        var cancel = new Button { Content = L10n.T("取消") };
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var panel = new StackPanel { Spacing = 14, Width = 380, Margin = new Thickness(0, 8, 0, 0) };
@@ -317,7 +317,7 @@ public sealed partial class MainWindow : Window{
                 return;
             }
 
-            confirm.Content = $"执行（{remaining}）";
+            confirm.Content = L10n.T("执行（{0}）", remaining);
         };
         timer.Start();
 
@@ -328,7 +328,7 @@ public sealed partial class MainWindow : Window{
     {
         if (!ShellLauncher.RevealInExplorer(path, out var error))
         {
-            SiphonLog.Warn($"打开文件夹失败：{error}");
+            SiphonLog.Warn(L10n.T("打开文件夹失败：{0}", error));
         }
     }
     private void UpdateDetail()
@@ -361,7 +361,7 @@ public sealed partial class MainWindow : Window{
         // Speed 与 EtaSeconds 都来自 Core 的 EWMA 估计器：这里直接展示，不再用瞬时速度重算。
         DetailEta.Text = FormatEta(task.EtaSeconds);
         DetailAverage.Text = task.Speed > 0
-            ? TaskNaming.FormatBytes((long)task.Speed) + "/s · 平滑" : "—";
+            ? TaskNaming.FormatBytes((long)task.Speed) + L10n.T("/s · 平滑") : "—";
         DetailQueue.Text = task.Queue;
         DetailAdded.Text = task.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         DetailSaveTo.Text = Path.GetDirectoryName(task.Destination) ?? "—";
@@ -370,8 +370,8 @@ public sealed partial class MainWindow : Window{
         var segmentNote = SegmentCard.Visibility == Visibility.Visible
             ? $" · {SegmentCountText.Text}" : "";
         DetailHint.Text = task.State == DownloadState.Error && !string.IsNullOrWhiteSpace(task.Error)
-            ? $"错误：{task.Error}"
-            : $"引擎：{task.Engine ?? "待启动"}{segmentNote} · {TaskNaming.FormatBytes(task.Downloaded)}";
+            ? L10n.T("错误：{0}", task.Error)
+            : L10n.T("引擎：{0}", task.Engine ?? L10n.T("待启动")) + segmentNote + " · " + TaskNaming.FormatBytes(task.Downloaded);
 
         // A6：详情页加载本地文件缩略图（失败时保留扩展名图标）；先复位避免显示上一任务的旧图。
         DetailThumb.Source = null;
@@ -469,37 +469,37 @@ public sealed partial class MainWindow : Window{
                 Child = inner
             };
             ToolTipService.SetToolTip(track,
-                $"段 {index + 1}：{TaskNaming.FormatBytes(slice.Start)}–{TaskNaming.FormatBytes(slice.End)} · {ratio:P0}");
+                L10n.T("段 {0}：{1}–{2} · {3:P0}", index + 1, TaskNaming.FormatBytes(slice.Start), TaskNaming.FormatBytes(slice.End), ratio));
             Grid.SetColumn(track, index++);
             SegmentMap.Children.Add(track);
         }
 
-        var mode = snapshot.Adaptive ? "自适应" : "手动";
-        var parts = new List<string> { $"{slices.Count} 段", mode + "分段" };
+        var mode = snapshot.Adaptive ? L10n.T("自适应") : L10n.T("手动");
+        var parts = new List<string> { L10n.T("{0} 段", slices.Count), mode + L10n.T("分段") };
         if (snapshot.Completed)
         {
-            parts.Add("已完成");
+            parts.Add(L10n.T("已完成"));
         }
         else
         {
-            parts.Add($"{completed} 段完成");
+            parts.Add(L10n.T("{0} 段完成", completed));
             if (running > 0)
             {
-                parts.Add($"{running} 段传输中");
+                parts.Add(L10n.T("{0} 段传输中", running));
             }
         }
 
         if (estimated)
         {
-            parts.Add("策略估算");
+            parts.Add(L10n.T("策略估算"));
         }
 
         SegmentCountText.Text = string.Join(" · ", parts);
         var reason = string.IsNullOrWhiteSpace(snapshot.Reason)
-            ? "按文件大小、CPU 核数与历史吞吐自动决定段数。"
-            : $"分段依据：{snapshot.Reason}";
+            ? L10n.T("按文件大小、CPU 核数与历史吞吐自动决定段数。")
+            : L10n.T("分段依据：{0}", snapshot.Reason);
         SegmentReason.Text = estimated
-            ? $"{reason}（重启后实时分段数据已清空，此处按当前策略估算）"
+            ? L10n.T("{0}（重启后实时分段数据已清空，此处按当前策略估算）", reason)
             : reason;
     }
     /// <summary>引擎刚下发计划、还没有切片时，用均匀空段占位，避免卡片闪一下空白。</summary>
@@ -578,21 +578,21 @@ public sealed partial class MainWindow : Window{
             (active, speed, waiting) = _manager.GetTotals();
         }
 
-        StatusActive.Text = $"{active} 个下载中";
+        StatusActive.Text = L10n.T("{0} 个下载中", active);
         StatusSpeed.Text = $"{speed / (1024d * 1024d):0.0} MB/s";
-        StatusQueued.Text = $"{waiting} 个等待";
+        StatusQueued.Text = L10n.T("{0} 个等待", waiting);
         _lastSpeed = speed;
 
         var queues = _allRows.Select(row => row.Snapshot.Queue)
             .Where(queue => !string.IsNullOrWhiteSpace(queue))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count();
-        StatusQueues.Text = $"{queues} 个队列";
+        StatusQueues.Text = L10n.T("{0} 个队列", queues);
 
         StatusDisk.Text = FreeSpaceText();
         StatusNet.Text = NetworkInterface.GetIsNetworkAvailable()
-            ? "网络正常"
-            : "网络离线";
+            ? L10n.T("网络正常")
+            : L10n.T("网络离线");
 
         // C11：有活动下载时阻止系统自动休眠。
         SystemIntegration.KeepAwake(active > 0);
@@ -609,10 +609,10 @@ public sealed partial class MainWindow : Window{
         var limit = _manager.Config.SpeedLimit;
         var bytes = SiphonConfig.ParseSpeedLimit(limit);
         SpeedLimitButton.Content = bytes > 0
-            ? $"限速 {TaskNaming.FormatBytes(bytes)}/s" : "不限速";
+            ? L10n.T("限速 {0}/s", TaskNaming.FormatBytes(bytes)) : L10n.T("不限速");
         ToolTipService.SetToolTip(SpeedLimitButton, bytes > 0
-            ? $"当前全局限速 {TaskNaming.FormatBytes(bytes)}/s，点击切换档位"
-            : "当前不限速，点击设置全局限速");
+            ? L10n.T("当前全局限速 {0}/s，点击切换档位", TaskNaming.FormatBytes(bytes))
+            : L10n.T("当前不限速，点击设置全局限速"));
     }
     /// <summary>默认下载目录所在磁盘的剩余空间；取不到时显示占位符。</summary>
     private static string FreeSpaceText()
@@ -625,7 +625,7 @@ public sealed partial class MainWindow : Window{
                 var drive = new DriveInfo(root);
                 if (drive.IsReady)
                 {
-                    return $"磁盘 {TaskNaming.FormatBytes(drive.AvailableFreeSpace)} 可用";
+                    return L10n.T("磁盘 {0} 可用", TaskNaming.FormatBytes(drive.AvailableFreeSpace));
                 }
             }
         }
@@ -634,7 +634,7 @@ public sealed partial class MainWindow : Window{
             // 磁盘信息不可用时退回占位符。
         }
 
-        return "磁盘 —";
+        return L10n.T("磁盘 —");
     }
     /// <summary>A8：点击完成气泡 → 打开最近完成文件所在目录；多个目录时逐个打开（上限 3 个）。</summary>
     private void RevealCompletedBatch()
@@ -663,7 +663,7 @@ public sealed partial class MainWindow : Window{
             Interop.ShellLauncher.OpenPath(directory, out _);
         }
 
-        CommandHint.Text = $"已在资源管理器中显示 {Math.Min(_completedForReveal.Count, 3)} 个完成的文件";
+        CommandHint.Text = L10n.T("已在资源管理器中显示 {0} 个完成的文件", Math.Min(_completedForReveal.Count, 3));
         _completedForReveal.Clear();
     }
 }

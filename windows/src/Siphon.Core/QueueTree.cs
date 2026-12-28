@@ -11,6 +11,7 @@ namespace Siphon.Core;
 /// </summary>
 public static class QueueTree
 {
+    // 数据值而非 UI 文案：队列名会写入 config.json 并参与比较，必须保持字面量。
     public const string DefaultQueue = "默认";
 
     /// <summary>把空队列名归一到默认队列。</summary>

@@ -54,19 +54,19 @@ public static class MiniDumper
 
             if (!ok)
             {
-                Debug.WriteLine($"MiniDumpWriteDump 失败：Win32Error {Marshal.GetLastWin32Error()}");
+                Debug.WriteLine(L10n.T("MiniDumpWriteDump 失败：Win32Error {0}", Marshal.GetLastWin32Error()));
                 TryDelete(path);
                 return null;
             }
 
             LastDumpPath = path;
-            SiphonLog.Info($"[crash] minidump 已写入：{path}（{new FileInfo(path).Length / 1024} KB）"
-                + (string.IsNullOrWhiteSpace(reason) ? "" : $" · 原因：{reason}"));
+            SiphonLog.Info(L10n.T("[crash] minidump 已写入：{0}（{1} KB）", path, new FileInfo(path).Length / 1024)
+                + (string.IsNullOrWhiteSpace(reason) ? "" : L10n.T(" · 原因：{0}", reason)));
             return path;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"写 minidump 失败：{ex.Message}");
+            Debug.WriteLine(L10n.T("写 minidump 失败：{0}", ex.Message));
             return null;
         }
     }
@@ -89,7 +89,7 @@ public sealed class CrashDumpService : IFeatureService
 {
     public string Name => "crash-dump";
 
-    public string Description => "O1：minidump 状态查询与自检（action=status|test|clear）";
+    public string Description => L10n.T("O1：minidump 状态查询与自检（action=status|test|clear）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {

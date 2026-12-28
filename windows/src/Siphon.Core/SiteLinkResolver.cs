@@ -91,7 +91,7 @@ public static class SiteLinkResolver
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"站点直链解析失败（{adapter}），保留原地址：{ex.Message}");
+            SiphonLog.Warn(L10n.T("站点直链解析失败（{0}），保留原地址：{1}", adapter, ex.Message));
             return (url, Array.Empty<string>(), adapter);
         }
     }

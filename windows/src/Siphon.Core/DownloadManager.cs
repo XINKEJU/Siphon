@@ -14,6 +14,8 @@ public sealed partial class DownloadManager : IAsyncDisposable
     private readonly Dictionary<Guid, CancellationTokenSource> _running = new();
     private readonly Dictionary<Guid, long> _lastBytes = new();
     private readonly HashSet<Guid> _removed = new();
+    /// <summary>校验和已失败的任务集合：不得被引擎回调改成 completed（state-machine.v1.md §2.2）。</summary>
+    private readonly HashSet<Guid> _checksumFailed = new();
     private readonly TaskStore _store;
     private readonly NativeHttpEngine _native;
     private readonly StreamingEngine _streaming;
@@ -45,10 +47,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
     private bool _schedulerWindowActive;
     private bool _schedulerOnceFired;
     private bool _schedulerStartupFired;
-    private string _schedulerState = "未启用";
+    private string _schedulerState = L10n.T("未启用");
     private DateTime _lastAutomationUtc;
     private DateTime? _rtcDue;
-    private string _rtcState = "未设置";
+    private string _rtcState = L10n.T("未设置");
     private DateTime _lastTick = DateTime.UtcNow;
     private DateTime _lastSave = DateTime.UtcNow;
     private bool _dirty;
@@ -99,7 +101,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
         RssService.ManagerProvider = () => _rssManager;
         _wakeTimer.Elapsed += () =>
         {
-            SiphonLog.Info("RTC 定时唤醒触发，补判定调度器");
+            SiphonLog.Info(L10n.T("RTC 定时唤醒触发，补判定调度器"));
             // 不在定时器线程里直接改状态，避免与 Arm/Disarm 的线程 join 相互等待。
             _ = Task.Run(AutomationTick);
         };
@@ -213,7 +215,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             var candidates = new List<DownloadTask>();
             foreach (var group in _tasks.Values
                 .Where(t => t.State == DownloadState.Queued && !_running.ContainsKey(t.Id))
-                .GroupBy(t => string.IsNullOrWhiteSpace(t.Queue) ? "默认" : t.Queue!))
+                .GroupBy(t => string.IsNullOrWhiteSpace(t.Queue) ? L10n.T("默认") : t.Queue!))
             {
                 if (!QueueWindowOpen(group.Key))
                 {
@@ -265,17 +267,25 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
             foreach (var task in candidates)
             {
+                // 守卫 1：提交前重新查找索引并确认仍为 pending；防止陈旧候选覆盖 pause/remove。
+                if (!_tasks.TryGetValue(task.Id, out var current) ||
+                    current.State != DownloadState.Queued || _removed.Contains(task.Id))
+                {
+                    continue;
+                }
+
                 var cts = new CancellationTokenSource();
                 _running[task.Id] = cts;
-                task.State = DownloadState.Downloading;
-                task.LastAttemptAt = DateTimeOffset.Now;
-                task.Error = null;
-                task.Speed = 0;
-                task.SpeedLimitBytes = _effectiveLimitBytes;
-                _lastBytes[task.Id] = task.Downloaded;
+                current.State = DownloadState.Downloading;
+                current.WasActive = true;
+                current.LastAttemptAt = DateTimeOffset.Now;
+                current.Error = null;
+                current.Speed = 0;
+                current.SpeedLimitBytes = _effectiveLimitBytes;
+                _lastBytes[task.Id] = current.Downloaded;
                 _dirty = true;
-                TaskEventLog.Append(task.Id, "start", $"开始下载（引擎 {task.Engine ?? "待定"}，第 {task.RetryCount + 1} 次尝试）");
-                toStart.Add(task);
+                TaskEventLog.Append(current.Id, "start", L10n.T("开始下载（引擎 {0}，第 {1} 次尝试）", current.Engine ?? L10n.T("待定"), current.RetryCount + 1));
+                toStart.Add(current);
             }
         }
 

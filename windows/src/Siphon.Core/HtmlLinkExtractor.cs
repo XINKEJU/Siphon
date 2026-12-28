@@ -161,7 +161,7 @@ public sealed class HtmlLinksService : IFeatureService
     private const int MaxHtmlBytes = 2 * 1024 * 1024;
 
     public string Name => "html-links";
-    public string Description => "从网页 HTML 抓取链接（href/src/meta refresh，解析相对地址）";
+    public string Description => L10n.T("从网页 HTML 抓取链接（href/src/meta refresh，解析相对地址）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -176,7 +176,7 @@ public sealed class HtmlLinksService : IFeatureService
                     !(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                       url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return FeatureResult.Fail("需要 html，或 http(s) 的 url", "invalid_argument");
+                    return FeatureResult.Fail(L10n.T("需要 html，或 http(s) 的 url"), "invalid_argument");
                 }
 
                 using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };

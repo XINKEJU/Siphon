@@ -12,14 +12,14 @@ public sealed class ExternalToolsFeature : IFeatureService
 {
     public string Name => "external-tools";
 
-    public string Description => "外部工具（yt-dlp / gallery-dl）探测与版本查询";
+    public string Description => L10n.T("外部工具（yt-dlp / gallery-dl）探测与版本查询");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var action = FeatureResult.String(args, "action", "status").ToLowerInvariant();
         if (action is not ("status" or "check"))
         {
-            return FeatureResult.Fail($"未知 action：{action}（可用：status）", "bad_request");
+            return FeatureResult.Fail(L10n.T("未知 action：{0}（可用：status）", action), "bad_request");
         }
 
         var config = SiphonConfig.Load();
@@ -87,7 +87,7 @@ public sealed class ExternalToolsFeature : IFeatureService
         catch (Exception ex)
         {
             node["version"] = null;
-            node["error"] = $"版本查询失败：{ex.Message}";
+            node["error"] = L10n.T("版本查询失败：{0}", ex.Message);
         }
 
         return node;

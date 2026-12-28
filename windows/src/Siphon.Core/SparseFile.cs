@@ -109,7 +109,7 @@ public sealed class SparsePreallocateService : IFeatureService
 {
     public string Name => "sparse-preallocate";
 
-    public string Description => "稀疏预分配自测（FSCTL_SET_SPARSE + SetEndOfFile，对齐 macOS F_PREALLOCATE）";
+    public string Description => L10n.T("稀疏预分配自测（FSCTL_SET_SPARSE + SetEndOfFile，对齐 macOS F_PREALLOCATE）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -117,12 +117,12 @@ public sealed class SparsePreallocateService : IFeatureService
         var length = FeatureResult.Long(args, "length", 0);
         if (string.IsNullOrWhiteSpace(path))
         {
-            return Task.FromResult(FeatureResult.Fail("path 不能为空"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("path 不能为空")));
         }
 
         if (length <= 0)
         {
-            return Task.FromResult(FeatureResult.Fail("length 必须大于 0"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("length 必须大于 0")));
         }
 
         try

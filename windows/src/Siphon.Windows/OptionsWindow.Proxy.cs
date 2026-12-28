@@ -13,9 +13,9 @@ namespace Siphon.Windows;
 public sealed partial class OptionsWindow : Window{
     private void BuildProxyPage()
     {
-        AddHeader("代理与 DNS",
-            "全局代理支持直连、系统代理与手动 HTTP / SOCKS5；规则按域名或 URL 覆盖全局，PAC 与 WPAD 会自动求值。" +
-            "所有设置写入 config.json，对之后添加的任务立即生效。");
+        AddHeader(L10n.T("代理与 DNS"),
+            L10n.T("全局代理支持直连、系统代理与手动 HTTP / SOCKS5；规则按域名或 URL 覆盖全局，PAC 与 WPAD 会自动求值。") +
+            L10n.T("所有设置写入 config.json，对之后添加的任务立即生效。"));
 
         var config = _manager.Config;
         var currentMode = ProxyModeExtensions.Parse(config.ProxyMode);
@@ -34,8 +34,8 @@ public sealed partial class OptionsWindow : Window{
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Value = 8080
         };
-        var userBox = new TextBox { Width = 150, PlaceholderText = "用户名（可选）" };
-        var passBox = new PasswordBox { Width = 150, PlaceholderText = "口令（可选）" };
+        var userBox = new TextBox { Width = 150, PlaceholderText = L10n.T("用户名（可选）") };
+        var passBox = new PasswordBox { Width = 150, PlaceholderText = L10n.T("口令（可选）") };
         var bypassBox = new TextBox
         {
             Text = config.ProxyBypass,
@@ -77,9 +77,9 @@ public sealed partial class OptionsWindow : Window{
             Spacing = 10,
             Children =
             {
-                Field("类型", manualType),
-                Field("主机", hostBox),
-                Field("端口", portBox)
+                Field(L10n.T("类型"), manualType),
+                Field(L10n.T("主机"), hostBox),
+                Field(L10n.T("端口"), portBox)
             }
         });
         manualPanel.Children.Add(new StackPanel
@@ -88,24 +88,35 @@ public sealed partial class OptionsWindow : Window{
             Spacing = 10,
             Children =
             {
-                Field("用户名", userBox, "留空表示代理不需要认证"),
-                Field("口令", passBox)
+                Field(L10n.T("用户名"), userBox, L10n.T("留空表示代理不需要认证")),
+                Field(L10n.T("口令"), passBox)
             }
         });
-        manualPanel.Children.Add(Field("绕过列表", bypassBox,
-            "分号或逗号分隔；<local> 表示无点号的内网主机，支持 * 与 ? 通配符。对系统代理与手动代理都生效。"));
+        manualPanel.Children.Add(Field(L10n.T("绕过列表"), bypassBox,
+            L10n.T("分号或逗号分隔；<local> 表示无点号的内网主机，支持 * 与 ? 通配符。对系统代理与手动代理都生效。")));
 
         // ---------------- 模式选择 ----------------
         var modeCombo = new ComboBox { Width = 260 };
-        modeCombo.Items.Add(new ComboBoxItem { Content = "直连（不使用代理）", Tag = "direct" });
-        modeCombo.Items.Add(new ComboBoxItem { Content = "使用系统代理（含 PAC / WPAD）", Tag = "system" });
-        modeCombo.Items.Add(new ComboBoxItem { Content = "手动代理（HTTP / SOCKS5）", Tag = "manual" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = L10n.T("直连（不使用代理）"), Tag = "direct" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = L10n.T("使用系统代理（含 PAC / WPAD）"), Tag = "system" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = L10n.T("手动代理（HTTP / SOCKS5）"), Tag = "manual" });
+        modeCombo.Items.Add(new ComboBoxItem { Content = L10n.T("自定义 PAC 脚本（按 URL 求值）"), Tag = "pac" });
         modeCombo.SelectedIndex = currentMode switch
         {
             ProxyMode.System => 1,
             ProxyMode.Manual => 2,
+            ProxyMode.Pac => 3,
             _ => 0
         };
+
+        var pacPanel = new StackPanel { Spacing = 8 };
+        var pacBox = new TextBox
+        {
+            Header = L10n.T("PAC 脚本 URL（http:// 或 https://）"),
+            Text = _manager.Config.ProxyPacUrl,
+            PlaceholderText = L10n.T("例如 http://internal.example.com/proxy.pac")
+        };
+        pacPanel.Children.Add(pacBox);
 
         var applyStatus = InfoLine("");
         void SyncManualEnabled()
@@ -113,12 +124,15 @@ public sealed partial class OptionsWindow : Window{
             var isManual = modeCombo.SelectedItem is ComboBoxItem { Tag: "manual" };
             manualPanel.Opacity = isManual ? 1 : 0.5;
             manualPanel.IsHitTestVisible = isManual;
+            var isPac = modeCombo.SelectedItem is ComboBoxItem { Tag: "pac" };
+            pacPanel.Opacity = isPac ? 1 : 0.5;
+            pacPanel.IsHitTestVisible = isPac;
         }
 
         SyncManualEnabled();
         modeCombo.SelectionChanged += (_, _) => SyncManualEnabled();
 
-        var apply = new Button { Content = "应用代理设置", HorizontalAlignment = HorizontalAlignment.Left };
+        var apply = new Button { Content = L10n.T("应用代理设置"), HorizontalAlignment = HorizontalAlignment.Left };
         apply.Click += (_, _) =>
         {
             var modeId = modeCombo.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "direct";
@@ -130,7 +144,7 @@ public sealed partial class OptionsWindow : Window{
                 var port = double.IsNaN(portBox.Value) ? 0 : (int)portBox.Value;
                 if (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535)
                 {
-                    applyStatus.Text = "手动代理需要填写主机与有效端口（1–65535）。";
+                    applyStatus.Text = L10n.T("手动代理需要填写主机与有效端口（1–65535）。");
                     return;
                 }
 
@@ -140,22 +154,31 @@ public sealed partial class OptionsWindow : Window{
                 manualUrl = $"{(typeId == "socks" ? "socks5" : "http")}://{auth}{host}:{port}";
             }
 
-            var normalized = _manager.SetProxy(modeId, manualUrl, bypassBox.Text);
+            if (modeId == "pac" && string.IsNullOrWhiteSpace(pacBox.Text.Trim()))
+            {
+                applyStatus.Text = L10n.T("PAC 模式需要填写脚本 URL。");
+                return;
+            }
+
+            var normalized = _manager.SetProxy(modeId, manualUrl, bypassBox.Text, pacBox.Text);
             _settingsSaved?.Invoke();
             applyStatus.Text = modeId == "manual" && normalized is null
-                ? "已保存，但代理地址无法识别，请检查主机与端口。"
-                : "已保存到 config.json — " + GlobalProxy.Current.Describe();
+                ? L10n.T("已保存，但代理地址无法识别，请检查主机与端口。")
+                : L10n.T("已保存到 config.json — ") + GlobalProxy.Current.Describe();
         };
 
         PagePanel.Children.Add(Card(
-            Field("代理模式", modeCombo),
+            Field(L10n.T("代理模式"), modeCombo),
+            pacPanel,
             manualPanel,
             apply,
             applyStatus,
-            InfoLine("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。"),
-            InfoLine("SOCKS5 对 HTTP(S) 下载（多段 / 单流 / HLS / DASH 引擎）、curl 与 yt-dlp / gallery-dl 全部生效；" +
-                     "aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，在 SOCKS5 模式下会明确报错而不是悄悄直连。"),
-            InfoLine("代理认证（用户名/口令）会以 Proxy-Authorization 发送；HTTP 与 SOCKS5 都支持。")));
+            InfoLine(L10n.T("「使用系统代理」读取 Windows「Internet 选项」的静态代理、PAC 脚本与 WPAD 自动探测，按目标 URL 求值。")),
+            InfoLine(L10n.T("「自定义 PAC 脚本」每 10 分钟刷新脚本并按目标 URL 真实求值（Node.js 优先，缺失时用内置解释器）；") +
+                     L10n.T("求值失败退化为直连并在日志记录 pac-error。")),
+            InfoLine(L10n.T("SOCKS5 对 HTTP(S) 下载（多段 / 单流 / HLS / DASH 引擎）、curl 与 yt-dlp / gallery-dl 全部生效；") +
+                     L10n.T("aria2 的 BT / 磁力 / Metalink 只支持 HTTP 代理，在 SOCKS5 模式下会明确报错而不是悄悄直连。")),
+            InfoLine(L10n.T("代理认证（用户名/口令）会以 Proxy-Authorization 发送；HTTP 与 SOCKS5 都支持。"))));
 
         // ---------------- 系统代理探测 ----------------
         var detectStatus = InfoLine("");
@@ -165,33 +188,33 @@ public sealed partial class OptionsWindow : Window{
             var lines = new List<string> { info.Summary };
             if (info.Enabled)
             {
-                lines.Add($"自动检测（WPAD）：{(info.AutoDetect ? "是" : "否")}");
-                lines.Add($"PAC 脚本：{(string.IsNullOrWhiteSpace(info.AutoConfigUrl) ? "无" : info.AutoConfigUrl)}");
+                lines.Add(L10n.T("自动检测（WPAD）：{0}", info.AutoDetect ? L10n.T("是") : L10n.T("否")));
+                lines.Add(L10n.T("PAC 脚本：{0}", string.IsNullOrWhiteSpace(info.AutoConfigUrl) ? L10n.T("无") : info.AutoConfigUrl));
                 var normalized = SystemProxy.NormalizeProxyServer(info.ProxyServer);
-                lines.Add($"代理服务器：{(string.IsNullOrWhiteSpace(info.ProxyServer) ? "无" : info.ProxyServer)}" +
-                          (normalized is null ? "" : $"（归一化 {normalized}）"));
-                lines.Add($"绕过列表：{(string.IsNullOrWhiteSpace(info.Bypass) ? "无" : info.Bypass)}");
+                lines.Add(L10n.T("代理服务器：{0}", string.IsNullOrWhiteSpace(info.ProxyServer) ? L10n.T("无") : info.ProxyServer) +
+                          (normalized is null ? "" : L10n.T("（归一化 {0}）", normalized)));
+                lines.Add(L10n.T("绕过列表：{0}", string.IsNullOrWhiteSpace(info.Bypass) ? L10n.T("无") : info.Bypass));
             }
 
             if (info.Error is not null)
             {
-                lines.Add("错误：" + info.Error);
+                lines.Add(L10n.T("错误：") + info.Error);
             }
 
-            lines.Add($"来源：{info.Source}；探测时间 {DateTime.Now:HH:mm:ss}");
+            lines.Add(L10n.T("来源：{0}；探测时间 {1:HH:mm:ss}", info.Source, DateTime.Now));
             detectStatus.Text = string.Join("\n", lines);
         }
 
         RefreshDetect(force: false);
 
-        var refreshDetect = new Button { Content = "重新探测" };
+        var refreshDetect = new Button { Content = L10n.T("重新探测") };
         refreshDetect.Click += (_, _) =>
         {
             SystemProxy.Invalidate();
             RefreshDetect(force: true);
         };
 
-        var useDetected = new Button { Content = "填入手动代理", Margin = new Thickness(8, 0, 0, 0) };
+        var useDetected = new Button { Content = L10n.T("填入手动代理"), Margin = new Thickness(8, 0, 0, 0) };
         useDetected.Click += (_, _) =>
         {
             var info = SystemProxy.Detect(force: true);
@@ -199,8 +222,8 @@ public sealed partial class OptionsWindow : Window{
             if (normalized is null)
             {
                 detectStatus.Text = !string.IsNullOrWhiteSpace(info.AutoConfigUrl) || info.AutoDetect
-                    ? "系统使用 PAC / 自动检测，无法静态填入手动代理；请把模式设为「使用系统代理」。"
-                    : "系统没有可用的静态代理，请先在 Windows「Internet 选项」里配置。";
+                    ? L10n.T("系统使用 PAC / 自动检测，无法静态填入手动代理；请把模式设为「使用系统代理」。")
+                    : L10n.T("系统没有可用的静态代理，请先在 Windows「Internet 选项」里配置。");
                 return;
             }
 
@@ -218,7 +241,7 @@ public sealed partial class OptionsWindow : Window{
 
                 modeCombo.SelectedIndex = 2;
                 SyncManualEnabled();
-                detectStatus.Text = $"已填入 {normalized}；点「应用代理设置」保存。";
+                detectStatus.Text = L10n.T("已填入 {0}；点「应用代理设置」保存。", normalized);
             }
         };
 
@@ -243,20 +266,20 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                rulesPanel.Children.Add(InfoLine("读取 proxy-rules.json 失败：" + ex.Message));
+                rulesPanel.Children.Add(InfoLine(L10n.T("读取 proxy-rules.json 失败：") + ex.Message));
                 return;
             }
 
             if (rules.Count == 0)
             {
-                rulesPanel.Children.Add(InfoLine("还没有规则；未命中的主机走上面的全局模式。"));
+                rulesPanel.Children.Add(InfoLine(L10n.T("还没有规则；未命中的主机走上面的全局模式。")));
                 return;
             }
 
             foreach (var rule in rules)
             {
                 var target = rule.Kind == "direct"
-                    ? "直连"
+                    ? L10n.T("直连")
                     : $"{rule.Kind.ToUpperInvariant()} {rule.Host}:{rule.Port}";
                 var row = new StackPanel
                 {
@@ -271,13 +294,13 @@ public sealed partial class OptionsWindow : Window{
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true
                 });
-                var remove = new Button { Content = "删除", FontSize = 12 };
+                var remove = new Button { Content = L10n.T("删除"), FontSize = 12 };
                 var pattern = rule.Pattern;
                 remove.Click += (_, _) =>
                 {
                     ProxyRouter.Shared.RemoveRule(pattern);
                     RefreshRules();
-                    ruleStatus.Text = $"已删除规则 {pattern}。";
+                    ruleStatus.Text = L10n.T("已删除规则 {0}。", pattern);
                 };
                 row.Children.Add(remove);
                 rulesPanel.Children.Add(row);
@@ -286,11 +309,11 @@ public sealed partial class OptionsWindow : Window{
 
         RefreshRules();
 
-        var rulePattern = new TextBox { Width = 220, PlaceholderText = "*.example.com 或 https://host/path" };
+        var rulePattern = new TextBox { Width = 220, PlaceholderText = L10n.T("*.example.com 或 https://host/path") };
         var ruleKind = new ComboBox { Width = 110 };
         ruleKind.Items.Add(new ComboBoxItem { Content = "HTTP", Tag = "http" });
         ruleKind.Items.Add(new ComboBoxItem { Content = "SOCKS", Tag = "socks" });
-        ruleKind.Items.Add(new ComboBoxItem { Content = "直连", Tag = "direct" });
+        ruleKind.Items.Add(new ComboBoxItem { Content = L10n.T("直连"), Tag = "direct" });
         ruleKind.SelectedIndex = 0;
         var ruleHost = new TextBox { Width = 160, PlaceholderText = "127.0.0.1" };
         var rulePort = new NumberBox
@@ -301,13 +324,13 @@ public sealed partial class OptionsWindow : Window{
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             Value = 8080
         };
-        var addRule = new Button { Content = "添加规则" };
+        var addRule = new Button { Content = L10n.T("添加规则") };
         addRule.Click += (_, _) =>
         {
             var pattern = rulePattern.Text.Trim();
             if (string.IsNullOrWhiteSpace(pattern))
             {
-                ruleStatus.Text = "规则需要匹配模式（域名或 URL，支持 * 与 ?）。";
+                ruleStatus.Text = L10n.T("规则需要匹配模式（域名或 URL，支持 * 与 ?）。");
                 return;
             }
 
@@ -316,7 +339,7 @@ public sealed partial class OptionsWindow : Window{
             var port = kind == "direct" ? 0 : (int)(double.IsNaN(rulePort.Value) ? 0 : rulePort.Value);
             if (kind != "direct" && (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535))
             {
-                ruleStatus.Text = "HTTP / SOCKS 规则需要主机与有效端口。";
+                ruleStatus.Text = L10n.T("HTTP / SOCKS 规则需要主机与有效端口。");
                 return;
             }
 
@@ -324,16 +347,16 @@ public sealed partial class OptionsWindow : Window{
             {
                 ProxyRouter.Shared.AddRule(new ProxyRule(pattern, kind, host, port, 0));
                 RefreshRules();
-                ruleStatus.Text = $"已添加：{pattern} → {(kind == "direct" ? "直连" : $"{kind.ToUpperInvariant()} {host}:{port}")}";
+                ruleStatus.Text = L10n.T("已添加：{0} → {1}", pattern, kind == "direct" ? L10n.T("直连") : $"{kind.ToUpperInvariant()} {host}:{port}");
             }
             catch (Exception ex)
             {
-                ruleStatus.Text = "添加失败：" + ex.Message;
+                ruleStatus.Text = L10n.T("添加失败：") + ex.Message;
             }
         };
 
         PagePanel.Children.Add(Card(
-            InfoLine("规则按优先级匹配完整 URL 或主机名；命中即覆盖全局代理，回环地址永远直连。规则保存在 proxy-rules.json。"),
+            InfoLine(L10n.T("规则按优先级匹配完整 URL 或主机名；命中即覆盖全局代理，回环地址永远直连。规则保存在 proxy-rules.json。")),
             rulesPanel,
             new StackPanel
             {
@@ -341,10 +364,10 @@ public sealed partial class OptionsWindow : Window{
                 Spacing = 10,
                 Children =
                 {
-                    Field("匹配", rulePattern),
-                    Field("类型", ruleKind),
-                    Field("主机", ruleHost),
-                    Field("端口", rulePort)
+                    Field(L10n.T("匹配"), rulePattern),
+                    Field(L10n.T("类型"), ruleKind),
+                    Field(L10n.T("主机"), ruleHost),
+                    Field(L10n.T("端口"), rulePort)
                 }
             },
             addRule,
@@ -352,7 +375,7 @@ public sealed partial class OptionsWindow : Window{
 
         // ---------------- 下载解析用的 DNS（G07） ----------------
         var routingMode = new ComboBox { Width = 170 };
-        routingMode.Items.Add(new ComboBoxItem { Content = "系统 DNS", Tag = "system" });
+        routingMode.Items.Add(new ComboBoxItem { Content = L10n.T("系统 DNS"), Tag = "system" });
         routingMode.Items.Add(new ComboBoxItem { Content = "DoH（HTTPS）", Tag = "doh" });
         routingMode.Items.Add(new ComboBoxItem { Content = "DoT（853）", Tag = "dot" });
         routingMode.SelectedIndex = _manager.Config.DnsMode switch
@@ -374,8 +397,8 @@ public sealed partial class OptionsWindow : Window{
         var routingFallback = new ToggleSwitch
         {
             IsOn = _manager.Config.DnsFallbackToSystem,
-            OnContent = "失败回退系统 DNS",
-            OffContent = "失败直接报错"
+            OnContent = L10n.T("失败回退系统 DNS"),
+            OffContent = L10n.T("失败直接报错")
         };
 
         var routingStatus = InfoLine(DnsRouting.Describe());
@@ -389,7 +412,7 @@ public sealed partial class OptionsWindow : Window{
 
         var applyRouting = new Button
         {
-            Content = "保存并应用",
+            Content = L10n.T("保存并应用"),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         applyRouting.Click += (_, _) =>
@@ -403,17 +426,17 @@ public sealed partial class OptionsWindow : Window{
             }
 
             routingStatus.Text = DnsRouting.Describe();
-            StatusText.Text = "DNS 设置已应用：新建立的连接会按它解析";
+            StatusText.Text = L10n.T("DNS 设置已应用：新建立的连接会按它解析");
         };
 
         PagePanel.Children.Add(Card(
-            Field("下载使用的 DNS", routingMode,
-                "非「系统 DNS」时，下载引擎在建立 TCP 前先按 DoH/DoT 解析 A/AAAA，再连 IP。"),
-            Field("Endpoint", routingEndpoint, "DoH 填 https:// 地址；DoT 填 host 或 host:853；留空用默认端点。"),
+            Field(L10n.T("下载使用的 DNS"), routingMode,
+                L10n.T("非「系统 DNS」时，下载引擎在建立 TCP 前先按 DoH/DoT 解析 A/AAAA，再连 IP。")),
+            Field("Endpoint", routingEndpoint, L10n.T("DoH 填 https:// 地址；DoT 填 host 或 host:853；留空用默认端点。")),
             routingFallback,
             applyRouting,
             routingStatus,
-            InfoLine("解析结果缓存 5 分钟；回退开启时，自定义 DNS 解析失败会自动改用系统解析，不会让下载直接失败。")));
+            InfoLine(L10n.T("解析结果缓存 5 分钟；回退开启时，自定义 DNS 解析失败会自动改用系统解析，不会让下载直接失败。"))));
 
         // ---------------- DNS 查询（DoH / DoT） ----------------
         var dnsName = new TextBox { Width = 220, PlaceholderText = "example.com" };
@@ -428,16 +451,16 @@ public sealed partial class OptionsWindow : Window{
         var dnsEndpoint = new TextBox
         {
             Width = 300,
-            PlaceholderText = $"留空用默认：{DnsResolver.DefaultDohEndpoint}"
+            PlaceholderText = L10n.T("留空用默认：{0}", DnsResolver.DefaultDohEndpoint)
         };
         var dnsResult = InfoLine("");
-        var dnsQuery = new Button { Content = "查询" };
+        var dnsQuery = new Button { Content = L10n.T("查询") };
 
         dnsMode.SelectionChanged += (_, _) =>
         {
             dnsEndpoint.PlaceholderText = dnsMode.SelectedIndex == 1
-                ? $"留空用默认：{DnsResolver.DefaultDotEndpoint}"
-                : $"留空用默认：{DnsResolver.DefaultDohEndpoint}";
+                ? L10n.T("留空用默认：{0}", DnsResolver.DefaultDotEndpoint)
+                : L10n.T("留空用默认：{0}", DnsResolver.DefaultDohEndpoint);
         };
 
         dnsQuery.Click += async (_, _) =>
@@ -445,12 +468,12 @@ public sealed partial class OptionsWindow : Window{
             var name = dnsName.Text.Trim();
             if (string.IsNullOrWhiteSpace(name))
             {
-                dnsResult.Text = "请输入域名。";
+                dnsResult.Text = L10n.T("请输入域名。");
                 return;
             }
 
             dnsQuery.IsEnabled = false;
-            dnsResult.Text = "查询中…";
+            dnsResult.Text = L10n.T("查询中…");
             try
             {
                 var type = dnsType.SelectedIndex == 1 ? DnsRecordType.AAAA : DnsRecordType.A;
@@ -459,16 +482,16 @@ public sealed partial class OptionsWindow : Window{
                 var answer = await DnsResolver.QueryAsync(name, type, mode, endpoint);
                 var lines = new List<string>
                 {
-                    $"{name}  {type}  共 {answer.Answers.Count} 条应答"
+                    L10n.T("{0}  {1}  共 {2} 条应答", name, type, answer.Answers.Count)
                 };
                 lines.AddRange(answer.Addresses.Count == 0
-                    ? new[] { "没有匹配的地址记录。" }
+                    ? new[] { L10n.T("没有匹配的地址记录。") }
                     : answer.Addresses.Select(address => "• " + address));
                 dnsResult.Text = string.Join("\n", lines);
             }
             catch (Exception ex)
             {
-                dnsResult.Text = "查询失败：" + ex.Message;
+                dnsResult.Text = L10n.T("查询失败：") + ex.Message;
             }
             finally
             {
@@ -483,21 +506,21 @@ public sealed partial class OptionsWindow : Window{
                 Spacing = 10,
                 Children =
                 {
-                    Field("域名", dnsName),
-                    Field("记录", dnsType),
-                    Field("协议", dnsMode),
+                    Field(L10n.T("域名"), dnsName),
+                    Field(L10n.T("记录"), dnsType),
+                    Field(L10n.T("协议"), dnsMode),
                     Field("Endpoint", dnsEndpoint)
                 }
             },
             dnsQuery,
             dnsResult,
-            InfoLine("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。这条只用于诊断与连通性验证，上面那张卡才是真正生效的解析设置。")));
+            InfoLine(L10n.T("DoH 走 RFC 8484 POST；DoT 走 853 端口 TLS。这条只用于诊断与连通性验证，上面那张卡才是真正生效的解析设置。"))));
 
         // ---------------- 出站网卡绑定（B13） ----------------
         var bindBox = new ComboBox { Width = 420 };
         bindBox.Items.Add(new ComboBoxItem
         {
-            Content = "系统默认路由（由操作系统选网卡）",
+            Content = L10n.T("系统默认路由（由操作系统选网卡）"),
             Tag = ""
         });
 
@@ -506,7 +529,7 @@ public sealed partial class OptionsWindow : Window{
         {
             bindBox.Items.Add(new ComboBoxItem
             {
-                Content = $"{nic.Name} · {nic.Address}（{nic.Family}{(nic.IsUp ? "" : "，未连接")}）",
+                Content = $"{nic.Name} · {nic.Address}（{nic.Family}{(nic.IsUp ? "" : L10n.T("，未连接"))}）",
                 Tag = nic.Address
             });
         }
@@ -528,8 +551,8 @@ public sealed partial class OptionsWindow : Window{
 
         var bindStatus = InfoLine(OutboundBinding.Describe());
         var probeTarget = new TextBox { Width = 190, Text = "www.microsoft.com:443" };
-        var bindApply = new Button { Content = "应用绑定" };
-        var bindProbe = new Button { Content = "自检" };
+        var bindApply = new Button { Content = L10n.T("应用绑定") };
+        var bindProbe = new Button { Content = L10n.T("自检") };
 
         bindApply.Click += (_, _) =>
         {
@@ -537,7 +560,7 @@ public sealed partial class OptionsWindow : Window{
             var error = _manager.SetOutboundInterface(value);
             bindStatus.Text = error ?? OutboundBinding.Describe();
             StatusText.Text = error is null
-                ? (value.Length == 0 ? "已恢复系统默认路由" : $"已绑定出站地址 {OutboundBinding.Address}")
+                ? (value.Length == 0 ? L10n.T("已恢复系统默认路由") : L10n.T("已绑定出站地址 {0}", OutboundBinding.Address))
                 : error;
         };
 
@@ -556,18 +579,18 @@ public sealed partial class OptionsWindow : Window{
 
             if (host.Length == 0 || port is <= 0 or > 65535)
             {
-                bindStatus.Text = "目标格式应为 host:port，例如 www.microsoft.com:443";
+                bindStatus.Text = L10n.T("目标格式应为 host:port，例如 www.microsoft.com:443");
                 return;
             }
 
             bindProbe.IsEnabled = false;
-            bindStatus.Text = "自检中…";
+            bindStatus.Text = L10n.T("自检中…");
             try
             {
                 var probe = await OutboundBinding.ProbeAsync(host, port, CancellationToken.None);
                 bindStatus.Text = probe.Success
-                    ? $"自检成功：{probe.Target} 使用本地端点 {probe.LocalEndPoint}（{probe.ElapsedMs:0} ms）"
-                    : $"自检失败：{probe.Error}";
+                    ? L10n.T("自检成功：{0} 使用本地端点 {1}（{2:0} ms）", probe.Target, probe.LocalEndPoint, probe.ElapsedMs)
+                    : L10n.T("自检失败：{0}", probe.Error);
                 bindStatus.Text += "\n" + OutboundBinding.Describe();
             }
             finally
@@ -581,14 +604,14 @@ public sealed partial class OptionsWindow : Window{
         {
             foreach (var nic in NetworkInterfaces.Enumerate())
             {
-                var addresses = nic.Addresses.Count == 0 ? "无地址" : string.Join(", ", nic.Addresses);
+                var addresses = nic.Addresses.Count == 0 ? L10n.T("无地址") : string.Join(", ", nic.Addresses);
                 nicPanel.Children.Add(InfoLine(
-                    $"• {nic.Name}（{nic.Description}）— {nic.Status}" + (nic.IsLoopback ? "，回环" : "") + $"；{addresses}"));
+                    $"• {nic.Name}（{nic.Description}）— {nic.Status}" + (nic.IsLoopback ? L10n.T("，回环") : "") + $"；{addresses}"));
             }
         }
         catch (Exception ex)
         {
-            nicPanel.Children.Add(InfoLine("枚举网卡失败：" + ex.Message));
+            nicPanel.Children.Add(InfoLine(L10n.T("枚举网卡失败：") + ex.Message));
         }
 
         var bindRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -600,30 +623,30 @@ public sealed partial class OptionsWindow : Window{
         PagePanel.Children.Add(Card(
             bindRow,
             bindStatus,
-            InfoLine("绑定的是一次连接的源地址：多段/单流/流式引擎、aria2（--interface）、curl（--interface）、"
-                     + "yt-dlp（--source-address）都会带上它；回环与内网同样遵守。"
-                     + "未绑定时完全走系统默认路由，行为与旧版本一致。"),
+            InfoLine(L10n.T("绑定的是一次连接的源地址：多段/单流/流式引擎、aria2（--interface）、curl（--interface）、")
+                     + L10n.T("yt-dlp（--source-address）都会带上它；回环与内网同样遵守。")
+                     + L10n.T("未绑定时完全走系统默认路由，行为与旧版本一致。")),
             nicPanel));
 
         // ---------------- 主机健康度与镜像故障转移（B14） ----------------
         var mirrorToggle = new ToggleSwitch
         {
-            Header = "多镜像故障转移",
+            Header = L10n.T("多镜像故障转移"),
             IsOn = _manager.Config.MirrorFailoverEnabled,
-            OnContent = "开启",
-            OffContent = "关闭"
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
         };
         var mirrorTimeout = new TextBox
         {
             Width = 90,
             Text = _manager.Config.MirrorAttemptTimeoutSeconds.ToString(CultureInfo.InvariantCulture)
         };
-        var mirrorApply = new Button { Content = "保存镜像策略" };
+        var mirrorApply = new Button { Content = L10n.T("保存镜像策略") };
         var mirrorStatus = InfoLine("");
         var healthPanel = new StackPanel { Spacing = 2 };
         var healthSummary = InfoLine("");
-        var healthRefresh = new Button { Content = "刷新健康度" };
-        var healthReset = new Button { Content = "重置全部" };
+        var healthRefresh = new Button { Content = L10n.T("刷新健康度") };
+        var healthReset = new Button { Content = L10n.T("重置全部") };
 
         void RefreshHealth()
         {
@@ -635,15 +658,15 @@ public sealed partial class OptionsWindow : Window{
             }
             catch (Exception ex)
             {
-                healthPanel.Children.Add(InfoLine("读取健康度失败：" + ex.Message));
+                healthPanel.Children.Add(InfoLine(L10n.T("读取健康度失败：") + ex.Message));
                 healthSummary.Text = "";
                 return;
             }
 
             if (hosts.Count == 0)
             {
-                healthPanel.Children.Add(InfoLine("还没有真实传输记录。任务下载成功或失败后，这里会出现按主机聚合的速度与错误率。"));
-                healthSummary.Text = "0 个主机";
+                healthPanel.Children.Add(InfoLine(L10n.T("还没有真实传输记录。任务下载成功或失败后，这里会出现按主机聚合的速度与错误率。")));
+                healthSummary.Text = L10n.T("0 个主机");
                 return;
             }
 
@@ -651,16 +674,16 @@ public sealed partial class OptionsWindow : Window{
                          .OrderByDescending(h => h.Successes + h.Failures)
                          .Take(12))
             {
-                var flag = host.InCooldown ? "· 冷却中" : "";
+                var flag = host.InCooldown ? L10n.T("· 冷却中") : "";
                 healthPanel.Children.Add(InfoLine(
-                    $"• {host.Host} — 成功 {host.Successes} / 失败 {host.Failures}"
-                    + $"，错误率 {host.ErrorRate * 100:0.0}%"
-                    + $"，平均 {TaskNaming.FormatBytes((long)host.EwmaBytesPerSecond)}/s {flag}"
-                    + (string.IsNullOrWhiteSpace(host.LastError) ? "" : $"\n  最近错误：{host.LastError}")));
+                    L10n.T("• {0} — 成功 {1} / 失败 {2}", host.Host, host.Successes, host.Failures)
+                    + L10n.T("，错误率 {0:0.0}%", host.ErrorRate * 100)
+                    + L10n.T("，平均 {0}/s {1}", TaskNaming.FormatBytes((long)host.EwmaBytesPerSecond), flag)
+                    + (string.IsNullOrWhiteSpace(host.LastError) ? "" : "\n  " + L10n.T("最近错误：{0}", host.LastError))));
             }
 
-            healthSummary.Text = $"{hosts.Count} 个主机"
-                                 + (hosts.Any(h => h.InCooldown) ? "，部分处于冷却" : "");
+            healthSummary.Text = L10n.T("{0} 个主机", hosts.Count)
+                                 + (hosts.Any(h => h.InCooldown) ? L10n.T("，部分处于冷却") : "");
         }
 
         healthRefresh.Click += (_, _) => RefreshHealth();
@@ -668,7 +691,7 @@ public sealed partial class OptionsWindow : Window{
         {
             HostHealthStore.Shared.Reset(null);
             RefreshHealth();
-            StatusText.Text = "已重置主机健康度与冷却状态";
+            StatusText.Text = L10n.T("已重置主机健康度与冷却状态");
         };
         mirrorApply.Click += (_, _) =>
         {
@@ -677,14 +700,14 @@ public sealed partial class OptionsWindow : Window{
             _manager.SetMirrorFailover(mirrorToggle.IsOn, seconds);
             mirrorTimeout.Text = _manager.Config.MirrorAttemptTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
             mirrorStatus.Text = _manager.Config.MirrorFailoverEnabled
-                ? $"已保存：故障转移开启，单镜像超时 {_manager.Config.MirrorAttemptTimeoutSeconds}s"
-                : "已保存：故障转移关闭（有镜像的任务也会直接用主地址）";
+                ? L10n.T("已保存：故障转移开启，单镜像超时 {0}s", _manager.Config.MirrorAttemptTimeoutSeconds)
+                : L10n.T("已保存：故障转移关闭（有镜像的任务也会直接用主地址）");
         };
 
         RefreshHealth();
 
         var mirrorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        mirrorRow.Children.Add(Field("单镜像超时（秒）", mirrorTimeout));
+        mirrorRow.Children.Add(Field(L10n.T("单镜像超时（秒）"), mirrorTimeout));
         mirrorRow.Children.Add(mirrorApply);
 
         var healthRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -695,8 +718,8 @@ public sealed partial class OptionsWindow : Window{
             mirrorToggle,
             mirrorRow,
             mirrorStatus,
-            InfoLine("有镜像的任务（本地接口 /add 的 mirrors 或 CLI --mirror）会按主机健康度排序后逐个尝试，"
-                     + "单个镜像超时或报错就换下一个；全部失败才把最后一次的真实错误交给调度器。"),
+            InfoLine(L10n.T("有镜像的任务（本地接口 /add 的 mirrors 或 CLI --mirror）会按主机健康度排序后逐个尝试，")
+                     + L10n.T("单个镜像超时或报错就换下一个；全部失败才把最后一次的真实错误交给调度器。")),
             healthRow,
             healthSummary,
             healthPanel));

@@ -16,7 +16,7 @@ public sealed partial class HelpWindow : Window
     public HelpWindow(Window? owner = null)
     {
         InitializeComponent();
-        Title = "Siphon 帮助文档";
+        Title = L10n.T("Siphon 帮助文档");
         Siphon.Windows.Interop.WindowSizing.Apply(this, 980, 720, owner);
 
         // 渲染配色跟随主题模式：显式 dark/light，跟随系统时取应用当前 EffectiveTheme。

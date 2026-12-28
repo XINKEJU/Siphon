@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using Siphon.Core;
 
 namespace Siphon.Windows.Interop;
 
@@ -97,7 +98,7 @@ internal static class SystemIntegration
         {
             if (!TryEnablePrivilege("SeShutdownPrivilege"))
             {
-                LastPowerError = "无法启用 SeShutdownPrivilege（可能被组策略禁用）";
+                LastPowerError = L10n.T("无法启用 SeShutdownPrivilege（可能被组策略禁用）");
             }
 
             if (SetSuspendState(false, false, false))
@@ -107,13 +108,13 @@ internal static class SystemIntegration
 
             var error = Marshal.GetLastWin32Error();
             LastPowerError = DescribeWin32(error, "SetSuspendState");
-            Debug.WriteLine($"请求睡眠失败：{LastPowerError}");
+            Debug.WriteLine(L10n.T("请求睡眠失败：{0}", LastPowerError));
             return false;
         }
         catch (Exception ex)
         {
             LastPowerError = ex.Message;
-            Debug.WriteLine($"请求睡眠失败：{ex.Message}");
+            Debug.WriteLine(L10n.T("请求睡眠失败：{0}", ex.Message));
             return false;
         }
     }
@@ -140,7 +141,7 @@ internal static class SystemIntegration
             using var process = Process.Start(startInfo);
             if (process is null)
             {
-                LastPowerError = "shutdown.exe 未能启动";
+                LastPowerError = L10n.T("shutdown.exe 未能启动");
                 return false;
             }
 
@@ -148,9 +149,9 @@ internal static class SystemIntegration
             if (process.WaitForExit(1500) && process.ExitCode != 0)
             {
                 LastPowerError = process.ExitCode == 5
-                    ? "拒绝访问：当前账户没有关机权限（可能被组策略限制）"
-                    : $"shutdown.exe 退出码 {process.ExitCode}";
-                Debug.WriteLine($"启动关机计划失败：{LastPowerError}");
+                    ? L10n.T("拒绝访问：当前账户没有关机权限（可能被组策略限制）")
+                    : L10n.T("shutdown.exe 退出码 {0}", process.ExitCode);
+                Debug.WriteLine(L10n.T("启动关机计划失败：{0}", LastPowerError));
                 return false;
             }
 
@@ -159,7 +160,7 @@ internal static class SystemIntegration
         catch (Exception ex)
         {
             LastPowerError = ex.Message;
-            Debug.WriteLine($"启动关机计划失败：{ex.Message}");
+            Debug.WriteLine(L10n.T("启动关机计划失败：{0}", ex.Message));
             return false;
         }
     }
@@ -175,7 +176,7 @@ internal static class SystemIntegration
         {
             if (!TryEnablePrivilege("SeShutdownPrivilege"))
             {
-                LastPowerError = "无法启用 SeShutdownPrivilege（可能被组策略禁用）";
+                LastPowerError = L10n.T("无法启用 SeShutdownPrivilege（可能被组策略禁用）");
             }
 
             if (SetSuspendState(true, false, false))
@@ -185,13 +186,13 @@ internal static class SystemIntegration
 
             var error = Marshal.GetLastWin32Error();
             LastPowerError = DescribeWin32(error, "SetSuspendState(hibernate)");
-            Debug.WriteLine($"请求休眠失败：{LastPowerError}");
+            Debug.WriteLine(L10n.T("请求休眠失败：{0}", LastPowerError));
             return false;
         }
         catch (Exception ex)
         {
             LastPowerError = ex.Message;
-            Debug.WriteLine($"请求休眠失败：{ex.Message}");
+            Debug.WriteLine(L10n.T("请求休眠失败：{0}", ex.Message));
             return false;
         }
     }
@@ -209,7 +210,7 @@ internal static class SystemIntegration
             var names = ListRasConnections();
             if (names.Count == 0)
             {
-                LastPowerError = "没有活动的拨号/VPN 连接";
+                LastPowerError = L10n.T("没有活动的拨号/VPN 连接");
                 return true;
             }
 
@@ -229,7 +230,7 @@ internal static class SystemIntegration
                 if (process is null || (process.WaitForExit(5000) && process.ExitCode != 0))
                 {
                     ok = false;
-                    LastPowerError = $"断开 {name} 失败（退出码 {process?.ExitCode}）";
+                    LastPowerError = L10n.T("断开 {0} 失败（退出码 {1}）", name, process?.ExitCode);
                 }
             }
 
@@ -282,11 +283,11 @@ internal static class SystemIntegration
 
     private static string DescribeWin32(int error, string api) => error switch
     {
-        0 => $"{api} 返回失败但没有错误码（可能被电源策略拦截）",
-        5 => "拒绝访问：缺少关机/休眠特权",
-        1300 => "未持有必需特权（ERROR_NOT_ALL_ASSIGNED）",
-        1314 => "权限不足（ERROR_PRIVILEGE_NOT_HELD），可能需要以管理员身份运行",
-        _ => $"{api} 失败，Win32 错误码 {error}"
+        0 => L10n.T("{0} 返回失败但没有错误码（可能被电源策略拦截）", api),
+        5 => L10n.T("拒绝访问：缺少关机/休眠特权"),
+        1300 => L10n.T("未持有必需特权（ERROR_NOT_ALL_ASSIGNED）"),
+        1314 => L10n.T("权限不足（ERROR_PRIVILEGE_NOT_HELD），可能需要以管理员身份运行"),
+        _ => L10n.T("{0} 失败，Win32 错误码 {1}", api, error)
     };
 
     /// <summary>启用当前进程令牌里的指定特权（默认是禁用状态）。返回是否成功。</summary>
@@ -376,7 +377,7 @@ internal static class SystemIntegration
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"取消关机失败：{ex.Message}");
+            Debug.WriteLine(L10n.T("取消关机失败：{0}", ex.Message));
             return false;
         }
     }

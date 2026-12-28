@@ -123,7 +123,7 @@ public static class DashSupport
     {
         if (payload.Length < 12)
         {
-            throw new InvalidDataException("sidx 盒 payload 过短，无法解析 fullbox 头");
+            throw new InvalidDataException(L10n.T("sidx 盒 payload 过短，无法解析 fullbox 头"));
         }
 
         var version = payload[0]; // flags(3) 随 version 一起跳过
@@ -139,7 +139,7 @@ public static class DashSupport
         {
             if (payload.Length < offset + 20)
             {
-                throw new InvalidDataException("sidx version=1 的 EPT/first_offset 字段越界");
+                throw new InvalidDataException(L10n.T("sidx version=1 的 EPT/first_offset 字段越界"));
             }
 
             earliestPresentationTime = (long)BinaryPrimitives.ReadUInt64BigEndian(payload.Slice(offset, 8));
@@ -151,7 +151,7 @@ public static class DashSupport
         {
             if (payload.Length < offset + 12)
             {
-                throw new InvalidDataException("sidx version=0 的 EPT/first_offset 字段越界");
+                throw new InvalidDataException(L10n.T("sidx version=0 的 EPT/first_offset 字段越界"));
             }
 
             earliestPresentationTime = BinaryPrimitives.ReadUInt32BigEndian(payload.Slice(offset, 4));
@@ -163,7 +163,7 @@ public static class DashSupport
         offset += 2; // reserved
         if (payload.Length < offset + 2)
         {
-            throw new InvalidDataException("sidx 缺少 reference_count 字段");
+            throw new InvalidDataException(L10n.T("sidx 缺少 reference_count 字段"));
         }
 
         var referenceCount = BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(offset, 2));
@@ -172,7 +172,7 @@ public static class DashSupport
         if (offset + referenceCount * 12 > payload.Length)
         {
             throw new InvalidDataException(
-                $"sidx reference_count={referenceCount} 超出盒边界（剩余 {payload.Length - offset} 字节）");
+                L10n.T("sidx reference_count={0} 超出盒边界（剩余 {1} 字节）", referenceCount, payload.Length - offset));
         }
 
         var references = new List<SidxReference>(referenceCount);
@@ -224,7 +224,7 @@ public static class DashSupport
 
         if (start < 0 || end < start)
         {
-            throw new InvalidDataException($"indexRange 非法：'{text}'（期望 start-end，end 为包含端）");
+            throw new InvalidDataException(L10n.T("indexRange 非法：'{0}'（期望 start-end，end 为包含端）", text));
         }
 
         return (start, end);
@@ -244,7 +244,7 @@ public static class DashSupport
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+            throw new ArgumentException(L10n.T("url 必须是绝对地址"), nameof(url));
         }
 
         var http = httpClient ?? DashSupportHttpClient.Client;
@@ -267,8 +267,8 @@ public static class DashSupport
 
         var sidx = TryLocateSidx(data, out var boxOffset, out var boxSize)
             ?? throw new InvalidDataException(
-                $"在前部数据中未找到合法的 sidx 盒（扫描 {indexBase}..{indexBase + data.Length - 1}）；" +
-                "请通过 indexRange 显式指定索引字节区间");
+                L10n.T("在前部数据中未找到合法的 sidx 盒（扫描 {0}..{1}）；", indexBase, indexBase + data.Length - 1) +
+                L10n.T("请通过 indexRange 显式指定索引字节区间"));
 
         var indexStart = indexBase + boxOffset;
         var indexEnd = indexStart + boxSize - 1;
@@ -282,7 +282,7 @@ public static class DashSupport
             if (reference.ReferenceType != 0)
             {
                 throw new NotSupportedException(
-                    "sidx 含外部媒体引用（reference_type=1），该引用需要额外索引文件，Windows 版不支持");
+                    L10n.T("sidx 含外部媒体引用（reference_type=1），该引用需要额外索引文件，Windows 版不支持"));
             }
 
             segments.Add(new DashSegment(
@@ -308,7 +308,7 @@ public static class DashSupport
     public static DashSegmentPlan BuildSegmentListPlan(XDocument document, Uri? baseUrl)
     {
         var list = document.Descendants().FirstOrDefault(e => e.Name.LocalName == "SegmentList")
-            ?? throw new InvalidDataException("清单中没有 SegmentList 元素");
+            ?? throw new InvalidDataException(L10n.T("清单中没有 SegmentList 元素"));
         return BuildSegmentListPlan(list, baseUrl);
     }
 
@@ -352,7 +352,7 @@ public static class DashSupport
 
         if (segments.Count == 0)
         {
-            throw new InvalidDataException("SegmentList 中没有任何 SegmentURL media 分段");
+            throw new InvalidDataException(L10n.T("SegmentList 中没有任何 SegmentURL media 分段"));
         }
 
         long? total = null;
@@ -419,7 +419,7 @@ internal static class DashSupportJsonHelper
     {
         if (node is not JsonObject obj || string.IsNullOrWhiteSpace(obj["url"]?.ToString()))
         {
-            throw new InvalidDataException("segments[] 中存在缺少 url 的条目");
+            throw new InvalidDataException(L10n.T("segments[] 中存在缺少 url 的条目"));
         }
 
         return new DashSegment(
@@ -481,14 +481,14 @@ internal static class DashSupportJsonHelper
 public sealed class DashParseSegmentBaseService : IFeatureService
 {
     public string Name => "dash-parse-segmentbase";
-    public string Description => "解析 DASH SegmentBase（sidx 盒真实字节解析），返回 init + 各 media 段字节区间";
+    public string Description => L10n.T("解析 DASH SegmentBase（sidx 盒真实字节解析），返回 init + 各 media 段字节区间");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var url = FeatureResult.String(args, "url");
         if (string.IsNullOrWhiteSpace(url))
         {
-            return FeatureResult.Fail("url 不能为空（SegmentBase 形态需要媒体文件绝对地址）");
+            return FeatureResult.Fail(L10n.T("url 不能为空（SegmentBase 形态需要媒体文件绝对地址）"));
         }
 
         try
@@ -524,7 +524,7 @@ public sealed class DashParseSegmentBaseService : IFeatureService
 public sealed class DashParseSegmentListService : IFeatureService
 {
     public string Name => "dash-parse-segmentlist";
-    public string Description => "解析 DASH SegmentList（Initialization/SegmentURL），返回 init + media 段 URL 序列";
+    public string Description => L10n.T("解析 DASH SegmentList（Initialization/SegmentURL），返回 init + media 段 URL 序列");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -549,7 +549,7 @@ public sealed class DashParseSegmentListService : IFeatureService
                 if (!response.IsSuccessStatusCode)
                 {
                     return FeatureResult.Fail(
-                        $"抓取清单失败：HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+                        L10n.T("抓取清单失败：HTTP {0} {1}", (int)response.StatusCode, response.ReasonPhrase));
                 }
 
                 xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -559,7 +559,7 @@ public sealed class DashParseSegmentListService : IFeatureService
             }
             else
             {
-                return FeatureResult.Fail("需要 manifestXml 或 url 之一");
+                return FeatureResult.Fail(L10n.T("需要 manifestXml 或 url 之一"));
             }
 
             var document = XDocument.Parse(xml);
@@ -583,14 +583,14 @@ public sealed class DashParseSegmentListService : IFeatureService
 public sealed class DashPlanDownloadService : IFeatureService
 {
     public string Name => "dash-plan-download";
-    public string Description => "按段计划顺序下载（init → media 拼接）落盘，返回字节数与 SHA256";
+    public string Description => L10n.T("按段计划顺序下载（init → media 拼接）落盘，返回字节数与 SHA256");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("dest 不能为空");
+            return FeatureResult.Fail(L10n.T("dest 不能为空"));
         }
 
         try
@@ -604,7 +604,7 @@ public sealed class DashPlanDownloadService : IFeatureService
             if (baseUrl is null && (initSegment is { } init && !Uri.TryCreate(init.Url, UriKind.Absolute, out _) ||
                                     segments.Any(s => !Uri.TryCreate(s.Url, UriKind.Absolute, out _))))
             {
-                return FeatureResult.Fail("计划中存在相对 URL 且未提供可解析的 baseUrl");
+                return FeatureResult.Fail(L10n.T("计划中存在相对 URL 且未提供可解析的 baseUrl"));
             }
 
             var resolvedBase = baseUrl ?? new Uri("file:///", UriKind.Absolute);
@@ -615,7 +615,7 @@ public sealed class DashPlanDownloadService : IFeatureService
             var disk = DiskGuard.Check(dest, requiredBytes, minFree);
             if (!disk.Ok)
             {
-                return FeatureResult.Fail(disk.Error ?? "磁盘剩余空间不足", "insufficient_disk");
+                return FeatureResult.Fail(disk.Error ?? L10n.T("磁盘剩余空间不足"), "insufficient_disk");
             }
 
             var directory = Path.GetDirectoryName(Path.GetFullPath(dest));
@@ -637,7 +637,7 @@ public sealed class DashPlanDownloadService : IFeatureService
             all.AddRange(segments);
             if (all.Count == 0)
             {
-                return FeatureResult.Fail("段计划为空：既没有 init 也没有 segments");
+                return FeatureResult.Fail(L10n.T("段计划为空：既没有 init 也没有 segments"));
             }
 
             long bytes = 0;
@@ -653,7 +653,7 @@ public sealed class DashPlanDownloadService : IFeatureService
                     if (segment.RangeLength >= 0 && payload.Length != segment.RangeLength)
                     {
                         throw new InvalidDataException(
-                            $"段 {segment.Url} @{segment.RangeOffset} 长度不符：期望 {segment.RangeLength}，实际 {payload.Length}");
+                            L10n.T("段 {0} @{1} 长度不符：期望 {2}，实际 {3}", segment.Url, segment.RangeOffset, segment.RangeLength, payload.Length));
                     }
 
                     await file.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
@@ -695,7 +695,7 @@ public sealed class DashPlanDownloadService : IFeatureService
 
         if (segments.Count == 0)
         {
-            throw new InvalidDataException("缺少可下载段：args.segments 必须是非空数组");
+            throw new InvalidDataException(L10n.T("缺少可下载段：args.segments 必须是非空数组"));
         }
 
         DashSegment? initSegment = null;

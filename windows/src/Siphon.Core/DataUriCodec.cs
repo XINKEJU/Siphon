@@ -22,14 +22,14 @@ public static class DataUriCodec
         error = "";
         if (string.IsNullOrWhiteSpace(uri) || !uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
-            error = "不是 data: URI";
+            error = L10n.T("不是 data: URI");
             return false;
         }
 
         var comma = uri.IndexOf(',');
         if (comma < 0)
         {
-            error = "data: URI 缺少逗号分隔符";
+            error = L10n.T("data: URI 缺少逗号分隔符");
             return false;
         }
 
@@ -68,7 +68,7 @@ public static class DataUriCodec
             }
             else if (remainder == 1)
             {
-                error = "data: URI 的 base64 内容无效";
+                error = L10n.T("data: URI 的 base64 内容无效");
                 return false;
             }
 
@@ -78,7 +78,7 @@ public static class DataUriCodec
             }
             catch (FormatException)
             {
-                error = "data: URI 的 base64 内容无效";
+                error = L10n.T("data: URI 的 base64 内容无效");
                 return false;
             }
         }
@@ -90,7 +90,7 @@ public static class DataUriCodec
             }
             catch (UriFormatException)
             {
-                error = "data: URI 的百分号编码无效";
+                error = L10n.T("data: URI 的百分号编码无效");
                 return false;
             }
         }
@@ -119,7 +119,7 @@ public static class DataUriCodec
 public sealed class DataDecodeService : IFeatureService
 {
     public string Name => "data-decode";
-    public string Description => "解码 data: URI（base64 或百分号编码）并落盘";
+    public string Description => L10n.T("解码 data: URI（base64 或百分号编码）并落盘");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -127,7 +127,7 @@ public sealed class DataDecodeService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(uri) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("uri 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("uri 与 dest 不能为空"));
         }
 
         try

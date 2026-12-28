@@ -45,7 +45,7 @@ public static class PackageGrabber
     {
         if (string.IsNullOrWhiteSpace(repo))
         {
-            throw new ArgumentException("repo 不能为空", nameof(repo));
+            throw new ArgumentException(L10n.T("repo 不能为空"), nameof(repo));
         }
 
         var repoType = "models";
@@ -63,7 +63,7 @@ public static class PackageGrabber
         var parts = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
         {
-            throw new ArgumentException("Hugging Face 仓库需要 org/name 两段", nameof(repo));
+            throw new ArgumentException(L10n.T("Hugging Face 仓库需要 org/name 两段"), nameof(repo));
         }
 
         var clean = string.Join('/', parts.Take(2));
@@ -81,11 +81,11 @@ public static class PackageGrabber
         {
             var detail = body.Length > 200 ? body[..200] + "…" : body.Trim();
             throw new InvalidOperationException(
-                $"Hugging Face API 返回 HTTP {(int)response.StatusCode}：{detail}");
+                L10n.T("Hugging Face API 返回 HTTP {0}：{1}", (int)response.StatusCode, detail));
         }
 
         var array = JsonNode.Parse(body) as JsonArray
-            ?? throw new InvalidOperationException("Hugging Face：响应不是文件数组");
+            ?? throw new InvalidOperationException(L10n.T("Hugging Face：响应不是文件数组"));
 
         var patterns = SplitPatterns(include);
         var entries = new List<PackageEntry>();
@@ -122,7 +122,7 @@ public static class PackageGrabber
 
         if (entries.Count == 0)
         {
-            throw new InvalidOperationException("Hugging Face：仓库内没有匹配的文件");
+            throw new InvalidOperationException(L10n.T("Hugging Face：仓库内没有匹配的文件"));
         }
 
         return new PackageListing("huggingface", $"HF {clean}@{rev}", entries, truncated);
@@ -141,13 +141,13 @@ public static class PackageGrabber
     {
         if (string.IsNullOrWhiteSpace(repo))
         {
-            throw new ArgumentException("repo 不能为空", nameof(repo));
+            throw new ArgumentException(L10n.T("repo 不能为空"), nameof(repo));
         }
 
         var parts = repo.Trim().Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
         {
-            throw new ArgumentException("GitHub 仓库需要 owner/name 两段", nameof(repo));
+            throw new ArgumentException(L10n.T("GitHub 仓库需要 owner/name 两段"), nameof(repo));
         }
 
         var clean = string.Join('/', parts.Take(2));
@@ -167,21 +167,21 @@ public static class PackageGrabber
         if (!response.IsSuccessStatusCode)
         {
             var hint = (int)response.StatusCode == 403
-                ? "（匿名配额可能已用完，可设置 SIPHON_GITHUB_TOKEN）"
+                ? L10n.T("（匿名配额可能已用完，可设置 SIPHON_GITHUB_TOKEN）")
                 : "";
             throw new InvalidOperationException(
-                $"GitHub API 返回 HTTP {(int)response.StatusCode}{hint}");
+                L10n.T("GitHub API 返回 HTTP {0}{1}", (int)response.StatusCode, hint));
         }
 
         var release = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false))
-            as JsonObject ?? throw new InvalidOperationException("GitHub：响应不是 JSON 对象");
+            as JsonObject ?? throw new InvalidOperationException(L10n.T("GitHub：响应不是 JSON 对象"));
         var releaseName = release["name"]?.ToString()
             ?? release["tag_name"]?.ToString()
             ?? clean;
         var assets = release["assets"] as JsonArray;
         if (assets is null || assets.Count == 0)
         {
-            throw new InvalidOperationException($"GitHub：release「{releaseName}」没有附件资产");
+            throw new InvalidOperationException(L10n.T("GitHub：release「{0}」没有附件资产", releaseName));
         }
 
         var patterns = SplitPatterns(include);
@@ -215,7 +215,7 @@ public static class PackageGrabber
 
         if (entries.Count == 0)
         {
-            throw new InvalidOperationException($"GitHub：release「{releaseName}」没有匹配的资产");
+            throw new InvalidOperationException(L10n.T("GitHub：release「{0}」没有匹配的资产", releaseName));
         }
 
         return new PackageListing("github-release", $"GitHub {clean} {releaseName}", entries, truncated);
@@ -235,7 +235,7 @@ public static class PackageGrabber
         if (!Uri.TryCreate(url, UriKind.Absolute, out var root)
             || root.Scheme is not ("http" or "https"))
         {
-            throw new ArgumentException("需要 http/https 目录地址", nameof(url));
+            throw new ArgumentException(L10n.T("需要 http/https 目录地址"), nameof(url));
         }
 
         var patterns = SplitPatterns(include);
@@ -299,7 +299,7 @@ public static class PackageGrabber
 
         if (entries.Count == 0)
         {
-            throw new InvalidOperationException("目录页没有匹配的文件链接");
+            throw new InvalidOperationException(L10n.T("目录页没有匹配的文件链接"));
         }
 
         return new PackageListing("index", root.Host + root.AbsolutePath, entries, truncated);
@@ -312,7 +312,7 @@ public static class PackageGrabber
         if (!Uri.TryCreate(url, UriKind.Absolute, out var root)
             || root.Scheme is not ("ftp" or "ftps"))
         {
-            throw new ArgumentException("需要 ftp/ftps 目录地址", nameof(url));
+            throw new ArgumentException(L10n.T("需要 ftp/ftps 目录地址"), nameof(url));
         }
 
         var curl = SystemCurlEngine.ResolveCurlPath();
@@ -366,7 +366,7 @@ public static class PackageGrabber
 
         if (entries.Count == 0)
         {
-            throw new InvalidOperationException("FTP 目录为空或 LIST 失败");
+            throw new InvalidOperationException(L10n.T("FTP 目录为空或 LIST 失败"));
         }
 
         return new PackageListing("ftp", root.Host + root.AbsolutePath, entries, truncated);
@@ -388,13 +388,13 @@ public static class PackageGrabber
             CreateNoWindow = true
         };
         using var process = Process.Start(psi)
-            ?? throw new InvalidOperationException("无法启动 curl.exe");
+            ?? throw new InvalidOperationException(L10n.T("无法启动 curl.exe"));
         var stdout = await process.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
         await process.WaitForExitAsync(ct).ConfigureAwait(false);
         if (process.ExitCode != 0)
         {
             var stderr = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-            throw new InvalidOperationException($"curl LIST 退出码 {process.ExitCode}：{stderr.Trim()}");
+            throw new InvalidOperationException(L10n.T("curl LIST 退出码 {0}：{1}", process.ExitCode, stderr.Trim()));
         }
 
         return stdout;
@@ -468,7 +468,7 @@ public static class PackageGrabber
 public sealed class PackageGrabService : IFeatureService
 {
     public string Name => "package-grab";
-    public string Description => "包式抓取清单：Hugging Face 仓库 / GitHub release / Index-of 目录 / FTP 目录 → 文件清单（含大小与 SHA-256）";
+    public string Description => L10n.T("包式抓取清单：Hugging Face 仓库 / GitHub release / Index-of 目录 / FTP 目录 → 文件清单（含大小与 SHA-256）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -492,7 +492,7 @@ public sealed class PackageGrabService : IFeatureService
                 "ftp-list" => await PackageGrabber.ListFtpAsync(
                     FeatureResult.String(args, "url"), include,
                     FeatureResult.Int(args, "maxDepth", 2), cancellationToken).ConfigureAwait(false),
-                _ => throw new ArgumentException($"未知 action：{action}（hf-list / gh-release / index-list / ftp-list）")
+                _ => throw new ArgumentException(L10n.T("未知 action：{0}（hf-list / gh-release / index-list / ftp-list）", action))
             };
 
             var array = new JsonArray();

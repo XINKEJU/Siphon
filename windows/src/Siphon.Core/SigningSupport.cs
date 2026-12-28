@@ -71,7 +71,7 @@ public sealed class SigningSupport
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"[sign] 读取 {source} 证书存储失败：{ex.Message}");
+                SiphonLog.Warn(L10n.T("[sign] 读取 {0} 证书存储失败：{1}", source, ex.Message));
             }
         }
 
@@ -148,7 +148,7 @@ public sealed class SigningSupport
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"[sign] 扫描 Windows Kits 失败：{ex.Message}");
+                SiphonLog.Warn(L10n.T("[sign] 扫描 Windows Kits 失败：{0}", ex.Message));
             }
         }
 
@@ -168,11 +168,11 @@ public sealed class SigningSupport
     {
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
         {
-            throw new FileNotFoundException("待签名文件不存在", file);
+            throw new FileNotFoundException(L10n.T("待签名文件不存在"), file);
         }
 
         var signTool = FindSignTool()
-            ?? throw new InvalidOperationException("unavailable: 未找到 signtool.exe（安装 Windows SDK 或把它加入 PATH 后重试）");
+            ?? throw new InvalidOperationException(L10n.T("unavailable: 未找到 signtool.exe（安装 Windows SDK 或把它加入 PATH 后重试）"));
 
         var timestamp = string.IsNullOrWhiteSpace(timestampUrl) ? DefaultTimestampUrl : timestampUrl.Trim();
         var args = new StringBuilder("sign /fd SHA256 /tr ");
@@ -182,7 +182,7 @@ public sealed class SigningSupport
         {
             if (!File.Exists(pfx))
             {
-                throw new FileNotFoundException("PFX 文件不存在", pfx);
+                throw new FileNotFoundException(L10n.T("PFX 文件不存在"), pfx);
             }
 
             args.Append("/f ").Append(Arg(pfx)).Append(' ');
@@ -195,7 +195,7 @@ public sealed class SigningSupport
         {
             var cert = EnumerateCodeSigningCertificates().FirstOrDefault(c => c.HasPrivateKey)
                 ?? throw new InvalidOperationException(
-                    "unavailable: 证书存储中没有带私钥的代码签名证书，请指定 pfx 或先导入证书");
+                    L10n.T("unavailable: 证书存储中没有带私钥的代码签名证书，请指定 pfx 或先导入证书"));
             args.Append("/sha1 ").Append(Arg(cert.Thumbprint)).Append(' ');
         }
 
@@ -203,7 +203,7 @@ public sealed class SigningSupport
         var (exitCode, output) = await RunAsync(signTool, args.ToString(), cancellationToken).ConfigureAwait(false);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"signtool sign 失败（exit={exitCode}）：{output}");
+            throw new InvalidOperationException(L10n.T("signtool sign 失败（exit={0}）：{1}", exitCode, output));
         }
 
         return new SignFileResult(true, output);
@@ -214,7 +214,7 @@ public sealed class SigningSupport
     {
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
         {
-            throw new FileNotFoundException("待验证文件不存在", file);
+            throw new FileNotFoundException(L10n.T("待验证文件不存在"), file);
         }
 
         var signTool = FindSignTool();
@@ -228,14 +228,14 @@ public sealed class SigningSupport
         if (string.Equals(Path.GetExtension(file), ".nupkg", StringComparison.OrdinalIgnoreCase))
         {
             var dotnet = FindDotnet()
-                ?? throw new InvalidOperationException("unavailable: 未找到 signtool.exe，也未找到 dotnet，无法验证签名");
+                ?? throw new InvalidOperationException(L10n.T("unavailable: 未找到 signtool.exe，也未找到 dotnet，无法验证签名"));
             var (exitCode, output) = await RunAsync(
                 dotnet, $"nuget verify {Arg(Path.GetFullPath(file))}", cancellationToken).ConfigureAwait(false);
             return new VerifyFileResult(exitCode == 0, $"dotnet nuget verify exit={exitCode} {output}".Trim());
         }
 
         throw new InvalidOperationException(
-            "unavailable: 未找到 signtool.exe；dotnet nuget verify 只支持 .nupkg，无法验证该文件");
+            L10n.T("unavailable: 未找到 signtool.exe；dotnet nuget verify 只支持 .nupkg，无法验证该文件"));
     }
 
     private static string? FindDotnet()
@@ -310,10 +310,10 @@ public sealed class SigningSupport
     {
         var document = System.Xml.Linq.XDocument.Parse(xml);
         var root = document.Root
-            ?? throw new CryptographicException("RSA XML 根节点缺失");
+            ?? throw new CryptographicException(L10n.T("RSA XML 根节点缺失"));
         if (!string.Equals(root.Name.LocalName, "RSAKeyValue", StringComparison.Ordinal))
         {
-            throw new CryptographicException("RSA XML 根节点必须是 RSAKeyValue");
+            throw new CryptographicException(L10n.T("RSA XML 根节点必须是 RSAKeyValue"));
         }
 
         string Required(string name)
@@ -342,7 +342,7 @@ public sealed class SigningSupport
         {
             if (!process.Start())
             {
-                throw new InvalidOperationException($"无法启动 {executable}");
+                throw new InvalidOperationException(L10n.T("无法启动 {0}", executable));
             }
 
             var stdout = process.StandardOutput.ReadToEndAsync();
@@ -358,11 +358,11 @@ public sealed class SigningSupport
         }
         catch (OperationCanceledException)
         {
-            throw new OperationCanceledException($"{executable} 执行被取消");
+            throw new OperationCanceledException(L10n.T("{0} 执行被取消", executable));
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            throw new InvalidOperationException($"无法执行 {executable}：{ex.Message}");
+            throw new InvalidOperationException(L10n.T("无法执行 {0}：{1}", executable, ex.Message));
         }
     }
 
@@ -402,7 +402,7 @@ public sealed class SigningSupport
 public sealed class SignStatusService : IFeatureService
 {
     public string Name => "sign-status";
-    public string Description => "探测 Authenticode 签名能力：signtool 路径与代码签名证书列表";
+    public string Description => L10n.T("探测 Authenticode 签名能力：signtool 路径与代码签名证书列表");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -439,14 +439,14 @@ public sealed class SignStatusService : IFeatureService
 public sealed class SignFileService : IFeatureService
 {
     public string Name => "sign-file";
-    public string Description => "用 signtool /fd SHA256 /tr RFC3161 对 Windows 可执行文件进行 Authenticode 签名";
+    public string Description => L10n.T("用 signtool /fd SHA256 /tr RFC3161 对 Windows 可执行文件进行 Authenticode 签名");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path))
         {
-            return FeatureResult.Fail("path 不能为空");
+            return FeatureResult.Fail(L10n.T("path 不能为空"));
         }
 
         try
@@ -475,14 +475,14 @@ public sealed class SignFileService : IFeatureService
 public sealed class SignVerifyService : IFeatureService
 {
     public string Name => "sign-verify";
-    public string Description => "验证文件签名（signtool verify /pa，NuGet 包可退回 dotnet nuget verify）";
+    public string Description => L10n.T("验证文件签名（signtool verify /pa，NuGet 包可退回 dotnet nuget verify）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path))
         {
-            return FeatureResult.Fail("path 不能为空");
+            return FeatureResult.Fail(L10n.T("path 不能为空"));
         }
 
         try

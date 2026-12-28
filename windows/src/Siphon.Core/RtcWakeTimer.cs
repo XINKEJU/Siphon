@@ -43,7 +43,7 @@ public sealed class RtcWakeTimer : IDisposable
         {
             if (_disposed)
             {
-                error = "RTC 定时器已释放";
+                error = L10n.T("RTC 定时器已释放");
                 return false;
             }
 
@@ -53,7 +53,7 @@ public sealed class RtcWakeTimer : IDisposable
                 CreateWaitableTimerManualReset | CreateWaitableTimerHighResolution, TimerAllAccess);
             if (timer == IntPtr.Zero)
             {
-                error = $"CreateWaitableTimerEx 失败：{Marshal.GetLastWin32Error()}";
+                error = L10n.T("CreateWaitableTimerEx 失败：{0}", Marshal.GetLastWin32Error());
                 return false;
             }
 
@@ -61,7 +61,7 @@ public sealed class RtcWakeTimer : IDisposable
             if (cancel == IntPtr.Zero)
             {
                 CloseHandle(timer);
-                error = $"CreateEvent 失败：{Marshal.GetLastWin32Error()}";
+                error = L10n.T("CreateEvent 失败：{0}", Marshal.GetLastWin32Error());
                 return false;
             }
 
@@ -74,9 +74,9 @@ public sealed class RtcWakeTimer : IDisposable
                 CloseHandle(cancel);
                 error = code switch
                 {
-                    5 => "SetWaitableTimer 被拒绝（权限不足或系统禁止唤醒定时器）",
-                    87 => "SetWaitableTimer 参数无效",
-                    _ => $"SetWaitableTimer 失败：{code}"
+                    5 => L10n.T("SetWaitableTimer 被拒绝（权限不足或系统禁止唤醒定时器）"),
+                    87 => L10n.T("SetWaitableTimer 参数无效"),
+                    _ => L10n.T("SetWaitableTimer 失败：{0}", code)
                 };
                 return false;
             }
@@ -106,7 +106,7 @@ public sealed class RtcWakeTimer : IDisposable
             }
             catch (Exception ex)
             {
-                SiphonLog.Exception("RTC 定时器回调失败", ex);
+                SiphonLog.Exception(L10n.T("RTC 定时器回调失败"), ex);
             }
         }
     }

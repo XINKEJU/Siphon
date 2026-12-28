@@ -112,12 +112,12 @@ public static class SiteLogins
         var normalized = NormalizeHost(host);
         if (normalized.Length == 0)
         {
-            throw new ArgumentException("主机名不能为空");
+            throw new ArgumentException(L10n.T("主机名不能为空"));
         }
 
         if (string.IsNullOrEmpty(username))
         {
-            throw new ArgumentException("用户名不能为空");
+            throw new ArgumentException(L10n.T("用户名不能为空"));
         }
 
         lock (Gate)
@@ -237,7 +237,7 @@ public static class SiteLogins
 public sealed class SiteLoginsService : IFeatureService
 {
     public string Name => "site-logins";
-    public string Description => "列出 / 添加 / 删除站点登录（HTTP Basic 自动认证）";
+    public string Description => L10n.T("列出 / 添加 / 删除站点登录（HTTP Basic 自动认证）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -275,7 +275,7 @@ public sealed class SiteLoginsService : IFeatureService
                 }
                 default:
                     return Task.FromResult(FeatureResult.Fail(
-                        $"未知 action：{action}（可用：list / set / remove）", "invalid_argument"));
+                        L10n.T("未知 action：{0}（可用：list / set / remove）", action), "invalid_argument"));
             }
         }
         catch (Exception ex)

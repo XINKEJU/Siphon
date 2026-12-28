@@ -94,7 +94,7 @@ public sealed class ProxyRouter
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"读取代理规则失败：{ex.Message}", ex);
+            throw new InvalidOperationException(L10n.T("读取代理规则失败：{0}", ex.Message), ex);
         }
     }
 
@@ -126,7 +126,7 @@ public sealed class ProxyRouter
     {
         if (!rule.IsValid)
         {
-            throw new ArgumentException("代理规则无效：需要 pattern、合法 kind，以及 http/socks 的 host:port", nameof(rule));
+            throw new ArgumentException(L10n.T("代理规则无效：需要 pattern、合法 kind，以及 http/socks 的 host:port"), nameof(rule));
         }
 
         lock (_gate)
@@ -253,7 +253,7 @@ public sealed class ProxyRouter
 public sealed class ProxyRouteService : IFeatureService
 {
     public string Name => "proxy-route";
-    public string Description => "按 URL / 域名规则解析直连、HTTP 或 SOCKS 代理";
+    public string Description => L10n.T("按 URL / 域名规则解析直连、HTTP 或 SOCKS 代理");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -261,7 +261,7 @@ public sealed class ProxyRouteService : IFeatureService
         var host = FeatureResult.String(args, "host");
         if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(host))
         {
-            return Task.FromResult(FeatureResult.Fail("url 或 host 至少要提供一个"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("url 或 host 至少要提供一个")));
         }
 
         try
@@ -286,7 +286,7 @@ public sealed class ProxyRouteService : IFeatureService
 public sealed class ProxyRulesService : IFeatureService
 {
     public string Name => "proxy-rules";
-    public string Description => "列出 / 设置 / 添加 / 删除代理规则（持久化到 Siphon 数据目录）";
+    public string Description => L10n.T("列出 / 设置 / 添加 / 删除代理规则（持久化到 Siphon 数据目录）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -325,7 +325,7 @@ public sealed class ProxyRulesService : IFeatureService
                     var pattern = FeatureResult.String(args, "pattern");
                     if (string.IsNullOrWhiteSpace(pattern))
                     {
-                        return Task.FromResult(FeatureResult.Fail("remove 需要 pattern 参数"));
+                        return Task.FromResult(FeatureResult.Fail(L10n.T("remove 需要 pattern 参数")));
                     }
 
                     router.RemoveRule(pattern);
@@ -334,7 +334,7 @@ public sealed class ProxyRulesService : IFeatureService
                     router.Reset();
                     break;
                 default:
-                    return Task.FromResult(FeatureResult.Fail($"未知 action：{action}"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("未知 action：{0}", action)));
             }
 
             var array = new JsonArray();
@@ -394,7 +394,7 @@ public sealed class ProxyRulesService : IFeatureService
 public sealed class TaskProxyService : IFeatureService
 {
     public string Name => "task-proxy";
-    public string Description => "解析按任务代理（direct/继承/URL/host:port）到 aria2 选项值与全局代理";
+    public string Description => L10n.T("解析按任务代理（direct/继承/URL/host:port）到 aria2 选项值与全局代理");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken = default)
     {

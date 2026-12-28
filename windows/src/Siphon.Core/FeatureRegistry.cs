@@ -23,7 +23,7 @@ public static class FeatureRegistry
         var service = Find(name);
         if (service is null)
         {
-            return FeatureResult.Fail($"未知功能：{name}（可用：{string.Join(", ", All.Select(s => s.Name))}）",
+            return FeatureResult.Fail(L10n.T("未知功能：{0}（可用：{1}）", name, string.Join(", ", All.Select(s => s.Name))),
                 "unknown_feature");
         }
 

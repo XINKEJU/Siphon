@@ -79,11 +79,11 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
                 .ConfigureAwait(false);
             if (IsServerHandshake(frame))
             {
-                return $"握手成功：opcode=0x{frame.Opcode:X2}，载荷 {frame.Payload.Length} 字节";
+                return L10n.T("握手成功：opcode=0x{0:X2}，载荷 {1} 字节", frame.Opcode, frame.Payload.Length);
             }
         }
 
-        throw new InvalidOperationException("已连接但 12 帧内没有收到服务器握手（可能不是 eD2K 服务器或需要更高协议版本）");
+        throw new InvalidOperationException(L10n.T("已连接但 12 帧内没有收到服务器握手（可能不是 eD2K 服务器或需要更高协议版本）"));
     }
 
     public async Task RunAsync(DownloadTask task, IProgress<TransferProgress> progress, CancellationToken cancellationToken)
@@ -91,13 +91,13 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
         ArgumentNullException.ThrowIfNull(task);
         if (!Ed2kUri.TryParseDetailed(task.Source, out var parsed))
         {
-            throw new FormatException($"无效的 ed2k 链接：{task.Source}");
+            throw new FormatException(L10n.T("无效的 ed2k 链接：{0}", task.Source));
         }
 
         var link = parsed.Link;
         if (link.Size <= 0)
         {
-            throw new InvalidDataException("eD2K 文件大小为 0，无法传输");
+            throw new InvalidDataException(L10n.T("eD2K 文件大小为 0，无法传输"));
         }
 
         var fileHash = Convert.FromHexString(link.Hash);
@@ -112,8 +112,8 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
         if (peers.Count == 0)
         {
             throw new InvalidOperationException(
-                "没有可用的 eD2K 源：链接未携带 |sources,host:port|，且已配置的服务器均不可用；" +
-                "Kad DHT 未实现，无法凭哈希自行寻源。");
+                L10n.T("没有可用的 eD2K 源：链接未携带 |sources,host:port|，且已配置的服务器均不可用；") +
+                L10n.T("Kad DHT 未实现，无法凭哈希自行寻源。"));
         }
 
         await TransferAsync(link, fileHash, peers, task.Destination, progress, cancellationToken).ConfigureAwait(false);
@@ -497,7 +497,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
 
                 if (!progressed)
                 {
-                    throw new IOException($"eD2K 下载不完整：仍有 {missing.Count}/{blockCount} 个分块未取到（{peers.Count} 个源均不可用）");
+                    throw new IOException(L10n.T("eD2K 下载不完整：仍有 {0}/{1} 个分块未取到（{2} 个源均不可用）", missing.Count, blockCount, peers.Count));
                 }
             }
 
@@ -532,7 +532,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
         var actual = Convert.ToHexString(Ed2kChunkHasher.Combine(hashes));
         if (!string.Equals(actual, link.Hash, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"eD2K 校验失败：期望 {link.Hash}，实际 {actual}");
+            throw new InvalidDataException(L10n.T("eD2K 校验失败：期望 {0}，实际 {1}", link.Hash, actual));
         }
 
         File.Delete(partPath);
@@ -558,7 +558,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
             var frame = await Ed2kProtocol.ReadFrameAsync(stream, ct, _timeoutMs).ConfigureAwait(false);
             if (frame.Marker == Ed2kProtocol.MarkerEdonkey && frame.Opcode == Ed2kOpcode.WireNoSuchFile)
             {
-                throw new InvalidOperationException("eD2K 节点报告无此文件");
+                throw new InvalidOperationException(L10n.T("eD2K 节点报告无此文件"));
             }
 
             if (frame.Opcode is Ed2kOpcode.WireHelloAnswer or Ed2kOpcode.WireHello or Ed2kOpcode.FileStatus)
@@ -570,7 +570,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
 
         if (!handshakeOk)
         {
-            throw new InvalidOperationException("eD2K 握手未收到 HELLO 应答");
+            throw new InvalidOperationException(L10n.T("eD2K 握手未收到 HELLO 应答"));
         }
 
         if (_profile == Ed2kProfile.Simple)
@@ -597,13 +597,13 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
 
                 if (frame.Opcode == Ed2kOpcode.WireNoSuchFile)
                 {
-                    throw new InvalidOperationException("eD2K 节点报告无此文件");
+                    throw new InvalidOperationException(L10n.T("eD2K 节点报告无此文件"));
                 }
             }
 
             if (!accepted)
             {
-                throw new InvalidOperationException("eD2K 节点未允许上传（可能仍在队列中）");
+                throw new InvalidOperationException(L10n.T("eD2K 节点未允许上传（可能仍在队列中）"));
             }
         }
 
@@ -653,7 +653,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
                 var expectedEnd = Math.Min(expectedStart + Ed2kProtocol.BlockSize, total);
                 if (partStart != expectedStart || partStart + partData.Length != expectedEnd)
                 {
-                    throw new InvalidDataException("eD2K 分块偏移越界");
+                    throw new InvalidDataException(L10n.T("eD2K 分块偏移越界"));
                 }
 
                 file.Position = partStart;
@@ -746,7 +746,7 @@ public sealed class Ed2kEngine : IDownloadEngine, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new IOException("eD2K 写入超时");
+            throw new IOException(L10n.T("eD2K 写入超时"));
         }
     }
 

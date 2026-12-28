@@ -119,10 +119,10 @@ public sealed class Aria2Engine : IDownloadEngine
                         return;
                     case "error":
                         throw new Aria2Exception(string.IsNullOrWhiteSpace(GetString(status, "errorMessage"))
-                            ? "aria2 下载失败"
+                            ? L10n.T("aria2 下载失败")
                             : GetString(status, "errorMessage")!);
                     case "removed":
-                        throw new Aria2Exception("任务已在 aria2 中被移除");
+                        throw new Aria2Exception(L10n.T("任务已在 aria2 中被移除"));
                 }
 
                 await Task.Delay(500, cancellationToken).ConfigureAwait(false);
@@ -207,8 +207,8 @@ public sealed class Aria2Engine : IDownloadEngine
         if (decision.ProxyUrl is { } proxy && proxy.StartsWith("socks", StringComparison.OrdinalIgnoreCase))
         {
             throw new NotSupportedException(
-                "aria2 引擎不支持 SOCKS 代理：BT / 磁力 / Metalink 只能走 HTTP 代理。" +
-                "请把全局代理改成 HTTP，或为该任务单独设置 direct。");
+                L10n.T("aria2 引擎不支持 SOCKS 代理：BT / 磁力 / Metalink 只能走 HTTP 代理。") +
+                L10n.T("请把全局代理改成 HTTP，或为该任务单独设置 direct。"));
         }
 
         return decision.ProxyUrl;
@@ -220,7 +220,7 @@ public sealed class Aria2Engine : IDownloadEngine
     {
         if (string.IsNullOrWhiteSpace(task.EngineGid))
         {
-            throw new InvalidOperationException("任务尚未获得 aria2 GID，无法调整做种参数");
+            throw new InvalidOperationException(L10n.T("任务尚未获得 aria2 GID，无法调整做种参数"));
         }
 
         var client = await _bootstrap.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
@@ -344,7 +344,7 @@ public sealed class Aria2Engine : IDownloadEngine
             if (uris.Count > 1)
             {
                 // 回归脚本据此断言「多 URI 真的进了 aria2」，而不仅是候选列表非空。
-                SiphonLog.Info($"[aria2] 单任务提交 {uris.Count} 个 URI（主地址 + {uris.Count - 1} 个镜像）");
+                SiphonLog.Info(L10n.T("[aria2] 单任务提交 {0} 个 URI（主地址 + {1} 个镜像）", uris.Count, uris.Count - 1));
             }
 
             result = await client.AddUriAsync(uris, options, cancellationToken)
@@ -361,7 +361,7 @@ public sealed class Aria2Engine : IDownloadEngine
 
         if (string.IsNullOrWhiteSpace(gid))
         {
-            throw new Aria2Exception("aria2 未返回 GID");
+            throw new Aria2Exception(L10n.T("aria2 未返回 GID"));
         }
 
         return gid;

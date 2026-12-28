@@ -23,7 +23,7 @@ internal static class PacMiniRuntime
         var functions = parser.ParseProgram();
         if (!functions.TryGetValue("FindProxyForURL", out var find) || find.Parameters.Count < 2)
         {
-            throw new InvalidOperationException("PAC 脚本没有定义 FindProxyForURL(url, host)");
+            throw new InvalidOperationException(L10n.T("PAC 脚本没有定义 FindProxyForURL(url, host)"));
         }
 
         var globals = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -40,7 +40,7 @@ internal static class PacMiniRuntime
         var returned = new Interpreter(environment, functions).Invoke(find, new object?[] { url, host });
         if (returned is null)
         {
-            throw new InvalidOperationException("FindProxyForURL 没有返回代理指令字符串");
+            throw new InvalidOperationException(L10n.T("FindProxyForURL 没有返回代理指令字符串"));
         }
 
         return Interpreter.ToJsString(returned);
@@ -192,7 +192,7 @@ internal static class PacMiniRuntime
                 }
             }
 
-            throw new FormatException("PAC 脚本存在未闭合的字符串");
+            throw new FormatException(L10n.T("PAC 脚本存在未闭合的字符串"));
         }
 
         private string ReadSymbol()
@@ -269,7 +269,7 @@ internal static class PacMiniRuntime
         {
             if (!Is(text))
             {
-                throw new FormatException($"PAC 脚本语法错误：期望 '{text}'，实际为 '{Current.Text}'");
+                throw new FormatException(L10n.T("PAC 脚本语法错误：期望 '{0}'，实际为 '{1}'", text, Current.Text));
             }
 
             Consume();
@@ -335,7 +335,7 @@ internal static class PacMiniRuntime
                 Consume();
                 if (Current.Kind != TokenKind.Identifier)
                 {
-                    throw new FormatException("PAC 脚本变量声明缺少名称");
+                    throw new FormatException(L10n.T("PAC 脚本变量声明缺少名称"));
                 }
 
                 var name = Consume().Text;
@@ -368,7 +368,7 @@ internal static class PacMiniRuntime
             Consume(); // function
             if (Current.Kind != TokenKind.Identifier)
             {
-                throw new FormatException("PAC function 声明缺少名称");
+                throw new FormatException(L10n.T("PAC function 声明缺少名称"));
             }
 
             var name = Consume().Text;
@@ -378,7 +378,7 @@ internal static class PacMiniRuntime
             {
                 if (Current.Kind != TokenKind.Identifier)
                 {
-                    throw new FormatException("PAC function 参数无效");
+                    throw new FormatException(L10n.T("PAC function 参数无效"));
                 }
 
                 parameters.Add(Consume().Text);
@@ -471,7 +471,7 @@ internal static class PacMiniRuntime
                     Consume();
                     if (Current.Kind != TokenKind.Identifier)
                     {
-                        throw new FormatException("PAC 成员访问缺少属性名");
+                        throw new FormatException(L10n.T("PAC 成员访问缺少属性名"));
                     }
 
                     expression = new MemberExpression(expression, Consume().Text, Is("("));
@@ -524,7 +524,7 @@ internal static class PacMiniRuntime
                         return inner;
                     }
 
-                    throw new FormatException($"PAC 脚本语法错误：意外的 '{token.Text}'");
+                    throw new FormatException(L10n.T("PAC 脚本语法错误：意外的 '{0}'", token.Text));
             }
         }
     }
@@ -619,7 +619,7 @@ internal static class PacMiniRuntime
                         "!" => !Truthy(operand),
                         "-" => -ToNumber(operand),
                         "+" => ToNumber(operand),
-                        _ => throw new FormatException($"PAC 不支持的一元运算符：{unary.Operator}")
+                        _ => throw new FormatException(L10n.T("PAC 不支持的一元运算符：{0}", unary.Operator))
                     };
                 }
                 case ConditionalExpression conditional:
@@ -636,13 +636,13 @@ internal static class PacMiniRuntime
                     {
                         FunctionDef function => Invoke(function, args),
                         Func<object?[], object?> builtin => builtin(args),
-                        _ => throw new InvalidOperationException($"PAC 调用了不支持的函数：{call.Target}")
+                        _ => throw new InvalidOperationException(L10n.T("PAC 调用了不支持的函数：{0}", call.Target))
                     };
                 }
                 case MemberExpression member:
                     return EvaluateMember(member);
                 default:
-                    throw new FormatException("PAC 表达式不受支持");
+                    throw new FormatException(L10n.T("PAC 表达式不受支持"));
             }
         }
 
@@ -692,7 +692,7 @@ internal static class PacMiniRuntime
                 "*" => ToNumber(left) * ToNumber(right),
                 "/" => ToNumber(left) / ToNumber(right),
                 "%" => ToNumber(left) % ToNumber(right),
-                _ => throw new FormatException($"PAC 不支持的运算符：{binary.Operator}")
+                _ => throw new FormatException(L10n.T("PAC 不支持的运算符：{0}", binary.Operator))
             };
         }
 
@@ -759,7 +759,7 @@ internal static class PacMiniRuntime
         {
             if (target is not string text)
             {
-                throw new InvalidOperationException($"PAC 不支持对 {target?.GetType().Name ?? "null"} 调用 .{name}()");
+                throw new InvalidOperationException(L10n.T("PAC 不支持对 {0} 调用 .{1}()", target?.GetType().Name ?? "null", name));
             }
 
             var arg = args.Length > 0 ? ToJsString(args[0]) : "";
@@ -774,7 +774,7 @@ internal static class PacMiniRuntime
                 "substring" => Substring(text, args, false),
                 "slice" => Substring(text, args, true),
                 "match" => text.Contains(arg, StringComparison.OrdinalIgnoreCase),
-                _ => throw new InvalidOperationException($"PAC 不支持字符串方法 .{name}()")
+                _ => throw new InvalidOperationException(L10n.T("PAC 不支持字符串方法 .{0}()", name))
             };
         }
 
@@ -826,12 +826,24 @@ internal static class PacMiniRuntime
                 return host.Equals(domain, StringComparison.OrdinalIgnoreCase)
                        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
             },
-            ["isResolvable"] = _ => false,
-            ["isResolvableEx"] = _ => false,
-            ["dnsResolve"] = args => ToText(args, 0),
-            ["dnsResolveEx"] = args => ToText(args, 0),
+            // 真实 DNS 语义：PAC 脚本大量用 dnsResolve/isInNet 做内网分流，
+            // 恒 false 会把内网站点全判成走代理。解析失败按 PAC 惯例返回 false / 空串。
+            ["isResolvable"] = args => ResolveAddresses(ToText(args, 0)).Count > 0,
+            ["isResolvableEx"] = args => ResolveAddresses(ToText(args, 0)).Count > 0,
+            ["dnsResolve"] = args =>
+            {
+                var addresses = ResolveAddresses(ToText(args, 0));
+                var first = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                            ?? addresses.FirstOrDefault();
+                return first?.ToString() ?? "";
+            },
+            ["dnsResolveEx"] = args =>
+            {
+                var addresses = ResolveAddresses(ToText(args, 0));
+                return string.Join(';', addresses.Select(a => a.ToString()));
+            },
             ["myIpAddress"] = _ => LocalIp(),
-            ["myIpAddressEx"] = _ => "::1",
+            ["myIpAddressEx"] = _ => LocalIpEx(),
             ["clientIPAddress"] = _ => LocalIp(),
             ["weekdayRange"] = _ => false,
             ["dateRange"] = _ => false,
@@ -868,6 +880,43 @@ internal static class PacMiniRuntime
             }
 
             return "127.0.0.1";
+        }
+
+        private static string LocalIpEx()
+        {
+            try
+            {
+                var addresses = Dns.GetHostAddresses(Dns.GetHostName())
+                    .Select(a => a.ToString()).Distinct().ToList();
+                return addresses.Count > 0 ? string.Join(';', addresses) : "::1";
+            }
+            catch
+            {
+                return "::1";
+            }
+        }
+
+        /// <summary>同步解析主机名的全部地址（PAC 内建函数是同步语义）；失败返回空列表。</summary>
+        private static List<IPAddress> ResolveAddresses(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                return [];
+            }
+
+            if (IPAddress.TryParse(host, out var literal))
+            {
+                return [literal];
+            }
+
+            try
+            {
+                return [.. Dns.GetHostAddresses(host.Trim())];
+            }
+            catch
+            {
+                return [];
+            }
         }
 
         private static bool IsInNet(string host, string pattern, string mask)

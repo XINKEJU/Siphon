@@ -72,7 +72,7 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
             if (BinaryPath is null)
             {
                 throw new Aria2Exception(
-                    "未找到 aria2c.exe。请把 aria2 放入 windows/tools/aria2/ 或安装到 PATH 后重试。");
+                    L10n.T("未找到 aria2c.exe。请把 aria2 放入 windows/tools/aria2/ 或安装到 PATH 后重试。"));
             }
 
             _secret = ReadOrCreateSecret();
@@ -100,7 +100,7 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
             process.ErrorDataReceived += (_, _) => { };
             if (!process.Start())
             {
-                throw new Aria2Exception("aria2c 启动失败");
+                throw new Aria2Exception(L10n.T("aria2c 启动失败"));
             }
 
             process.BeginOutputReadLine();
@@ -114,7 +114,7 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 if (process.HasExited)
                 {
-                    throw new Aria2Exception($"aria2c 启动后立即退出（退出码 {process.ExitCode}）");
+                    throw new Aria2Exception(L10n.T("aria2c 启动后立即退出（退出码 {0}）", process.ExitCode));
                 }
 
                 try
@@ -133,7 +133,7 @@ public sealed class Aria2Bootstrap : IAsyncDisposable
             if (client is null)
             {
                 StopInternal();
-                throw new Aria2Exception("aria2c 未能在 8 秒内绑定 RPC 端口");
+                throw new Aria2Exception(L10n.T("aria2c 未能在 8 秒内绑定 RPC 端口"));
             }
 
             Client = client;
@@ -446,13 +446,13 @@ public sealed class Aria2RpcClient
         }
         catch (JsonException)
         {
-            throw new Aria2Exception($"aria2 RPC 返回无法解析：{Truncate(text)}");
+            throw new Aria2Exception(L10n.T("aria2 RPC 返回无法解析：{0}", Truncate(text)));
         }
 
         if (node?["error"] is { } error)
         {
             var message = error["message"]?.GetValue<string>() ?? "unknown";
-            throw new Aria2Exception($"aria2 RPC 错误：{message}");
+            throw new Aria2Exception(L10n.T("aria2 RPC 错误：{0}", message));
         }
 
         return node?["result"];

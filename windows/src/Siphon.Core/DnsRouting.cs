@@ -82,12 +82,12 @@ public static class DnsRouting
         var mode = Mode;
         if (mode == "system")
         {
-            return "使用系统 DNS 解析";
+            return L10n.T("使用系统 DNS 解析");
         }
 
         var endpoint = Endpoint;
-        return $"{(mode == "dot" ? "DoT" : "DoH")} 解析 · {endpoint} · " +
-               (FallbackToSystem ? "失败回退系统 DNS" : "失败直接报错（不回退）");
+        return $"{(mode == "dot" ? "DoT" : "DoH")}" + L10n.T(" 解析 · {0} · ", endpoint) +
+               (FallbackToSystem ? L10n.T("失败回退系统 DNS") : L10n.T("失败直接报错（不回退）"));
     }
 
     /// <summary>
@@ -122,7 +122,7 @@ public static class DnsRouting
                 if (!_fallback)
                 {
                     throw new InvalidOperationException(
-                        $"自定义 DNS 解析 {host} 失败，且已关闭系统 DNS 回退：{host} 刚刚解析失败（负缓存）");
+                        L10n.T("自定义 DNS 解析 {0} 失败，且已关闭系统 DNS 回退：{1} 刚刚解析失败（负缓存）", host, host));
                 }
 
                 return null;
@@ -157,7 +157,7 @@ public static class DnsRouting
                 catch (Exception ex) when (type == DnsRecordType.AAAA && ex is not OperationCanceledException)
                 {
                     // AAAA 没有记录是常态，不影响 A 的结果。
-                    SiphonLog.Info($"自定义 DNS：{host} 的 AAAA 查询无结果（{ex.Message}）");
+                    SiphonLog.Info(L10n.T("自定义 DNS：{0} 的 AAAA 查询无结果（{1}）", host, ex.Message));
                 }
 
                 if (addresses.Count > 0 && type == DnsRecordType.A)
@@ -169,7 +169,7 @@ public static class DnsRouting
 
             if (addresses.Count == 0)
             {
-                throw new InvalidOperationException("解析结果为空");
+                throw new InvalidOperationException(L10n.T("解析结果为空"));
             }
 
             var distinct = addresses.Distinct().ToArray();
@@ -196,10 +196,10 @@ public static class DnsRouting
             if (!FallbackToSystem)
             {
                 throw new InvalidOperationException(
-                    $"自定义 DNS 解析 {host} 失败，且已关闭系统 DNS 回退：{ex.Message}", ex);
+                    L10n.T("自定义 DNS 解析 {0} 失败，且已关闭系统 DNS 回退：{1}", host, ex.Message), ex);
             }
 
-            SiphonLog.Warn($"自定义 DNS 解析 {host} 失败，回退系统解析：{ex.Message}");
+            SiphonLog.Warn(L10n.T("自定义 DNS 解析 {0} 失败，回退系统解析：{1}", host, ex.Message));
             return null;
         }
     }

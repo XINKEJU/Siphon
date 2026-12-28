@@ -35,7 +35,7 @@ public sealed class HashAccumulator : IDisposable
             "sha384" => HashAlgorithmName.SHA384,
             "sha512" => HashAlgorithmName.SHA512,
             "sha256" => HashAlgorithmName.SHA256,
-            _ => throw new NotSupportedException($"不支持的校验算法：{algorithm}")
+            _ => throw new NotSupportedException(L10n.T("不支持的校验算法：{0}", algorithm))
         };
 
         return new HashAccumulator(algorithm, IncrementalHash.CreateHash(name));
@@ -136,8 +136,8 @@ public static class ChecksumVerifier
         using var stream = File.OpenRead(path);
         var actual = Convert.ToHexString(Compute(stream, algorithm)).ToLowerInvariant();
         return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)
-            ? $"校验通过（{algorithm}）"
-            : throw new InvalidDataException($"校验和不匹配（{algorithm}）：期望 {expected}，实际 {actual}");
+            ? L10n.T("校验通过（{0}）", algorithm)
+            : throw new ChecksumMismatchException(L10n.T("校验和不匹配（{0}）：期望 {1}，实际 {2}", algorithm, expected, actual));
     }
 
     private static uint Crc32Step(uint crc, byte value)
@@ -150,6 +150,12 @@ public static class ChecksumVerifier
 
         return crc;
     }
+}
+
+/// <summary>校验和不匹配的专用异常，供调度器记录 checksumFailed 守卫。</summary>
+public sealed class ChecksumMismatchException : Exception
+{
+    public ChecksumMismatchException(string message) : base(message) { }
 }
 
 /// <summary>
@@ -180,7 +186,7 @@ public static class IntegritySupport
         var entries = ParseDigestHeader(digestHeader);
         if (entries.Count == 0)
         {
-            return (false, "Digest 头无法解析出任何 algorithm=value 条目");
+            return (false, L10n.T("Digest 头无法解析出任何 algorithm=value 条目"));
         }
 
         var hashers = new List<(string Algorithm, IncrementalHash Hash, string Expected)>(entries.Count);
@@ -200,7 +206,7 @@ public static class IntegritySupport
                     hasher.Dispose();
                 }
 
-                return (false, $"不支持的 Digest 算法：{algorithm}（仅支持 sha-256 / sha-1 / md5）");
+                return (false, L10n.T("不支持的 Digest 算法：{0}（仅支持 sha-256 / sha-1 / md5）", algorithm));
             }
 
             hashers.Add((algorithm, IncrementalHash.CreateHash(name), expected));
@@ -239,7 +245,7 @@ public static class IntegritySupport
                 var actual = Convert.ToBase64String(hasher.GetHashAndReset());
                 if (!string.Equals(actual, expected, StringComparison.Ordinal))
                 {
-                    return (false, $"Digest 校验失败：{algorithm} 期望 {expected}，实际 {actual}");
+                    return (false, L10n.T("Digest 校验失败：{0} 期望 {1}，实际 {2}", algorithm, expected, actual));
                 }
             }
 
@@ -266,7 +272,7 @@ public static class IntegritySupport
         var entries = ParseDigestHeader(digestHeader);
         if (entries.Count == 0)
         {
-            return (false, "Digest 头无法解析出任何 algorithm=value 条目");
+            return (false, L10n.T("Digest 头无法解析出任何 algorithm=value 条目"));
         }
 
         var hashers = new List<(string Algorithm, HashAccumulator Hash, string Expected)>(entries.Count);
@@ -283,7 +289,7 @@ public static class IntegritySupport
             if (normalized.Length == 0)
             {
                 foreach (var (_, hasher, _) in hashers) hasher.Dispose();
-                return (false, $"不支持的 Digest 算法：{algorithm}");
+                return (false, L10n.T("不支持的 Digest 算法：{0}", algorithm));
             }
 
             hashers.Add((algorithm, HashAccumulator.Create(normalized), expected));
@@ -316,7 +322,7 @@ public static class IntegritySupport
                 : expectedHex;
             if (!string.Equals(actualHex, expectedBytes, StringComparison.OrdinalIgnoreCase))
             {
-                return (false, $"Digest 校验失败：{algorithm} 期望 {expectedBytes}，实际 {actualHex}");
+                return (false, L10n.T("Digest 校验失败：{0} 期望 {1}，实际 {2}", algorithm, expectedBytes, actualHex));
             }
         }
 
@@ -367,19 +373,19 @@ public static class IntegritySupport
 public sealed class IntegrityDigestService : IFeatureService
 {
     public string Name => "integrity-digest";
-    public string Description => "计算文件摘要（crc32/sha256/sha1/md5/sha384/sha512），返回十六进制与 base64";
+    public string Description => L10n.T("计算文件摘要（crc32/sha256/sha1/md5/sha384/sha512），返回十六进制与 base64");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path))
         {
-            return FeatureResult.Fail("path 不能为空");
+            return FeatureResult.Fail(L10n.T("path 不能为空"));
         }
 
         if (!File.Exists(path))
         {
-            return FeatureResult.Fail($"文件不存在：{path}");
+            return FeatureResult.Fail(L10n.T("文件不存在：{0}", path));
         }
 
         var algorithm = FeatureResult.String(args, "algorithm", "sha256").Trim().ToLowerInvariant();
@@ -396,7 +402,7 @@ public sealed class IntegrityDigestService : IFeatureService
         };
         if (name == default && !isCrc32)
         {
-            return FeatureResult.Fail($"不支持的摘要算法：{algorithm}（支持 crc32/sha256/sha1/md5/sha384/sha512）");
+            return FeatureResult.Fail(L10n.T("不支持的摘要算法：{0}（支持 crc32/sha256/sha1/md5/sha384/sha512）", algorithm));
         }
 
         try
@@ -446,7 +452,7 @@ public sealed class IntegrityDigestService : IFeatureService
 public sealed class ChecksumVerifyService : IFeatureService
 {
     public string Name => "checksum-verify";
-    public string Description => "按 macOS 口径校验文件（crc32/md5/sha1/sha256/sha384/sha512，spec=algorithm:hex）";
+    public string Description => L10n.T("按 macOS 口径校验文件（crc32/md5/sha1/sha256/sha384/sha512，spec=algorithm:hex）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -454,12 +460,12 @@ public sealed class ChecksumVerifyService : IFeatureService
         var spec = FeatureResult.String(args, "spec");
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(spec))
         {
-            return Task.FromResult(FeatureResult.Fail("path 与 spec 不能为空"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("path 与 spec 不能为空")));
         }
 
         if (!File.Exists(path))
         {
-            return Task.FromResult(FeatureResult.Fail($"文件不存在：{path}"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("文件不存在：{0}", path)));
         }
 
         try
@@ -477,7 +483,7 @@ public sealed class ChecksumVerifyService : IFeatureService
                 if (!ok)
                 {
                     node["code"] = "checksum_mismatch";
-                    node["error"] = $"校验和不匹配（{algorithm}）：期望 {expected}，实际 {actual}";
+                    node["error"] = L10n.T("校验和不匹配（{0}）：期望 {1}，实际 {2}", algorithm, expected, actual);
                 }
             }));
         }

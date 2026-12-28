@@ -22,7 +22,7 @@ public sealed class TokenBucket
     {
         if (rateBytesPerSecond <= 0 || double.IsNaN(rateBytesPerSecond) || double.IsInfinity(rateBytesPerSecond))
         {
-            throw new ArgumentOutOfRangeException(nameof(rateBytesPerSecond), rateBytesPerSecond, "速率必须为正数");
+            throw new ArgumentOutOfRangeException(nameof(rateBytesPerSecond), rateBytesPerSecond, L10n.T("速率必须为正数"));
         }
 
         _rate = rateBytesPerSecond;
@@ -134,12 +134,12 @@ public sealed class SegmentAssembler
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out _))
         {
-            throw new ArgumentException("url 必须是绝对地址", nameof(url));
+            throw new ArgumentException(L10n.T("url 必须是绝对地址"), nameof(url));
         }
 
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new ArgumentException("destination 不能为空", nameof(destination));
+            throw new ArgumentException(L10n.T("destination 不能为空"), nameof(destination));
         }
 
         TokenBucket? bucket = rateBytesPerSecond is > 0 ? new TokenBucket(rateBytesPerSecond.Value) : null;
@@ -154,13 +154,13 @@ public sealed class SegmentAssembler
         var total = probe.Total;
         if (total <= 0)
         {
-            throw new InvalidDataException("服务器没有返回有效的文件长度");
+            throw new InvalidDataException(L10n.T("服务器没有返回有效的文件长度"));
         }
 
         // 0 = 自动分段（FluxDown 口径）；正数仍允许调用方手工指定。
         // 把决策依据一并保留，供界面解释"为什么开这么多段"。
         var advice = segments > 0
-            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), "调用方显式指定段数")
+            ? new SegmentAdvice(Math.Clamp(segments, 1, MaxSegments), L10n.T("调用方显式指定段数"))
             : SegmentAdvisor.Advise(total, true);
         var count = advice.Segments;
         var adaptive = segments <= 0;
@@ -243,6 +243,7 @@ public sealed class SegmentAssembler
 
         // 校验通过才保留续传记录；完成后清理 sidecar，避免下次无用恢复。
         TryDelete(sidecarPath);
+        SidecarContract.Delete(destination);
         ReportProgress(progress, total, total, watch);
         SegmentTelemetry.Complete(url, destination, total, ranges.Count, adaptive, advice.Reason);
         return new SegmentDownloadResult(total, ranges.Count, sha256, md5);
@@ -260,7 +261,7 @@ public sealed class SegmentAssembler
         {
             // 服务器不支持 Range：不是伪造成功，而是明确报错，让调用方选择整文件下载。
             throw new InvalidOperationException(
-                $"服务器不支持 HTTP Range（探测响应 {(int)response.StatusCode}），无法分段下载");
+                L10n.T("服务器不支持 HTTP Range（探测响应 {0}），无法分段下载", (int)response.StatusCode));
         }
 
         // 借鉴 gopeed：探测响应里的强 ETag / Last-Modified 参与续传指纹。
@@ -285,7 +286,7 @@ public sealed class SegmentAssembler
             }
         }
 
-        throw new InvalidDataException("Range 探测响应缺少 Content-Range 总长度");
+        throw new InvalidDataException(L10n.T("Range 探测响应缺少 Content-Range 总长度"));
     }
 
     private static List<(long Start, long End)> BuildRanges(long total, int count)
@@ -328,20 +329,20 @@ public sealed class SegmentAssembler
                     .ConfigureAwait(false);
                 if ((int)response.StatusCode is < 200 or >= 300)
                 {
-                    throw new HttpRequestException($"分段请求返回 HTTP {(int)response.StatusCode}");
+                    throw new HttpRequestException(L10n.T("分段请求返回 HTTP {0}", (int)response.StatusCode));
                 }
 
                 if (validator is not null && response.StatusCode != HttpStatusCode.PartialContent)
                 {
                     // If-Range 未匹配：服务端返回了整份（新版本的）文件，不能按旧偏移写入。
-                    throw new InvalidDataException("远端资源已变化（If-Range 未匹配），需清空续传记录后重新分段");
+                    throw new InvalidDataException(L10n.T("远端资源已变化（If-Range 未匹配），需清空续传记录后重新分段"));
                 }
 
                 var payload = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 if (payload.LongLength != expected)
                 {
                     throw new InvalidDataException(
-                        $"分段 {range.Start}-{range.End} 长度不符：期望 {expected}，实际 {payload.LongLength}");
+                        L10n.T("分段 {0}-{1} 长度不符：期望 {2}，实际 {3}", range.Start, range.End, expected, payload.LongLength));
                 }
 
                 if (bucket is not null)
@@ -477,44 +478,30 @@ public sealed class SegmentAssembler
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 分段续传记录写入失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 分段续传记录写入失败：{0}", ex.Message));
         }
     }
 
-    /// <summary>F3： macOS Sidecar.path = destination + ".siphon-meta" 的兼容格式。</summary>
+    /// <summary>F3：写共享 <destination>.siphon-meta（shared/contracts/sidecar.v1.json）。</summary>
     private static void WriteMacCompatSidecar(string partsPath, string url, long total,
         List<(long Start, long End)> ranges, SortedSet<int> completed, ResumeValidator? validator)
     {
-        try
+        var destination = partsPath.EndsWith(".siphon-parts", StringComparison.Ordinal)
+            ? partsPath[..^".siphon-parts".Length]
+            : partsPath;
+        // cursor 语义对齐 macOS SegmentCoordinator：「下一个待写字节」（已写 = cursor − start）。
+        // 已完成的分段不写入 sidecar（段间空洞 = 已覆盖区域），保证 cursor <= end 的契约校验成立。
+        var parts = new List<(long Start, long Cursor, long End)>(ranges.Count);
+        for (var i = 0; i < ranges.Count; i++)
         {
-            var destination = partsPath.EndsWith(".siphon-parts", StringComparison.Ordinal)
-                ? partsPath[..^".siphon-parts".Length]
-                : partsPath;
-            var parts = new JsonArray();
-            for (var i = 0; i < ranges.Count; i++)
+            if (!completed.Contains(i))
             {
-                var cursor = completed.Contains(i) ? ranges[i].End + 1 : ranges[i].Start;
-                parts.Add(new JsonArray(ranges[i].Start, cursor, ranges[i].End));
+                parts.Add((ranges[i].Start, ranges[i].Start, ranges[i].End));
             }
+        }
 
-            var meta = new JsonObject
-            {
-                ["version"] = 1,
-                ["total"] = total,
-                ["etag"] = validator?.ETag,
-                ["lastModified"] = validator?.LastModified,
-                ["resumeAttempts"] = 0,
-                ["parts"] = parts,
-                ["completed"] = completed.Count == ranges.Count ? true : null
-            };
-            var temp = destination + ".siphon-meta.tmp";
-            File.WriteAllText(temp, meta.ToJsonString(), new UTF8Encoding(false));
-            File.Move(temp, destination + ".siphon-meta", overwrite: true);
-        }
-        catch
-        {
-            // 兼容 sidecar 失败不影响主续传记录。
-        }
+        SidecarContract.Write(destination, total, parts, validator?.ETag, validator?.LastModified,
+            completed: completed.Count == ranges.Count ? true : null);
     }
 
     private static (string Sha256, string? Md5) ComputeHashes(string path, bool includeMd5)
@@ -550,7 +537,7 @@ public sealed class SegmentAssembler
 
         if (!string.Equals(actual, normalized, StringComparison.Ordinal))
         {
-            throw new InvalidDataException($"{algorithm} 校验失败：期望 {normalized}，实际 {actual}");
+            throw new InvalidDataException(L10n.T("{0} 校验失败：期望 {1}，实际 {2}", algorithm, normalized, actual));
         }
     }
 
@@ -572,7 +559,7 @@ public sealed class SegmentAssembler
 public sealed class SegmentDownloadService : IFeatureService
 {
     public string Name => "segment-download";
-    public string Description => "HTTP Range 分段下载（限速、续传、校验）并返回字节数与 SHA256";
+    public string Description => L10n.T("HTTP Range 分段下载（限速、续传、校验）并返回字节数与 SHA256");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -580,7 +567,7 @@ public sealed class SegmentDownloadService : IFeatureService
         var dest = FeatureResult.String(args, "dest");
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("url 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("url 与 dest 不能为空"));
         }
 
         try

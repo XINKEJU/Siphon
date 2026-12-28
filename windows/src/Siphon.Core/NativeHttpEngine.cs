@@ -26,18 +26,18 @@ public sealed class NativeHttpEngine : IDownloadEngine
     {
         if (!Uri.TryCreate(task.Source, UriKind.Absolute, out var uri))
         {
-            throw new InvalidOperationException($"无效的 URL：{task.Source}");
+            throw new InvalidOperationException(L10n.T("无效的 URL：{0}", task.Source));
         }
 
         if (string.IsNullOrWhiteSpace(task.Destination))
         {
-            throw new InvalidOperationException("任务缺少保存路径");
+            throw new InvalidOperationException(L10n.T("任务缺少保存路径"));
         }
 
         var directory = Path.GetDirectoryName(task.Destination);
         if (string.IsNullOrWhiteSpace(directory))
         {
-            throw new InvalidOperationException("任务保存路径无效");
+            throw new InvalidOperationException(L10n.T("任务保存路径无效"));
         }
 
         Directory.CreateDirectory(directory);
@@ -52,6 +52,15 @@ public sealed class NativeHttpEngine : IDownloadEngine
         // 若用 Length 比对会把每次暂停后的续传都误判成「状态失效」而丢掉强校验器。
         // 真实偏移由 Range 头给出，最终完整性由 total 检查与校验和兜底。
         var savedValidator = ResumeStateStore.Load(originalDestination, task.Source)?.Validator;
+        if (savedValidator is null && SidecarContract.Read(originalDestination) is { } sharedSidecar)
+        {
+            // 兼容 macOS/Rust 写出的 .siphon-meta：从 ETag/Last-Modified 还原校验器。
+            savedValidator = ResumeValidator.From(
+                sharedSidecar.ETag,
+                sharedSidecar.ETag is not null ? "etag" : "last-modified",
+                sharedSidecar.ETag,
+                sharedSidecar.LastModified);
+        }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         ApplyHeaders(request, task);
@@ -69,6 +78,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
                 TryDelete(partPath);
                 savedValidator = null;
                 ResumeStateStore.Delete(originalDestination);
+                SidecarContract.Delete(originalDestination);
             }
 
             if (existing > 0)
@@ -102,7 +112,8 @@ public sealed class NativeHttpEngine : IDownloadEngine
             response.Dispose();
             TryDelete(partPath);
             ResumeStateStore.Delete(originalDestination);
-            throw new InvalidDataException("远端资源在续传过程中发生变化，已丢弃缓存，请重试任务");
+            SidecarContract.Delete(originalDestination);
+            throw new InvalidDataException(L10n.T("远端资源在续传过程中发生变化，已丢弃缓存，请重试任务"));
         }
 
         if (!resumed)
@@ -115,6 +126,9 @@ public sealed class NativeHttpEngine : IDownloadEngine
         task.Total = total;
         task.Downloaded = existing;
         ResumeStateStore.Save(originalDestination, task.Source, total, existing, currentValidator);
+        SidecarContract.Write(originalDestination, total,
+            new[] { (0L, existing, total - 1) },
+            currentValidator?.ETag, currentValidator?.LastModified);
 
         // 下载过程中按 200ms 节流上报，避免进度回调淹没调度器。
         var stopwatch = Stopwatch.StartNew();
@@ -175,10 +189,15 @@ public sealed class NativeHttpEngine : IDownloadEngine
                     }
                 }
 
-                if (stopwatch.ElapsedMilliseconds >= 200)
+                if (stopwatch.ElapsedMilliseconds >= 200 && downloaded < total)
                 {
                     var elapsed = Math.Max(1, stopwatch.ElapsedMilliseconds);
                     var speed = (downloaded - lastReport) * 1000d / elapsed;
+                    // cursor = 下一个待写字节（macOS SegmentCoordinator 一致语义）；
+                    // 完整落盘后不再写，保证 cursor <= end 的契约校验成立。
+                    SidecarContract.Write(originalDestination, total,
+                        new[] { (0L, downloaded, total - 1) },
+                        currentValidator?.ETag, currentValidator?.LastModified);
                     progress.Report(new TransferProgress(downloaded, total, speed, 0));
                     lastReport = downloaded;
                     stopwatch.Restart();
@@ -190,7 +209,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
             if (total > 0 && downloaded < total)
             {
-                throw new IOException($"连接提前结束：{downloaded}/{total} 字节");
+                throw new IOException(L10n.T("连接提前结束：{0}/{1} 字节", downloaded, total));
             }
         }
 
@@ -219,7 +238,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
                     digestHeader, digestStream, cancellationToken).ConfigureAwait(false);
                 if (!digestOk.Ok)
                 {
-                    throw new InvalidDataException(digestOk.Error ?? "Digest 校验失败");
+                    throw new InvalidDataException(digestOk.Error ?? L10n.T("Digest 校验失败"));
                 }
             }
             catch
@@ -254,7 +273,9 @@ public sealed class NativeHttpEngine : IDownloadEngine
                 ? TaskNaming.UniquePath(directory, Path.GetFileName(task.Destination))
                 : task.Destination;
         File.Move(partPath, finalPath, overwrite);
+        // 发布顺序：.part 原子 rename 完成后才清续传 sidecar（sidecar.v1.json x-siphon-rules）。
         ResumeStateStore.Delete(originalDestination);
+        SidecarContract.Delete(originalDestination);
         task.Destination = finalPath;
         if (task.Total <= 0)
         {
@@ -373,7 +394,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         if (!Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri) ||
             proxyUri.Scheme is not ("http" or "https" or "socks" or "socks4" or "socks5"))
         {
-            SiphonLog.Warn($"任务 {task.Name} 的代理值无法识别：{proxy}，按直连处理");
+            SiphonLog.Warn(L10n.T("任务 {0} 的代理值无法识别：{1}，按直连处理", task.Name, proxy));
             return OutboundBinding.CreateClient() ?? Client;
         }
 
@@ -381,13 +402,13 @@ public sealed class NativeHttpEngine : IDownloadEngine
         var webProxy = SystemProxy.CreateWebProxy(proxy);
         if (webProxy is null)
         {
-            SiphonLog.Warn($"任务 {task.Name} 的代理值无法识别：{proxy}，按直连处理");
+            SiphonLog.Warn(L10n.T("任务 {0} 的代理值无法识别：{1}，按直连处理", task.Name, proxy));
             return OutboundBinding.CreateClient() ?? Client;
         }
 
         if (!string.IsNullOrEmpty(proxyUri.UserInfo))
         {
-            SiphonLog.Info($"任务 {task.Name} 通过需要认证的代理 {proxyUri.Scheme}://{proxyUri.Host}:{proxyUri.Port}");
+            SiphonLog.Info(L10n.T("任务 {0} 通过需要认证的代理 {1}://{2}:{3}", task.Name, proxyUri.Scheme, proxyUri.Host, proxyUri.Port));
         }
 
         // B13：出站绑定与代理同时生效（ConnectCallback 对代理连接同样适用）。
@@ -452,7 +473,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         var actualHex = Convert.ToHexString(actual).ToLowerInvariant();
         if (!string.Equals(actualHex, expected, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"校验和不匹配（{algorithm}）");
+            throw new InvalidDataException(L10n.T("校验和不匹配（{0}）", algorithm));
         }
     }
 
@@ -485,7 +506,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
             "sha256" or "sha-256" => "sha256",
             "sha384" or "sha-384" => "sha384",
             "sha512" or "sha-512" => "sha512",
-            _ => throw new NotSupportedException($"不支持的校验算法：{raw}")
+            _ => throw new NotSupportedException(L10n.T("不支持的校验算法：{0}", raw))
         };
 
         var hexLength = algorithm == "crc32" ? 8 : algorithm switch
@@ -498,7 +519,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         };
         if (expected.Length == 0 || expected.Length != hexLength || !expected.All(Uri.IsHexDigit))
         {
-            throw new NotSupportedException($"非法校验值：{expected}（{algorithm} 需要 {hexLength} 位十六进制）");
+            throw new NotSupportedException(L10n.T("非法校验值：{0}（{1} 需要 {2} 位十六进制）", expected, algorithm, hexLength));
         }
 
         return (algorithm, expected);

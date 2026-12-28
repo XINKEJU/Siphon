@@ -152,7 +152,12 @@ public class LoopbackApiContractTests
         var (status, body) = Send(Client, "GET", "/schema");
         Assert.Equal(200, status);
         Assert.True(body["ok"]!.GetValue<bool>());
-        Assert.Equal(1, body["version"]!.GetValue<int>());
+        Assert.Equal("1.0.0", body["version"]!.GetValue<string>());
+        Assert.Equal("https://json-schema.org/draft/2020-12/schema", body["$schema"]!.GetValue<string>());
+        Assert.True(body["acts"]!.AsArray().Count > 0);
+        Assert.Equal(7, body["mcpTools"]!.AsArray().Count);
+        Assert.True(body["conflictPolicies"]!.AsArray().Count > 0);
+        Assert.NotNull(body["definitions"]);
 
         var schema = body["schema"]!.AsObject();
         var states = schema["states"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray();

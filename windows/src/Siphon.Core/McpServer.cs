@@ -42,7 +42,7 @@ public sealed class McpServer : IDisposable
         _ = LocalAuthToken.Current();
         _listener.Start();
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
-        SiphonLog.Info($"MCP Server 已启动：127.0.0.1:{Port}/mcp");
+        SiphonLog.Info(L10n.T("MCP Server 已启动：127.0.0.1:{0}/mcp", Port));
     }
 
     public void Stop()
@@ -124,7 +124,7 @@ public sealed class McpServer : IDisposable
             }
             catch (Exception ex)
             {
-                SiphonLog.Exception("MCP 请求处理失败", ex);
+                SiphonLog.Exception(L10n.T("MCP 请求处理失败"), ex);
                 try
                 {
                     using var stream = client.GetStream();
@@ -154,14 +154,15 @@ public sealed class McpServer : IDisposable
                 JsonContentType);
         }
 
-        if (request.Method == "GET" && request.Path is "/.well-known/mcp.json" or "/mcp/card")
+        if (request.Method == "GET" && request.Path is "/.well-known/mcp/server-card.json"
+            or "/.well-known/mcp.json" or "/mcp/card")
         {
             return ("200 OK", Json.ToJson(ServerCard()), JsonContentType);
         }
 
         if (request.Method != "POST" || request.Path is not ("/mcp" or "/"))
         {
-            return (Status405, Json.ToJson(new { error = "仅支持 POST /mcp" }), JsonContentType);
+            return (Status405, Json.ToJson(new { error = L10n.T("仅支持 POST /mcp") }), JsonContentType);
         }
 
         if (!request.Headers.TryGetValue("Authorization", out var authorization) ||
@@ -230,25 +231,33 @@ public sealed class McpServer : IDisposable
         }
     };
 
+    /// <summary>跨平台 MCP 工具名清单（与 macOS MCPServer.swift / Rust mcp.rs 一致）。</summary>
+    public static readonly string[] ToolNames =
+    {
+        "add_download", "list_tasks", "pause_task", "resume_task", "remove_task",
+        "start_queue", "stop_queue"
+    };
+
     private JsonObject ToolsListResult() => new()
     {
         ["tools"] = new JsonArray
         {
-            Tool("siphon_list_tasks", "列出全部下载任务及其状态、进度与速度。", Schema()),
-            Tool("siphon_add_download", "添加一个下载任务（http/https/magnet/torrent URL）。", Schema(
-                ("url", "string", "下载地址", true),
-                ("name", "string", "文件名，可省略", false),
-                ("dir", "string", "保存目录，可省略", false),
-                ("category", "string", "分类键，可省略", false),
-                ("queue", "string", "队列名，可省略", false))),
-            Tool("siphon_pause_task", "按任务 ID 暂停下载。", Schema(("id", "string", "任务 ID", true))),
-            Tool("siphon_resume_task", "按任务 ID 继续下载。", Schema(("id", "string", "任务 ID", true))),
-            Tool("siphon_remove_task", "按任务 ID 删除任务。", Schema(("id", "string", "任务 ID", true))),
-            Tool("siphon_get_status", "获取队列汇总、空闲限速、配额与调度器状态。", Schema()),
-            Tool("siphon_set_config", "修改全局并发、限速或下载目录。", Schema(
-                ("globalConcurrent", "integer", "同时下载数 1–32", false),
-                ("speedLimit", "string", "限速，例如 1M / 512K / 空", false),
-                ("downloadDirectory", "string", "默认下载目录", false)))
+            Tool("add_download", L10n.T("添加一个下载任务（http/https/magnet/torrent URL）。"), Schema(
+                ("url", "string", L10n.T("下载地址"), true),
+                ("name", "string", L10n.T("文件名，可省略"), false),
+                ("dir", "string", L10n.T("保存目录，可省略"), false),
+                ("category", "string", L10n.T("分类键，可省略"), false),
+                ("queue", "string", L10n.T("队列名，可省略"), false))),
+            Tool("list_tasks", L10n.T("列出全部下载任务及其状态、进度与速度。"), Schema(
+                ("state", "string", L10n.T("按状态筛选"), false),
+                ("queue", "string", L10n.T("按队列筛选"), false),
+                ("category", "string", L10n.T("按分类筛选"), false),
+                ("query", "string", L10n.T("名称/来源关键字"), false))),
+            Tool("pause_task", L10n.T("按任务 ID 暂停下载。"), Schema(("id", "string", L10n.T("任务 ID"), true))),
+            Tool("resume_task", L10n.T("按任务 ID 继续下载。"), Schema(("id", "string", L10n.T("任务 ID"), true))),
+            Tool("remove_task", L10n.T("按任务 ID 删除任务。"), Schema(("id", "string", L10n.T("任务 ID"), true))),
+            Tool("start_queue", L10n.T("启动队列调度。"), Schema()),
+            Tool("stop_queue", L10n.T("停止队列调度并暂停活动任务。"), Schema())
         }
     };
 
@@ -294,23 +303,55 @@ public sealed class McpServer : IDisposable
         var name = parameters["name"]?.GetValue<string>() ?? "";
         var arguments = parameters["arguments"] as JsonObject ?? new JsonObject();
 
+        // 兼容 0.6.4 及更早 Windows 客户端的 siphon_ 前缀调用名。
+        var canonical = name.StartsWith("siphon_", StringComparison.Ordinal)
+            ? name["siphon_".Length..]
+            : name;
+
         JsonNode payload;
-        switch (name)
+        switch (canonical)
         {
-            case "siphon_list_tasks":
+            case "list_tasks":
+            {
+                var tasks = _manager.GetSnapshot().AsEnumerable();
+                var state = Str(arguments, "state");
+                var queue = Str(arguments, "queue");
+                var category = Str(arguments, "category");
+                var query = Str(arguments, "query");
+                if (!string.IsNullOrWhiteSpace(state) && state != "all")
+                {
+                    tasks = tasks.Where(t => TaskStateContract.ToUserVisible(t.State) == state);
+                }
+
+                if (!string.IsNullOrWhiteSpace(queue))
+                {
+                    tasks = tasks.Where(t => string.Equals(t.Queue, queue, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (!string.IsNullOrWhiteSpace(category))
+                {
+                    tasks = tasks.Where(t => string.Equals(t.Category, category, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (!string.IsNullOrWhiteSpace(query))
+                {
+                    tasks = tasks.Where(t => t.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                             t.Source.Contains(query, StringComparison.OrdinalIgnoreCase));
+                }
+
                 payload = new JsonObject
                 {
-                    ["tasks"] = JsonSerializer.SerializeToNode(
-                        _manager.GetSnapshot().Select(TaskSummary), Json.Options)
+                    ["tasks"] = JsonSerializer.SerializeToNode(tasks.Select(TaskSummary), Json.Options)
                 };
                 break;
+            }
 
-            case "siphon_add_download":
+            case "add_download":
             {
                 var url = Str(arguments, "url");
                 if (string.IsNullOrWhiteSpace(url))
                 {
-                    throw new ArgumentException("缺少 url");
+                    throw new ArgumentException(L10n.T("缺少 url"));
                 }
 
                 var task = _manager.Add(url, new AddOptions
@@ -329,22 +370,32 @@ public sealed class McpServer : IDisposable
                 break;
             }
 
-            case "siphon_pause_task":
+            case "pause_task":
                 _manager.Pause(RequireId(arguments));
                 payload = new JsonObject { ["ok"] = true };
                 break;
 
-            case "siphon_resume_task":
+            case "resume_task":
                 _manager.Resume(RequireId(arguments));
                 payload = new JsonObject { ["ok"] = true };
                 break;
 
-            case "siphon_remove_task":
+            case "remove_task":
                 _manager.Remove(RequireId(arguments));
                 payload = new JsonObject { ["ok"] = true };
                 break;
 
-            case "siphon_get_status":
+            case "start_queue":
+                _manager.StartQueue();
+                payload = new JsonObject { ["ok"] = true };
+                break;
+
+            case "stop_queue":
+                _manager.StopQueue();
+                payload = new JsonObject { ["ok"] = true };
+                break;
+
+            case "get_status":
             {
                 var totals = _manager.GetTotals();
                 payload = new JsonObject
@@ -358,7 +409,7 @@ public sealed class McpServer : IDisposable
                 break;
             }
 
-            case "siphon_set_config":
+            case "set_config":
             {
                 if (arguments["globalConcurrent"] is { } concurrent)
                 {
@@ -386,7 +437,7 @@ public sealed class McpServer : IDisposable
             }
 
             default:
-                throw new InvalidOperationException($"未知工具：{name}");
+                throw new InvalidOperationException(L10n.T("未知工具：{0}", name));
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
@@ -435,7 +486,7 @@ public sealed class McpServer : IDisposable
     private static Guid RequireId(JsonObject node)
     {
         var raw = Str(node, "id");
-        return Guid.TryParse(raw, out var id) ? id : throw new ArgumentException("缺少合法 id");
+        return Guid.TryParse(raw, out var id) ? id : throw new ArgumentException(L10n.T("缺少合法 id"));
     }
 
     private static string RpcResult(JsonNode? id, JsonNode result) => new JsonObject
@@ -464,11 +515,7 @@ public sealed class McpServer : IDisposable
         transport = "http-jsonrpc",
         endpoint = $"http://127.0.0.1:{Port}/mcp",
         authentication = "Authorization: Bearer <local-api-token>",
-        tools = new[]
-        {
-            "siphon_list_tasks", "siphon_add_download", "siphon_pause_task", "siphon_resume_task",
-            "siphon_remove_task", "siphon_get_status", "siphon_set_config"
-        }
+        tools = ToolNames
     };
 
     private const string Status401 = "401 Unauthorized";

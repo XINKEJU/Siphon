@@ -59,7 +59,6 @@ internal static class Program
                 case "torrents": await PrintJson("/torrents"); break;
                 case "torrent-info": await PrintJson($"/torrents/{RequireId(args[1..])}"); break;
                 case "torrent-select": await TorrentSelect(args[1..]); break;
-                case "torrent-rename": await TorrentRename(args[1..]); break;
                 case "torrent-recheck": await TorrentRecheck(args[1..]); break;
                 case "torrent-seed": await TorrentSeed(args[1..]); break;
                 case "video-info": await VideoInfo(args[1..]); break;
@@ -121,7 +120,6 @@ internal static class Program
                                          [--dir PATH] [--conflict-policy POLICY]
               torrents | torrent-info <id>
               torrent-select <id> <index...>
-              torrent-rename <id> <index> <new-path>   (aria2 后端不支持时返回 upstream_failure)
               torrent-recheck <id>                       (按 aria2 check-integrity 触发重新校验)
               torrent-seed <id> [--seed-ratio N] [--seed-minutes N] [--upload-limit BYTES]
               video-info <url> [--quality auto|1080p|720p|480p|audio]
@@ -351,23 +349,6 @@ internal static class Program
         Console.WriteLine("ok");
     }
 
-    private static async Task TorrentRename(string[] args)
-    {
-        var id = RequireId(args);
-        if (args.Length < 3 || !int.TryParse(args[1], out var index))
-        {
-            throw new CliException(1, "use torrent-rename <id> <index> <new-path>");
-        }
-
-        await Post("/torrent/rename", new JsonObject
-        {
-            ["id"] = id,
-            ["index"] = index,
-            ["newPath"] = args[2]
-        });
-        Console.WriteLine("ok");
-    }
-
     private static async Task TorrentRecheck(string[] args)
     {
         var id = RequireId(args);
@@ -465,7 +446,7 @@ internal static class Program
             var found = node["found"]?.GetValue<bool>() ?? false;
             if (!found)
             {
-                Console.WriteLine($"{name}: not found ({node["error"]?.ToString() ?? "未安装"})");
+                Console.WriteLine($"{name}: not found ({node["error"]?.ToString() ?? L10n.T("未安装")})");
                 continue;
             }
 
@@ -483,14 +464,14 @@ internal static class Program
         var noClickNLoad = args.Contains("--no-click-n-load");
 
         var manager = new DownloadManager();
-        Console.WriteLine($"Siphon headless · 数据目录 {SiphonPaths.Root}");
+        Console.WriteLine(L10n.T("Siphon headless · 数据目录 {0}", SiphonPaths.Root));
         try
         {
             manager.Initialize();
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"引擎初始化失败：{ex.Message}");
+            Console.Error.WriteLine(L10n.T("引擎初始化失败：{0}", ex.Message));
             return 3;
         }
 
@@ -507,9 +488,9 @@ internal static class Program
             clickNLoad.Start();
         }
 
-        Console.WriteLine($"本地接口 127.0.0.1:{server.Port} · MCP{(!noMcp ? "" : " 已禁用")}"
+        Console.WriteLine(L10n.T("本地接口 127.0.0.1:{0} · MCP{1}", server.Port, !noMcp ? "" : L10n.T(" 已禁用"))
                           + (clickNLoad is not null ? " · Click'n'Load 9666" : ""));
-        Console.WriteLine("Ctrl+C 退出（任务状态自动保存）。");
+        Console.WriteLine(L10n.T("Ctrl+C 退出（任务状态自动保存）。"));
 
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Console.CancelKeyPress += (_, e) =>
@@ -519,7 +500,7 @@ internal static class Program
         };
 
         await exit.Task.ConfigureAwait(false);
-        Console.WriteLine("正在退出…");
+        Console.WriteLine(L10n.T("正在退出…"));
         await manager.DisposeAsync().ConfigureAwait(false);
         clickNLoad?.Dispose();
         return 0;
@@ -570,7 +551,7 @@ internal static class Program
                 Console.WriteLine($"{service.Name,-24} {service.Description}");
             }
 
-            Console.WriteLine($"共 {FeatureRegistry.All.Count} 项功能");
+            Console.WriteLine(L10n.T("共 {0} 项功能", FeatureRegistry.All.Count));
             return;
         }
 
@@ -626,7 +607,7 @@ internal static class Program
             var separator = item.IndexOf('=');
             if (separator <= 0)
             {
-                throw new CliException(1, $"invalid argument: {item}（应使用 key=value 或 JSON 对象）");
+                throw new CliException(1, L10n.T("invalid argument: {0}（应使用 key=value 或 JSON 对象）", item));
             }
 
             var key = item[..separator];

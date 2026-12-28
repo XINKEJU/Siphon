@@ -146,13 +146,13 @@ RenameTorrentFileAsync、界面提示串；命令数 30 → 29，README 与 PORT
 
 ## 7. 完成判据
 
-- [ ] `dotnet build` 0 警告 0 错误
-- [ ] §3 的两条 `Select-String` 均无输出
-- [ ] CLI `torrent-rename` 退出码 1；REST `POST /torrent/rename` 返回 404
-- [ ] `torrents / torrent-info / torrent-select / torrent-recheck / torrent-seed` 仍可用
-- [ ] README 四处 + `PORTING-AUDIT.md` D10 已改，命令数写作 29
-- [ ] 自动化契约已确认无 rename 残留（`SELECT` 两条 `Automation.cs` / `McpServer.cs`）
-- [ ] `git diff` 中没有与 rename 无关的顺手改动
+- [x] `dotnet build` 0 警告 0 错误（2026-12-28 审查修复后复核）
+- [x] §3 的两条 `Select-String` 均无输出（业务源码）
+- [x] CLI `torrent-rename` 退出码 1；REST `POST /torrent/rename` 返回 404
+- [x] `torrents / torrent-info / torrent-select / torrent-recheck / torrent-seed` 仍可用
+- [x] README 四处 + `PORTING-AUDIT.md` D10 已改，命令数写作 29
+- [x] 自动化契约已确认无 rename 残留（`SELECT` 两条 `Automation.cs` / `McpServer.cs`）
+- [x] `git diff` 中没有与 rename 无关的顺手改动
 
 ## 8. 追加（2026-12-13）：更新检查把分支 tag 当成新版本
 

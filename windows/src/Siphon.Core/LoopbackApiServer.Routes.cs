@@ -25,6 +25,13 @@ public sealed partial class LoopbackApiServer : IDisposable{
             return ("401 Unauthorized", Error("unauthorized", "missing or invalid token"));
         }
 
+        // aria2 JSON-RPC 2.0 兼容面（shared/contracts/aria2-rpc.v1.md）：
+        // 与 REST 共用回环端口和 Bearer token，幂等由 JSON-RPC id 保证，不走 idempotency 层。
+        if (request.Method == "POST" && request.Path is "/jsonrpc" or "/aria2")
+        {
+            return ("200 OK", Aria2Compat.Dispatch(request.Body, _manager));
+        }
+
         var idempotencyKey = GetIdempotencyKey(request);
         if (idempotencyKey is { Length: > 200 })
         {
@@ -32,21 +39,18 @@ public sealed partial class LoopbackApiServer : IDisposable{
         }
 
         var fingerprint = idempotencyKey is null ? null : Fingerprint(request);
-        if (idempotencyKey is not null && fingerprint is not null &&
-            _idempotency.TryGetValue(idempotencyKey, out var cached))
+        if (idempotencyKey is not null && fingerprint is not null)
         {
-            if (cached.Expires <= DateTimeOffset.UtcNow)
-            {
-                _idempotency.TryRemove(idempotencyKey, out _);
-            }
-            else if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+            var (kind, status, body) = _idempotency.Lookup(idempotencyKey, fingerprint);
+            if (kind == "Conflict")
             {
                 return ("409 Conflict", Error("idempotency_conflict",
-                    "Idempotency-Key was already used with a different request"));
+                    "Idempotency key already used with a different request"));
             }
-            else
+
+            if (kind == "Hit")
             {
-                return (cached.Status, cached.Body);
+                return (status!, body!);
             }
         }
 
@@ -86,27 +90,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
 
         if (method == "GET" && path == "/schema")
         {
-            var schema = new
-            {
-                ok = true,
-                version = 1,
-                schema = new
-                {
-                    name = "Siphon local API",
-                    states = new[] { "queued", "downloading", "stopped", "complete", "error" },
-                    endpoints = new[]
-                    {
-                        "GET /ping", "GET /tasks", "GET /tasks/{id}", "POST /add",
-                        "POST /pause", "POST /resume", "POST /remove",
-                        "POST /pause-all", "POST /resume-all", "POST /remove-completed",
-                        "GET /config", "POST /config", "GET /queues", "POST /queue",
-                        "POST /priority", "GET /recent", "POST /browser/add", "POST /act",
-                        "GET /automation", "POST /webhook/test", "GET /events",
-                        "GET /features", "POST /feature/{name}"
-                    }
-                }
-            };
-            return Ok((object)schema);
+            return ("200 OK", AutomationSchema.Document().ToJsonString());
         }
 
         if (method == "GET" && path == "/features")
@@ -252,29 +236,6 @@ public sealed partial class LoopbackApiServer : IDisposable{
             return Ok(new { ok = true, count = indexes.Count });
         }
 
-        if (method == "POST" && path == "/torrent/rename")
-        {
-            var json = ParseBody(request.Body);
-            if (!Guid.TryParse(GetString(json, "id"), out var id) ||
-                json["index"] is null || !int.TryParse(json["index"]!.ToJsonString(), out var index) ||
-                string.IsNullOrWhiteSpace(GetString(json, "newPath")))
-            {
-                throw new ArgumentException("missing id, index or newPath");
-            }
-
-            try
-            {
-                await _manager.RenameTorrentFileAsync(id, index, GetString(json, "newPath")!,
-                    cancellationToken).ConfigureAwait(false);
-                return Ok(new { ok = true });
-            }
-            catch (NotSupportedException ex)
-            {
-                // 与 macOS RESTRouter 一致：后端不支持映射为 upstream_failure。
-                return ("502 Bad Gateway", Error("upstream_failure", ex.Message));
-            }
-        }
-
         if (method == "POST" && path == "/torrent/recheck")
         {
             var json = ParseBody(request.Body);
@@ -384,18 +345,18 @@ public sealed partial class LoopbackApiServer : IDisposable{
                     : video.Why is not null && video.Why.Contains("drm", StringComparison.OrdinalIgnoreCase)
                         ? "drm"
                         : "unresolved";
-                return ("400 Bad Request", BrowserVideoFailure(why, video.Why ?? "视频页中没有可下载的媒体"));
+                return ("400 Bad Request", BrowserVideoFailure(why, video.Why ?? L10n.T("视频页中没有可下载的媒体")));
             }
 
             if (IsSiteExcluded(candidate))
             {
-                return ("403 Forbidden", BrowserVideoFailure("site_excluded", "该站点已被用户规则排除接管"));
+                return ("403 Forbidden", BrowserVideoFailure("site_excluded", L10n.T("该站点已被用户规则排除接管")));
             }
 
             var task = _manager.Add(candidate, new AddOptions
             {
                 Headers = headers,
-                Note = "浏览器视频按钮",
+                Note = L10n.T("浏览器视频按钮"),
                 Priority = 1,
                 Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
             });
@@ -487,7 +448,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
             // D6：excludedSites 规则真实参与接管判断——命中排除站点直接拒绝。
             if (IsSiteExcluded(url))
             {
-                return ("403 Forbidden", Error("site_excluded", "该站点已被用户规则排除接管（excludedSites）"));
+                return ("403 Forbidden", Error("site_excluded", L10n.T("该站点已被用户规则排除接管（excludedSites）")));
             }
             var task = _manager.Add(url, options);
             return Ok(new { ok = true, id = task.Id.ToString() });
@@ -498,8 +459,7 @@ public sealed partial class LoopbackApiServer : IDisposable{
             var json = ParseBody(request.Body);
             var act = GetString(json, "act") ?? "";
             var ids = ReadIds(json);
-            var supported = act is "pause" or "resume" or "start" or "remove" or "delete"
-                or "start_queue" or "stop_queue" or "pause_all" or "resume_all" or "remove_completed";
+            var supported = AutomationSchema.KnownActs.Contains(act);
 
             if (!supported)
             {
@@ -653,12 +613,16 @@ public sealed partial class LoopbackApiServer : IDisposable{
 
             // 回归脚本要能改代理 / 绑定 / DNS / 队列层级与策略——这些值此前只能通过设置页写入，
             // /config 读得到却写不进去，导致自动化无法覆盖 G01/G05/G06/G07。
-            if (json["proxyMode"] is not null || json["proxyUrl"] is not null || json["proxyBypass"] is not null)
+            if (json["proxyMode"] is not null || json["proxyUrl"] is not null ||
+                json["proxyBypass"] is not null || json["proxyPacUrl"] is not null)
             {
                 _manager.SetProxy(
                     GetString(json, "proxyMode") ?? _manager.Config.ProxyMode,
                     GetString(json, "proxyUrl") ?? _manager.Config.ProxyUrl,
-                    GetString(json, "proxyBypass") ?? _manager.Config.ProxyBypass);
+                    GetString(json, "proxyBypass") ?? _manager.Config.ProxyBypass,
+                    json["proxyPacUrl"] is null
+                        ? _manager.Config.ProxyPacUrl
+                        : GetString(json, "proxyPacUrl"));
             }
 
             if (json["outboundInterface"] is not null &&

@@ -109,9 +109,10 @@ public sealed partial class LoopbackApiServer : IDisposable{
 
         return -1;
     }
+    /// <summary>契约：所有返回 ok 的 REST POST 都支持 Idempotency-Key；GET 与非 POST 忽略。</summary>
     private static string? GetIdempotencyKey(HttpRequest request)
     {
-        if (request.Method != "POST" || request.Path is not ("/add" or "/browser/add"))
+        if (request.Method != "POST")
         {
             return null;
         }
@@ -122,25 +123,29 @@ public sealed partial class LoopbackApiServer : IDisposable{
             : null;
     }
     private static string Fingerprint(HttpRequest request)
-        => Convert.ToHexString(SHA256.HashData(
-            Encoding.UTF8.GetBytes(request.Path + "\n" + Convert.ToBase64String(request.Body))));
+        => IdempotencyStore.Fingerprint(request.Method, request.Path, request.Body);
     private void StoreIdempotency(string key, string fingerprint, (string Status, string Body) result)
     {
-        _idempotency[key] = new IdempotencyEntry(
-            fingerprint, result.Status, result.Body,
-            DateTimeOffset.UtcNow.AddMinutes(IdempotencyTtlMinutes));
-
-        if (_idempotency.Count <= IdempotencyMaxEntries)
+        // 失败应答（ok:false）不缓存，客户端修正请求后可用同一 key 重试。
+        if (!result.Status.StartsWith("2", StringComparison.Ordinal))
         {
             return;
         }
 
-        foreach (var old in _idempotency
-                     .OrderBy(pair => pair.Value.Expires)
-                     .Take(_idempotency.Count - IdempotencyMaxEntries))
+        try
         {
-            _idempotency.TryRemove(old.Key, out _);
+            if (JsonNode.Parse(result.Body) is JsonObject obj &&
+                obj["ok"]?.GetValue<bool>() == false)
+            {
+                return;
+            }
         }
+        catch
+        {
+            return;
+        }
+
+        _idempotency.Record(key, fingerprint, result.Status, result.Body);
     }
     private async Task HandleEventsAsync(NetworkStream stream, CancellationToken cancellationToken)
     {

@@ -31,27 +31,27 @@ public sealed record SystemProxyInfo(
         {
             if (Error is not null)
             {
-                return $"探测失败：{Error}";
+                return L10n.T("探测失败：{0}", Error);
             }
 
             if (!Enabled)
             {
-                return "系统未启用代理（直连）";
+                return L10n.T("系统未启用代理（直连）");
             }
 
             if (!string.IsNullOrWhiteSpace(AutoConfigUrl))
             {
-                return $"PAC 脚本：{AutoConfigUrl}";
+                return L10n.T("PAC 脚本：{0}", AutoConfigUrl);
             }
 
             if (AutoDetect)
             {
-                return "自动检测（WPAD）已启用";
+                return L10n.T("自动检测（WPAD）已启用");
             }
 
             return HasStatic
-                ? $"静态代理：{ProxyServer}" + (string.IsNullOrWhiteSpace(Bypass) ? "" : $"；绕过：{Bypass}")
-                : "系统代理已启用但没有代理服务器";
+                ? L10n.T("静态代理：{0}", ProxyServer) + (string.IsNullOrWhiteSpace(Bypass) ? "" : L10n.T("；绕过：{0}", Bypass))
+                : L10n.T("系统代理已启用但没有代理服务器");
         }
     }
 }
@@ -155,7 +155,7 @@ public static class SystemProxy
             }
 
             var error = Marshal.GetLastWin32Error();
-            return SystemProxyInfo.None with { Source = "winhttp", Error = $"WinHttpGetIEProxyConfigForCurrentUser 失败（{error}）" };
+            return SystemProxyInfo.None with { Source = "winhttp", Error = L10n.T("WinHttpGetIEProxyConfigForCurrentUser 失败（{0}）", error) };
         }
         catch (DllNotFoundException ex)
         {
@@ -428,7 +428,7 @@ public static class SystemProxy
         catch (TimeoutException)
         {
             return new SystemProxyProbe(null, "direct", "timeout", bypass,
-                $"系统代理求值超过 {timeout.TotalSeconds:0} 秒，本次按直连处理");
+                L10n.T("系统代理求值超过 {0:0} 秒，本次按直连处理", timeout.TotalSeconds));
         }
         catch (Exception ex)
         {
@@ -442,7 +442,7 @@ public static class SystemProxy
         if (session == IntPtr.Zero)
         {
             return new SystemProxyProbe(null, "direct", "error", bypass,
-                $"WinHttpOpen 失败（{Marshal.GetLastWin32Error()}）");
+                L10n.T("WinHttpOpen 失败（{0}）", Marshal.GetLastWin32Error()));
         }
 
         var pacPtr = IntPtr.Zero;
@@ -471,7 +471,7 @@ public static class SystemProxy
             if (!WinHttpGetProxyForUrl(session, url, ref options, ref proxyInfo))
             {
                 return new SystemProxyProbe(null, "direct", "pac-error", bypass,
-                    $"WinHttpGetProxyForUrl 失败（{Marshal.GetLastWin32Error()}）");
+                    L10n.T("WinHttpGetProxyForUrl 失败（{0}）", Marshal.GetLastWin32Error()));
             }
 
             try
@@ -505,7 +505,7 @@ public static class SystemProxy
 
                 var normalized = NormalizeProxyUrl(kind == "socks" ? "socks5://" + address : "http://" + address);
                 return normalized is null
-                    ? new SystemProxyProbe(null, "direct", "pac-invalid", returnedBypass ?? bypass, $"无法识别的 PAC 结果：{first}")
+                    ? new SystemProxyProbe(null, "direct", "pac-invalid", returnedBypass ?? bypass, L10n.T("无法识别的 PAC 结果：{0}", first))
                     : new SystemProxyProbe(normalized, kind, info.AutoConfigUrl is null ? "wpad" : "pac",
                         returnedBypass ?? bypass);
             }
@@ -600,7 +600,7 @@ public static class SystemProxy
 public sealed class SystemProxyFeatureService : IFeatureService
 {
     public string Name => "system-proxy";
-    public string Description => "探测 Windows 系统代理（注册表 / PAC / WPAD），或按 URL 求值出实际代理";
+    public string Description => L10n.T("探测 Windows 系统代理（注册表 / PAC / WPAD），或按 URL 求值出实际代理");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -625,7 +625,7 @@ public sealed class SystemProxyFeatureService : IFeatureService
                     var url = FeatureResult.String(args, "url");
                     if (string.IsNullOrWhiteSpace(url))
                     {
-                        return FeatureResult.Fail("resolve 需要 url 参数");
+                        return FeatureResult.Fail(L10n.T("resolve 需要 url 参数"));
                     }
 
                     var probe = await SystemProxy.ProbeAsync(url, FeatureResult.String(args, "bypass"),
@@ -656,7 +656,7 @@ public sealed class SystemProxyFeatureService : IFeatureService
                 }
 
                 default:
-                    return FeatureResult.Fail($"未知 action：{action}");
+                    return FeatureResult.Fail(L10n.T("未知 action：{0}", action));
             }
         }
         catch (Exception ex)

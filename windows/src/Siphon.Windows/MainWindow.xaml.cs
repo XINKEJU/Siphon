@@ -68,13 +68,15 @@ public sealed partial class MainWindow : Window
     private bool _suppressHeaderTap;
     private readonly List<(LaunchRequest Request, bool Initial)> _pendingRequests = new();
     private readonly Dictionary<Guid, DownloadState> _lastStates = new();
+    /// <summary>A4：Find Next 在可见任务中的上次命中索引。</summary>
+    private int _findNextIndex = -1;
     /// <summary>A8：最近一批完成任务的落盘路径；点击托盘气泡时在资源管理器中显示。</summary>
     private readonly List<string> _completedForReveal = new();
     /// <summary>14 列的逻辑列名，供列设置对话框使用。</summary>
     private static readonly string[] ColumnNames =
     {
-        "文件名", "队列", "大小", "状态", "剩余时间", "传输速率", "上次尝试",
-        "描述", "添加时间", "来源", "连接", "分享率", "上传速率", "保存到"
+        L10n.T("文件名"), L10n.T("队列"), L10n.T("大小"), L10n.T("状态"), L10n.T("剩余时间"), L10n.T("传输速率"), L10n.T("上次尝试"),
+        L10n.T("描述"), L10n.T("添加时间"), L10n.T("来源"), L10n.T("连接"), L10n.T("分享率"), L10n.T("上传速率"), L10n.T("保存到")
     };
     private readonly Dictionary<Guid, TaskProgressWindow> _progressWindows = new();
     /// <summary>断网时被自动暂停的任务，恢复联网后逐个继续（C14）。</summary>
@@ -184,7 +186,7 @@ public sealed partial class MainWindow : Window
         _hotkey.Pressed += _ => DispatcherQueue.TryEnqueue(BringToFront);
         if (!_hotkey.Register(config.GlobalHotkeyGesture, out var error))
         {
-            SiphonLog.Warn($"全局热键未启用：{error}");
+            SiphonLog.Warn(L10n.T("全局热键未启用：{0}", error));
             _hotkey.Dispose();
             _hotkey = null;
         }
@@ -354,7 +356,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"引擎初始化失败：{ex.Message}";
+            CommandHint.Text = L10n.T("引擎初始化失败：{0}", ex.Message);
             return;
         }
 
@@ -362,12 +364,12 @@ public sealed partial class MainWindow : Window
         {
             _server = new LoopbackApiServer(_manager);
             _server.Start();
-            UiWatchdog.Current?.SetIpcStatus($"本地接口 127.0.0.1:{_server.Port} 运行中");
-            CommandHint.Text = $"本地接口就绪 · 127.0.0.1:{_server.Port}";
+            UiWatchdog.Current?.SetIpcStatus(L10n.T("本地接口 127.0.0.1:{0} 运行中", _server.Port));
+            CommandHint.Text = L10n.T("本地接口就绪 · 127.0.0.1:{0}", _server.Port);
         }
         catch (Exception ex)
         {
-            CommandHint.Text = $"本地接口启动失败（端口 17801 可能被占用）：{ex.Message}";
+            CommandHint.Text = L10n.T("本地接口启动失败（端口 17801 可能被占用）：{0}", ex.Message);
         }
 
         try
@@ -377,7 +379,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("MCP Server 启动失败（端口 17802 可能被占用）", ex);
+            SiphonLog.Exception(L10n.T("MCP Server 启动失败（端口 17802 可能被占用）"), ex);
         }
 
         if (_manager.Config.ClickNLoadEnabled)
@@ -389,7 +391,7 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SiphonLog.Exception("Click'n'Load 启动失败（端口 9666 可能被占用）", ex);
+                SiphonLog.Exception(L10n.T("Click'n'Load 启动失败（端口 9666 可能被占用）"), ex);
             }
         }
 
@@ -406,7 +408,7 @@ public sealed partial class MainWindow : Window
         // 窗口级快捷键也才走得到加速器（焦点不在 XAML 树内时加速器不触发）。
         TaskList.Focus(FocusState.Programmatic);
 
-        StatusEngine.Text = $"Siphon {UpdateChecker.CurrentVersion} · 本机引擎";
+        StatusEngine.Text = L10n.T("Siphon {0} · 本机引擎", UpdateChecker.CurrentVersion);
         StartSpeedGraph();
     }
     private void Manager_Changed(object? sender, EventArgs e)
@@ -579,8 +581,8 @@ public sealed partial class MainWindow : Window
                 if (_networkPaused.Count > 0)
                 {
                     _manager.PauseAll();
-                    CommandHint.Text = $"网络已断开：已自动暂停 {_networkPaused.Count} 个任务";
-                    SiphonLog.Warn($"网络断开，自动暂停 {_networkPaused.Count} 个任务");
+                    CommandHint.Text = L10n.T("网络已断开：已自动暂停 {0} 个任务", _networkPaused.Count);
+                    SiphonLog.Warn(L10n.T("网络断开，自动暂停 {0} 个任务", _networkPaused.Count));
                 }
 
                 return;
@@ -594,7 +596,7 @@ public sealed partial class MainWindow : Window
             _networkOffline = false;
             if (_networkPaused.Count == 0)
             {
-                CommandHint.Text = "网络已恢复";
+                CommandHint.Text = L10n.T("网络已恢复");
                 return;
             }
 
@@ -606,8 +608,8 @@ public sealed partial class MainWindow : Window
             }
 
             _networkPaused.Clear();
-            CommandHint.Text = $"网络已恢复：继续 {resumed} 个任务";
-            SiphonLog.Info($"网络恢复，继续 {resumed} 个任务");
+            CommandHint.Text = L10n.T("网络已恢复：继续 {0} 个任务", resumed);
+            SiphonLog.Info(L10n.T("网络恢复，继续 {0} 个任务", resumed));
         });
     }
     private void EnsureClipboardMonitor(bool enabled)
@@ -651,14 +653,14 @@ public sealed partial class MainWindow : Window
 
         if (_manager.Config.ClipboardAutoAdd)
         {
-            AddLinks(links, "剪贴板自动添加");
+            AddLinks(links, L10n.T("剪贴板自动添加"));
         }
         else
         {
-            _tray?.ShowNotification("Siphon 剪贴板",
+            _tray?.ShowNotification(L10n.T("Siphon 剪贴板"),
                 links.Count == 1
-                    ? "剪贴板发现 1 个可下载链接，可用 Link Grabber 导入"
-                    : $"剪贴板发现 {links.Count} 个可下载链接，可用 Link Grabber 导入");
+                    ? L10n.T("剪贴板发现 1 个可下载链接，可用 Link Grabber 导入")
+                    : L10n.T("剪贴板发现 {0} 个可下载链接，可用 Link Grabber 导入", links.Count));
         }
     }
     private async Task ShowMessageAsync(string title, string message)
@@ -667,7 +669,7 @@ public sealed partial class MainWindow : Window
         {
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-            CloseButtonText = "知道了",
+            CloseButtonText = L10n.T("知道了"),
             XamlRoot = RootLayout.XamlRoot
         };
 

@@ -81,14 +81,14 @@ public sealed class MirrorFailoverEngine : IDownloadEngine
                 {
                     await _inner.RunAsync(task, progress, cts.Token).ConfigureAwait(false);
                     watch.Stop();
-                    SiphonLog.Info($"镜像下载成功：{url}（第 {index + 1}/{candidates.Count} 个候选，{watch.Elapsed.TotalSeconds:0.0}s）");
+                    SiphonLog.Info(L10n.T("镜像下载成功：{0}（第 {1}/{2} 个候选，{3:0.0}s）", url, index + 1, candidates.Count, watch.Elapsed.TotalSeconds));
                     return;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     watch.Stop();
-                    failures.Add($"超时 {timeoutSeconds}s：{url}");
-                    last = new TimeoutException($"镜像 {url} 在 {timeoutSeconds}s 内未完成");
+                    failures.Add(L10n.T("超时 {0}s：{1}", timeoutSeconds, url));
+                    last = new TimeoutException(L10n.T("镜像 {0} 在 {1}s 内未完成", url, timeoutSeconds));
                 }
                 catch (Exception ex)
                 {
@@ -108,6 +108,6 @@ public sealed class MirrorFailoverEngine : IDownloadEngine
         }
 
         throw new InvalidOperationException(
-            $"全部 {candidates.Count} 个镜像均失败。{string.Join("；", failures)}", last);
+            L10n.T("全部 {0} 个镜像均失败。{1}", candidates.Count, string.Join("；", failures)), last);
     }
 }

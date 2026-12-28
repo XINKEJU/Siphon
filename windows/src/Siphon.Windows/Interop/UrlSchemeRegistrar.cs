@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using Siphon.Core;
 
 namespace Siphon.Windows.Interop;
 
@@ -44,9 +45,9 @@ internal static class UrlSchemeRegistrar
             }
 
             EnsureSiphonScheme(executable);
-            EnsureProgId("Siphon.Url", "Siphon 下载链接", executable, isUrlProtocol: true);
-            EnsureProgId("Siphon.Torrent", "Siphon 种子", executable, isUrlProtocol: false);
-            EnsureProgId("Siphon.Metalink", "Siphon 元链接", executable, isUrlProtocol: false);
+            EnsureProgId("Siphon.Url", L10n.T("Siphon 下载链接"), executable, isUrlProtocol: true);
+            EnsureProgId("Siphon.Torrent", L10n.T("Siphon 种子"), executable, isUrlProtocol: false);
+            EnsureProgId("Siphon.Metalink", L10n.T("Siphon 元链接"), executable, isUrlProtocol: false);
 
             EnsureCapabilities(executable);
             EnsureMagnetHandler(executable);
@@ -114,7 +115,7 @@ internal static class UrlSchemeRegistrar
         }
 
         capabilities.SetValue("ApplicationName", "Siphon");
-        capabilities.SetValue("ApplicationDescription", "Siphon 下载管理器");
+        capabilities.SetValue("ApplicationDescription", L10n.T("Siphon 下载管理器"));
         capabilities.SetValue("ApplicationIcon", $"\"{executable}\",0");
 
         using (var urls = capabilities.CreateSubKey("URLAssociations"))
@@ -209,7 +210,7 @@ internal static class UrlSchemeRegistrar
             return;
         }
 
-        verb.SetValue(null, "用 Siphon 下载");
+        verb.SetValue(null, L10n.T("用 Siphon 下载"));
         using var icon = verb.CreateSubKey("Icon");
         icon?.SetValue(null, $"\"{executable}\",0");
         using var command = verb.CreateSubKey("command");
@@ -243,7 +244,7 @@ internal static class UrlSchemeRegistrar
             shortcut.TargetPath = executable;
             shortcut.WorkingDirectory = Path.GetDirectoryName(executable) ?? "";
             shortcut.IconLocation = executable + ",0";
-            shortcut.Description = "用 Siphon 下载";
+            shortcut.Description = L10n.T("用 Siphon 下载");
             shortcut.Save();
         }
         catch

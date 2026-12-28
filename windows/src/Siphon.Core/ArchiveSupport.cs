@@ -65,28 +65,28 @@ public sealed class ArchiveManager
             count++;
             if (count > MaxEntryCount)
             {
-                return $"归档条目数超过 {MaxEntryCount} 上限";
+                return L10n.T("归档条目数超过 {0} 上限", MaxEntryCount);
             }
 
             var name = raw.Replace('\\', '/');
             if (string.IsNullOrEmpty(name) || name.StartsWith('/'))
             {
-                return $"归档包含绝对路径条目：{Truncate(raw)}";
+                return L10n.T("归档包含绝对路径条目：{0}", Truncate(raw));
             }
 
             if (name.Any(c => c < 0x20 || c == 0x7F))
             {
-                return "归档条目包含控制字符";
+                return L10n.T("归档条目包含控制字符");
             }
 
             if (name.Split('/').Any(part => part == ".."))
             {
-                return $"归档包含路径穿越条目：{Truncate(raw)}";
+                return L10n.T("归档包含路径穿越条目：{0}", Truncate(raw));
             }
 
             if (name.Length >= 2 && name[1] == ':')
             {
-                return $"归档包含盘符路径：{Truncate(raw)}";
+                return L10n.T("归档包含盘符路径：{0}", Truncate(raw));
             }
         }
 
@@ -107,7 +107,7 @@ public sealed class ArchiveManager
         if (!string.Equals(combined, root, StringComparison.OrdinalIgnoreCase) &&
             !combined.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArchiveSecurityException($"归档条目越界：{entryName}");
+            throw new ArchiveSecurityException(L10n.T("归档条目越界：{0}", entryName));
         }
 
         return combined;
@@ -127,7 +127,7 @@ public sealed class ArchiveManager
             case ArchiveKind.Rar:
                 return ParseSevenListings(await SevenListAsync(path, password, ct).ConfigureAwait(false));
             default:
-                throw new NotSupportedException($"不支持的归档格式：{Path.GetFileName(path)}");
+                throw new NotSupportedException(L10n.T("不支持的归档格式：{0}", Path.GetFileName(path)));
         }
     }
 
@@ -141,7 +141,7 @@ public sealed class ArchiveManager
         var kind = KindOf(path);
         if (kind == ArchiveKind.Unknown)
         {
-            throw new NotSupportedException($"不支持的归档格式：{Path.GetFileName(path)}");
+            throw new NotSupportedException(L10n.T("不支持的归档格式：{0}", Path.GetFileName(path)));
         }
 
         Directory.CreateDirectory(destination);
@@ -157,7 +157,7 @@ public sealed class ArchiveManager
             var reason = ValidateEntryNames(names);
             if (reason is not null)
             {
-                throw new InvalidDataException($"已拒绝解压：{reason}");
+                throw new InvalidDataException(L10n.T("已拒绝解压：{0}", reason));
             }
         }
 
@@ -219,7 +219,7 @@ public sealed class ArchiveManager
                 if (sevenErrors.Count == 0)
                 {
                     errors.Clear();
-                    passed.Add("7z 加密项校验通过");
+                    passed.Add(L10n.T("7z 加密项校验通过"));
                 }
             }
 
@@ -250,7 +250,7 @@ public sealed class ArchiveManager
             }
         }
 
-        throw new NotSupportedException($"不支持的归档格式：{Path.GetFileName(path)}");
+        throw new NotSupportedException(L10n.T("不支持的归档格式：{0}", Path.GetFileName(path)));
     }
 
     /// <summary>
@@ -261,7 +261,7 @@ public sealed class ArchiveManager
     {
         EnsureFile(path);
         var seven = Resolve7z()
-            ?? throw new InvalidOperationException("修复需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。");
+            ?? throw new InvalidOperationException(L10n.T("修复需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。"));
 
         var temp = Path.Combine(Path.GetTempPath(), "siphon-repair-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
@@ -317,7 +317,7 @@ public sealed class ArchiveManager
             var rebuildResult = await RunAsync(rebuild, ct).ConfigureAwait(false);
             if (rebuildResult.ExitCode != 0)
             {
-                throw new IOException($"重建归档失败：{rebuildResult.Output}");
+                throw new IOException(L10n.T("重建归档失败：{0}", rebuildResult.Output));
             }
 
             return (extractResult.Output + "\n" + rebuildResult.Output).Trim();
@@ -371,30 +371,30 @@ public sealed class ArchiveManager
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".mp4" or ".mkv" or ".avi" or ".mov" or ".wmv" or ".flv" or ".webm" or ".m4v" or ".ts" or ".m2ts")
         {
-            return "视频";
+            return L10n.T("视频");
         }
 
         if (extension is ".mp3" or ".flac" or ".wav" or ".aac" or ".ogg" or ".m4a" or ".wma" or ".opus")
         {
-            return "音频";
+            return L10n.T("音频");
         }
 
         if (extension is ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" or ".heic" or ".svg" or ".tif" or ".tiff")
         {
-            return "图片";
+            return L10n.T("图片");
         }
 
         if (extension is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".txt" or ".md" or ".rtf" or ".odt" or ".csv")
         {
-            return "文档";
+            return L10n.T("文档");
         }
 
         if (extension is ".zip" or ".rar" or ".7z" or ".tar" or ".gz" or ".bz2" or ".xz" or ".tgz" or ".tbz2" or ".txz" or ".iso")
         {
-            return "压缩包";
+            return L10n.T("压缩包");
         }
 
-        return "其它";
+        return L10n.T("其它");
     }
 
     /// <summary>设置页配置的 7z 路径（由 DownloadManager 从 config.SevenZipPath 同步）。</summary>
@@ -499,7 +499,7 @@ public sealed class ArchiveManager
             var reason = ValidateEntryNames(archive.Entries.Select(entry => entry.FullName));
             if (reason is not null)
             {
-                throw new ArchiveSecurityException($"已拒绝解压：{reason}");
+                throw new ArchiveSecurityException(L10n.T("已拒绝解压：{0}", reason));
             }
 
             foreach (var entry in archive.Entries)
@@ -578,7 +578,7 @@ public sealed class ArchiveManager
             var result = await RunAsync(psi, ct).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
-                throw new IOException($"tar 解压失败：{result.Output}");
+                throw new IOException(L10n.T("tar 解压失败：{0}", result.Output));
             }
 
             written.AddRange(EnumerateFiles(destination));
@@ -602,7 +602,7 @@ public sealed class ArchiveManager
         var reason = ValidateEntryNames(names);
         if (reason is not null)
         {
-            throw new ArchiveSecurityException($"已拒绝解压：{reason}");
+            throw new ArchiveSecurityException(L10n.T("已拒绝解压：{0}", reason));
         }
 
         // 第二遍（重新打开流）执行落盘。
@@ -622,7 +622,7 @@ public sealed class ArchiveManager
 
                     if (entry.EntryType != TarEntryType.RegularFile)
                     {
-                        throw new ArchiveSecurityException($"已拒绝解压：归档包含特殊条目 {entry.Name}");
+                        throw new ArchiveSecurityException(L10n.T("已拒绝解压：归档包含特殊条目 {0}", entry.Name));
                     }
 
                     var target = SafeDestination(destination, entry.Name);
@@ -680,7 +680,7 @@ public sealed class ArchiveManager
     private static async Task<IReadOnlyList<string>> SevenListAsync(string path, string? password, CancellationToken ct)
     {
         var seven = Resolve7z()
-            ?? throw new InvalidOperationException("列出 7z/rar 归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。");
+            ?? throw new InvalidOperationException(L10n.T("列出 7z/rar 归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。"));
         var psi = new ProcessStartInfo(seven)
         {
             UseShellExecute = false,
@@ -700,7 +700,7 @@ public sealed class ArchiveManager
         var result = await RunAsync(psi, ct).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            throw new IOException($"读取归档目录失败：{result.Output}");
+            throw new IOException(L10n.T("读取归档目录失败：{0}", result.Output));
         }
 
         return result.Output.Split('\n');
@@ -742,7 +742,7 @@ public sealed class ArchiveManager
     private static async Task SevenExtractAsync(string path, string destination, string? password, string mode, CancellationToken ct)
     {
         var seven = Resolve7z()
-            ?? throw new InvalidOperationException("解压 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。");
+            ?? throw new InvalidOperationException(L10n.T("解压 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。"));
         var psi = new ProcessStartInfo(seven)
         {
             UseShellExecute = false,
@@ -762,14 +762,14 @@ public sealed class ArchiveManager
         var result = await RunAsync(psi, ct).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            throw new IOException($"7z 解压失败：{result.Output}");
+            throw new IOException(L10n.T("7z 解压失败：{0}", result.Output));
         }
     }
 
     private static async Task<IReadOnlyList<string>> SevenTestAsync(string path, string? password, CancellationToken ct)
     {
         var seven = Resolve7z()
-            ?? throw new InvalidOperationException("测试 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。");
+            ?? throw new InvalidOperationException(L10n.T("测试 7z/rar 或加密归档需要 7z（7z.exe / 7za / 7z），但本机未找到；请安装后加入 PATH。"));
         var psi = new ProcessStartInfo(seven)
         {
             UseShellExecute = false,
@@ -788,7 +788,7 @@ public sealed class ArchiveManager
         var result = await RunAsync(psi, ct).ConfigureAwait(false);
         return result.ExitCode == 0
             ? Array.Empty<string>()
-            : new[] { string.IsNullOrWhiteSpace(result.Output) ? $"7z t 退出码 {result.ExitCode}" : result.Output };
+            : new[] { string.IsNullOrWhiteSpace(result.Output) ? L10n.T("7z t 退出码 {0}", result.ExitCode) : result.Output };
     }
 
     private static async Task<(int ExitCode, string Output)> RunAsync(ProcessStartInfo psi, CancellationToken ct)
@@ -798,12 +798,12 @@ public sealed class ArchiveManager
         {
             if (!process.Start())
             {
-                throw new IOException($"无法启动外部工具：{psi.FileName}");
+                throw new IOException(L10n.T("无法启动外部工具：{0}", psi.FileName));
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            throw new IOException($"无法启动外部工具 {psi.FileName}：{ex.Message}");
+            throw new IOException(L10n.T("无法启动外部工具 {0}：{1}", psi.FileName, ex.Message));
         }
 
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -836,7 +836,7 @@ public sealed class ArchiveManager
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            throw new FileNotFoundException($"归档文件不存在：{path}");
+            throw new FileNotFoundException(L10n.T("归档文件不存在：{0}", path));
         }
     }
 }
@@ -885,7 +885,7 @@ public sealed class ArchiveEngine : IDownloadEngine
 public sealed class ArchiveListService : IFeatureService
 {
     public string Name => "archive-list";
-    public string Description => "列出 zip/tar/7z/rar 归档内的条目";
+    public string Description => L10n.T("列出 zip/tar/7z/rar 归档内的条目");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -918,7 +918,7 @@ public sealed class ArchiveListService : IFeatureService
 public sealed class ArchiveExtractService : IFeatureService
 {
     public string Name => "archive-extract";
-    public string Description => "解压归档（含 Zip Slip 防护）并返回落盘文件列表";
+    public string Description => L10n.T("解压归档（含 Zip Slip 防护）并返回落盘文件列表");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -927,7 +927,7 @@ public sealed class ArchiveExtractService : IFeatureService
         var password = args.TryGetPropertyValue("password", out var passwordNode) ? passwordNode?.GetValue<string>() : null;
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("path 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("path 与 dest 不能为空"));
         }
 
         try
@@ -951,7 +951,7 @@ public sealed class ArchiveExtractService : IFeatureService
 public sealed class ArchiveTestService : IFeatureService
 {
     public string Name => "archive-test";
-    public string Description => "逐项校验归档完整性（zip CRC / 7z t）";
+    public string Description => L10n.T("逐项校验归档完整性（zip CRC / 7z t）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -982,7 +982,7 @@ public sealed class ArchiveTestService : IFeatureService
 public sealed class ArchiveRepairService : IFeatureService
 {
     public string Name => "archive-repair";
-    public string Description => "用 7z 提取并重建损坏归档（无 7z 时明确失败）";
+    public string Description => L10n.T("用 7z 提取并重建损坏归档（无 7z 时明确失败）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -991,7 +991,7 @@ public sealed class ArchiveRepairService : IFeatureService
         var password = args.TryGetPropertyValue("password", out var passwordNode) ? passwordNode?.GetValue<string>() : null;
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(dest))
         {
-            return FeatureResult.Fail("path 与 dest 不能为空");
+            return FeatureResult.Fail(L10n.T("path 与 dest 不能为空"));
         }
 
         try
@@ -1009,7 +1009,7 @@ public sealed class ArchiveRepairService : IFeatureService
 public sealed class ArchiveClassifyService : IFeatureService
 {
     public string Name => "archive-classify";
-    public string Description => "按扩展名把文件归类到视频/音频/图片/文档/压缩包/其它目录";
+    public string Description => L10n.T("按扩展名把文件归类到视频/音频/图片/文档/压缩包/其它目录");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -1017,7 +1017,7 @@ public sealed class ArchiveClassifyService : IFeatureService
         var destRoot = FeatureResult.String(args, "destRoot");
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(destRoot))
         {
-            return FeatureResult.Fail("path 与 destRoot 不能为空");
+            return FeatureResult.Fail(L10n.T("path 与 destRoot 不能为空"));
         }
 
         try

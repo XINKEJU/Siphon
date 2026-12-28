@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Siphon.Core;
 
 namespace Siphon.Windows.Interop;
 
@@ -110,9 +111,9 @@ internal sealed class TaskbarThumbBar : IDisposable
         {
             var buttons = new[]
             {
-                Button(CommandResumeAll, "ThumbPlay.ico", "继续全部", enabled: true),
-                Button(CommandPauseAll, "ThumbPause.ico", "暂停全部", enabled: true),
-                Button(CommandMini, "ThumbMini.ico", "下载小窗", enabled: true)
+                Button(CommandResumeAll, "ThumbPlay.ico", L10n.T("继续全部"), enabled: true),
+                Button(CommandPauseAll, "ThumbPause.ico", L10n.T("暂停全部"), enabled: true),
+                Button(CommandMini, "ThumbMini.ico", L10n.T("下载小窗"), enabled: true)
             };
 
             _taskbar.ThumbBarAddButtons(_hwnd, (uint)buttons.Length, buttons);
@@ -136,9 +137,9 @@ internal sealed class TaskbarThumbBar : IDisposable
         {
             var buttons = new[]
             {
-                Button(CommandResumeAll, "ThumbPlay.ico", "继续全部", canResumeAll),
-                Button(CommandPauseAll, "ThumbPause.ico", "暂停全部", canPauseAll),
-                Button(CommandMini, "ThumbMini.ico", "下载小窗", true)
+                Button(CommandResumeAll, "ThumbPlay.ico", L10n.T("继续全部"), canResumeAll),
+                Button(CommandPauseAll, "ThumbPause.ico", L10n.T("暂停全部"), canPauseAll),
+                Button(CommandMini, "ThumbMini.ico", L10n.T("下载小窗"), true)
             };
 
             _taskbar.ThumbBarUpdateButtons(_hwnd, (uint)buttons.Length, buttons);

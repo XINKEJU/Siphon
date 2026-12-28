@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 using Windows.Storage;
+using Siphon.Core;
 
 namespace Siphon.Windows;
 
@@ -34,7 +35,7 @@ public sealed partial class PreviewWindow : Window
     {
         _owner = owner;
         InitializeComponent();
-        Title = "Siphon 预览";
+        Title = L10n.T("Siphon 预览");
         ConfigureWindow();
     }
 
@@ -46,7 +47,7 @@ public sealed partial class PreviewWindow : Window
 
         if (Directory.Exists(path))
         {
-            ShowUnsupported("这是文件夹，无法在应用内预览。");
+            ShowUnsupported(L10n.T("这是文件夹，无法在应用内预览。"));
             Activate();
             return;
         }
@@ -67,7 +68,7 @@ public sealed partial class PreviewWindow : Window
             }
             catch (Exception ex)
             {
-                ShowUnsupported($"图片加载失败：{ex.Message}");
+                ShowUnsupported(L10n.T("图片加载失败：{0}", ex.Message));
             }
         }
         else if (TextExtensions.Contains(extension))
@@ -81,12 +82,12 @@ public sealed partial class PreviewWindow : Window
             }
             catch (Exception ex)
             {
-                ShowUnsupported($"文本读取失败：{ex.Message}");
+                ShowUnsupported(L10n.T("文本读取失败：{0}", ex.Message));
             }
         }
         else
         {
-            ShowUnsupported($"「{extension}」类型暂不支持应用内预览。可点击右上角“用默认应用打开”。");
+            ShowUnsupported(L10n.T("「{0}」类型暂不支持应用内预览。可点击右上角“用默认应用打开”。", extension));
         }
 
         Activate();
@@ -112,7 +113,7 @@ public sealed partial class PreviewWindow : Window
         var text = Encoding.UTF8.GetString(buffer, 0, read);
         if (stream.Length > MaxTextBytes)
         {
-            text += $"\n\n… 文件较大，仅显示前 {MaxTextBytes / 1024} KB。";
+            text += "\n\n" + L10n.T("… 文件较大，仅显示前 {0} KB。", MaxTextBytes / 1024);
         }
 
         return text;

@@ -98,7 +98,7 @@ public static class Md4
 public sealed class Ed2kMd4SelfTestService : IFeatureService
 {
     public string Name => "ed2k-md4-selftest";
-    public string Description => "运行 RFC 1320 MD4 标准向量自校验";
+    public string Description => L10n.T("运行 RFC 1320 MD4 标准向量自校验");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken) =>
         Task.FromResult(FeatureResult.Ok(result => result["pass"] = Md4.SelfTest()));

@@ -109,14 +109,8 @@ internal static class Program
         {
             case "ping":
             {
+                // 契约 §4：ping 属于控制/监控消息，不得启动应用；未运行时直接回报 not-running。
                 var ping = await RequestAsync(HttpMethod.Get, "/ping", null).ConfigureAwait(false);
-                if (ping.Status != 200)
-                {
-                    // 浏览器在应用尚未启动时也会探测：这里唤醒应用并重探，
-                    // 否则扩展弹窗一直显示「未连接」，用户以为网关坏了。
-                    StartAppIfNeeded();
-                    ping = await RequestAsync(HttpMethod.Get, "/ping", null).ConfigureAwait(false);
-                }
                 if (ping.Status != 200)
                 {
                     return NotRunning();
@@ -124,7 +118,7 @@ internal static class Program
 
                 if (CurrentToken() is null)
                 {
-                    return Failure("not-running", "未找到本地令牌文件，请在 Siphon 中开启本地控制接口");
+                    return Failure("not-running", L10n.T("未找到本地令牌文件，请在 Siphon 中开启本地控制接口"));
                 }
 
                 return new JsonObject { ["ok"] = true, ["app"] = "Siphon" };
@@ -150,6 +144,12 @@ internal static class Program
                 Copy(message, payload, "name");
                 Copy(message, payload, "headers");
                 Copy(message, payload, "checksum");
+                // native-messaging.v1.md §5：显式 type:"add" 白名单包含 mirrors（非空数组）。
+                if (message["mirrors"] is JsonArray mirrors && mirrors.Count > 0)
+                {
+                    payload["mirrors"] = mirrors.DeepClone();
+                }
+
                 var result = await HandoffCallAsync("/add", payload).ConfigureAwait(false);
                 return result.Ok
                     ? new JsonObject { ["ok"] = true }
@@ -160,10 +160,8 @@ internal static class Program
         // MDM 扩展不发送 type，靠键名区分消息类型。
         if (IsTrue(message["hello"]) || IsTrue(message["rules"]))
         {
-            // 服务Worker 常在系统尚未启动应用时醒来；hello 失败后扩展缓存不到
-            // 规则，shouldIntercept 一律放行，浏览器下载再也不会交给 Siphon。
-            // 与真正的下载移交一样，这里也要能唤醒应用。
-            var result = await HandoffCallAsync("/rules", message).ConfigureAwait(false);
+            // 契约 §4：hello/rules 为控制消息，不得启动应用；只读取已运行的本地服务。
+            var result = await AuthedAsync(HttpMethod.Post, "/rules", message).ConfigureAwait(false);
             return result.Ok ? result.Node ?? new JsonObject { ["ok"] = true } : Failure(result.Why, result.Error);
         }
 
@@ -245,7 +243,7 @@ internal static class Program
 
         if (response.Status == 0)
         {
-            return new ApiResult(0, false, "not-running", "Siphon 未运行或本地控制接口未开启", null);
+            return new ApiResult(0, false, "not-running", L10n.T("Siphon 未运行或本地控制接口未开启"), null);
         }
 
         // 应用会为非 2xx 附带细分 why（no-ytdlp / drm / unresolved / site_excluded），
@@ -255,7 +253,7 @@ internal static class Program
         var appWhy = response.Node?["why"]?.ToString() ?? "";
         if (response.Status is 401 or 403 && string.IsNullOrEmpty(appWhy))
         {
-            return new ApiResult(response.Status, false, "not-running", "本地令牌无效，请在 Siphon 中确认本地控制接口已开启",
+            return new ApiResult(response.Status, false, "not-running", L10n.T("本地令牌无效，请在 Siphon 中确认本地控制接口已开启"),
                 null);
         }
 
@@ -263,7 +261,7 @@ internal static class Program
         var why = ok ? "" : !string.IsNullOrEmpty(appWhy) ? appWhy
             : response.Status >= 500 ? "not-running" : "refused";
         var error = response.Node?["error"]?.ToString()
-                    ?? (ok ? "" : $"Siphon 返回 HTTP {response.Status}");
+                    ?? (ok ? "" : L10n.T("Siphon 返回 HTTP {0}", response.Status));
         return new ApiResult(response.Status, ok, why, error, response.Node);
     }
 
@@ -400,7 +398,7 @@ internal static class Program
     }
 
     private static JsonObject NotRunning()
-        => new() { ["ok"] = false, ["why"] = "not-running", ["error"] = "Siphon 未运行或本地控制接口未开启" };
+        => new() { ["ok"] = false, ["why"] = "not-running", ["error"] = L10n.T("Siphon 未运行或本地控制接口未开启") };
 
     private static JsonObject Failure(string why, string error)
         => new() { ["ok"] = false, ["why"] = why, ["error"] = error };

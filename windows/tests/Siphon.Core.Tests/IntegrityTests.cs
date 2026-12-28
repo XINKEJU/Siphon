@@ -54,7 +54,7 @@ public class ChecksumVerifierTests
         {
             File.WriteAllBytes(path, "abc"u8.ToArray());
             var wrong = new string('0', 64);
-            var ex = Assert.Throws<InvalidDataException>(
+            var ex = Assert.Throws<ChecksumMismatchException>(
                 () => ChecksumVerifier.VerifyAndDescribe($"sha256:{wrong}", path));
             Assert.Contains(Sha256OfAbc, ex.Message);
         }

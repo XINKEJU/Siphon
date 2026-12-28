@@ -143,7 +143,7 @@ public static class RssParser
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException("订阅源不是有效 XML：" + ex.Message);
+            throw new InvalidOperationException(L10n.T("订阅源不是有效 XML：") + ex.Message);
         }
 
         // RSS 2.0：channel/item。
@@ -322,13 +322,13 @@ public sealed class RssManager
             state.LastError = null;
             state.TotalAdded += accepted;
             SiphonLog.Info(accepted > 0
-                ? $"RSS「{state.Name}」新增 {accepted} 个任务（共 {fresh.Count} 条新条目）"
-                : $"RSS「{state.Name}」检查完成，无新匹配");
+                ? L10n.T("RSS「{0}」新增 {1} 个任务（共 {2} 条新条目）", state.Name, accepted, fresh.Count)
+                : L10n.T("RSS「{0}」检查完成，无新匹配", state.Name));
         }
         catch (Exception ex)
         {
             state.LastError = ex.Message;
-            SiphonLog.Warn($"RSS「{state.Name}」检查失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("RSS「{0}」检查失败：{1}", state.Name, ex.Message));
         }
 
         RssFeedStore.Save(feeds);
@@ -343,7 +343,7 @@ public sealed class RssService : IFeatureService
     public static Func<RssManager?> ManagerProvider { get; set; } = () => null;
 
     public string Name => "rss";
-    public string Description => "RSS 订阅规则：list/add/remove/set/check（标题正则 + 每次上限 + 子目录）";
+    public string Description => L10n.T("RSS 订阅规则：list/add/remove/set/check（标题正则 + 每次上限 + 子目录）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -381,7 +381,7 @@ public sealed class RssService : IFeatureService
                     var url = FeatureResult.String(args, "url");
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url))
                     {
-                        return FeatureResult.Fail("name 与 url 不能为空");
+                        return FeatureResult.Fail(L10n.T("name 与 url 不能为空"));
                     }
 
                     feeds.Add(new RssFeed
@@ -402,7 +402,7 @@ public sealed class RssService : IFeatureService
                         || string.Equals(feed.Name, id, StringComparison.Ordinal)) > 0;
                     if (!removed)
                     {
-                        return FeatureResult.Fail($"没有找到订阅源：{id}");
+                        return FeatureResult.Fail(L10n.T("没有找到订阅源：{0}", id));
                     }
 
                     RssFeedStore.Save(feeds);
@@ -415,7 +415,7 @@ public sealed class RssService : IFeatureService
                         || string.Equals(candidate.Name, id, StringComparison.Ordinal));
                     if (feed is null)
                     {
-                        return FeatureResult.Fail($"没有找到订阅源：{id}");
+                        return FeatureResult.Fail(L10n.T("没有找到订阅源：{0}", id));
                     }
 
                     if (args.ContainsKey("pattern"))
@@ -441,7 +441,7 @@ public sealed class RssService : IFeatureService
                     var manager = ManagerProvider();
                     if (manager is null)
                     {
-                        return FeatureResult.Fail("需要连接运行中的应用（rss 检查会真实入队）");
+                        return FeatureResult.Fail(L10n.T("需要连接运行中的应用（rss 检查会真实入队）"));
                     }
 
                     var added = await manager.CheckAllAsync(
@@ -449,7 +449,7 @@ public sealed class RssService : IFeatureService
                     return FeatureResult.Ok(node => node["added"] = added);
                 }
                 default:
-                    return FeatureResult.Fail($"未知 action：{action}（list / add / remove / set / check）");
+                    return FeatureResult.Fail(L10n.T("未知 action：{0}（list / add / remove / set / check）", action));
             }
         }
         catch (Exception ex)

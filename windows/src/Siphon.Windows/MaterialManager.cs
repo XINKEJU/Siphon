@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.ViewManagement;
+using Siphon.Core;
 
 namespace Siphon.Windows;
 
@@ -34,10 +35,10 @@ internal static class MaterialManager
 
     public static string DisplayName(string? material) => Normalize(material) switch
     {
-        "acrylic" => "亚克力（Acrylic）",
-        "glass" => "玻璃（近似 Liquid Glass）",
-        "solid" => "纯色（Solid）",
-        _ => "云母（Mica）"
+        "acrylic" => L10n.T("亚克力（Acrylic）"),
+        "glass" => L10n.T("玻璃（近似 Liquid Glass）"),
+        "solid" => L10n.T("纯色（Solid）"),
+        _ => L10n.T("云母（Mica）")
     };
 
     /// <summary>按配置应用材质；<paramref name="root"/> 用于挂高光叠层，可为空。</summary>

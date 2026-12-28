@@ -22,13 +22,13 @@ public sealed partial class TaskProgressWindow : Window
 
     private static readonly string[] OverviewLabels =
     {
-        "传输速率", "已下载", "总大小", "剩余时间", "引擎", "协议",
-        "队列", "优先级", "添加时间", "完成时间", "校验和", "连接 / 做种数"
+        L10n.T("传输速率"), L10n.T("已下载"), L10n.T("总大小"), L10n.T("剩余时间"), L10n.T("引擎"), L10n.T("协议"),
+        L10n.T("队列"), L10n.T("优先级"), L10n.T("添加时间"), L10n.T("完成时间"), L10n.T("校验和"), L10n.T("连接 / 做种数")
     };
 
     private static readonly string[] ConnectionLabels =
     {
-        "引擎", "协议", "主机", "当前连接 / 做种数", "附加请求头", "原始来源"
+        L10n.T("引擎"), L10n.T("协议"), L10n.T("主机"), L10n.T("当前连接 / 做种数"), L10n.T("附加请求头"), L10n.T("原始来源")
     };
 
     private readonly DownloadManager _manager;
@@ -41,13 +41,25 @@ public sealed partial class TaskProgressWindow : Window
     private DownloadTask? _current;
     private int _tick;
 
+    // B6：隐藏标签页 / 重显，至少保留一个。
+    private PivotItem[] _allTabs = Array.Empty<PivotItem>();
+    private readonly HashSet<int> _hiddenTabs = new();
+    private static string HiddenTabsPath => Path.Combine(SiphonPaths.Root, "hidden-tabs.json");
+
     public TaskProgressWindow(DownloadManager manager, Guid taskId, Window? owner = null)
     {
         _manager = manager;
         _taskId = taskId;
 
         InitializeComponent();
-        Title = "Siphon 任务进度";
+        _allTabs = new[]
+        {
+            TabOverview, TabSegments, TabFiles, TabSeed, TabConnections,
+            TabPeers, TabTrackers, TabPieces, TabEvents
+        };
+        LoadHiddenTabs();
+        ApplyTabVisibility();
+        Title = L10n.T("Siphon 任务进度");
         Siphon.Windows.Interop.WindowSizing.Apply(this, 740, 580, owner);
 
         BuildInfoRows(OverviewInfo, OverviewLabels, _overviewValues);
@@ -128,13 +140,13 @@ public sealed partial class TaskProgressWindow : Window
     {
         if (_current is null)
         {
-            SeedingHintText.Text = "请先选择一个任务。";
+            SeedingHintText.Text = L10n.T("请先选择一个任务。");
             return;
         }
 
         if (_current.Protocol is not ("torrent" or "bittorrent"))
         {
-            SeedingHintText.Text = "只有 BT 任务支持做种参数。";
+            SeedingHintText.Text = L10n.T("只有 BT 任务支持做种参数。");
             return;
         }
 
@@ -143,18 +155,18 @@ public sealed partial class TaskProgressWindow : Window
         long? upload = long.TryParse(UploadLimitBox.Text, out var u) ? u : null;
         if (ratio is null && minutes is null && upload is null)
         {
-            SeedingHintText.Text = "请至少填写一个参数。";
+            SeedingHintText.Text = L10n.T("请至少填写一个参数。");
             return;
         }
 
         try
         {
             await _manager.SetTorrentSeedingAsync(_current.Id, ratio, minutes, upload);
-            SeedingHintText.Text = "已按任务写入 aria2。";
+            SeedingHintText.Text = L10n.T("已按任务写入 aria2。");
         }
         catch (Exception ex)
         {
-            SeedingHintText.Text = "应用失败：" + ex.Message;
+            SeedingHintText.Text = L10n.T("应用失败：") + ex.Message;
         }
     }
 
@@ -162,14 +174,14 @@ public sealed partial class TaskProgressWindow : Window
     {
         public override string ToString() =>
             $"{Index}. {Path.GetFileName(FilePath)}（{TaskNaming.FormatBytes(Length)}）" +
-            (Selected ? " · 已选中" : "");
+            (Selected ? L10n.T(" · 已选中") : "");
     }
 
     private async void LoadFiles_Click(object sender, RoutedEventArgs e)
     {
         if (_current is null)
         {
-            FilesInfoText.Text = "请先选择一个任务。";
+            FilesInfoText.Text = L10n.T("请先选择一个任务。");
             return;
         }
 
@@ -188,12 +200,12 @@ public sealed partial class TaskProgressWindow : Window
             }
 
             FilesInfoText.Text = files.Count == 0
-                ? "aria2 中没有该任务的文件列表（任务可能尚未启动，或 GID 已失效）。"
-                : $"共 {files.Count} 个文件；勾选要保留下载的文件后点「应用所选」。";
+                ? L10n.T("aria2 中没有该任务的文件列表（任务可能尚未启动，或 GID 已失效）。")
+                : L10n.T("共 {0} 个文件；勾选要保留下载的文件后点「应用所选」。", files.Count);
         }
         catch (Exception ex)
         {
-            FilesInfoText.Text = "加载失败：" + ex.Message;
+            FilesInfoText.Text = L10n.T("加载失败：") + ex.Message;
         }
         finally
         {
@@ -205,7 +217,7 @@ public sealed partial class TaskProgressWindow : Window
     {
         if (_current is null)
         {
-            FilesInfoText.Text = "请先选择一个任务。";
+            FilesInfoText.Text = L10n.T("请先选择一个任务。");
             return;
         }
 
@@ -214,7 +226,7 @@ public sealed partial class TaskProgressWindow : Window
             .ToList();
         if (indexes.Count == 0)
         {
-            FilesInfoText.Text = "请先勾选至少一个文件。";
+            FilesInfoText.Text = L10n.T("请先勾选至少一个文件。");
             return;
         }
 
@@ -222,11 +234,11 @@ public sealed partial class TaskProgressWindow : Window
         try
         {
             await _manager.SelectTorrentFilesAsync(_current.Id, indexes);
-            FilesInfoText.Text = $"已应用：保留 {indexes.Count} 个文件的下载。";
+            FilesInfoText.Text = L10n.T("已应用：保留 {0} 个文件的下载。", indexes.Count);
         }
         catch (Exception ex)
         {
-            FilesInfoText.Text = "应用失败：" + ex.Message;
+            FilesInfoText.Text = L10n.T("应用失败：") + ex.Message;
         }
         finally
         {
@@ -320,15 +332,15 @@ public sealed partial class TaskProgressWindow : Window
                     PeersList.Items.Add(new PeerRow(
                         peerAddress,
                         peer["client"]?.ToString() ?? "",
-                        PeerGeoStore.CachedCountry(ip) is { Length: > 0 } country ? country : "未知",
+                        PeerGeoStore.CachedCountry(ip) is { Length: > 0 } country ? country : L10n.T("未知"),
                         PeerRttStore.CachedRtt(ip),
                         TaskNaming.FormatBytes(Convert.ToInt64(peer["downloadSpeed"])) + "/s",
                         TaskNaming.FormatBytes(Convert.ToInt64(peer["uploadSpeed"])) + "/s"));
                 }
 
                 PeersInfoText.Text = peers.Count == 0
-                    ? "aria2 暂未报告任何连接（可能尚未解析出 peer）。"
-                    : $"共 {peers.Count} 个连接（每 4 秒刷新）。";
+                    ? L10n.T("aria2 暂未报告任何连接（可能尚未解析出 peer）。")
+                    : L10n.T("共 {0} 个连接（每 4 秒刷新）。", peers.Count);
 
                 var trackers = await _manager.GetTorrentTrackersAsync(task.Id);
                 TrackersList.Items.Clear();
@@ -342,12 +354,12 @@ public sealed partial class TaskProgressWindow : Window
                 }
 
                 TrackersInfoText.Text = trackers.Count == 0
-                    ? "tracker 列表为空（magnet 可能尚未解析完成）。"
-                    : $"共 {trackers.Count} 个 tracker。";
+                    ? L10n.T("tracker 列表为空（magnet 可能尚未解析完成）。")
+                    : L10n.T("共 {0} 个 tracker。", trackers.Count);
             }
             catch (Exception ex)
             {
-                PeersInfoText.Text = "Peers 加载失败：" + ex.Message;
+                PeersInfoText.Text = L10n.T("Peers 加载失败：") + ex.Message;
             }
 
             // 分片位图。
@@ -356,11 +368,11 @@ public sealed partial class TaskProgressWindow : Window
                 var pieces = await _manager.GetTorrentBitfieldAsync(task.Id);
                 if (pieces is null)
                 {
-                    PiecesInfoText.Text = "aria2 暂未报告分片位图（任务未启动或 GID 已失效）。";
+                    PiecesInfoText.Text = L10n.T("aria2 暂未报告分片位图（任务未启动或 GID 已失效）。");
                 }
                 else
                 {
-                    PiecesInfoText.Text = $"共 {pieces.Length} 个分片，已完成 {pieces.Count(p => p)} 个。";
+                    PiecesInfoText.Text = L10n.T("共 {0} 个分片，已完成 {1} 个。", pieces.Length, pieces.Count(p => p));
                     var cellCount = _pieceCells.Count;
                     var groupSize = Math.Max(1, (int)Math.Ceiling(pieces.Length / (double)cellCount));
                     for (var i = 0; i < cellCount; i++)
@@ -395,8 +407,8 @@ public sealed partial class TaskProgressWindow : Window
         else
         {
             PeersInfoText.Text = isTorrent
-                ? "Peers 明细只有 aria2 引擎的 BT 任务可用。"
-                : "非 BT 任务没有 Peers / Trackers / 分片数据。";
+                ? L10n.T("Peers 明细只有 aria2 引擎的 BT 任务可用。")
+                : L10n.T("非 BT 任务没有 Peers / Trackers / 分片数据。");
             TrackersInfoText.Text = PeersInfoText.Text;
             PiecesInfoText.Text = PeersInfoText.Text;
         }
@@ -408,7 +420,7 @@ public sealed partial class TaskProgressWindow : Window
         {
             EventsStack.Children.Add(new TextBlock
             {
-                Text = "暂无事件记录。",
+                Text = L10n.T("暂无事件记录。"),
                 Style = (Style)Application.Current.Resources["SiphonCaptionTextStyle"]
             });
         }
@@ -433,9 +445,9 @@ public sealed partial class TaskProgressWindow : Window
         if (task is null)
         {
             _current = null;
-            TaskNameText.Text = "任务已从列表移除";
-            TaskStatusText.Text = "关闭窗口即可";
-            SegmentInfoText.Text = "任务不存在，无法显示分段。";
+            TaskNameText.Text = L10n.T("任务已从列表移除");
+            TaskStatusText.Text = L10n.T("关闭窗口即可");
+            SegmentInfoText.Text = L10n.T("任务不存在，无法显示分段。");
             return;
         }
 
@@ -454,9 +466,9 @@ public sealed partial class TaskProgressWindow : Window
         {
             task.Speed > 0 ? TaskNaming.FormatBytes((long)task.Speed) + "/s" : "—",
             TaskNaming.FormatBytes(task.Downloaded),
-            task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : "未知",
+            task.Total > 0 ? TaskNaming.FormatBytes(task.Total) : L10n.T("未知"),
             remaining,
-            task.Engine ?? "待启动",
+            task.Engine ?? L10n.T("待启动"),
             task.Protocol,
             task.Queue,
             task.Priority.ToString(),
@@ -480,8 +492,8 @@ public sealed partial class TaskProgressWindow : Window
 
         var isAria2 = string.Equals(task.Engine, "aria2", StringComparison.OrdinalIgnoreCase);
         SegmentInfoText.Text = isAria2
-            ? $"aria2 引擎：分段与并发由 aria2 托管，界面按整体进度显示；当前报告 {task.Peers} 个连接 / 做种。"
-            : $"原生 HTTP 引擎：单流 Range 下载，共 1 个活动段；已下载 {TaskNaming.FormatBytes(task.Downloaded)}。";
+            ? L10n.T("aria2 引擎：分段与并发由 aria2 托管，界面按整体进度显示；当前报告 {0} 个连接 / 做种。", task.Peers)
+            : L10n.T("原生 HTTP 引擎：单流 Range 下载，共 1 个活动段；已下载 {0}。", TaskNaming.FormatBytes(task.Downloaded));
 
         var host = task.Source;
         if (Uri.TryCreate(task.Source, UriKind.Absolute, out var uri))
@@ -491,12 +503,12 @@ public sealed partial class TaskProgressWindow : Window
 
         var connectionValues = new[]
         {
-            task.Engine ?? "待启动",
+            task.Engine ?? L10n.T("待启动"),
             task.Protocol,
             string.IsNullOrWhiteSpace(host) ? "—" : host,
             task.Peers > 0
-                ? $"{task.Peers}（{(isAria2 ? "aria2 connections" : "原生引擎不提供")}）"
-                : isAria2 ? "0（aria2 未报告连接）" : "1（原生单连接）",
+                ? $"{task.Peers}（{(isAria2 ? "aria2 connections" : L10n.T("原生引擎不提供"))}）"
+                : isAria2 ? L10n.T("0（aria2 未报告连接）") : L10n.T("1（原生单连接）"),
             task.Headers.Count == 0 ? "—" : string.Join(", ", task.Headers.Keys),
             task.Source
         };
@@ -517,12 +529,12 @@ public sealed partial class TaskProgressWindow : Window
 
     private static string StateText(DownloadState state) => state switch
     {
-        DownloadState.Queued => "排队中",
-        DownloadState.Downloading => "下载中",
-        DownloadState.Stopped => "已停止",
-        DownloadState.Complete => "已完成",
-        DownloadState.Error => "错误",
-        _ => "未知"
+        DownloadState.Queued => L10n.T("排队中"),
+        DownloadState.Downloading => L10n.T("下载中"),
+        DownloadState.Stopped => L10n.T("已停止"),
+        DownloadState.Complete => L10n.T("已完成"),
+        DownloadState.Error => L10n.T("错误"),
+        _ => L10n.T("未知")
     };
 
     private static string RemainingText(DownloadTask task)
@@ -564,5 +576,129 @@ public sealed partial class TaskProgressWindow : Window
         }
 
         Interop.ShellLauncher.RevealInExplorer(path, out _);
+    }
+
+    // ---- B6：隐藏 tab / 显示隐藏 tab ----
+
+    private void HideCurrentTab_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = TaskPivot.SelectedIndex;
+        if (selected < 0 || selected >= _allTabs.Length || !TaskPivot.Items.Contains(_allTabs[selected]))
+        {
+            return;
+        }
+
+        if (TaskPivot.Items.Count <= 1)
+        {
+            return;
+        }
+
+        _hiddenTabs.Add(selected);
+        ApplyTabVisibility();
+        SaveHiddenTabs();
+    }
+
+    private void ShowAllTabs_Click(object sender, RoutedEventArgs e)
+    {
+        _hiddenTabs.Clear();
+        ApplyTabVisibility();
+        SaveHiddenTabs();
+    }
+
+    private void ToggleTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem item && int.TryParse(item.Tag?.ToString(), out var index) &&
+            index >= 0 && index < _allTabs.Length)
+        {
+            if (_hiddenTabs.Contains(index))
+            {
+                _hiddenTabs.Remove(index);
+            }
+            else if (_allTabs.Length - _hiddenTabs.Count > 1)
+            {
+                _hiddenTabs.Add(index);
+            }
+
+            ApplyTabVisibility();
+            SaveHiddenTabs();
+        }
+    }
+
+    private void ApplyTabVisibility()
+    {
+        var selected = TaskPivot.SelectedIndex;
+        var selectedItem = selected >= 0 && selected < TaskPivot.Items.Count
+            ? TaskPivot.Items[selected]
+            : null;
+        TaskPivot.Items.Clear();
+        for (var i = 0; i < _allTabs.Length; i++)
+        {
+            if (!_hiddenTabs.Contains(i))
+            {
+                TaskPivot.Items.Add(_allTabs[i]);
+            }
+        }
+
+        if (selectedItem is not null && TaskPivot.Items.Contains(selectedItem))
+        {
+            TaskPivot.SelectedItem = selectedItem;
+        }
+        else if (TaskPivot.Items.Count > 0)
+        {
+            TaskPivot.SelectedIndex = 0;
+        }
+
+        if (TaskPivot.ContextFlyout is MenuFlyout flyout)
+        {
+            foreach (var element in flyout.Items)
+            {
+                if (element is ToggleMenuFlyoutItem toggle && int.TryParse(toggle.Tag?.ToString(), out var index))
+                {
+                    toggle.IsChecked = !_hiddenTabs.Contains(index);
+                }
+            }
+        }
+    }
+
+    private void LoadHiddenTabs()
+    {
+        try
+        {
+            if (!File.Exists(HiddenTabsPath))
+            {
+                return;
+            }
+
+            var text = File.ReadAllText(HiddenTabsPath);
+            foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (int.TryParse(part, out var index) && index >= 0 && index < _allTabs.Length)
+                {
+                    _hiddenTabs.Add(index);
+                }
+            }
+
+            while (_hiddenTabs.Count >= _allTabs.Length)
+            {
+                _hiddenTabs.Remove(_hiddenTabs.First());
+            }
+        }
+        catch
+        {
+            _hiddenTabs.Clear();
+        }
+    }
+
+    private void SaveHiddenTabs()
+    {
+        try
+        {
+            SiphonPaths.EnsureCreated();
+            File.WriteAllText(HiddenTabsPath, string.Join(",", _hiddenTabs.OrderBy(i => i)));
+        }
+        catch
+        {
+            // 界面偏好写不进去不影响进度窗口。
+        }
     }
 }

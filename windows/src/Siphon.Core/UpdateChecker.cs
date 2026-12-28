@@ -97,7 +97,6 @@ public sealed partial class UpdateChecker
 {
     private const string FeedConfigFile = "update-config.json";
     private const string HistoryFile = "updates.json";
-    private const string LocalTestEnvironmentVariable = "SIPHON_UPDATE_ALLOW_LOCAL";
     private const string PublicKeyEnvironmentVariable = "SIPHON_UPDATE_PUBLIC_KEY";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(10) };
     private static readonly object HistoryGate = new();
@@ -149,7 +148,7 @@ public sealed partial class UpdateChecker
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[update] 读取更新源配置失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[update] 读取更新源配置失败：{0}", ex.Message));
         }
 
         return "";
@@ -203,7 +202,7 @@ public sealed partial class UpdateChecker
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[update] 读取更新配置失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[update] 读取更新配置失败：{0}", ex.Message));
             return null;
         }
     }
@@ -232,12 +231,12 @@ public sealed partial class UpdateChecker
         switch (ResolveSource())
         {
             case UpdateSource.Disabled:
-                throw new InvalidOperationException("更新检查已关闭");
+                throw new InvalidOperationException(L10n.T("更新检查已关闭"));
             case UpdateSource.Feed:
                 var feed = ResolveFeedUrl();
                 if (string.IsNullOrWhiteSpace(feed))
                 {
-                    throw new InvalidOperationException("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）");
+                    throw new InvalidOperationException(L10n.T("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）"));
                 }
 
                 return await CheckAsync(feed, cancellationToken).ConfigureAwait(false);
@@ -253,6 +252,11 @@ public sealed partial class UpdateChecker
     public async Task<UpdateCheckResult> CheckGitHubAsync(CancellationToken cancellationToken)
     {
         var release = await FetchLatestGitHubReleaseAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(release.AssetUrl))
+        {
+            release = await FetchExpandedAssetsAsync(release, cancellationToken).ConfigureAwait(false);
+        }
+
         var eligible = IsNewer(release.Version, CurrentVersion)
                        && !string.IsNullOrWhiteSpace(release.AssetUrl)
                        && IsValidSha256(release.Sha256);
@@ -273,43 +277,76 @@ public sealed partial class UpdateChecker
             release.PageUrl,
             "github");
     }
-    /// <summary>取最新发布：REST 失败（403/429/网络）时回落 Atom。</summary>
+    private static string? _apiETag;
+
+    /// <summary>
+    /// GitHub 发现顺序（shared/contracts/self-update.v1.md §2.3）：
+    /// Atom 优先（无 API 配额）→ 逐 entry 版本形态闸 → expanded_assets/{tag}；
+    /// Atom 不可用时才用 api.github.com/repos/.../releases/latest（带 If-None-Match）。
+    /// </summary>
     public async Task<GitHubRelease> FetchLatestGitHubReleaseAsync(CancellationToken cancellationToken)
     {
-        string? failure = null;
+        string? atomFailure = null;
+        try
+        {
+            return await FetchGitHubAtomAsync(null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            atomFailure = ex.Message;
+        }
+
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, GitHubReleaseApiUrl);
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             request.Headers.UserAgent.ParseAdd($"Siphon/{CurrentVersion}");
+            request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+            if (!string.IsNullOrWhiteSpace(_apiETag))
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", _apiETag);
+            }
+
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
             var status = (int)response.StatusCode;
+            if (status == 304)
+            {
+                throw new InvalidOperationException(L10n.T("GitHub 远程未变更（304 未计配额）"));
+            }
+
             if (status is 403 or 429)
             {
-                return await FetchGitHubAtomAsync(null, cancellationToken).ConfigureAwait(false);
+                throw new InvalidOperationException(L10n.T("GitHub API 配额耗尽"));
             }
 
             if (status == 404)
             {
-                throw new InvalidOperationException("GitHub 上还没有发布版本");
+                throw new InvalidOperationException(L10n.T("GitHub 上还没有发布版本"));
             }
 
             if (status is < 200 or > 299)
             {
-                throw new InvalidOperationException($"GitHub 返回 HTTP {status}");
+                throw new InvalidOperationException(L10n.T("GitHub 返回 HTTP {0}", status));
             }
 
+            _apiETag = response.Headers.ETag?.Tag;
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ParseGitHubRelease(body)
-                ?? throw new InvalidOperationException("GitHub 返回了无法识别的发布内容");
+            var parsed = ParseGitHubRelease(body);
+            if (parsed is not null && IsVersionShapeTag(parsed.Version))
+            {
+                return parsed;
+            }
+
+            // API 的 tag_name 没过版本形态闸：回退 Atom，而不是报「无法识别」。
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            failure = ex.Message;
+            // 下面统一抛 Atom 失败原因。
+            atomFailure ??= ex.Message;
         }
 
-        return await FetchGitHubAtomAsync(failure, cancellationToken).ConfigureAwait(false);
+        throw new InvalidOperationException(L10n.T("检查更新失败：{0}", atomFailure ?? L10n.T("未找到符合版本形态的发布")));
     }
     private async Task<GitHubRelease> FetchGitHubAtomAsync(string? reason, CancellationToken cancellationToken)
     {
@@ -323,19 +360,19 @@ public sealed partial class UpdateChecker
             {
                 throw new InvalidOperationException(
                     reason is null
-                        ? $"检查更新失败：GitHub 返回 HTTP {(int)response.StatusCode}"
-                        : $"检查更新失败：{reason}");
+                        ? L10n.T("检查更新失败：GitHub 返回 HTTP {0}", (int)response.StatusCode)
+                        : L10n.T("检查更新失败：{0}", reason));
             }
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ParseGitHubAtom(body, GitHubRepo)
                 ?? throw new InvalidOperationException(reason is null
-                    ? "GitHub 返回了无法识别的发布内容"
-                    : $"检查更新失败：{reason}");
+                    ? L10n.T("GitHub 返回了无法识别的发布内容")
+                    : L10n.T("检查更新失败：{0}", reason));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            throw new InvalidOperationException($"检查更新失败：{reason ?? ex.Message}");
+            throw new InvalidOperationException(L10n.T("检查更新失败：{0}", reason ?? ex.Message));
         }
     }
     /// <summary>解析 <c>/releases/latest</c>；draft / prerelease 直接忽略。</summary>
@@ -387,40 +424,196 @@ public sealed partial class UpdateChecker
 
         return new GitHubRelease(version, notes, page, assetUrl, sha256, assetName, FromAtom: false);
     }
+    /// <summary>版本形态闸：去掉一个前导 v/V 后核心为 2–4 段纯 ASCII 数字（后缀 -/+ 原样保留）。</summary>
+    public static bool IsVersionShapeTag(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag))
+        {
+            return false;
+        }
+
+        var trimmed = tag.Trim();
+        var core = trimmed.StartsWith('v') || trimmed.StartsWith('V') ? trimmed[1..] : trimmed;
+        var suffix = core.IndexOfAny(new[] { '-', '+' });
+        if (suffix >= 0)
+        {
+            core = core[..suffix];
+        }
+
+        var segments = core.Split('.');
+        if (segments.Length is < 2 or > 4)
+        {
+            return false;
+        }
+
+        return segments.All(s => s.Length > 0 && s.All(c => c is >= '0' and <= '9'));
+    }
+
     /// <summary>
-    /// 解析 <c>releases.atom</c>：只有 tag 与页面链接，没有资产列表，因此只提示版本、
-    /// 安装改为打开发布页。
+    /// 逐 &lt;entry&gt; 扫描 releases.atom，取第一个 tag 通过版本形态闸的 entry；
+    /// 分支归档 tag（如 archive/windows-native）必须跳过。
     /// </summary>
     public static GitHubRelease? ParseGitHubAtom(string xml, string repo)
     {
         const string marker = "/releases/tag/";
-        var start = xml.IndexOf(marker, StringComparison.Ordinal);
-        if (start < 0)
+        var cursor = 0;
+        while (cursor < xml.Length)
         {
-            return null;
+            var entryStart = xml.IndexOf("<entry>", cursor, StringComparison.Ordinal);
+            if (entryStart < 0)
+            {
+                break;
+            }
+
+            var entryEnd = xml.IndexOf("</entry>", entryStart, StringComparison.Ordinal);
+            if (entryEnd < 0)
+            {
+                break;
+            }
+
+            var entry = xml[entryStart..entryEnd];
+            var start = entry.IndexOf(marker, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                var rest = entry[(start + marker.Length)..];
+                var length = 0;
+                while (length < rest.Length && rest[length] is not ('"' or '\'' or '<' or '>'))
+                {
+                    length++;
+                }
+
+                var tag = Uri.UnescapeDataString(rest[..length].Trim());
+                if (IsVersionShapeTag(tag))
+                {
+                    var version = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
+                    var titleStart = entry.IndexOf("<title>", StringComparison.Ordinal);
+                    var titleEnd = titleStart >= 0 ? entry.IndexOf("</title>", titleStart, StringComparison.Ordinal) : -1;
+                    var notes = titleStart >= 0 && titleEnd > titleStart
+                        ? entry[(titleStart + 7)..titleEnd].Trim()
+                        : "";
+                    var page = $"https://github.com/{repo}/releases/tag/{tag}";
+                    return new GitHubRelease(version, notes, page, null, null, null, FromAtom: true);
+                }
+            }
+
+            cursor = entryEnd + 8;
         }
 
-        var rest = xml[(start + marker.Length)..];
-        var length = 0;
-        while (length < rest.Length && rest[length] is not ('"' or '\'' or '<' or '>'))
+        return null;
+    }
+
+    /// <summary>
+    /// 解析 expanded_assets/{tag} HTML：取 Windows 资产（.exe / .msi，含 siphon 优先），
+    /// 跳过 macOS/Linux/Android 包，并读取行内 sha256: 摘要。
+    /// </summary>
+    public static (string? Name, string? Url, string? Sha256) ParseExpandedAssets(string html, string repo)
+    {
+        const string marker = "/releases/download/";
+        var cursor = 0;
+        var picked = new List<(string Name, string Url, string? Sha256)>();
+        while (cursor < html.Length)
         {
-            length++;
+            var index = html.IndexOf(marker, cursor, StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+            {
+                break;
+            }
+
+            var rest = html[(index + marker.Length)..];
+            var quote = rest.Length > 0 && rest[0] == '"' ? '"' : '\'';
+            var end = rest.IndexOf(quote, 1);
+            if (end < 0)
+            {
+                break;
+            }
+
+            var path = rest[..end].Trim();
+            cursor = index + marker.Length + end + 1;
+            var segments = path.Split('/');
+            if (segments.Length < 3)
+            {
+                continue;
+            }
+
+            var name = Uri.UnescapeDataString(segments[^1]);
+            var lower = name.ToLowerInvariant();
+            if (lower.Contains("macos") || lower.Contains("darwin") || lower.Contains("linux") ||
+                lower.Contains("android") || lower.EndsWith(".dmg") || lower.EndsWith(".apk") ||
+                lower.EndsWith(".deb") || lower.EndsWith(".rpm") ||
+                lower.EndsWith(".zip") && !lower.Contains("portable"))
+            {
+                continue;
+            }
+
+            if (!lower.EndsWith(".exe") && !lower.EndsWith(".msi"))
+            {
+                continue;
+            }
+
+            var url = $"https://github.com/{repo}/releases/download/{path}";
+            // 行内 sha256: 可能出现在链接前后 512 字符内。
+            var contextStart = Math.Max(0, index - 512);
+            var contextEnd = Math.Min(html.Length, index + 1024);
+            var context = html[contextStart..contextEnd];
+            string? sha = null;
+            var digestIndex = context.IndexOf("sha256:", StringComparison.OrdinalIgnoreCase);
+            if (digestIndex >= 0)
+            {
+                var tail = context[(digestIndex + 7)..].TrimStart();
+                var hexLength = 0;
+                while (hexLength < tail.Length && Uri.IsHexDigit(tail[hexLength]))
+                {
+                    hexLength++;
+                }
+
+                if (hexLength == 64)
+                {
+                    sha = tail[..64].ToLowerInvariant();
+                }
+            }
+
+            picked.Add((name, url, sha));
         }
 
-        var tag = rest[..length].Trim();
-        if (tag.Length == 0)
+        var best = picked.FirstOrDefault(p => p.Name.Contains("siphon", StringComparison.OrdinalIgnoreCase))
+                   .Name is not null
+            ? picked.First(p => p.Name.Contains("siphon", StringComparison.OrdinalIgnoreCase))
+            : picked.FirstOrDefault();
+        return best.Name is null ? (null, null, null) : (best.Name, best.Url, best.Sha256);
+    }
+
+    private async Task<GitHubRelease> FetchExpandedAssetsAsync(GitHubRelease release, CancellationToken cancellationToken)
+    {
+        var tag = release.PageUrl.Contains("/releases/tag/", StringComparison.Ordinal)
+            ? release.PageUrl[(release.PageUrl.IndexOf("/releases/tag/", StringComparison.Ordinal) + 14)..]
+            : "";
+        if (string.IsNullOrWhiteSpace(tag))
         {
-            return null;
+            return release;
         }
 
-        var version = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
-        if (version.Length == 0)
+        var url = $"https://github.com/{GitHubRepo}/releases/expanded_assets/{Uri.EscapeDataString(tag)}";
+        try
         {
-            return null;
-        }
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd($"Siphon/{CurrentVersion}");
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return release;
+            }
 
-        var page = $"https://github.com/{repo}/releases/tag/{tag}";
-        return new GitHubRelease(version, "", page, null, null, null, FromAtom: true);
+            var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var (name, assetUrl, sha) = ParseExpandedAssets(html, GitHubRepo);
+            return assetUrl is null
+                ? release
+                : release with { AssetName = name, AssetUrl = assetUrl, Sha256 = sha };
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return release;
+        }
     }
     /// <summary><c>"sha256:abc…"</c> → <c>"abc…"</c>；其它算法或无效值一律 nil，避免无校验安装。</summary>
     public static string? Sha256Digest(string? digest)
@@ -514,7 +707,7 @@ public sealed partial class UpdateChecker
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[update] 写入启动检查时间戳失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[update] 写入启动检查时间戳失败：{0}", ex.Message));
         }
 
         try
@@ -529,7 +722,7 @@ public sealed partial class UpdateChecker
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[update] 启动检查静默失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[update] 启动检查静默失败：{0}", ex.Message));
             return false;
         }
     }
@@ -562,7 +755,7 @@ public sealed partial class UpdateChecker
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[update] Ed25519 验签失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[update] Ed25519 验签失败：{0}", ex.Message));
             return false;
         }
     }
@@ -577,7 +770,7 @@ public sealed partial class UpdateChecker
 
         if (!VerifyEd25519(feed.Version, asset.Sha256, asset.Url, asset.Signature, key))
         {
-            throw new InvalidOperationException("更新源 Ed25519 签名校验失败，已拒绝更新");
+            throw new InvalidOperationException(L10n.T("更新源 Ed25519 签名校验失败，已拒绝更新"));
         }
     }
     private static byte[] DecodeKey(string value)
@@ -603,8 +796,9 @@ public sealed partial class UpdateChecker
         return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
     }
     /// <summary>
-    /// 更新源策略：HTTPS、无嵌入凭据、无环回/私网/链路本地地址。
-    /// SIPHON_UPDATE_ALLOW_LOCAL=1 时只允许 http://127.0.0.1 与 https://localhost，供离线自测。
+    /// 更新源策略（shared/contracts/self-update.v1.md §2.1）：
+    /// 仅 https://&lt;host&gt;[:443]/…，无嵌入凭据，拒绝全部 IPv6 字面量、localhost/*.local
+    /// 与私有/环回/链路本地 IPv4 段；不提供本地自测后门。
     /// </summary>
     public static Uri? TrustedUrl(string raw)
     {
@@ -613,45 +807,31 @@ public sealed partial class UpdateChecker
             return null;
         }
 
-        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
+        var trimmed = raw.Trim();
+        if (trimmed.Contains('@') || trimmed.Contains('['))
         {
             return null;
         }
 
-        var allowLocal = Environment.GetEnvironmentVariable(LocalTestEnvironmentVariable) == "1";
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
         var scheme = uri.Scheme.ToLowerInvariant();
         var host = uri.Host.ToLowerInvariant();
-        if (!string.IsNullOrEmpty(uri.UserInfo))
+        if (!string.IsNullOrEmpty(uri.UserInfo) || scheme != "https" || uri.Port != 443)
         {
             return null;
         }
 
-        if (scheme == "https")
-        {
-            var localHttpsTest = allowLocal && host == "localhost";
-            if (!localHttpsTest && uri.Port != 443)
-            {
-                return null;
-            }
-        }
-        else if (scheme == "http" && allowLocal && (host is "127.0.0.1" or "localhost"))
-        {
-            // 离线自测允许任意本机端口；正式更新仍只接受 443 的 HTTPS。
-        }
-        else
-        {
-            return null;
-        }
-
-        if (host.Length == 0 || host.EndsWith(".local", StringComparison.Ordinal) ||
-            host == "localhost" || host == "::1" || host.StartsWith("fd", StringComparison.Ordinal) ||
+        if (host.Length == 0 || uri.HostNameType == UriHostNameType.IPv6 ||
+            host.EndsWith(".local", StringComparison.Ordinal) ||
+            host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) ||
+            host == "::1" || host.StartsWith("fd", StringComparison.Ordinal) ||
             host.StartsWith("fe80", StringComparison.Ordinal))
         {
-            // https://localhost 仅在离线自测模式放行。
-            if (!(allowLocal && scheme == "https" && host == "localhost"))
-            {
-                return null;
-            }
+            return null;
         }
 
         if (uri.HostNameType == UriHostNameType.IPv4)
@@ -666,10 +846,7 @@ public sealed partial class UpdateChecker
                     (numbers[0] == 192 && numbers[1] == 168) ||
                     (numbers[0] == 100 && numbers[1] is >= 64 and <= 127))
                 {
-                    if (!(allowLocal && scheme == "http" && host == "127.0.0.1"))
-                    {
-                        return null;
-                    }
+                    return null;
                 }
             }
         }
@@ -679,17 +856,17 @@ public sealed partial class UpdateChecker
     public async Task<UpdateFeed> FetchFeedAsync(string feedUrl, CancellationToken cancellationToken)
     {
         var url = TrustedUrl(feedUrl)
-            ?? throw new InvalidOperationException("更新源必须是可信 HTTPS 地址（不接受本地/内网地址与嵌入凭据）");
+            ?? throw new InvalidOperationException(L10n.T("更新源必须是可信 HTTPS 地址（不接受本地/内网地址与嵌入凭据）"));
         using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken)
             .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"读取更新源失败：HTTP {(int)response.StatusCode}");
+            throw new InvalidOperationException(L10n.T("读取更新源失败：HTTP {0}", (int)response.StatusCode));
         }
 
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var node = JsonNode.Parse(body) as JsonObject
-            ?? throw new InvalidOperationException("更新源返回的不是 JSON 对象");
+            ?? throw new InvalidOperationException(L10n.T("更新源返回的不是 JSON 对象"));
         return ParseFeed(node);
     }
     /// <summary>解析 feed；直接对象或 {"update":{...}} 包装都支持。</summary>
@@ -699,7 +876,7 @@ public sealed partial class UpdateChecker
         var version = Value(payload, "version");
         if (string.IsNullOrWhiteSpace(version))
         {
-            throw new InvalidOperationException("更新源缺少 version");
+            throw new InvalidOperationException(L10n.T("更新源缺少 version"));
         }
 
         var feedKey = Value(payload, "publicKey");
@@ -732,7 +909,7 @@ public sealed partial class UpdateChecker
 
         if (assets.Count == 0)
         {
-            throw new InvalidOperationException("更新源缺少 assets[]");
+            throw new InvalidOperationException(L10n.T("更新源缺少 assets[]"));
         }
 
         return new UpdateFeed(
@@ -793,7 +970,7 @@ public sealed partial class UpdateChecker
         }
         catch (FormatException ex)
         {
-            throw new InvalidOperationException("更新资产 signature 既不是 Base64 也不是 64 位十六进制", ex);
+            throw new InvalidOperationException(L10n.T("更新资产 signature 既不是 Base64 也不是 64 位十六进制"), ex);
         }
     }
     private static string Value(JsonObject? node, string key)

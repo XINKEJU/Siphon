@@ -30,7 +30,7 @@ public sealed class PreviewServer : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            throw new FileNotFoundException("预览文件不存在", path);
+            throw new FileNotFoundException(L10n.T("预览文件不存在"), path);
         }
 
         _file = Path.GetFullPath(path);
@@ -87,7 +87,7 @@ public sealed class PreviewServer : IAsyncDisposable
         catch (Exception ex)
         {
             listener.Close();
-            throw new InvalidOperationException($"预览服务无法在 127.0.0.1:{port} 启动：{ex.Message}", ex);
+            throw new InvalidOperationException(L10n.T("预览服务无法在 127.0.0.1:{0} 启动：{1}", port, ex.Message), ex);
         }
 
         _listener = listener;
@@ -316,7 +316,7 @@ public sealed class PreviewServer : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Siphon] 预览请求处理失败：{ex.Message}");
+            System.Diagnostics.Debug.WriteLine(L10n.T("[Siphon] 预览请求处理失败：{0}", ex.Message));
         }
         finally
         {
@@ -459,14 +459,14 @@ public sealed class PreviewServer : IAsyncDisposable
 public sealed class PreviewStartService : IFeatureService
 {
     public string Name => "preview-start";
-    public string Description => "启动仅暴露单一文件的本机回环预览服务，返回可 Range 访问的 URL";
+    public string Description => L10n.T("启动仅暴露单一文件的本机回环预览服务，返回可 Range 访问的 URL");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path))
         {
-            return FeatureResult.Fail("path 不能为空");
+            return FeatureResult.Fail(L10n.T("path 不能为空"));
         }
 
         try
@@ -490,7 +490,7 @@ public sealed class PreviewStartService : IFeatureService
 public sealed class PreviewStopService : IFeatureService
 {
     public string Name => "preview-stop";
-    public string Description => "按 URL 或 token 停止预览服务";
+    public string Description => L10n.T("按 URL 或 token 停止预览服务");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -502,7 +502,7 @@ public sealed class PreviewStopService : IFeatureService
 
         if (string.IsNullOrWhiteSpace(key))
         {
-            return FeatureResult.Fail("需要 url 或 token 参数");
+            return FeatureResult.Fail(L10n.T("需要 url 或 token 参数"));
         }
 
         try

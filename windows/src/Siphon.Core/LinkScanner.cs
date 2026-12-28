@@ -53,41 +53,41 @@ public static class LinkScanner
     {
         if (url.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase))
         {
-            return "识别为 磁力链接 · 任务名会在拿到元数据后确定。";
+            return L10n.T("识别为 磁力链接 · 任务名会在拿到元数据后确定。");
         }
 
         if (url.StartsWith("ed2k://", StringComparison.OrdinalIgnoreCase))
         {
-            return "识别为 ed2k 链接 · 文件名由链接携带。";
+            return L10n.T("识别为 ed2k 链接 · 文件名由链接携带。");
         }
 
         if (url.StartsWith("ftp://", StringComparison.OrdinalIgnoreCase))
         {
-            return "识别为 FTP 下载。";
+            return L10n.T("识别为 FTP 下载。");
         }
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            return "地址格式可能不完整，仍可尝试开始下载。";
+            return L10n.T("地址格式可能不完整，仍可尝试开始下载。");
         }
 
         var name = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
         if (string.IsNullOrWhiteSpace(name))
         {
-            return "未能从地址推断文件名，将按服务器返回的名字保存。";
+            return L10n.T("未能从地址推断文件名，将按服务器返回的名字保存。");
         }
 
         var label = TaskNaming.CategoryKey(name, null) switch
         {
-            "video" => "视频",
-            "music" => "音乐",
-            "documents" => "文档",
-            "compressed" => "压缩包",
-            "programs" => "软件",
-            "torrents" => "种子",
-            _ => "文件"
+            "video" => L10n.T("视频"),
+            "music" => L10n.T("音乐"),
+            "documents" => L10n.T("文档"),
+            "compressed" => L10n.T("压缩包"),
+            "programs" => L10n.T("软件"),
+            "torrents" => L10n.T("种子"),
+            _ => L10n.T("文件")
         };
 
-        return $"识别为 {label} · 保存为 {name}";
+        return L10n.T("识别为 {0} · 保存为 {1}", label, name);
     }
 }

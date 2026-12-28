@@ -32,7 +32,7 @@ public sealed partial class UpdateChecker{
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"读取更新历史失败：{ex.Message}");
+                throw new InvalidOperationException(L10n.T("读取更新历史失败：{0}", ex.Message));
             }
 
             return result;
@@ -48,11 +48,11 @@ public sealed partial class UpdateChecker{
                 .OrderByDescending(r => r.InstalledAt)
                 .ToList();
             var record = records.FirstOrDefault(r => File.Exists(r.Backup))
-                ?? throw new InvalidOperationException("没有可回滚的更新备份（.bak 不存在）");
+                ?? throw new InvalidOperationException(L10n.T("没有可回滚的更新备份（.bak 不存在）"));
 
             if (!File.Exists(record.Target))
             {
-                throw new FileNotFoundException("当前可执行文件不存在，无法回滚", record.Target);
+                throw new FileNotFoundException(L10n.T("当前可执行文件不存在，无法回滚"), record.Target);
             }
 
             try
@@ -61,7 +61,7 @@ public sealed partial class UpdateChecker{
                 File.Copy(record.Backup, rollbackCopy, overwrite: true);
                 File.Move(rollbackCopy, record.Target, overwrite: true);
                 MarkHistory(record.Id, "rolled-back");
-                SiphonLog.Info($"[update] 已从 {record.Backup} 回滚 {record.Target}");
+                SiphonLog.Info(L10n.T("[update] 已从 {0} 回滚 {1}", record.Backup, record.Target));
                 return record with { Status = "rolled-back" };
             }
             catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
@@ -81,7 +81,7 @@ public sealed partial class UpdateChecker{
                 };
                 using var process = System.Diagnostics.Process.Start(psi);
                 MarkHistory(record.Id, "rollback-scheduled:" + script);
-                SiphonLog.Info($"[update] 直接回滚受阻（{ex.Message}），已启动回滚脚本 {script}");
+                SiphonLog.Info(L10n.T("[update] 直接回滚受阻（{0}），已启动回滚脚本 {1}", ex.Message, script));
                 return record with { Status = "rollback-scheduled" };
             }
         }

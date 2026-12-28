@@ -14,8 +14,8 @@ public sealed partial class UpdateChecker{
         var asset = SelectAsset(feed, assetName, requireValidHash: true)
             ?? throw new InvalidOperationException(
                 IsNewer(feed.Version, CurrentVersion)
-                    ? "更新源中没有可用的 HTTPS .exe 资产（或 SHA-256 无效）"
-                    : $"当前版本 {CurrentVersion} 已是最新，如需强制安装请指定 assetName");
+                    ? L10n.T("更新源中没有可用的 HTTPS .exe 资产（或 SHA-256 无效）")
+                    : L10n.T("当前版本 {0} 已是最新，如需强制安装请指定 assetName", CurrentVersion));
 
         VerifyFeedSignature(feed, asset);
         return await InstallAssetAsync(feed.Version, asset, dryRun, cancellationToken).ConfigureAwait(false);
@@ -31,7 +31,7 @@ public sealed partial class UpdateChecker{
             var feed = ResolveFeedUrl();
             if (string.IsNullOrWhiteSpace(feed))
             {
-                throw new InvalidOperationException("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）");
+                throw new InvalidOperationException(L10n.T("未配置更新源（请在设置里填入 HTTPS 更新源 JSON）"));
             }
 
             return await InstallAsync(feed, null, dryRun, cancellationToken).ConfigureAwait(false);
@@ -41,7 +41,7 @@ public sealed partial class UpdateChecker{
         if (string.IsNullOrWhiteSpace(release.AssetUrl) || !IsValidSha256(release.Sha256))
         {
             throw new InvalidOperationException(
-                $"GitHub 版本 {release.Version} 未提供可校验的 .exe 资产，请打开 {release.PageUrl} 手动下载");
+                L10n.T("GitHub 版本 {0} 未提供可校验的 .exe 资产，请打开 {1} 手动下载", release.Version, release.PageUrl));
         }
 
         var asset = new UpdateAsset(
@@ -57,17 +57,17 @@ public sealed partial class UpdateChecker{
         string version, UpdateAsset asset, bool dryRun, CancellationToken cancellationToken)
     {
         var assetUrl = TrustedUrl(asset.Url)
-            ?? throw new InvalidOperationException("更新资产地址必须是可信 HTTPS 地址");
+            ?? throw new InvalidOperationException(L10n.T("更新资产地址必须是可信 HTTPS 地址"));
         if (!string.Equals(Path.GetExtension(asset.Name), ".exe", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("更新资产必须是 .exe 文件（本实现按单文件自替换，不支持 zip 包）");
+            throw new InvalidOperationException(L10n.T("更新资产必须是 .exe 文件（本实现按单文件自替换，不支持 zip 包）"));
         }
 
         var currentExe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe) ||
             !string.Equals(Path.GetExtension(currentExe), ".exe", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("无法确定当前可执行文件（Environment.ProcessPath 不可用），拒绝生成替换脚本");
+            throw new InvalidOperationException(L10n.T("无法确定当前可执行文件（Environment.ProcessPath 不可用），拒绝生成替换脚本"));
         }
 
         currentExe = Path.GetFullPath(currentExe);
@@ -85,14 +85,14 @@ public sealed partial class UpdateChecker{
             {
                 if (!response.IsSuccessStatusCode)
                 {
-                    throw new InvalidOperationException($"下载更新失败：HTTP {(int)response.StatusCode}");
+                    throw new InvalidOperationException(L10n.T("下载更新失败：HTTP {0}", (int)response.StatusCode));
                 }
 
                 if (asset.Size > 0 && response.Content.Headers.ContentLength is { } declared &&
                     declared != asset.Size)
                 {
                     throw new InvalidOperationException(
-                        $"更新包大小不匹配：feed={asset.Size}，服务器={declared}");
+                        L10n.T("更新包大小不匹配：feed={0}，服务器={1}", asset.Size, declared));
                 }
 
                 using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -123,13 +123,13 @@ public sealed partial class UpdateChecker{
             !string.Equals(downloadedHash, asset.Sha256.Trim().ToLowerInvariant(), StringComparison.Ordinal))
         {
             TryDeleteDirectory(tempDir);
-            throw new InvalidOperationException("更新包 SHA-256 校验失败，已取消安装");
+            throw new InvalidOperationException(L10n.T("更新包 SHA-256 校验失败，已取消安装"));
         }
 
         if (asset.Size > 0 && downloadedBytes != asset.Size)
         {
             TryDeleteDirectory(tempDir);
-            throw new InvalidOperationException($"更新包字节数不匹配：feed={asset.Size}，实际={downloadedBytes}");
+            throw new InvalidOperationException(L10n.T("更新包字节数不匹配：feed={0}，实际={1}", asset.Size, downloadedBytes));
         }
 
         // 资产签名已在 VerifyFeedSignature 里按 macOS 口径校验过：Ed25519 覆盖
@@ -169,17 +169,17 @@ public sealed partial class UpdateChecker{
                     CreateNoWindow = true
                 };
                 using var process = System.Diagnostics.Process.Start(psi);
-                SiphonLog.Info($"[update] 已启动自替换脚本 {script}（PID {Environment.ProcessId}）");
+                SiphonLog.Info(L10n.T("[update] 已启动自替换脚本 {0}（PID {1}）", script, Environment.ProcessId));
             }
             catch (Exception ex)
             {
                 MarkHistory(record.Id, "script-launch-failed: " + ex.Message);
-                throw new InvalidOperationException($"更新包已校验但无法启动替换脚本：{ex.Message}");
+                throw new InvalidOperationException(L10n.T("更新包已校验但无法启动替换脚本：{0}", ex.Message));
             }
         }
         else
         {
-            SiphonLog.Info($"[update] dry-run：已生成替换脚本但未执行 {script}");
+            SiphonLog.Info(L10n.T("[update] dry-run：已生成替换脚本但未执行 {0}", script));
         }
 
         return new UpdateInstallResult(status, staged, script, downloadedHash);
@@ -241,7 +241,7 @@ public sealed partial class UpdateChecker{
         {
             if (string.IsNullOrWhiteSpace(path) || path.IndexOfAny(forbidden.ToCharArray()) >= 0)
             {
-                throw new InvalidOperationException($"路径含 cmd 脚本不支持的字符，已拒绝生成自替换脚本：{path}");
+                throw new InvalidOperationException(L10n.T("路径含 cmd 脚本不支持的字符，已拒绝生成自替换脚本：{0}", path));
             }
         }
     }

@@ -104,7 +104,7 @@ public sealed class PluginHost
                 var manifestPath = Path.Combine(directory, "manifest.json");
                 if (!File.Exists(manifestPath))
                 {
-                    results.Add(new PluginInfo(Path.GetFileName(directory), "—", "", "", false, "缺少 manifest.json"));
+                    results.Add(new PluginInfo(Path.GetFileName(directory), "—", "", "", false, L10n.T("缺少 manifest.json")));
                     continue;
                 }
 
@@ -120,8 +120,8 @@ public sealed class PluginHost
                         var unknown = string.Join(",",
                             manifest.Permissions.Where(p => !IsAllowedPermission(p)));
                         results.Add(new PluginInfo(manifest.Name, manifest.Version, manifest.Entry,
-                            string.Join(",", manifest.Permissions), enabled, $"权限不受支持：{unknown}"));
-                        SiphonLog.Warn($"[plugin] {manifest.Name} 请求不支持的权限：{unknown}");
+                            string.Join(",", manifest.Permissions), enabled, L10n.T("权限不受支持：{0}", unknown)));
+                        SiphonLog.Warn(L10n.T("[plugin] {0} 请求不支持的权限：{1}", manifest.Name, unknown));
                         continue;
                     }
 
@@ -153,7 +153,7 @@ public sealed class PluginHost
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            throw new ArgumentException("name 不能为空");
+            throw new ArgumentException(L10n.T("name 不能为空"));
         }
 
         LoadState();
@@ -176,7 +176,7 @@ public sealed class PluginHost
     {
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(method))
         {
-            throw new ArgumentException("name 与 method 不能为空");
+            throw new ArgumentException(L10n.T("name 与 method 不能为空"));
         }
 
         EnsureLoaded();
@@ -185,17 +185,17 @@ public sealed class PluginHost
         {
             if (!_definitions.TryGetValue(name, out definition!))
             {
-                throw new InvalidOperationException($"插件不存在或加载失败：{name}（可用 plugin-list 查看 error）");
+                throw new InvalidOperationException(L10n.T("插件不存在或加载失败：{0}（可用 plugin-list 查看 error）", name));
             }
         }
 
         if (!IsEnabled(name))
         {
-            throw new InvalidOperationException($"插件 {name} 已禁用");
+            throw new InvalidOperationException(L10n.T("插件 {0} 已禁用", name));
         }
 
         var node = FindNode()
-            ?? throw new InvalidOperationException("unavailable: 未找到 node.exe（需要 Node.js 22 或兼容版本并加入 PATH）");
+            ?? throw new InvalidOperationException(L10n.T("unavailable: 未找到 node.exe（需要 Node.js 22 或兼容版本并加入 PATH）"));
         var bootstrap = WriteBootstrap();
 
         Exception? lastError = null;
@@ -209,17 +209,17 @@ public sealed class PluginHost
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                lastError = new TimeoutException($"插件 {name}.{method} 调用超时（{timeoutMilliseconds} ms）");
-                SiphonLog.Warn($"[plugin] {lastError.Message}，重启子进程重试");
+                lastError = new TimeoutException(L10n.T("插件 {0}.{1} 调用超时（{2} ms）", name, method, timeoutMilliseconds));
+                SiphonLog.Warn(L10n.T("[plugin] {0}，重启子进程重试", lastError.Message));
             }
             catch (PluginProcessException ex)
             {
                 lastError = ex;
-                SiphonLog.Warn($"[plugin] 插件 {name} 子进程异常：{ex.Message}，重启重试");
+                SiphonLog.Warn(L10n.T("[plugin] 插件 {0} 子进程异常：{1}，重启重试", name, ex.Message));
             }
         }
 
-        throw lastError ?? new InvalidOperationException("插件调用失败");
+        throw lastError ?? new InvalidOperationException(L10n.T("插件调用失败"));
     }
 
     private async Task<JsonNode?> InvokeOnceAsync(
@@ -267,7 +267,7 @@ public sealed class PluginHost
         {
             if (!process.Start())
             {
-                throw new PluginProcessException("无法启动 Node.js 子进程");
+                throw new PluginProcessException(L10n.T("无法启动 Node.js 子进程"));
             }
 
             process.BeginOutputReadLine();
@@ -307,7 +307,7 @@ public sealed class PluginHost
 
             if (finished != completion.Task)
             {
-                throw new OperationCanceledException("插件进程未按时返回结果");
+                throw new OperationCanceledException(L10n.T("插件进程未按时返回结果"));
             }
 
             var response = await completion.Task.ConfigureAwait(false);
@@ -328,7 +328,7 @@ public sealed class PluginHost
         }
         catch (Exception ex)
         {
-            throw new PluginProcessException($"插件子进程失败：{ex.Message}");
+            throw new PluginProcessException(L10n.T("插件子进程失败：{0}", ex.Message));
         }
         finally
         {
@@ -368,11 +368,11 @@ public sealed class PluginHost
         try
         {
             message = JsonNode.Parse(line) as JsonObject
-                ?? throw new InvalidOperationException("不是 JSON 对象");
+                ?? throw new InvalidOperationException(L10n.T("不是 JSON 对象"));
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[plugin:{pluginName}] 忽略非法输出：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[plugin:{0}] 忽略非法输出：{1}", pluginName, ex.Message));
             return;
         }
 
@@ -448,7 +448,7 @@ public sealed class PluginHost
         var parameters = message["params"] as JsonObject ?? new JsonObject();
         if (!definition.Permissions.Any(p => string.Equals(p, method, StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException($"插件 {pluginName} 未声明权限 {method}");
+            throw new InvalidOperationException(L10n.T("插件 {0} 未声明权限 {1}", pluginName, method));
         }
 
         switch (method)
@@ -491,7 +491,7 @@ public sealed class PluginHost
                 }
 
                 var localToken = LocalAuthToken.ReadExisting()
-                    ?? throw new InvalidOperationException("本地 API 令牌不存在，无法执行 tasks.list");
+                    ?? throw new InvalidOperationException(L10n.T("本地 API 令牌不存在，无法执行 tasks.list"));
                 using (var request = new HttpRequestMessage(
                            HttpMethod.Get, $"http://127.0.0.1:{LoopbackApiServer.DefaultPort}/tasks"))
                 {
@@ -500,7 +500,7 @@ public sealed class PluginHost
                     var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
                     {
-                        throw new InvalidOperationException($"本地 API HTTP {(int)response.StatusCode}：{text}");
+                        throw new InvalidOperationException(L10n.T("本地 API HTTP {0}：{1}", (int)response.StatusCode, text));
                     }
 
                     var node = JsonNode.Parse(text) as JsonObject;
@@ -512,7 +512,7 @@ public sealed class PluginHost
                 return await HttpGetAsync(pluginName, definition, url).ConfigureAwait(false);
 
             default:
-                throw new InvalidOperationException($"未知桥接方法：{method}");
+                throw new InvalidOperationException(L10n.T("未知桥接方法：{0}", method));
         }
     }
 
@@ -522,7 +522,7 @@ public sealed class PluginHost
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo))
         {
-            throw new InvalidOperationException("http.get 只接受无凭据的 HTTPS URL");
+            throw new InvalidOperationException(L10n.T("http.get 只接受无凭据的 HTTPS URL"));
         }
 
         var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -549,14 +549,14 @@ public sealed class PluginHost
                               hostName.EndsWith("." + a.TrimStart('.'), StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException(
-                $"插件 {pluginName} 访问 {hostName} 被白名单拒绝（设置 SIPHON_PLUGIN_HTTP_ALLOWLIST 或在 permissions 中声明 http:host）");
+                L10n.T("插件 {0} 访问 {1} 被白名单拒绝（设置 SIPHON_PLUGIN_HTTP_ALLOWLIST 或在 permissions 中声明 http:host）", pluginName, hostName));
         }
 
         using var response = await _http.GetAsync(uri).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         if (text.Length > 1_000_000)
         {
-            throw new InvalidOperationException("http.get 响应超过 1 MB");
+            throw new InvalidOperationException(L10n.T("http.get 响应超过 1 MB"));
         }
 
         return new JsonObject
@@ -572,29 +572,29 @@ public sealed class PluginHost
     {
         if (new FileInfo(manifestPath).Length > 1 << 20)
         {
-            throw new InvalidOperationException("manifest.json 超过 1 MiB");
+            throw new InvalidOperationException(L10n.T("manifest.json 超过 1 MiB"));
         }
 
         JsonObject json;
         try
         {
             json = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject
-                ?? throw new InvalidOperationException("manifest.json 不是 JSON 对象");
+                ?? throw new InvalidOperationException(L10n.T("manifest.json 不是 JSON 对象"));
         }
         catch (JsonException ex)
         {
-            throw new InvalidOperationException("manifest.json 解析失败：" + ex.Message);
+            throw new InvalidOperationException(L10n.T("manifest.json 解析失败：") + ex.Message);
         }
 
         var name = Value(json, "name");
         if (string.IsNullOrWhiteSpace(name))
         {
-            throw new InvalidOperationException("manifest.json 缺少 name");
+            throw new InvalidOperationException(L10n.T("manifest.json 缺少 name"));
         }
 
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name is "." or "..")
         {
-            throw new InvalidOperationException("插件 name 含非法路径字符");
+            throw new InvalidOperationException(L10n.T("插件 name 含非法路径字符"));
         }
 
         var version = string.IsNullOrWhiteSpace(Value(json, "version")) ? "1.0" : Value(json, "version");
@@ -604,12 +604,12 @@ public sealed class PluginHost
         if (!entryPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(entryPath))
         {
-            throw new InvalidOperationException($"entry 越界或文件不存在：{entry}");
+            throw new InvalidOperationException(L10n.T("entry 越界或文件不存在：{0}", entry));
         }
 
         if (new FileInfo(entryPath).Length > 1 << 20)
         {
-            throw new InvalidOperationException("插件脚本超过 1 MiB");
+            throw new InvalidOperationException(L10n.T("插件脚本超过 1 MiB"));
         }
 
         var permissions = new List<string>();
@@ -669,7 +669,7 @@ public sealed class PluginHost
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"[plugin] 读取启用状态失败：{ex.Message}");
+                SiphonLog.Warn(L10n.T("[plugin] 读取启用状态失败：{0}", ex.Message));
             }
         }
     }
@@ -823,7 +823,7 @@ public sealed class PluginHost
 public sealed class PluginListService : IFeatureService
 {
     public string Name => "plugin-list";
-    public string Description => "列出 plugins 目录中的插件、版本、权限与启用状态";
+    public string Description => L10n.T("列出 plugins 目录中的插件、版本、权限与启用状态");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -855,7 +855,7 @@ public sealed class PluginListService : IFeatureService
 public sealed class PluginCallService : IFeatureService
 {
     public string Name => "plugin-call";
-    public string Description => "通过 Node.js 子进程调用插件方法（JSON-RPC over stdio）";
+    public string Description => L10n.T("通过 Node.js 子进程调用插件方法（JSON-RPC over stdio）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -863,7 +863,7 @@ public sealed class PluginCallService : IFeatureService
         var method = FeatureResult.String(args, "method");
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(method))
         {
-            return FeatureResult.Fail("name 与 method 不能为空");
+            return FeatureResult.Fail(L10n.T("name 与 method 不能为空"));
         }
 
         try
@@ -887,14 +887,14 @@ public sealed class PluginCallService : IFeatureService
 public sealed class PluginInstallService : IFeatureService
 {
     public string Name => "plugin-install";
-    public string Description => "把本地插件目录复制到 %LOCALAPPDATA%\\Siphon\\plugins";
+    public string Description => L10n.T("把本地插件目录复制到 %LOCALAPPDATA%\\Siphon\\plugins");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var path = FeatureResult.String(args, "path");
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
-            return Task.FromResult(FeatureResult.Fail("插件目录不存在：path"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("插件目录不存在：path")));
         }
 
         try
@@ -904,14 +904,14 @@ public sealed class PluginInstallService : IFeatureService
             var manifest = Path.Combine(source, "manifest.json");
             if (!File.Exists(manifest))
             {
-                return Task.FromResult(FeatureResult.Fail("源目录缺少 manifest.json"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("源目录缺少 manifest.json")));
             }
 
             var name = Value(JsonNode.Parse(File.ReadAllText(manifest)) as JsonObject, "name");
             var version = Value(JsonNode.Parse(File.ReadAllText(manifest)) as JsonObject, "version");
             if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
-                return Task.FromResult(FeatureResult.Fail("manifest.json 中的 name 无效"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("manifest.json 中的 name 无效")));
             }
 
             if (string.IsNullOrWhiteSpace(version))
@@ -927,7 +927,7 @@ public sealed class PluginInstallService : IFeatureService
                 var destination = Path.GetFullPath(Path.Combine(target, relative));
                 if (!destination.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(FeatureResult.Fail($"插件文件越界：{relative}"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("插件文件越界：{0}", relative)));
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -956,20 +956,20 @@ public sealed class PluginInstallService : IFeatureService
 public sealed class PluginEnableService : IFeatureService
 {
     public string Name => "plugin-enable";
-    public string Description => "启用或禁用指定插件（状态持久化到 plugins-state.json）";
+    public string Description => L10n.T("启用或禁用指定插件（状态持久化到 plugins-state.json）");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var name = FeatureResult.String(args, "name");
         if (string.IsNullOrWhiteSpace(name))
         {
-            return Task.FromResult(FeatureResult.Fail("name 不能为空"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("name 不能为空")));
         }
 
         if (!args.TryGetPropertyValue("enabled", out var enabledNode) ||
             !bool.TryParse(enabledNode?.ToString(), out var enabled))
         {
-            return Task.FromResult(FeatureResult.Fail("enabled 必须是布尔值"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("enabled 必须是布尔值")));
         }
 
         try
@@ -978,7 +978,7 @@ public sealed class PluginEnableService : IFeatureService
             if (!host.Knows(name))
             {
                 return Task.FromResult(FeatureResult.Fail(
-                    $"插件「{name}」不存在（先确认 %LOCALAPPDATA%\\Siphon\\plugins 下有该目录）",
+                    L10n.T("插件「{0}」不存在（先确认 %LOCALAPPDATA%\\Siphon\\plugins 下有该目录）", name),
                     "plugin_not_found"));
             }
 

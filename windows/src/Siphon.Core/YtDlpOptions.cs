@@ -186,7 +186,7 @@ public sealed class YtDlpOptionsService : IFeatureService
 {
     public string Name => "ytdlp-options";
 
-    public string Description => "G2/G4：按画质/字幕/章节片段/直播选项生成 yt-dlp 参数";
+    public string Description => L10n.T("G2/G4：按画质/字幕/章节片段/直播选项生成 yt-dlp 参数");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {

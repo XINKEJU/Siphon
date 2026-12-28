@@ -128,10 +128,10 @@ internal static class SiteFetch
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"API 返回 HTTP {(int)response.StatusCode}：{uri}");
+            throw new InvalidOperationException(L10n.T("API 返回 HTTP {0}：{1}", (int)response.StatusCode, uri));
         }
 
-        return JsonNode.Parse(body) ?? throw new InvalidOperationException($"API 响应不是有效 JSON：{uri}");
+        return JsonNode.Parse(body) ?? throw new InvalidOperationException(L10n.T("API 响应不是有效 JSON：{0}", uri));
     }
 
     /// <summary>
@@ -148,7 +148,7 @@ internal static class SiteFetch
             .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"站点返回 HTTP {(int)response.StatusCode}：{uri}");
+            throw new InvalidOperationException(L10n.T("站点返回 HTTP {0}：{1}", (int)response.StatusCode, uri));
         }
 
         var finalUri = response.RequestMessage?.RequestUri ?? uri;
@@ -190,12 +190,12 @@ public sealed class GoogleDriveAdapter : ISiteAdapter
         var id = ExtractFileId(uri) ?? SiteHtml.FirstMatch(html, @"drive\.google\.com/file/d/([A-Za-z0-9_-]+)");
         if (string.IsNullOrEmpty(id))
         {
-            throw new InvalidOperationException("Google Drive：未找到文件 ID（链接可能已失效或需要登录）");
+            throw new InvalidOperationException(L10n.T("Google Drive：未找到文件 ID（链接可能已失效或需要登录）"));
         }
 
         var rawName = SiteHtml.Meta(html, "og:title") ?? SiteHtml.Title(html) ?? "";
         var name = SiteHtml.StripSuffix(rawName, " - Google Drive", " - Google Docs", " - Google Sheets",
-            " - Google Slides", " - Google 云端硬盘");
+            " - Google Slides", L10n.T(" - Google 云端硬盘"));
         var confirm = SiteHtml.InputValue(html, "confirm") ?? "t";
         var url = "https://drive.usercontent.google.com/download?id=" + Uri.EscapeDataString(id) +
                   "&export=download&confirm=" + Uri.EscapeDataString(confirm);
@@ -275,7 +275,7 @@ public sealed class MediafireAdapter : ISiteAdapter
             ?? SiteHtml.LinksContaining(html, "/download/").FirstOrDefault();
         if (string.IsNullOrWhiteSpace(candidate))
         {
-            throw new InvalidOperationException("Mediafire：未找到下载链接（可能需要登录或文件已删除）");
+            throw new InvalidOperationException(L10n.T("Mediafire：未找到下载链接（可能需要登录或文件已删除）"));
         }
 
         var direct = new Uri(uri, candidate).AbsoluteUri;
@@ -327,7 +327,7 @@ public sealed class RapidgatorAdapter : ISiteAdapter
             ?? SiteHtml.LinksContaining(html, "/download/").FirstOrDefault();
         if (string.IsNullOrWhiteSpace(candidate))
         {
-            throw new InvalidOperationException("Rapidgator：未解析到下载链接（免费下载可能需要等待或验证码）");
+            throw new InvalidOperationException(L10n.T("Rapidgator：未解析到下载链接（免费下载可能需要等待或验证码）"));
         }
 
         var direct = new Uri(uri, candidate).AbsoluteUri;
@@ -400,7 +400,7 @@ public sealed class OneDriveAdapter : ISiteAdapter
             direct = Uri.UnescapeDataString(redir);
             if (!Uri.TryCreate(direct, UriKind.Absolute, out _))
             {
-                throw new InvalidOperationException("OneDrive：redir 参数不是有效 URL");
+                throw new InvalidOperationException(L10n.T("OneDrive：redir 参数不是有效 URL"));
             }
         }
         else
@@ -434,7 +434,7 @@ public sealed class ArchiveOrgAdapter : ISiteAdapter
         var detailsIndex = Array.FindIndex(segments, s => s is "details" or "download" or "embed");
         if (detailsIndex < 0 || detailsIndex + 1 >= segments.Length)
         {
-            throw new InvalidOperationException("archive.org：无法从地址识别条目标识（需要 /details/{id} 或 /download/{id}）");
+            throw new InvalidOperationException(L10n.T("archive.org：无法从地址识别条目标识（需要 /details/{id} 或 /download/{id}）"));
         }
 
         var identifier = Uri.UnescapeDataString(segments[detailsIndex + 1]);
@@ -443,7 +443,7 @@ public sealed class ArchiveOrgAdapter : ISiteAdapter
         var files = json["result"]?["files"] as JsonArray ?? json["files"] as JsonArray;
         if (files is null || files.Count == 0)
         {
-            throw new InvalidOperationException($"archive.org：条目 {identifier} 没有可下载文件");
+            throw new InvalidOperationException(L10n.T("archive.org：条目 {0} 没有可下载文件", identifier));
         }
 
         var links = new List<SiteLink>();
@@ -463,7 +463,7 @@ public sealed class ArchiveOrgAdapter : ISiteAdapter
 
         if (links.Count == 0)
         {
-            throw new InvalidOperationException($"archive.org：条目 {identifier} 没有可下载文件");
+            throw new InvalidOperationException(L10n.T("archive.org：条目 {0} 没有可下载文件", identifier));
         }
 
         return links;
@@ -486,14 +486,14 @@ public sealed class GofileAdapter : ISiteAdapter
         var contentId = segments.LastOrDefault();
         if (string.IsNullOrWhiteSpace(contentId))
         {
-            throw new InvalidOperationException("gofile：地址缺少内容 ID（应为 gofile.io/d/{id}）");
+            throw new InvalidOperationException(L10n.T("gofile：地址缺少内容 ID（应为 gofile.io/d/{id}）"));
         }
 
         var page = await SiteFetch.GetStringAsync(uri, client, ct).ConfigureAwait(false);
         var wt = Regex.Match(page, "\"wt\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
         if (string.IsNullOrEmpty(wt))
         {
-            throw new InvalidOperationException("gofile：分享页未包含网站令牌（可能已被删除或需要登录）");
+            throw new InvalidOperationException(L10n.T("gofile：分享页未包含网站令牌（可能已被删除或需要登录）"));
         }
 
         var servers = await SiteFetch.GetJsonAsync(
@@ -501,7 +501,7 @@ public sealed class GofileAdapter : ISiteAdapter
         var server = ((servers["data"]?["servers"] as JsonArray)?.FirstOrDefault() as JsonObject)?["name"]?.ToString();
         if (string.IsNullOrEmpty(server))
         {
-            throw new InvalidOperationException("gofile：servers API 未返回可用节点");
+            throw new InvalidOperationException(L10n.T("gofile：servers API 未返回可用节点"));
         }
 
         var content = await SiteFetch.GetJsonAsync(
@@ -509,10 +509,10 @@ public sealed class GofileAdapter : ISiteAdapter
             client, ct).ConfigureAwait(false);
         if (!string.Equals(content["status"]?.ToString(), "ok", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"gofile：contents API 返回 {content["status"]}");
+            throw new InvalidOperationException(L10n.T("gofile：contents API 返回 {0}", content["status"]?.ToString()));
         }
 
-        var data = content["data"] as JsonObject ?? throw new InvalidOperationException("gofile：contents API 无 data");
+        var data = content["data"] as JsonObject ?? throw new InvalidOperationException(L10n.T("gofile：contents API 无 data"));
         var links = new List<SiteLink>();
 
         if (string.Equals(data["type"]?.ToString(), "file", StringComparison.OrdinalIgnoreCase))
@@ -532,7 +532,7 @@ public sealed class GofileAdapter : ISiteAdapter
 
         if (links.Count == 0)
         {
-            throw new InvalidOperationException("gofile：未解析到可下载文件");
+            throw new InvalidOperationException(L10n.T("gofile：未解析到可下载文件"));
         }
 
         return links;
@@ -586,7 +586,7 @@ public sealed class LuluStreamAdapter : ISiteAdapter
             is { Success: true } m ? m : Regex.Match(html, "<source[^>]+src=\"(https?://[^\"]+)\"");
         if (!match.Success)
         {
-            throw new InvalidOperationException("lulustream：页面未包含可提取的媒体直链（视频可能需要登录或已下架）");
+            throw new InvalidOperationException(L10n.T("lulustream：页面未包含可提取的媒体直链（视频可能需要登录或已下架）"));
         }
 
         var url = Uri.UnescapeDataString(match.Groups[1].Value).Replace("\\/", "/");
@@ -659,16 +659,16 @@ public static class SiteAdapterRegistry
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new FormatException($"无效的 URL：{url}");
+            throw new FormatException(L10n.T("无效的 URL：{0}", url));
         }
 
         var adapter = AdapterFor(uri)
-            ?? throw new NotSupportedException($"不支持的站点：{uri.Host}（没有匹配的站点适配器）");
+            ?? throw new NotSupportedException(L10n.T("不支持的站点：{0}（没有匹配的站点适配器）", uri.Host));
 
         var links = await adapter.ResolveAsync(uri, client ?? SharedHttpClient.Value, ct).ConfigureAwait(false);
         if (links.Count == 0)
         {
-            throw new InvalidOperationException($"{adapter.Name} 未解析出任何下载链接");
+            throw new InvalidOperationException(L10n.T("{0} 未解析出任何下载链接", adapter.Name));
         }
 
         return new SiteResolution(adapter.Name, links);
@@ -723,14 +723,14 @@ public static class SiteAdapterRegistry
 public sealed class SiteResolveService : IFeatureService
 {
     public string Name => "site-resolve";
-    public string Description => "把站点页面解析为直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）";
+    public string Description => L10n.T("把站点页面解析为直链（Google Drive / Mediafire / Rapidgator / Dropbox / OneDrive）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var url = FeatureResult.String(args, "url");
         if (string.IsNullOrWhiteSpace(url))
         {
-            return FeatureResult.Fail("url 不能为空");
+            return FeatureResult.Fail(L10n.T("url 不能为空"));
         }
 
         try

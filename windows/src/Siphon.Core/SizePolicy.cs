@@ -33,29 +33,29 @@ public static class SizePolicy
             _ => "warn"
         };
         var note = raw is not (null or "" or "ignore" or "warn" or "fail")
-            ? $"（未知策略 '{policy}'，按 warn 处理）"
+            ? L10n.T("（未知策略 '{0}'，按 warn 处理）", policy)
             : "";
 
         if (expectedBytes is null)
         {
-            return new SizeVerdict(normalized, "unknown", true, "未提供预期尺寸，跳过尺寸校验" + note);
+            return new SizeVerdict(normalized, "unknown", true, L10n.T("未提供预期尺寸，跳过尺寸校验") + note);
         }
 
         if (expectedBytes.Value == actualBytes)
         {
             return new SizeVerdict(normalized, "match", true,
-                $"尺寸一致：{actualBytes} 字节" + note);
+                L10n.T("尺寸一致：{0} 字节", actualBytes) + note);
         }
 
-        var detail = $"预期 {expectedBytes.Value} 字节，实际 {actualBytes} 字节";
+        var detail = L10n.T("预期 {0} 字节，实际 {1} 字节", expectedBytes.Value, actualBytes);
         return normalized switch
         {
             "ignore" => new SizeVerdict("ignore", "mismatch-ignored", true,
-                $"{detail}；策略 ignore，忽略差异" + note),
+                L10n.T("{0}；策略 ignore，忽略差异", detail) + note),
             "fail" => new SizeVerdict("fail", "mismatch-failed", false,
-                $"{detail}；策略 fail，判定失败" + note),
+                L10n.T("{0}；策略 fail，判定失败", detail) + note),
             _ => new SizeVerdict("warn", "mismatch-warned", true,
-                $"{detail}；策略 warn，仅告警" + note)
+                L10n.T("{0}；策略 warn，仅告警", detail) + note)
         };
     }
 }
@@ -66,14 +66,14 @@ public static class SizePolicy
 public sealed class IntegritySizeService : IFeatureService
 {
     public string Name => "integrity-size";
-    public string Description => "按 SizeMismatchPolicy（ignore/warn/fail）评估预期尺寸与实际尺寸差异";
+    public string Description => L10n.T("按 SizeMismatchPolicy（ignore/warn/fail）评估预期尺寸与实际尺寸差异");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var actualBytes = GetLong(args, "actualBytes", -1);
         if (actualBytes < 0)
         {
-            return Task.FromResult(FeatureResult.Fail("actualBytes 不能为空"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("actualBytes 不能为空")));
         }
 
         long? expectedBytes = null;

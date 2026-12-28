@@ -83,7 +83,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
     {
         if (port is < 1 or > 65535)
         {
-            throw new ArgumentOutOfRangeException(nameof(port), "端口必须在 1-65535 之间");
+            throw new ArgumentOutOfRangeException(nameof(port), L10n.T("端口必须在 1-65535 之间"));
         }
 
         await StopAsync().ConfigureAwait(false);
@@ -114,7 +114,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
                 _cts = null;
                 _pairCode = "";
             }
-            throw new InvalidOperationException($"HTTPS 端口 {port} 无法监听：{ex.Message}");
+            throw new InvalidOperationException(L10n.T("HTTPS 端口 {0} 无法监听：{1}", port, ex.Message));
         }
 
         lock (_gate)
@@ -130,9 +130,9 @@ public sealed class RemoteControlServer : IAsyncDisposable
         }
 
         Console.WriteLine($"[Siphon Remote] HTTPS: https://{GetLocalAddress()}:{port}/");
-        Console.WriteLine($"[Siphon Remote] 配对码（{PairCodeTtl.TotalMinutes:0} 分钟有效）: {code}");
-        Console.WriteLine($"[Siphon Remote] 证书指纹 SHA-256: {fingerprint}");
-        SiphonLog.Info($"[remote] 已启动 HTTPS 控制台，端口 {port}，配对码 {code}，指纹 {fingerprint}");
+        Console.WriteLine(L10n.T("[Siphon Remote] 配对码（{0:0} 分钟有效）: {1}", PairCodeTtl.TotalMinutes, code));
+        Console.WriteLine(L10n.T("[Siphon Remote] 证书指纹 SHA-256: {0}", fingerprint));
+        SiphonLog.Info(L10n.T("[remote] 已启动 HTTPS 控制台，端口 {0}，配对码 {1}，指纹 {2}", port, code, fingerprint));
         return Status;
     }
 
@@ -158,7 +158,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         if (loop is not null)
         {
             try { await loop.ConfigureAwait(false); }
-            catch (Exception ex) { SiphonLog.Warn($"[remote] 监听循环结束：{ex.Message}"); }
+            catch (Exception ex) { SiphonLog.Warn(L10n.T("[remote] 监听循环结束：{0}", ex.Message)); }
         }
 
         cts?.Dispose();
@@ -173,7 +173,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             code = explicitCode.Trim();
             if (code.Length != 8 || !code.All(char.IsAsciiDigit))
             {
-                throw new ArgumentException("pairCode 必须是 8 位数字");
+                throw new ArgumentException(L10n.T("pairCode 必须是 8 位数字"));
             }
         }
         else
@@ -226,7 +226,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"远端控制证书无法加载（{path}）：{ex.Message}");
+                throw new InvalidOperationException(L10n.T("远端控制证书无法加载（{0}）：{1}", path, ex.Message));
             }
         }
 
@@ -255,7 +255,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
         // 关键：不要返回 generated —— 它的私钥是 ephemeral 的，SslStream 用不了。
         var certificate = new X509Certificate2(bytes, (string?)null, CertificateKeyFlags);
-        SiphonLog.Info($"[remote] 已创建自签证书，指纹 {Fingerprint(certificate)}");
+        SiphonLog.Info(L10n.T("[remote] 已创建自签证书，指纹 {0}", Fingerprint(certificate)));
         return certificate;
     }
 
@@ -287,7 +287,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                SiphonLog.Warn($"[remote] 接受连接失败：{ex.Message}");
+                SiphonLog.Warn(L10n.T("[remote] 接受连接失败：{0}", ex.Message));
                 break;
             }
 
@@ -325,7 +325,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[remote] 处理连接失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[remote] 处理连接失败：{0}", ex.Message));
         }
     }
 
@@ -341,7 +341,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             _lastHandshakeNote = DateTimeOffset.UtcNow;
         }
 
-        SiphonLog.Info($"[remote] 客户端未完成 TLS 握手（多为 HTTP 直连或证书未受信）：{message}");
+        SiphonLog.Info(L10n.T("[remote] 客户端未完成 TLS 握手（多为 HTTP 直连或证书未受信）：{0}", message));
     }
 
     private async Task<(string Response, string RequestPath)> DispatchAsync(
@@ -450,7 +450,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception("[remote] API 调用失败", ex);
+            SiphonLog.Exception(L10n.T("[remote] API 调用失败"), ex);
             return (Json(new JsonObject { ["ok"] = false, ["error"] = ex.Message }, 500), path);
         }
     }
@@ -489,7 +489,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         if (tooManyAttempts || string.IsNullOrWhiteSpace(expected) || DateTimeOffset.UtcNow > expires ||
             !LocalAuthToken.ConstantTimeEquals(code, expected))
         {
-            return Json(new JsonObject { ["ok"] = false, ["error"] = "配对码无效、已过期或尝试次数过多" }, 403);
+            return Json(new JsonObject { ["ok"] = false, ["error"] = L10n.T("配对码无效、已过期或尝试次数过多") }, 403);
         }
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -506,7 +506,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             PersistDevices();
         }
 
-        SiphonLog.Info($"[remote] 设备已配对：{device.Name}（{device.Id}）");
+        SiphonLog.Info(L10n.T("[remote] 设备已配对：{0}（{1}）", device.Name, device.Id));
         return Json(new JsonObject
         {
             ["ok"] = true,
@@ -626,7 +626,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         HttpMethod method, string path, JsonObject? body, CancellationToken cancellationToken)
     {
         var token = LocalAuthToken.ReadExisting()
-            ?? throw new InvalidOperationException("本地 API 令牌不存在：请先启动 Siphon 主程序");
+            ?? throw new InvalidOperationException(L10n.T("本地 API 令牌不存在：请先启动 Siphon 主程序"));
         using var request = new HttpRequestMessage(method, $"http://127.0.0.1:{LoopbackApiServer.DefaultPort}{path}");
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
         if (body is not null)
@@ -638,11 +638,11 @@ public sealed class RemoteControlServer : IAsyncDisposable
         var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"本地 API HTTP {(int)response.StatusCode}：{text}");
+            throw new InvalidOperationException(L10n.T("本地 API HTTP {0}：{1}", (int)response.StatusCode, text));
         }
 
         return JsonNode.Parse(text) as JsonObject
-            ?? throw new InvalidOperationException("本地 API 返回不是 JSON 对象");
+            ?? throw new InvalidOperationException(L10n.T("本地 API 返回不是 JSON 对象"));
     }
 
     // MARK: - persistence
@@ -677,7 +677,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
             if (removed > 0)
             {
                 PersistDevices();
-                SiphonLog.Info($"[remote] 已吊销 {removed} 台配对设备");
+                SiphonLog.Info(L10n.T("[remote] 已吊销 {0} 台配对设备", removed));
             }
 
             return removed;
@@ -711,7 +711,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[remote] 读取已配对设备失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[remote] 读取已配对设备失败：{0}", ex.Message));
         }
     }
 
@@ -776,7 +776,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
                 if (contentLength is < 0 or > 1_000_000)
                 {
-                    throw new InvalidOperationException("HTTP 请求体过大或被拒绝");
+                    throw new InvalidOperationException(L10n.T("HTTP 请求体过大或被拒绝"));
                 }
 
                 if (length - (headerEnd + 4) >= contentLength)
@@ -787,7 +787,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
             if (buffer.Length > 1_100_000)
             {
-                throw new InvalidOperationException("HTTP 请求过大");
+                throw new InvalidOperationException(L10n.T("HTTP 请求过大"));
             }
         }
     }
@@ -822,7 +822,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
     private static JsonObject ParseObject(string body)
         => JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body) as JsonObject
-           ?? throw new InvalidOperationException("请求体必须是 JSON 对象");
+           ?? throw new InvalidOperationException(L10n.T("请求体必须是 JSON 对象"));
 
     private static string Field(JsonObject node, string key)
         => node.TryGetPropertyValue(key, out var value) && value is not null ? value.ToString() : "";
@@ -931,7 +931,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
         </head>
         <body>
           <h1>Siphon Remote</h1>
-          <p class="muted">证书指纹 SHA-256：<code id="fp">__FINGERPRINT__</code></p>
+          <p class="mutedL10n.T(">证书指纹 SHA-256：<code id=")fp">__FINGERPRINT__</code></p>
           <p class="muted" id="conn">未连接</p>
           <p class="muted">配对：把控制台上显示的 8 位配对码提交到 <code>/api/pair</code> 获取 token。</p>
           <div class="row">
@@ -979,7 +979,7 @@ public sealed class RemoteControlServer : IAsyncDisposable
 public sealed class RemoteStartService : IFeatureService
 {
     public string Name => "remote-start";
-    public string Description => "启动 HTTPS 远程控制服务（自签证书 + 8 位配对码）";
+    public string Description => L10n.T("启动 HTTPS 远程控制服务（自签证书 + 8 位配对码）");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -1006,7 +1006,7 @@ public sealed class RemoteStartService : IFeatureService
 public sealed class RemoteStopService : IFeatureService
 {
     public string Name => "remote-stop";
-    public string Description => "停止 HTTPS 远程控制服务";
+    public string Description => L10n.T("停止 HTTPS 远程控制服务");
 
     public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -1025,7 +1025,7 @@ public sealed class RemoteStopService : IFeatureService
 public sealed class RemoteStatusService : IFeatureService
 {
     public string Name => "remote-status";
-    public string Description => "查询 HTTPS 远程控制服务运行状态";
+    public string Description => L10n.T("查询 HTTPS 远程控制服务运行状态");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {

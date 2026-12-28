@@ -36,7 +36,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         var result = await ExecuteAsync(kind, task.Source, task.Destination, null, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            throw new IOException($"{kind} 传输失败（退出码 {result.ExitCode}）：{result.Output}");
+            throw new IOException(L10n.T("{0} 传输失败（退出码 {1}）：{2}", kind, result.ExitCode, result.Output));
         }
 
         if (File.Exists(task.Destination))
@@ -63,7 +63,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         if (lower.StartsWith("rsync://", StringComparison.Ordinal)) return "rsync";
         if (lower.StartsWith("nfs://", StringComparison.Ordinal)) return "nfs";
         if (lower.StartsWith("afp://", StringComparison.Ordinal)) return "afp";
-        throw new ArgumentException($"无法从源推导传输类型：{source}", nameof(source));
+        throw new ArgumentException(L10n.T("无法从源推导传输类型：{0}", source), nameof(source));
     }
 
     /// <summary>
@@ -74,12 +74,12 @@ public sealed class ScpRsyncEngine : IDownloadEngine
     {
         if (string.IsNullOrWhiteSpace(source))
         {
-            throw new ArgumentException("source 不能为空", nameof(source));
+            throw new ArgumentException(L10n.T("source 不能为空"), nameof(source));
         }
 
         if (string.IsNullOrWhiteSpace(destination))
         {
-            throw new ArgumentException("destination 不能为空", nameof(destination));
+            throw new ArgumentException(L10n.T("destination 不能为空"), nameof(destination));
         }
 
         return kind.ToLowerInvariant() switch
@@ -87,7 +87,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
             "scp" => await RunScpAsync(source, destination, extra, ct).ConfigureAwait(false),
             "rsync" => await RunRsyncAsync(source, destination, extra, ct).ConfigureAwait(false),
             "nfs" or "afp" => await MountAndCopyAsync(kind.ToLowerInvariant(), source, destination, ct).ConfigureAwait(false),
-            _ => throw new NotSupportedException($"不支持的传输类型：{kind}（可用 scp/rsync/nfs/afp）")
+            _ => throw new NotSupportedException(L10n.T("不支持的传输类型：{0}（可用 scp/rsync/nfs/afp）", kind))
         };
     }
 
@@ -157,7 +157,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         var host = uri.Host;
         if (string.IsNullOrEmpty(host))
         {
-            throw new FormatException($"无效的 {kind} 地址：{source}");
+            throw new FormatException(L10n.T("无效的 {0} 地址：{1}", kind, source));
         }
 
         var remotePath = Uri.UnescapeDataString(uri.AbsolutePath).TrimStart('/');
@@ -184,7 +184,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
             var mountResult = await ExecuteProcessAsync(mount, ct).ConfigureAwait(false);
             if (mountResult.ExitCode != 0)
             {
-                throw new InvalidOperationException($"net use 挂载失败：{mountResult.Output}");
+                throw new InvalidOperationException(L10n.T("net use 挂载失败：{0}", mountResult.Output));
             }
 
             try
@@ -230,7 +230,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         if (result.ExitCode != 0)
         {
             Directory.Delete(mountPoint, true);
-            throw new InvalidOperationException($"mount -t {kind} 失败（需要本机挂载权限）：{result.Output}");
+            throw new InvalidOperationException(L10n.T("mount -t {0} 失败（需要本机挂载权限）：{1}", kind, result.Output));
         }
 
         try
@@ -272,7 +272,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         var matches = Directory.EnumerateFiles(mountRoot, fileName, SearchOption.AllDirectories).ToList();
         if (matches.Count == 0)
         {
-            throw new FileNotFoundException($"挂载点中找不到文件：{fileName}");
+            throw new FileNotFoundException(L10n.T("挂载点中找不到文件：{0}", fileName));
         }
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
@@ -309,12 +309,12 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         {
             if (!process.Start())
             {
-                throw new InvalidOperationException($"无法启动外部工具：{psi.FileName}");
+                throw new InvalidOperationException(L10n.T("无法启动外部工具：{0}", psi.FileName));
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            throw new InvalidOperationException($"无法启动外部工具 {psi.FileName}：{ex.Message}");
+            throw new InvalidOperationException(L10n.T("无法启动外部工具 {0}：{1}", psi.FileName, ex.Message));
         }
 
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -383,7 +383,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
             return source;
         }
 
-        throw new FormatException($"不是有效的 scp/rsync 源：{source}");
+        throw new FormatException(L10n.T("不是有效的 scp/rsync 源：{0}", source));
     }
 
     private static bool LooksLikeScpSpecifier(string source) =>
@@ -401,7 +401,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
             }
         }
 
-        throw new InvalidOperationException("没有可用的盘符用于挂载网络共享");
+        throw new InvalidOperationException(L10n.T("没有可用的盘符用于挂载网络共享"));
     }
 
     /// <summary>在 PATH 与常见安装位置查找可执行文件；找不到时给出明确错误。</summary>
@@ -434,7 +434,7 @@ public sealed class ScpRsyncEngine : IDownloadEngine
         }
 
         throw new InvalidOperationException(
-            $"未找到 {name} 可执行文件；请安装对应工具（OpenSSH / rsync / 系统挂载工具）并加入 PATH。");
+            L10n.T("未找到 {0} 可执行文件；请安装对应工具（OpenSSH / rsync / 系统挂载工具）并加入 PATH。", name));
     }
 }
 

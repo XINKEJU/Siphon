@@ -49,7 +49,7 @@ public sealed class BrowserUserAgent
     {
         if (!OperatingSystem.IsWindows())
         {
-            return Unknown("非 Windows 平台无法读取注册表");
+            return Unknown(L10n.T("非 Windows 平台无法读取注册表"));
         }
 
         var progId = ReadUserChoice();
@@ -119,7 +119,7 @@ public sealed class BrowserUserAgent
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[browser-ua] 读取注册表 {subKey} 失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[browser-ua] 读取注册表 {0} 失败：{1}", subKey, ex.Message));
             return null;
         }
     }
@@ -315,7 +315,7 @@ public sealed class BrowserUserAgent
         }
         catch (Exception ex)
         {
-            SiphonLog.Warn($"[browser-ua] 读取 {executable} 版本失败：{ex.Message}");
+            SiphonLog.Warn(L10n.T("[browser-ua] 读取 {0} 版本失败：{1}", executable, ex.Message));
             return "unknown";
         }
     }
@@ -365,7 +365,7 @@ public sealed class BrowserUserAgent
 public sealed class BrowserUaService : IFeatureService
 {
     public string Name => "browser-ua";
-    public string Description => "探测 Windows 默认浏览器并返回 User-Agent、引擎与版本";
+    public string Description => L10n.T("探测 Windows 默认浏览器并返回 User-Agent、引擎与版本");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {

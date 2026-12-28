@@ -277,33 +277,34 @@ public class LoopbackApiPayloadTests
         Assert.Equal(-1, Call("FindHeaderEnd", bytes, bytes.Length));
     }
 
-    // ---- 幂等键：只对 POST /add 与 /browser/add 生效 ----
+    // ---- 幂等键：所有返回 ok 的 REST POST（automation-contract.v1.md §2）----
 
     [Fact]
-    public void IdempotencyKey_ExtractedOnlyForAddEndpoints()
+    public void IdempotencyKey_ExtractedForAllPostEndpoints()
     {
         var headers = new Dictionary<string, string> { ["Idempotency-Key"] = "  key-1  " };
-        var add = Call("GetIdempotencyKey", MakeRequest("POST", "/add", headers: headers));
-        Assert.Equal("key-1", add); // 前后空白被裁掉
-
-        var browser = Call("GetIdempotencyKey", MakeRequest("POST", "/browser/add", headers: headers));
-        Assert.Equal("key-1", browser);
+        Assert.Equal("key-1", Call("GetIdempotencyKey", MakeRequest("POST", "/add", headers: headers)));
+        Assert.Equal("key-1", Call("GetIdempotencyKey", MakeRequest("POST", "/browser/add", headers: headers)));
+        Assert.Equal("key-1", Call("GetIdempotencyKey", MakeRequest("POST", "/pause", headers: headers)));
 
         Assert.Null(Call("GetIdempotencyKey", MakeRequest("GET", "/add", headers: headers)));
-        Assert.Null(Call("GetIdempotencyKey", MakeRequest("POST", "/pause", headers: headers)));
         Assert.Null(Call("GetIdempotencyKey", MakeRequest("POST", "/add")));
     }
 
     [Fact]
-    public void Fingerprint_BindsPathAndBody()
+    public void Fingerprint_BindsMethodPathAndBody()
     {
         var a = Call("Fingerprint", MakeRequest("POST", "/add", body: System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/1\"}")));
         var same = Call("Fingerprint", MakeRequest("POST", "/add", body: System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/1\"}")));
         var otherBody = Call("Fingerprint", MakeRequest("POST", "/add", body: System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/2\"}")));
         var otherPath = Call("Fingerprint", MakeRequest("POST", "/browser/add", body: System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/1\"}")));
+        var otherMethod = Call("Fingerprint", MakeRequest("PUT", "/add", body: System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/1\"}")));
+        var expected = IdempotencyStore.Fingerprint("POST", "/add", System.Text.Encoding.UTF8.GetBytes("{\"url\":\"https://x/1\"}"));
 
+        Assert.Equal(expected, a);
         Assert.Equal(a, same);
         Assert.NotEqual(a, otherBody);
         Assert.NotEqual(a, otherPath);
+        Assert.NotEqual(a, otherMethod);
     }
 }

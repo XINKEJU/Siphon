@@ -91,7 +91,7 @@ public static class CustomThemeStore
     {
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
         {
-            throw new FileNotFoundException("主题文件不存在", sourcePath);
+            throw new FileNotFoundException(L10n.T("主题文件不存在"), sourcePath);
         }
 
         var source = Path.GetFullPath(sourcePath);
@@ -119,7 +119,7 @@ public static class CustomThemeStore
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            throw new FormatException("主题文件为空");
+            throw new FormatException(L10n.T("主题文件为空"));
         }
 
         JsonObject? obj = null;
@@ -187,7 +187,7 @@ public static class CustomThemeStore
 
         if (yaml.Count == 0)
         {
-            throw new FormatException("无法识别的主题格式；支持 role map JSON、Base16（JSON/YAML）与 pywal colors.json");
+            throw new FormatException(L10n.T("无法识别的主题格式；支持 role map JSON、Base16（JSON/YAML）与 pywal colors.json"));
         }
 
         return FromBase16(yaml, null, "base16-yaml", source);
@@ -206,7 +206,7 @@ public static class CustomThemeStore
         if (!roles.TryGetValue("SiphonSurfaceBrush", out var background) ||
             !roles.TryGetValue("SiphonAccentBrush", out var accent))
         {
-            throw new FormatException("role map 至少需要 background(surface) 与 accent 两个颜色");
+            throw new FormatException(L10n.T("role map 至少需要 background(surface) 与 accent 两个颜色"));
         }
 
         return new CustomThemePalette(
@@ -233,7 +233,7 @@ public static class CustomThemeStore
             return null;
         }
 
-        var background = Get("base00") ?? throw new FormatException("Base16 缺少 base00 背景色");
+        var background = Get("base00") ?? throw new FormatException(L10n.T("Base16 缺少 base00 背景色"));
         var accent = Get("base0D", "base0d") ?? Get("base0C", "base0c") ?? background;
         var roles = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -256,7 +256,7 @@ public static class CustomThemeStore
 
     private static CustomThemePalette FromPywal(JsonObject obj, JsonObject special, JsonObject colors, string source)
     {
-        var background = ColorOf(special["background"]) ?? throw new FormatException("pywal 缺少 special.background");
+        var background = ColorOf(special["background"]) ?? throw new FormatException(L10n.T("pywal 缺少 special.background"));
         var foreground = ColorOf(special["foreground"]) ?? "#F5F7FA";
         string? Color(string key) => colors[key] is JsonNode node ? ColorOf(node) : null;
 

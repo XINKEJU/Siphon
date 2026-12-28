@@ -75,11 +75,11 @@ public sealed class AutomationStatus
     {
         var quota = HourlyQuotaEnabled
             ? $"{TaskNaming.FormatBytes(QuotaUsedBytes)} / {TaskNaming.FormatBytes(QuotaLimitBytes)}" +
-              (QuotaExhausted ? "（已用尽，已暂停）" : "")
-            : "已关闭";
-        return $"空闲 {IdleSeconds:0} 秒 · 空闲降速：{(IdleActive ? "已生效" : "未触发")} · " +
-               $"当前生效限速：{(EffectiveSpeedLimitBytes > 0 ? TaskNaming.FormatBytes(EffectiveSpeedLimitBytes) + "/s" : "不限速")}\n" +
-               $"本小时用量（{QuotaHour}）：{quota}";
+              (QuotaExhausted ? L10n.T("（已用尽，已暂停）") : "")
+            : L10n.T("已关闭");
+        return L10n.T("空闲 {0:0} 秒 · 空闲降速：{1} · ", IdleSeconds, IdleActive ? L10n.T("已生效") : L10n.T("未触发")) +
+               L10n.T("当前生效限速：{0}", EffectiveSpeedLimitBytes > 0 ? TaskNaming.FormatBytes(EffectiveSpeedLimitBytes) + "/s" : L10n.T("不限速")) + "\n" +
+               L10n.T("本小时用量（{0}）：{1}", QuotaHour, quota);
     }
 
     public bool SchedulerEnabled { get; set; }
@@ -149,7 +149,7 @@ public sealed class WebhookNotifier : IDisposable
                 {
                     if (!IsPublicAddress(address))
                     {
-                        throw new InvalidOperationException($"Webhook 目标地址被拒绝：{address}");
+                        throw new InvalidOperationException(L10n.T("Webhook 目标地址被拒绝：{0}", address));
                     }
                 }
 
@@ -173,22 +173,22 @@ public sealed class WebhookNotifier : IDisposable
     {
         if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var uri))
         {
-            return WebhookResult.Failure("Webhook 地址不是合法 URL");
+            return WebhookResult.Failure(L10n.T("Webhook 地址不是合法 URL"));
         }
 
         if (uri.Scheme is not ("http" or "https"))
         {
-            return WebhookResult.Failure($"Webhook 只支持 http/https，当前为 {uri.Scheme}");
+            return WebhookResult.Failure(L10n.T("Webhook 只支持 http/https，当前为 {0}", uri.Scheme));
         }
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
-            return WebhookResult.Failure("Webhook 地址不允许携带用户名/密码");
+            return WebhookResult.Failure(L10n.T("Webhook 地址不允许携带用户名/密码"));
         }
 
         if (uri.IsLoopback || IsRestrictedHostName(uri.Host))
         {
-            return WebhookResult.Failure("Webhook 目标被拒绝（回环/本地地址）", blocked: true);
+            return WebhookResult.Failure(L10n.T("Webhook 目标被拒绝（回环/本地地址）"), blocked: true);
         }
 
         var payload = BuildPayload(eventName, task);
@@ -208,19 +208,19 @@ public sealed class WebhookNotifier : IDisposable
                 cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                SiphonLog.Warn($"Webhook 返回 HTTP {(int)response.StatusCode}（{eventName}）");
+                SiphonLog.Warn(L10n.T("Webhook 返回 HTTP {0}（{1}）", (int)response.StatusCode, eventName));
                 return new WebhookResult(false, (int)response.StatusCode,
                     $"HTTP {(int)response.StatusCode}");
             }
 
-            SiphonLog.Info($"Webhook 已发送：{eventName} → {uri.Host}");
+            SiphonLog.Info(L10n.T("Webhook 已发送：{0} → {1}", eventName, uri.Host));
             return new WebhookResult(true, (int)response.StatusCode);
         }
         catch (Exception ex)
         {
-            SiphonLog.Exception($"Webhook 发送失败（{eventName}）", ex);
+            SiphonLog.Exception(L10n.T("Webhook 发送失败（{0}）", eventName), ex);
             var blocked = ex is InvalidOperationException &&
-                          ex.Message.Contains("Webhook 目标地址被拒绝", StringComparison.Ordinal);
+                          ex.Message.Contains(L10n.T("Webhook 目标地址被拒绝"), StringComparison.Ordinal);
             return WebhookResult.Failure(ex.Message, blocked);
         }
     }

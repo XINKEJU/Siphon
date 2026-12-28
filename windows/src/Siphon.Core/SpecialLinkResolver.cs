@@ -196,14 +196,14 @@ public static class SpecialLinkResolver
 public sealed class SpecialLinkService : IFeatureService
 {
     public string Name => "special-link";
-    public string Description => "解码 thunder / flashget / qqdl 专用链，直通 magnet 与普通 URL";
+    public string Description => L10n.T("解码 thunder / flashget / qqdl 专用链，直通 magnet 与普通 URL");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
         var link = FeatureResult.String(args, "link");
         if (!SpecialLinkResolver.TryResolve(link, out var resolved, out var name))
         {
-            return Task.FromResult(FeatureResult.Fail("无法解析专用链"));
+            return Task.FromResult(FeatureResult.Fail(L10n.T("无法解析专用链")));
         }
 
         return Task.FromResult(FeatureResult.Ok(node =>

@@ -19,24 +19,24 @@ public static class BrowserCaptureTypes
     /// </summary>
     public static readonly (string Title, string[] Types)[] Groups =
     {
-        ("压缩包", new[] { "ZIP", "RAR", "7Z", "TAR", "GZ", "BZ2", "XZ", "TGZ", "TBZ2", "LZ", "LZMA" }),
-        ("文档与电子书", new[]
+        (L10n.T("压缩包"), new[] { "ZIP", "RAR", "7Z", "TAR", "GZ", "BZ2", "XZ", "TGZ", "TBZ2", "LZ", "LZMA" }),
+        (L10n.T("文档与电子书"), new[]
         {
             "PDF", "DOC", "DOCX", "XLS", "XLSX", "PPT", "PPTX", "ODT", "ODS", "ODP", "RTF",
             "EPUB", "MOBI", "AZW", "AZW3", "DJVU"
         }),
-        ("安装包与镜像", new[]
+        (L10n.T("安装包与镜像"), new[]
         {
             "EXE", "MSI", "DMG", "PKG", "DEB", "RPM", "APK", "IPA", "APPIMAGE",
             "ISO", "IMG", "VMDK", "VDI", "VHD"
         }),
-        ("音视频", new[]
+        (L10n.T("音视频"), new[]
         {
             "MP3", "M4A", "AAC", "FLAC", "OGG", "WAV", "WMA", "OPUS", "AIFF", "APE",
             "MP4", "M4V", "MKV", "WEBM", "AVI", "MOV", "FLV", "WMV",
             "MPG", "MPEG", "3GP", "3G2", "TS", "M2TS", "VOB", "OGV"
         }),
-        ("其他", new[] { "TORRENT", "GGUF", "SAFETENSORS", "ONNX", "GLB", "STL", "OBJ", "FBX" })
+        (L10n.T("其他"), new[] { "TORRENT", "GGUF", "SAFETENSORS", "ONNX", "GLB", "STL", "OBJ", "FBX" })
     };
 
     /// <summary>白名单为空（不限制）时握手返回的等价全集。由 <see cref="Groups"/> 平铺生成。</summary>

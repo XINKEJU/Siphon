@@ -206,7 +206,7 @@ public static class PlaylistImporter
 public sealed class PlaylistParseService : IFeatureService
 {
     public string Name => "playlist-parse";
-    public string Description => "解析 m3u/m3u8、pls、xspf 播放列表为条目列表";
+    public string Description => L10n.T("解析 m3u/m3u8、pls、xspf 播放列表为条目列表");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -219,7 +219,7 @@ public sealed class PlaylistParseService : IFeatureService
             {
                 if (!File.Exists(path))
                 {
-                    return Task.FromResult(FeatureResult.Fail("播放列表文件不存在"));
+                    return Task.FromResult(FeatureResult.Fail(L10n.T("播放列表文件不存在")));
                 }
 
                 content = File.ReadAllText(path);

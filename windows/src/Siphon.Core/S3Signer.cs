@@ -32,12 +32,12 @@ public static class S3Signer
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(request.AccessKey) || string.IsNullOrWhiteSpace(request.SecretKey))
         {
-            throw new ArgumentException("S3 Access Key / Secret Key 未配置");
+            throw new ArgumentException(L10n.T("S3 Access Key / Secret Key 未配置"));
         }
 
         if (request.Url is null)
         {
-            throw new ArgumentException("S3 URL 不能为空");
+            throw new ArgumentException(L10n.T("S3 URL 不能为空"));
         }
 
         var method = request.Method.ToUpperInvariant();
@@ -145,7 +145,7 @@ public static class S3Signer
     {
         if (string.IsNullOrWhiteSpace(accessKey) || string.IsNullOrWhiteSpace(secretKey))
         {
-            throw new ArgumentException("S3 凭据未配置");
+            throw new ArgumentException(L10n.T("S3 凭据未配置"));
         }
 
         var uri = new Uri(url);
@@ -248,7 +248,7 @@ public static class S3Signer
 public sealed class S3SignService : IFeatureService
 {
     public string Name => "s3-sign";
-    public string Description => "生成 AWS Signature V4 请求头";
+    public string Description => L10n.T("生成 AWS Signature V4 请求头");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
     {
@@ -263,7 +263,7 @@ public sealed class S3SignService : IFeatureService
             var payload = FeatureResult.String(args, "payload");
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
-                return Task.FromResult(FeatureResult.Fail("无效的 url"));
+                return Task.FromResult(FeatureResult.Fail(L10n.T("无效的 url")));
             }
 
             var headers = S3Signer.Sign(new S3SignRequest(method, uri, accessKey, secretKey, region, service,
@@ -287,7 +287,7 @@ public sealed class S3SignService : IFeatureService
 public sealed class S3SelfTestService : IFeatureService
 {
     public string Name => "s3-selftest";
-    public string Description => "用 AWS 官方示例校验 Signature V4 实现";
+    public string Description => L10n.T("用 AWS 官方示例校验 Signature V4 实现");
 
     public Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken) =>
         Task.FromResult(FeatureResult.Ok(node => node["pass"] = S3Signer.SelfTest()));
