@@ -476,3 +476,15 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 **测试**：`CaptureTypesAndAutomationTests.cs` 9 例（168 → 177，两遍 PASS）。覆盖：Groups 平铺 = Default、无重复全大写、每组代表类型抽查（防平铺丢组）、分组标题稳定、Normalize 五种输入；Describe 的配额开/关/用尽后缀、空闲未触发、不限速回落。
 
 **再次踩坑自记**：Assert.Equal 对数组是引用比较（14 节教训），本轮又踩一次才想起——序列断言一律 `string.Join` 后比较字符串。
+
+### 17 事故复盘：P0 测试污染真实用户配置（2026-12-28）
+
+**现象**：用户报告 0.6.4「无法正常下载」。排查发现 `%LOCALAPPDATA%\Siphon\config.json` 的 `downloadDirectory` 指向测试临时目录（`Temp\siphon-state-tests\…`）、`queueRunning=false`、`notificationsEnabled=false`——与 `DownloadManagerStateTests` 构造参数逐字段吻合；队列处于暂停态是「无法下载」的直接原因。
+
+**根因**：`DownloadManager` 的 `Add/SetXxx/SetQueueParent` 等入口都会 `Config.Save()`，写死 `SiphonPaths.ConfigFile`。`SiphonPaths.Root` 本就支持 `SIPHON_DATA_DIR` 环境变量重定向（注释写明"测试/高级部署"），但 P0 测试没有设置它——契约测试起真实 DownloadManager 时，所有配置写入都落到了真实用户配置。TaskStore 是路径参数化的所以 tasks.json 未受污染；aria2 引擎是按需启动的，队列暂停即不启动。
+
+**修复**：`Siphon.Core.Tests/Program.Main` 第一行设置 `SIPHON_DATA_DIR` 指向测试专属目录。注意 `SiphonPaths.Root` 是静态缓存（类型首访时解析），环境变量必须在任何测试实例化 DownloadManager 之前设置。测试重跑 177/177，真实 config mtime 不再变化。
+
+**用户数据恢复**：备份为 `config.json.polluted-backup-20261228`，恢复三个污染字段为默认值（downloadDirectory=%USERPROFILE%\Downloads、queueRunning=true、notificationsEnabled=true），重启应用后 Ubuntu ISO 任务以 ~5-8 MB/s 恢复下载。
+
+**教训**：凡走真实 DownloadManager 的测试必须重定向数据目录；「行为零变化」的验证也要覆盖副作用面（不只是返回值，还有落盘）。 此前两句「全程不碰真实用户文件」的判断只对了一半——令牌与任务存储隔离了，配置持久化没有。
