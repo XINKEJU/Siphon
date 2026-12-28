@@ -173,10 +173,11 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 
         // 借鉴 FluxDown segment_advisor：0 表示自动分段，按文件大小、逻辑核数与该主机的
         // 历史 EWMA 吞吐算出一个连接上限；显式传入正数时仍可手工覆盖。
+        var host = Uri.TryCreate(url, UriKind.Absolute, out var parsedUrl) ? parsedUrl.Host : "";
         var bandwidth = 0d;
-        if (segments <= 0 && Uri.TryCreate(url, UriKind.Absolute, out var parsedUrl))
+        if (segments <= 0 && host.Length > 0)
         {
-            bandwidth = HostHealthStore.Shared.Get(parsedUrl.Host)?.EwmaBytesPerSecond ?? 0d;
+            bandwidth = HostHealthStore.Shared.Get(host)?.EwmaBytesPerSecond ?? 0d;
         }
 
         var advice = segments > 0
@@ -184,8 +185,17 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             : SegmentAdvisor.Advise(total, rangeSupported, bandwidth);
         var effectiveSegments = advice.Segments;
         var adaptive = segments <= 0;
+        // E9 每主机学习上限：连续 2 次失败后指数退避冷却，期间把并发压到 1–2；
+        // 冷却以 10 分钟观察窗为准（失败后 15s→30s→…≤300s，成功即重置）。
+        var requestedConcurrency = Math.Clamp(concurrency <= 0 ? 4 : concurrency, 1, MaxConnections);
+        var learned = host.Length > 0 && HostHealthStore.Shared.IsInCooldown(host)
+            ? HostHealthStore.Shared.SuggestedConnections(host, requestedConcurrency)
+            : requestedConcurrency;
         // 界面分段图从这里起就能显示"计划段数 + 决策依据"，不必等第一个字节落盘。
-        SegmentTelemetry.Start(url, destination, total, effectiveSegments, adaptive, advice.Reason);
+        SegmentTelemetry.Start(url, destination, total, effectiveSegments, adaptive,
+            learned != requestedConcurrency
+                ? $"{advice.Reason}；主机处于限流窗口，并发 {requestedConcurrency}→{learned}"
+                : advice.Reason);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(destination));
         if (!string.IsNullOrEmpty(directory))
@@ -203,6 +213,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         TryDelete(partPath);
 
         int usedSegments;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             if (!rangeSupported || total <= 0 || total < 2 * MinStealBytes)
@@ -218,15 +229,29 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 usedSegments = await RunSegmentedAsync(url, partPath, destination, total,
                     Math.Clamp(effectiveSegments, 1, MaxSegments),
                     effectiveSegments, adaptive, advice.Reason,
-                    Math.Clamp(concurrency <= 0 ? 4 : concurrency, 1, MaxConnections),
+                    Math.Clamp(learned, 1, MaxConnections),
                     headers, slowSegmentSeconds, progress, cancellationToken).ConfigureAwait(false);
             }
+        }
+        catch (Exception ex) when (host.Length > 0 && ex is not OperationCanceledException)
+        {
+            // E9：失败上报，驱动「连续超时→限流」学习曲线。
+            HostHealthStore.Shared.RecordFailure(host, ex.Message);
+            SegmentTelemetry.Clear(url, destination);
+            TryDelete(partPath);
+            throw;
         }
         catch
         {
             SegmentTelemetry.Clear(url, destination);
             TryDelete(partPath);
             throw;
+        }
+
+        watch.Stop();
+        if (host.Length > 0)
+        {
+            HostHealthStore.Shared.RecordSuccess(host, total > 0 ? total : 0, watch.Elapsed.TotalSeconds);
         }
 
         var sha256 = ComputeSha256(partPath);

@@ -233,7 +233,7 @@ public sealed class ExternalToolEngine : IDownloadEngine
         }
     }
 
-    private static string ResolveTool(string name, string configured)
+    internal static string ResolveTool(string name, string configured)
     {
         if (!string.IsNullOrWhiteSpace(configured))
         {

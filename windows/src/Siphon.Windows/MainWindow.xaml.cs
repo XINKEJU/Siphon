@@ -3267,6 +3267,15 @@ public sealed partial class MainWindow : Window
         var text = await ReadClipboardTextAsync();
         var links = ExtractLinks(text);
 
+        var hintText = new TextBlock
+        {
+            Text = links.Count == 0
+                ? "剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。"
+                : $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+
         var list = new ListView
         {
             SelectionMode = ListViewSelectionMode.Multiple,
@@ -3282,13 +3291,42 @@ public sealed partial class MainWindow : Window
             list.SelectAll();
         }
 
-        var hintText = new TextBlock
+        // F10：按关键字过滤 + 按域名/扩展名分组统计 + 保存到子目录。
+        var filterBox = new TextBox { PlaceholderText = "过滤（URL 含此关键字才显示）", Width = 470 };
+        var groupSummary = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var subfolderBox = new TextBox { PlaceholderText = "保存到子目录（可空）", Width = 300 };
+
+        string GroupSummaryText()
         {
-            Text = links.Count == 0
-                ? "剪贴板中没有链接；可粘贴网页地址抓取页面中的下载链接。"
-                : $"从剪贴板提取到 {links.Count} 个链接，默认全选：",
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap
+            var byDomain = links
+                .Where(link => Uri.TryCreate(link, UriKind.Absolute, out var uri))
+                .GroupBy(link => new Uri(link).Host, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(group => group.Count())
+                .Take(4)
+                .Select(group => $"{group.Key}×{group.Count()}");
+            return "按域名：" + string.Join("，", byDomain);
+        }
+
+        groupSummary.Text = links.Count == 0 ? "" : GroupSummaryText();
+
+        filterBox.TextChanged += (_, _) =>
+        {
+            var keyword = filterBox.Text.Trim();
+            list.Items.Clear();
+            foreach (var link in links.Where(link =>
+                         keyword.Length == 0 || link.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Items.Add(link);
+            }
+
+            if (keyword.Length == 0 && links.Count > 0)
+            {
+                list.SelectAll();
+            }
+
+            hintText.Text = keyword.Length == 0
+                ? $"从剪贴板提取到 {links.Count} 个链接，默认全选："
+                : $"过滤后 {list.Items.Count} / {links.Count} 个链接。";
         };
 
         // F1：网页链接抓取——粘贴页面 URL，用 HtmlLinkExtractor 解析 href / src / meta refresh。
@@ -3350,11 +3388,13 @@ public sealed partial class MainWindow : Window
         var panel = new StackPanel { Spacing = 8, Width = 580 };
         panel.Children.Add(hintText);
         panel.Children.Add(list);
+        panel.Children.Add(filterBox);
+        panel.Children.Add(groupSummary);
         panel.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            Children = { urlBox, fetchButton }
+            Children = { urlBox, fetchButton, subfolderBox }
         });
 
         var dialog = new ContentDialog
@@ -3379,7 +3419,380 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // F10：可指定保存子目录。
+        var subfolder = subfolderBox.Text.Trim();
+        if (subfolder.Length > 0 && _manager is not null)
+        {
+            var directory = SiphonPaths.NormalizePath(
+                Path.Combine(_manager.Config.DownloadDirectory, subfolder), _manager.Config.DownloadDirectory);
+            var added = 0;
+            foreach (var link in selected)
+            {
+                try
+                {
+                    _manager.Add(link, new AddOptions { Directory = directory });
+                    added++;
+                }
+                catch
+                {
+                    // 单条失败不中断整批。
+                }
+            }
+
+            CommandHint.Text = $"Link Grabber 已添加 {added} 个任务到 {subfolder}";
+            return;
+        }
+
         AddLinks(selected, "Link Grabber 已添加");
+    }
+
+    /// <summary>
+    /// F2/F3/F4 包抓取：Hugging Face 仓库 / GitHub release / Index-of / FTP 目录 →
+    /// 列清单 → 勾选 → 批量入队（相对路径映射为子目录；SHA-256 随任务校验）。
+    /// </summary>
+    private async void PackageGrab_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var kindBox = new ComboBox { Width = 220, SelectedIndex = 0 };
+        kindBox.Items.Add(new ComboBoxItem { Content = "Hugging Face 仓库" });
+        kindBox.Items.Add(new ComboBoxItem { Content = "GitHub Release" });
+        kindBox.Items.Add(new ComboBoxItem { Content = "Index-of 目录页" });
+        kindBox.Items.Add(new ComboBoxItem { Content = "FTP 目录" });
+
+        var targetBox = new TextBox { PlaceholderText = "仓库（org/name 或 URL）", Width = 330 };
+        void OnKindChanged()
+        {
+            targetBox.PlaceholderText = kindBox.SelectedIndex switch
+            {
+                0 => "仓库 org/name（可加 datasets/ 前缀）",
+                1 => "仓库 owner/name",
+                2 => "目录页地址（http/https）",
+                _ => "目录地址（ftp/ftps）"
+            };
+        }
+
+        kindBox.SelectionChanged += (_, _) => OnKindChanged();
+
+        var extraBox = new TextBox { PlaceholderText = "revision / tag（可空，HF 默认 main，GitHub 默认 latest）", Width = 330 };
+        var includeBox = new TextBox { PlaceholderText = "文件名过滤（通配，分号分隔；可空）", Width = 330 };
+
+        var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
+        var subfolderBox = new TextBox { PlaceholderText = "保存到子目录（可空；文件相对路径会保留）", Width = 330 };
+
+        PackageListing? listing = null;
+        var listButton = new Button { Content = "列清单" };
+        listButton.Click += async (_, _) =>
+        {
+            listButton.IsEnabled = false;
+            list.Items.Clear();
+            list.Visibility = Visibility.Collapsed;
+            status.Text = "正在获取清单…";
+            try
+            {
+                var kind = kindBox.SelectedIndex;
+                listing = kind switch
+                {
+                    0 => await PackageGrabber.ListHuggingFaceAsync(targetBox.Text.Trim(),
+                        extraBox.Text.Trim() is { Length: > 0 } rev ? rev : null,
+                        includeBox.Text.Trim() is { Length: > 0 } inc ? inc : null),
+                    1 => await PackageGrabber.ListGitHubReleaseAsync(targetBox.Text.Trim(),
+                        extraBox.Text.Trim() is { Length: > 0 } tag ? tag : null,
+                        includeBox.Text.Trim() is { Length: > 0 } inc2 ? inc2 : null),
+                    2 => await PackageGrabber.ListIndexAsync(targetBox.Text.Trim(),
+                        includeBox.Text.Trim() is { Length: > 0 } inc3 ? inc3 : null),
+                    _ => await PackageGrabber.ListFtpAsync(targetBox.Text.Trim(),
+                        includeBox.Text.Trim() is { Length: > 0 } inc4 ? inc4 : null)
+                };
+
+                foreach (var entry in listing.Entries)
+                {
+                    list.Items.Add(entry);
+                }
+
+                list.Visibility = Visibility.Visible;
+                if (listing.Entries.Count <= 3000)
+                {
+                    list.SelectAll();
+                }
+
+                status.Text = listing.Truncated
+                    ? $"已截断到前 {listing.Entries.Count} 条（超过上限 {PackageGrabber.MaxEntries}）。"
+                    : $"共 {listing.Entries.Count} 个文件。";
+            }
+            catch (Exception ex)
+            {
+                status.Text = "列清单失败：" + ex.Message;
+            }
+            finally
+            {
+                listButton.IsEnabled = true;
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 8, Width = 580 };
+        panel.Children.Add(kindBox);
+        panel.Children.Add(targetBox);
+        panel.Children.Add(extraBox);
+        panel.Children.Add(includeBox);
+        panel.Children.Add(listButton);
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+        panel.Children.Add(subfolderBox);
+
+        var dialog = new ContentDialog
+        {
+            Title = "包抓取",
+            Content = panel,
+            PrimaryButtonText = "添加选中",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || listing is null)
+        {
+            return;
+        }
+
+        var selected = list.SelectedItems.OfType<PackageEntry>().ToList();
+        if (selected.Count == 0)
+        {
+            CommandHint.Text = "包抓取：没有选择文件";
+            return;
+        }
+
+        var subfolder = subfolderBox.Text.Trim();
+        var added = 0;
+        var errors = new List<string>();
+        foreach (var entry in selected)
+        {
+            try
+            {
+                var relative = entry.Path.Replace('/', Path.DirectorySeparatorChar);
+                var relativeDirectory = Path.GetDirectoryName(relative);
+                var directory = string.IsNullOrEmpty(subfolder) && string.IsNullOrEmpty(relativeDirectory)
+                    ? null
+                    : SiphonPaths.NormalizePath(
+                        Path.Combine(_manager.Config.DownloadDirectory,
+                            subfolder, relativeDirectory ?? string.Empty),
+                        _manager.Config.DownloadDirectory);
+
+                var options = new AddOptions { Directory = directory };
+                if (!string.IsNullOrEmpty(entry.Sha256))
+                {
+                    options.Checksum = "sha256:" + entry.Sha256;
+                }
+
+                _manager.Add(entry.Url, options);
+                added++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex.Message);
+            }
+        }
+
+        var checksumNote = selected.Any(entry => !string.IsNullOrEmpty(entry.Sha256))
+            ? $"，{selected.Count(entry => !string.IsNullOrEmpty(entry.Sha256))} 个带 SHA-256 校验"
+            : "";
+            CommandHint.Text = errors.Count > 0
+                ? $"包抓取：{added} 个已入队，{errors.Count} 个失败：{errors[0]}"
+                : $"包抓取：{added} 个文件已入队{checksumNote}";
+    }
+
+    /// <summary>G3：播放列表 / 频道选集——yt-dlp flat 枚举 → 勾选/范围 → 逐条入队。</summary>
+    private async void Playlist_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var urlBox = new TextBox { PlaceholderText = "播放列表 / 频道地址", Width = 420 };
+        var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var parseButton = new Button { Content = "解析列表" };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
+
+        IReadOnlyList<PlaylistEntry>? entries = null;
+        parseButton.Click += async (_, _) =>
+        {
+            parseButton.IsEnabled = false;
+            status.Text = "正在枚举播放列表（不下载媒体）…";
+            list.Items.Clear();
+            list.Visibility = Visibility.Collapsed;
+            try
+            {
+                entries = await PlaylistSupport.ListOnlineAsync(urlBox.Text.Trim());
+                foreach (var entry in entries)
+                {
+                    var line = entry.Duration is { } duration
+                        ? $"{entry.Name}  ·  {TimeSpan.FromSeconds(duration):hh\\:mm\\:ss}"
+                        : entry.Name;
+                    list.Items.Add(new ComboBoxItem { Content = line, Tag = entry.Url });
+                }
+
+                list.Visibility = Visibility.Visible;
+                if (entries.Count <= 200)
+                {
+                    list.SelectAll();
+                }
+
+                status.Text = $"共 {entries.Count} 项{(entries.Count >= PlaylistSupport.MaxEntries ? $"（已截断到 {PlaylistSupport.MaxEntries}）" : "")}。";
+            }
+            catch (Exception ex)
+            {
+                status.Text = "解析失败：" + ex.Message;
+            }
+            finally
+            {
+                parseButton.IsEnabled = true;
+            }
+        };
+
+        var fromBox = new NumberBox { Header = "起始序号", Value = 1, Minimum = 1, Width = 110 };
+        var toBox = new NumberBox { Header = "结束序号（0=末尾）", Value = 0, Minimum = 0, Width = 150 };
+        var applyRange = new Button { Content = "按范围选择" };
+        applyRange.Click += (_, _) =>
+        {
+            if (entries is null)
+            {
+                return;
+            }
+
+            list.SelectedItems.Clear();
+            var from = (int)Math.Clamp(fromBox.Value, 1, entries.Count);
+            var to = toBox.Value <= 0 ? entries.Count : (int)Math.Clamp(toBox.Value, 1, entries.Count);
+            for (var i = from; i <= Math.Min(to, list.Items.Count); i++)
+            {
+                list.SelectedItems.Add(list.Items[i - 1]);
+            }
+
+            status.Text = $"已按范围选择 {list.SelectedItems.Count} 项。";
+        };
+
+        var panel = new StackPanel { Spacing = 8, Width = 580 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(parseButton);
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { fromBox, toBox, applyRange }
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "播放列表选集",
+            Content = panel,
+            PrimaryButtonText = "添加选中",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var selected = list.SelectedItems.OfType<ComboBoxItem>()
+            .Select(item => item.Tag as string).Where(url => url is not null).ToList();
+        if (selected.Count == 0)
+        {
+            CommandHint.Text = "播放列表：没有选择条目";
+            return;
+        }
+
+        AddLinks(selected!, "播放列表已添加");
+    }
+
+    /// <summary>G7：图库抓取——gallery-dl -g 枚举直链 → 勾选 → 入队。</summary>
+    private async void Gallery_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = "引擎尚未就绪";
+            return;
+        }
+
+        var urlBox = new TextBox { PlaceholderText = "图库 / 相册地址", Width = 420 };
+        var rangeBox = new TextBox { PlaceholderText = "范围（gallery-dl --range 语法，如 1-30；可空）", Width = 300 };
+        var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var listButton = new Button { Content = "列图片" };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 300, Visibility = Visibility.Collapsed };
+
+        listButton.Click += async (_, _) =>
+        {
+            listButton.IsEnabled = false;
+            status.Text = "正在枚举图库…";
+            list.Items.Clear();
+            list.Visibility = Visibility.Collapsed;
+            try
+            {
+                var urls = await PlaylistSupport.ListGalleryUrlsAsync(urlBox.Text.Trim(),
+                    rangeBox.Text.Trim() is { Length: > 0 } range ? range : null);
+                foreach (var url in urls)
+                {
+                    list.Items.Add(url);
+                }
+
+                list.Visibility = Visibility.Visible;
+                if (urls.Count <= 100)
+                {
+                    list.SelectAll();
+                }
+
+                status.Text = $"共 {urls.Count} 个直链。";
+            }
+            catch (Exception ex)
+            {
+                status.Text = "枚举失败：" + ex.Message;
+            }
+            finally
+            {
+                listButton.IsEnabled = true;
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 8, Width = 580 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(rangeBox);
+        panel.Children.Add(listButton);
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+
+        var dialog = new ContentDialog
+        {
+            Title = "图库抓取",
+            Content = panel,
+            PrimaryButtonText = "添加选中",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var selected = list.SelectedItems.OfType<string>().ToList();
+        if (selected.Count == 0)
+        {
+            CommandHint.Text = "图库抓取：没有选择图片";
+            return;
+        }
+
+        AddLinks(selected, "图库已添加");
     }
 
     private async void Find_Click(object sender, RoutedEventArgs e)

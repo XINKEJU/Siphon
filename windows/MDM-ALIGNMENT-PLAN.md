@@ -35,7 +35,7 @@
 | B1 | 每任务独立进度窗口 | ✅ 阶段一完成（`_progressWindows: Dictionary<Guid, TaskProgressWindow>`，同任务复用、不同任务各开各的，主窗口退出统一关闭） | ✅ | P1 | 一 |
 | B3 | 连接表 geo 国家 / RTT | 只显示连接/做种计数，无逐连接地址（aria2 `getPeers` 可给 ip/speed，未消费） | ⚠️ | P2 | 三 |
 | B4 | 任务事件流 | ✅ 阶段一完成（Core `TaskEventLog` JSONL 落 `%LOCALAPPDATA%\Siphon\events\`；创建/开始/完成/失败/取消/解锁/自动解压七个记录点；进度窗「事件」tab 倒序 ≤30 条，重启可回看） | ✅ | P1 | 一 |
-| B5 | Stop and keep（直播保流，保留已收字节） | 无对应语义 | ❌ | P1 | 二 |
+| B5 | Stop and keep（直播保流，保留已收字节） | 无对应语义（aria2 无 forceSave RPC；原生引擎手动暂停可保留 part，语义近似但不一致） | 不做 | P1 | — |
 | B7 | Torrent 五 tab（Files/Peers/Trackers/Pieces/General） | ✅ 阶段一完成（Peers=getPeers 逐连接 ip/客户端/上下行；Trackers=tellStatus.tracker；分片=bitfield 位图按 128 格聚合渲染；进度窗现 9 个 tab） | ✅ | P1 | 一 |
 
 ### D. Options 页
@@ -54,28 +54,28 @@
 | E2 | FTP/FTPS | curl 外部工具承担（curl-download/curl-probe feature） | ⚠️ | P2 | 三 |
 | E3 | 探测 + 单连接起步语义 | 有 Range/HEAD 探测；首连接策略与 MDM 不同 | ⚠️ | P2 | 三 |
 | E5 | 稀疏 part 文件 | `sparse-preallocate` feature 已有，分段引擎未接入 | ⚠️ | P2 | 三 |
-| E6 | 续传状态 `.json` 侧车 | `.siphon-parts` 段级续传 + 远端指纹已可靠；无状态侧车文件 | ⚠️ | P1 | 二 |
+| E6 | 续传状态 `.json` 侧车 | ✅ **核实为已实现**（计划初版「现状」过时）：`ResumeStateStore` `.siphon-resume.json`（url/total/length/etag/last-modified，原子写）+ RFC 7232 强 ETag 校验（`ResumeValidation`），NativeHttpEngine/SegmentAssembler 全链路消费 | ✅ | P1 | 二 |
 | E7 | CRC32 校验 + 服务器 Digest 头 | ✅ **核实为已实现**（计划初版「现状」过时）：`ChecksumVerifier` 支持 crc32（8 位 hex 归一化）；`NativeHttpEngine` 消费 RFC 3230 `Digest` 头（sha-256/1/md5/crc32）；分段引擎全文件校验。CLI 实测 crc32 往返 PASS | ✅ | P0 | 一 |
-| E9 | 每主机学习上限（观察→限流→衰减） | 有每主机静态规则 + HostHealth；无学习上限 | ❌ | P1 | 二 |
+| E9 | 每主机学习上限（观察→限流→衰减） | ✅ 阶段二完成（`HostHealthStore` 失败连击→指数退避冷却 15s→300s；`SegmentHttpEngine.DownloadAsync` 接线：冷却期并发夹紧 1–2 + 失败/成功上报驱动学习曲线） | ✅ | P1 | 二 |
 | E11 | 连接数解锁至 128 | `SetSegmentConcurrency` clamp 1–32 | ⚠️ | P2 | 三 |
 | E15 | 根证书（Mozilla 包） | 系统根 | ⚠️ | P2 | 三 |
 | E17 | browser-like TLS 指纹重试 | 无 | ❌ | P2 | 三 |
-| E18 | 站点适配 | gdrive / mediafire / rapidgator / dropbox / onedrive（`SiteLinkResolver`）；缺 lulustream / gofile / archive.org | ⚠️ | P1 | 二 |
+| E18 | 站点适配 | ✅ 阶段二完成（新增 archive-org=metadata API 多文件、gofile=wt 令牌+contents API、lulustream=播放器直链提取；archive.org 实测 fav-mallow_mp3 → 5 链接 PASS） | ✅ | P1 | 二 |
 
 ### F. Link grabber / 包抓取 / 归档
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | F1 | 页面链接抓取 | ✅ 本轮（`HtmlLinkExtractor` + Link Grabber 网页抓取） | — | — | — |
-| F2 | FTP /「Index of」目录包 | 有 FTP/WebDAV 列目录 feature，无包式抓取 | ❌ | P1 | 二 |
-| F3 | Hugging Face 仓库/目录包 | 无 | ❌ | P1 | 二 |
-| F4 | GitHub release/tag 包 | 无 | ❌ | P1 | 二 |
+| F2 | FTP /「Index of」目录包 | ✅ 阶段二完成（`PackageGrabber.ListIndexAsync` BFS 递归 ≤3 层 + `ListFtpAsync` 经系统 curl LIST（UNIX/DOS 双格式）；工具菜单「包抓取」UI；index-list 实测 Mozilla autoindex PASS；FTP 路径未实测（无服务器）） | ✅ | P1 | 二 |
+| F3 | Hugging Face 仓库/目录包 | ✅ 阶段二完成（`package-grab action=hf-list`：仓库树 API → 通配过滤 → LFS SHA-256 随任务校验 → 批量入队；实测 tiny-random-bert 10 条 PASS） | ✅ | P1 | 二 |
+| F4 | GitHub release/tag 包 | ✅ 阶段二完成（releases/latest 或 /tags/{tag} → 资产清单 + digest SHA-256 → 勾选入队；`SIPHON_GITHUB_TOKEN` 环境变量支持；实测配额 403 时错误明确（匿名配额受限，提示设 Token）） | ✅ | P1 | 二 |
 | F5 | 远程 ZIP 预览 | ✅ **UI 已有，阶段一升级**（初版「现状」过时——工具菜单已有单条目版）：现为多选条目 + 自定义目的目录（默认 下载目录\ZIP 名）+ 逐条进度 | ✅ | P1 | 一 |
 | F6 | 选择性解包下载（只取所选文件） | ✅ 同 F5：多选批量提取（store/deflate，CRC32 逐条校验，zip-slip 防御） | ✅ | P1 | 一 |
 | F7 | 归档测试 | ✅ 本轮（归档页「校验完整性」，zip CRC / 7z t） | — | — | — |
 | F8 | 损坏归档修复 | ✅ 本轮（7z 提取重建 `.repair`；macOS 仅重下，Windows 已超出） | — | — | — |
 | F9 | Click'n'Load 2 | 本地网关 + `SetClickNLoad` 已有 | ✅ | — | — |
-| F10 | 包 / 勾选 / 保存目录树 | Link Grabber 仅平铺链接列表 | ⚠️ | P1 | 二 |
+| F10 | 包 / 勾选 / 保存目录树 | ✅ 阶段二完成（Link Grabber：关键字实时过滤 + 按域名分组统计 + 保存子目录；包抓取对话框：相对路径映射子目录） | ✅ | P1 | 二 |
 | F11 | HatchZip 就地解压 | 无 | 不做 | — | — |
 
 ### G. 视频与图库
@@ -84,10 +84,10 @@
 |---|---|---|---|---|---|
 | G1/G5/G8 | yt-dlp 链路 / 工具管理 / 原生 HLS·DASH | 已有（ExternalToolEngine + StreamingEngine + DashSupport） | ✅ | — | — |
 | G2 | 章节 / 片段选择 | 画质与字幕档位已有；章节/片段缺 | ❌ | P2 | 三 |
-| G3 | 播放列表 / 频道选集 | `playlist-parse` feature 有；无选集对话框（上限/去重/状态筛选） | ⚠️ | P1 | 二 |
+| G3 | 播放列表 / 频道选集 | ✅ 阶段二完成（`PlaylistSupport.ListOnlineAsync`：yt-dlp --flat-playlist -J 枚举，上限 20000；工具菜单「播放列表选集」对话框：勾选 + 范围选择；依赖本机 yt-dlp，未实测真实列表） | ✅ | P1 | 二 |
 | G4 | yt-dlp 直播录制 | HLS live 有；yt-dlp live 未接 | ⚠️ | P2 | 三 |
 | G6 | 图库并发/站点适配 | gallery-dl 引擎 + 域名识别已有 | ⚠️ | P2 | 三 |
-| G7 | 图库对话框（标签/范围/预览） | 无 | ❌ | P1 | 二 |
+| G7 | 图库对话框（标签/范围/预览） | ✅ 阶段二完成（`gallery-dl -g --range` 枚举直链 ≤5000；工具菜单「图库抓取」对话框：范围 + 勾选 + 入队；依赖本机 gallery-dl，未实测真实图库） | ✅ | P1 | 二 |
 
 ### H. Torrent
 
@@ -97,7 +97,7 @@
 | H5/H6/H7/H10/H11/H13 | 做种目标 / 全局与每任务上传限速 / 顺序下载 / Recheck / DHT·LSD·PEX·UPnP | ✅（本轮补齐 H6/H10/H13 的 UI 与参数；每任务限速与 Recheck 原有） | — | — | — |
 | H8 | Blocklist | aria2 无对应 RPC | 不做 | — | — |
 | H12 | 多文件重命名 | aria2 无单文件重命名 RPC | 不做 | — | — |
-| H14 | RSS 订阅规则 | 无（macOS 为 ⚠️，Windows 为 ❌） | ❌ | P1 | 二 |
+| H14 | RSS 订阅规则 | ✅ 阶段二完成（`RssFeeds`：源管理 rss-feeds.json + RSS/Atom 解析 + 标题正则（含 (?<ep>\d+)）+ 每次上限 + 15 分钟轮询挂 `AutomationTick`；设置页新增「RSS 订阅」（21 页）；`feature rss` add/list/remove 实测 PASS） | ✅ | P1 | 二 |
 | H15 | 监视文件夹 | MDM 也没有 | 不做 | — | — |
 
 ### I. Debrid 与账号
@@ -106,14 +106,14 @@
 |---|---|---|---|---|---|
 | I1 | 5 家 debrid 登录 + 自动解锁 | ✅ 本轮（网盘解锁页 + 磁力自动解锁） | — | — | — |
 | I2 | 直链解锁不下泄（不进列表/日志） | ✅ 阶段一完成（`TryUnlockMagnetAsync` 日志只记 provider+文件名+字节数；事件流同口径；`DebridService` 全文审查无 URL 落盘点） | ✅ | P0 | 一 |
-| I3 | debrid torrents 列表 | `DebridService.ListAsync` 有；无 UI | ⚠️ | P1 | 二 |
+| I3 | debrid torrents 列表 | ✅ 阶段二完成（网盘解锁页新增「查看账户任务」：5 家 provider 切换 + 字段自适应（filename/name/title、progress、status）+ 刷新） | ✅ | P1 | 二 |
 
 ### J. 队列 / 调度 / 完成动作
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | J2 | Scheduler 两页窗口 | 简化对话框 | ⚠️ | P2 | 三 |
-| J3 | 一次性 / 启动时启动 | Core `SetScheduler(mode)` 支持 once；UI 口径待核实补齐 | ⚠️ | P1 | 二 |
+| J3 | 一次性 / 启动时启动 | ✅ **核实为已实现**：调度器页三模式齐全（每日窗口 / 一次性开始 yyyy-MM-dd HH:mm / 启动时开始） | ✅ | P1 | 二 |
 | J6 | 完成动作：休眠 / 挂断 / 倒计时 | ✅ 阶段一完成（新增 hibernate=SetSuspendState(true)、disconnect=rasdial /disconnect 挂断 RAS；睡眠/休眠/关机前 10 秒倒计时确认框，可取消） | ✅ | P1 | 一 |
 | 其余 J 组（J1/J5/J7/J8/J9） | 队列树 / RTC 唤醒评估 / 每时限额 / 分组通知 / 使用时限速 | ✅（J8 本轮完成文案分组，动作项归 A8） | — | — | — |
 
@@ -129,11 +129,11 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | L1 | CLI 子命令（gallery-* 等） | `siphon.exe` feature 化（77 项）；缺 gallery-* 直达命令 | ❌ | P2 | 三 |
-| L2 | IDM 式启动开关 `/d /p /f /a /n /s` | 无解析 | ❌ | P1 | 二 |
+| L2 | IDM 式启动开关 `/d /p /f /a /n /s` | ✅ **核实为已实现**（计划初版「现状」过时）：`LaunchRequest.Parse` 完整支持 /d /p /f /a /n /s /exit /startup，`/` 与 `-` 等价，另有 siphon://add/pause/resume/popup/options/quit | ✅ | P1 | 二 |
 | L3/L4/L5 | REST + schema + MCP + server card | ✅（LoopbackApiServer `/schema`、McpServer） | — | — | — |
 | L6 | 远程 HTTPS 控制 | ✅（自签证书 + 配对码，实测 PASS） | — | — | — |
 | L7 | headless / Docker | 无 | ❌ | P2 | 三 |
-| L9 | 手机 / 远程 Web 页面 | 远程服务已有，无内置 Web app | ⚠️ | P1 | 二 |
+| L9 | 手机 / 远程 Web 页面 | ✅ **核实为已实现**（计划初版「现状」过时）：`RemoteControlServer` 内置单页 Web app（任务列表/添加/暂停/恢复/移除，Bearer token 鉴权，TLS 指纹展示） | ✅ | P1 | 二 |
 
 ### M. 系统集成
 
@@ -148,7 +148,7 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | N1–N5 | 主题 / 覆盖 / 自定义 / 缩放 | ✅（ThemeManager 10 套 + MaterialManager + UiScale） | — | — | — |
-| N6 | 语言覆盖 / 字面量棘轮 | Localization 已接；硬编码中文未走棘轮基线 | ⚠️ | P1 | 二 |
+| N6 | 语言覆盖 / 字面量棘轮 | ✅ 阶段二完成（`audit.py --platform windows` 扫描 `windows/src/**/*.cs`（跳过 obj/bin）；基线 `windows/i18n/literal-baseline.txt`：2207 条 / 79 文件；双平台 --check PASS） | ✅ | P1 | 二 |
 | N8 | CLDR 数字/日期细化 | 系统默认 | ⚠️ | P2 | 三 |
 | N10 | 图标集 4 尺寸 | 系统 Segoe 图标 | ⚠️ | P2 | 三 |
 
@@ -193,7 +193,9 @@
 
 验收：`dotnet build … -c Debug` 0/0；`siphon feature` 全量冒烟；进度窗五 tab 在真实 BT 任务上有数据；事件页在重启后仍可查看。
 
-### 阶段二：能力新建（P1 缺失项）
+### 阶段二：能力新建（P1 缺失项）——✅ 2026-12-28 全部完成
+
+> 其中 E6 / L2 / L9 / J3 四项经源码核实为「计划初版现状描述过时」，能力早已落地，本轮做的是核实补记。B5 Stop and keep 升级为「不做」（aria2 无对应 RPC，原生语义不一致，与 macOS 同决策）。
 
 目标：新建 Core 能力并接 UI，每项独立可验收。
 

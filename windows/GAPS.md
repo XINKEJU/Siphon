@@ -210,3 +210,28 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 
 文档同步：`MDM-ALIGNMENT-PLAN.md` 第 1 节 13 行状态更新 + 第 0 节结论更新 + 阶段一标注完成；E7/F5/F6/D10 的「现状」过时点已在文中更正。
 
+---
+
+## 11. 实测记录（2026-12-28：对齐计划阶段二——14 项全部完成）
+
+| 项 | 内容 | 入口 / 验证 |
+| --- | --- | --- |
+| F3 HF 包 | `PackageGrabber.ListHuggingFaceAsync`：仓库树 API → 通配过滤 → LFS SHA-256 → 批量入队（Checksum 随任务） | 工具菜单「包抓取」+ `feature package-grab action=hf-list`；实测 tiny-random-bert 10 条、model.safetensors 带 sha256 **PASS** |
+| F4 GitHub release | `ListGitHubReleaseAsync`：latest/tags 资产清单 + digest；`SIPHON_GITHUB_TOKEN` 支持 | 同上入口；实测 403 配额报错路径（明确提示设 Token），正常路径同构 |
+| F2 目录包 | `ListIndexAsync`（BFS ≤3 层，同主机防护）+ `ListFtpAsync`（系统 curl LIST，UNIX/DOS 双格式） | `index-list` 实测 Mozilla autoindex **PASS**；FTP 路径未实测（无服务器） |
+| F10 Link Grabber | 关键字实时过滤 + 域名分组统计 + 保存子目录（AddOptions.Directory） | UI |
+| H14 RSS | `RssFeeds.cs`：rss-feeds.json 源管理 + RSS/Atom 解析 + 标题正则（(?<ep>\d+)）+ 每次上限 1–50 + 15 分钟轮询挂 `DownloadManager.AutomationTick`；任务备注 RSS:名称 | 设置页新增「RSS 订阅」（设置页 20→21 页）+ `feature rss` add/list/remove 实测 **PASS**（check 需应用运行） |
+| E18 站点适配 | archive-org（metadata API 多文件）、gofile（wt 令牌 + contents API）、lulustream（播放器直链提取） | `feature site-resolve` 实测 archive.org details → 5 链接 **PASS** |
+| E9 学习上限 | `SegmentHttpEngine.DownloadAsync` 接线 `HostHealthStore.SuggestedConnections`（连续失败 → 指数退避冷却，并发夹紧 1–2）+ 成功/失败上报 | 源码接线；telemetry 原因栏显示「主机处于限流窗口」 |
+| E6 续传侧车 | **核实为已实现**（计划过时）：`.siphon-resume.json` + RFC 7232 强 ETag | 源码核实补记 |
+| G3 播放列表 | `PlaylistSupport.ListOnlineAsync`（yt-dlp --flat-playlist -J，上限 20000） | 工具菜单「播放列表选集」对话框（勾选/范围）；依赖本机 yt-dlp |
+| G7 图库 | `gallery-dl -g --range` 枚举直链 ≤5000 | 工具菜单「图库抓取」对话框；依赖本机 gallery-dl |
+| I3 Debrid 列表 | 网盘解锁页「查看账户任务」：5 家切换 + 字段自适应 + 刷新 | UI |
+| J3 调度器 | **核实为已实现**（三模式齐全） | 源码核实补记 |
+| L2 IDM 参数 | **核实为已实现**（LaunchRequest 完整） | 源码核实补记 |
+| L9 远程 Web | **核实为已实现**（内置单页 + token） | 源码核实补记 |
+| N6 棘轮 | `audit.py --platform windows`；基线 `windows/i18n/literal-baseline.txt`（2207 条 / 79 文件） | `--check` 双平台 **PASS** |
+| B5 Stop and keep | 升级为「不做」：aria2 无 forceSave RPC，原生语义不一致 | 决策记录 |
+
+验证：`dotnet build windows/Siphon.sln -p:Platform=x64 -c Debug` 0 警告 0 错误；CLI `feature` 新增 package-grab / rss；Debug 实测 HF 清单、index 清单、archive.org 解析、RSS CRUD 全部 PASS。冒烟期间修复三处：HF 仓库 URL 整段转义（斜杠被编码致 400）、`expand=false` 参数（API 400）、Index 列表路径切片越界。
+

@@ -126,6 +126,9 @@
                             <KeyboardAccelerator Modifiers="Control,Shift" Key="L" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="包抓取（Hugging Face / GitHub / 目录）…" Click="PackageGrab_Click" />
+                    <MenuFlyoutItem Text="播放列表选集…" Click="Playlist_Click" />
+                    <MenuFlyoutItem Text="图库抓取…" Click="Gallery_Click" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="任务属性…" Click="Properties_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>

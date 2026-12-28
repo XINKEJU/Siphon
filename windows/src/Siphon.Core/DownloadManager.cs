@@ -25,6 +25,8 @@ public sealed class DownloadManager : IAsyncDisposable
     private readonly Timer _automationTimer;
     private readonly WebhookNotifier _webhook = new();
     private readonly RtcWakeTimer _wakeTimer = new();
+    private readonly RssManager _rssManager;
+    private DateTimeOffset _lastRssPollUtc = DateTimeOffset.MinValue;
     private readonly Dictionary<Guid, CancellationTokenSource> _retryTokens = new();
 
     // C5：空闲限速当前状态与最终生效值。
@@ -100,6 +102,8 @@ public sealed class DownloadManager : IAsyncDisposable
             mirrorTimeoutSeconds: () => Config.MirrorAttemptTimeoutSeconds);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
         _automationTimer = new Timer(_ => AutomationTick(), null, 1000, 1000);
+        _rssManager = new RssManager(this);
+        RssService.ManagerProvider = () => _rssManager;
         _wakeTimer.Elapsed += () =>
         {
             SiphonLog.Info("RTC 定时唤醒触发，补判定调度器");
@@ -2158,6 +2162,15 @@ public sealed class DownloadManager : IAsyncDisposable
         var changed = false;
         try
         {
+            // H14：RSS 轮询——有启用的源时每 15 分钟真实抓取并入队（fire-and-forget，异常不外抛）。
+            if (nowUtc - _lastRssPollUtc >= RssManager.PollInterval && RssFeedStore.Load().Any(feed => feed.Enabled))
+            {
+                _lastRssPollUtc = nowUtc;
+                _ = _rssManager.CheckAllAsync(force: false)
+                    .ContinueWith(static task => SiphonLog.Warn($"RSS 轮询异常：{task.Exception?.GetBaseException().Message}"),
+                        TaskContinuationOptions.OnlyOnFaulted);
+            }
+
             var idle = IdleMonitor.GetIdleTime();
             var threshold = TimeSpan.FromMinutes(Math.Clamp(Config.IdleThresholdMinutes, 1, 1440));
             var idleActive = Config.IdleLimitEnabled &&

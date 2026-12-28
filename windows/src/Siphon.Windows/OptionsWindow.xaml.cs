@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI.Xaml;
@@ -85,6 +86,9 @@ public sealed partial class OptionsWindow : Window
                 break;
             case "regional":
                 BuildRegionalPage();
+                break;
+            case "rss":
+                BuildRssPage();
                 break;
             case "notifications":
                 BuildNotificationsPage();
@@ -1335,6 +1339,144 @@ public sealed partial class OptionsWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // H14：RSS 订阅——源管理 + 标题正则 + 每次上限；「立即检查」真实入队
+    // ------------------------------------------------------------------
+
+    private void BuildRssPage()
+    {
+        AddHeader("RSS 订阅", "订阅源每 15 分钟自动轮询；新条目按标题正则过滤后入队，任务备注标记 RSS 来源。");
+
+        var feeds = RssFeedStore.Load();
+        var feedList = new ListView { Height = 240, SelectionMode = ListViewSelectionMode.Single };
+        var statusText = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
+
+        var nameBox = new TextBox { Header = "名称", Width = 200 };
+        var urlBox = new TextBox { Header = "订阅地址", Width = 320 };
+        var patternBox = new TextBox { Header = "标题正则（可空=全部）", Width = 240 };
+        var maxBox = new NumberBox { Header = "每次上限", Width = 100, Value = 5, Minimum = 1, Maximum = 50 };
+        var subfolderBox = new TextBox { Header = "子目录（可空=用名称）", Width = 200 };
+
+        void RefreshList()
+        {
+            feedList.Items.Clear();
+            foreach (var feed in RssFeedStore.Load())
+            {
+                var summary = $"{(feed.Enabled ? "☑" : "☐")} {feed.Name}  ·  已入队 {feed.TotalAdded}" +
+                              (feed.LastError is null ? "" : $"  ·  上次错误：{feed.LastError}");
+                feedList.Items.Add(new ComboBoxItem { Content = summary, Tag = feed });
+            }
+        }
+
+        RefreshList();
+
+        var addButton = new Button { Content = "添加订阅" };
+        addButton.Click += (_, _) =>
+        {
+            var name = nameBox.Text.Trim();
+            var url = urlBox.Text.Trim();
+            if (name.Length == 0 || url.Length == 0)
+            {
+                statusText.Text = "名称与订阅地址不能为空。";
+                return;
+            }
+
+            var feeds2 = RssFeedStore.Load();
+            feeds2.Add(new RssFeed
+            {
+                Name = name,
+                Url = url,
+                Pattern = patternBox.Text.Trim(),
+                MaxPerCheck = (int)Math.Clamp(maxBox.Value, 1, 50),
+                Subdirectory = subfolderBox.Text.Trim()
+            });
+            RssFeedStore.Save(feeds2);
+            nameBox.Text = urlBox.Text = patternBox.Text = subfolderBox.Text = "";
+            RefreshList();
+            statusText.Text = $"已添加订阅「{name}」；下个轮询周期或手动检查时生效。";
+        };
+
+        var removeButton = new Button { Content = "移除选中" };
+        removeButton.Click += (_, _) =>
+        {
+            if (feedList.SelectedItem is not ComboBoxItem { Tag: RssFeed feed })
+            {
+                statusText.Text = "请先在列表中选择一个订阅源。";
+                return;
+            }
+
+            var feeds2 = RssFeedStore.Load();
+            feeds2.RemoveAll(candidate => string.Equals(candidate.Id, feed.Id, StringComparison.Ordinal));
+            RssFeedStore.Save(feeds2);
+            RefreshList();
+            statusText.Text = $"已移除「{feed.Name}」。";
+        };
+
+        var toggleButton = new Button { Content = "启用/停用选中" };
+        toggleButton.Click += (_, _) =>
+        {
+            if (feedList.SelectedItem is not ComboBoxItem { Tag: RssFeed feed })
+            {
+                statusText.Text = "请先在列表中选择一个订阅源。";
+                return;
+            }
+
+            var feeds2 = RssFeedStore.Load();
+            var target = feeds2.FirstOrDefault(candidate => string.Equals(candidate.Id, feed.Id, StringComparison.Ordinal));
+            if (target is not null)
+            {
+                target.Enabled = !target.Enabled;
+                RssFeedStore.Save(feeds2);
+                RefreshList();
+                statusText.Text = $"「{target.Name}」已{(target.Enabled ? "启用" : "停用")}。";
+            }
+        };
+
+        var checkButton = new Button { Content = "立即检查全部" };
+        checkButton.Click += async (_, _) =>
+        {
+            checkButton.IsEnabled = false;
+            statusText.Text = "正在检查订阅源…";
+            try
+            {
+                var added = await RssService.ManagerProvider()?.CheckAllAsync(force: true)!;
+                RefreshList();
+                statusText.Text = added > 0 ? $"检查完成：新增 {added} 个任务。" : "检查完成：没有新的匹配条目。";
+            }
+            catch (Exception ex)
+            {
+                statusText.Text = "检查失败：" + (ex.InnerException?.Message ?? ex.Message);
+            }
+            finally
+            {
+                checkButton.IsEnabled = true;
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("新订阅源", nameBox),
+            Field("", urlBox),
+            Field("", patternBox),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 12,
+                Children = { maxBox, subfolderBox, addButton }
+            },
+            InfoLine("正则可用 (?<ep>\\d+) 提取集数；非法正则会按普通关键字匹配。")));
+
+        PagePanel.Children.Add(Card(
+            Field("订阅源列表", feedList),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { checkButton, toggleButton, removeButton }
+            },
+            statusText,
+            InfoLine("入队的任务保存在订阅源的子目录下，备注以 RSS:名称 标记；已见条目不会重复入队。")));
+    }
+
+    // ------------------------------------------------------------------
     // E10：动态字号（跟随系统 / 独立微调），与界面缩放组合生效
     // ------------------------------------------------------------------
 
@@ -2224,6 +2366,64 @@ public sealed partial class OptionsWindow : Window
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, remove, test } },
                 hint));
         }
+
+        // I3：各家 torrents / transfers 列表。
+        var transfersProvider = new ComboBox { Width = 220 };
+        foreach (var provider in DebridService.Providers)
+        {
+            transfersProvider.Items.Add(new ComboBoxItem { Content = provider.DisplayName, Tag = provider.Id });
+        }
+
+        transfersProvider.SelectedIndex = 0;
+        var transfersList = new ListView { Height = 220 };
+        var transfersStatus = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var refreshTransfers = new Button { Content = "刷新列表" };
+        refreshTransfers.Click += async (_, _) =>
+        {
+            refreshTransfers.IsEnabled = false;
+            transfersList.Items.Clear();
+            transfersStatus.Text = "正在获取…";
+            try
+            {
+                var providerId = transfersProvider.SelectedItem is ComboBoxItem { Tag: string tag } ? tag : "";
+                var node = await service.ListAsync(providerId, null, CancellationToken.None);
+                if (node is not JsonArray array || array.Count == 0)
+                {
+                    transfersStatus.Text = "该账户当前没有任何种子 / transfer。";
+                    return;
+                }
+
+                foreach (var item in array.OfType<JsonObject>())
+                {
+                    var name = item["filename"]?.ToString() ?? item["name"]?.ToString()
+                        ?? item["title"]?.ToString() ?? "(未命名)";
+                    var progress = item["progress"]?.ToString() ?? item["percent"]?.ToString() ?? "";
+                    var state = item["status"]?.ToString() ?? "";
+                    transfersList.Items.Add(new ComboBoxItem
+                    {
+                        Content = $"{name}{(progress.Length > 0 ? $"  ·  {progress}%" : "")}" +
+                                  (state.Length > 0 ? $"  ·  {state}" : "")
+                    });
+                }
+
+                transfersStatus.Text = $"共 {array.Count} 项（仅展示，管理请在对应服务商网页操作）。";
+            }
+            catch (Exception ex)
+            {
+                transfersStatus.Text = "获取失败：" + ex.Message;
+            }
+            finally
+            {
+                refreshTransfers.IsEnabled = true;
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            Field("查看账户任务", transfersProvider),
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { refreshTransfers } },
+            transfersList,
+            transfersStatus,
+            InfoLine("字段按服务商返回格式自动适配（filename/name/title、progress、status）；没有 Key 或未生效时会明确报错。")));
     }
 
     // ------------------------------------------------------------------

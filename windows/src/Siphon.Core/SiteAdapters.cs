@@ -118,6 +118,22 @@ internal static class SiteFetch
         return document.Html ?? "";
     }
 
+    /// <summary>JSON API 用：带站点 UA 取响应体并解析为 JsonNode（调用方负责 Dispose）。</summary>
+    public static async Task<JsonNode> GetJsonAsync(Uri uri, HttpClient client, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"API 返回 HTTP {(int)response.StatusCode}：{uri}");
+        }
+
+        return JsonNode.Parse(body) ?? throw new InvalidOperationException($"API 响应不是有效 JSON：{uri}");
+    }
+
     /// <summary>
     /// 取页面内容，同时保留「重定向后的最终地址」和「响应是否已经是文件本体」。
     /// MediaFire 等站点现在常常直接 302 到文件，此时页面上根本没有下载按钮，
@@ -401,6 +417,183 @@ public sealed class OneDriveAdapter : ISiteAdapter
     }
 }
 
+/// <summary>
+/// archive.org：details 页 → metadata API（不需要 Key）→ 全部可下载文件直链。
+/// https://archive.org/download/{id}/{name} 服务端会 302 到最近的镜像节点。
+/// </summary>
+public sealed class ArchiveOrgAdapter : ISiteAdapter
+{
+    public string Name => "archive-org";
+
+    public bool CanHandle(Uri uri) => SiteAdapterRegistry.MatchesHost(uri, "archive.org", "www.archive.org");
+
+    public async Task<IReadOnlyList<SiteLink>> ResolveAsync(Uri uri, HttpClient client, CancellationToken ct)
+    {
+        // /details/{id}（可带 /file 路径）或 /download/{id}；identifier 是第一段路径。
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var detailsIndex = Array.FindIndex(segments, s => s is "details" or "download" or "embed");
+        if (detailsIndex < 0 || detailsIndex + 1 >= segments.Length)
+        {
+            throw new InvalidOperationException("archive.org：无法从地址识别条目标识（需要 /details/{id} 或 /download/{id}）");
+        }
+
+        var identifier = Uri.UnescapeDataString(segments[detailsIndex + 1]);
+        var json = await SiteFetch.GetJsonAsync(
+            new Uri($"https://archive.org/metadata/{Uri.EscapeDataString(identifier)}"), client, ct).ConfigureAwait(false);
+        var files = json["result"]?["files"] as JsonArray ?? json["files"] as JsonArray;
+        if (files is null || files.Count == 0)
+        {
+            throw new InvalidOperationException($"archive.org：条目 {identifier} 没有可下载文件");
+        }
+
+        var links = new List<SiteLink>();
+        foreach (var file in files)
+        {
+            var name = file?["name"]?.ToString();
+            if (string.IsNullOrWhiteSpace(name) || name.EndsWith("_thumbs.png", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var size = long.TryParse(file?["size"]?.ToString(), out var parsed) ? parsed : (long?)null;
+            links.Add(new SiteLink(
+                $"https://archive.org/download/{Uri.EscapeDataString(identifier)}/{Uri.EscapeDataString(name)}",
+                name, size, "archive-org"));
+        }
+
+        if (links.Count == 0)
+        {
+            throw new InvalidOperationException($"archive.org：条目 {identifier} 没有可下载文件");
+        }
+
+        return links;
+    }
+}
+
+/// <summary>
+/// gofile.io：分享页 → 提取 wt 网站令牌 → servers API 选节点 → contents API 列出文件直链。
+/// 单文件分享返回一个直链；文件夹返回全部子文件。
+/// </summary>
+public sealed class GofileAdapter : ISiteAdapter
+{
+    public string Name => "gofile";
+
+    public bool CanHandle(Uri uri) => SiteAdapterRegistry.MatchesHost(uri, "gofile.io", "www.gofile.io");
+
+    public async Task<IReadOnlyList<SiteLink>> ResolveAsync(Uri uri, HttpClient client, CancellationToken ct)
+    {
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var contentId = segments.LastOrDefault();
+        if (string.IsNullOrWhiteSpace(contentId))
+        {
+            throw new InvalidOperationException("gofile：地址缺少内容 ID（应为 gofile.io/d/{id}）");
+        }
+
+        var page = await SiteFetch.GetStringAsync(uri, client, ct).ConfigureAwait(false);
+        var wt = Regex.Match(page, "\"wt\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+        if (string.IsNullOrEmpty(wt))
+        {
+            throw new InvalidOperationException("gofile：分享页未包含网站令牌（可能已被删除或需要登录）");
+        }
+
+        var servers = await SiteFetch.GetJsonAsync(
+            new Uri("https://api.gofile.io/servers"), client, ct).ConfigureAwait(false);
+        var server = ((servers["data"]?["servers"] as JsonArray)?.FirstOrDefault() as JsonObject)?["name"]?.ToString();
+        if (string.IsNullOrEmpty(server))
+        {
+            throw new InvalidOperationException("gofile：servers API 未返回可用节点");
+        }
+
+        var content = await SiteFetch.GetJsonAsync(
+            new Uri($"https://{server}.gofile.io/contents/{Uri.EscapeDataString(contentId)}?wt={Uri.EscapeDataString(wt)}"),
+            client, ct).ConfigureAwait(false);
+        if (!string.Equals(content["status"]?.ToString(), "ok", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"gofile：contents API 返回 {content["status"]}");
+        }
+
+        var data = content["data"] as JsonObject ?? throw new InvalidOperationException("gofile：contents API 无 data");
+        var links = new List<SiteLink>();
+
+        if (string.Equals(data["type"]?.ToString(), "file", StringComparison.OrdinalIgnoreCase))
+        {
+            AddGofileNode(data, server, links);
+        }
+        else if (data["children"] is JsonObject children)
+        {
+            foreach (var child in children.ToList().Select(kv => kv.Value))
+            {
+                if (child is JsonObject node)
+                {
+                    AddGofileNode(node, server, links);
+                }
+            }
+        }
+
+        if (links.Count == 0)
+        {
+            throw new InvalidOperationException("gofile：未解析到可下载文件");
+        }
+
+        return links;
+    }
+
+    private static void AddGofileNode(JsonObject node, string server, List<SiteLink> links)
+    {
+        if (!string.Equals(node["type"]?.ToString(), "file", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // downloadLinks 数组优先（新版 API），回退 link 字段（旧版）。
+        var url = (node["downloadLinks"] as JsonArray)?.FirstOrDefault()?.ToString();
+        if (string.IsNullOrEmpty(url))
+        {
+            url = node["link"]?.ToString();
+        }
+
+        if (string.IsNullOrEmpty(url))
+        {
+            var id = node["id"]?.ToString();
+            var name = node["name"]?.ToString();
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            url = $"https://{server}.gofile.io/download/web/{Uri.EscapeDataString(id)}/{Uri.EscapeDataString(name)}";
+        }
+
+        var size = long.TryParse(node["size"]?.ToString(), out var parsed) ? parsed : (long?)null;
+        links.Add(new SiteLink(url, node["name"]?.ToString(), size, "gofile"));
+    }
+}
+
+/// <summary>
+/// lulustream：页面内嵌播放器直链提取（file: "https://..." 或 source src）。
+/// 免费档无需登录；地址 /d/{id} 与 /e/{id} 均可。
+/// </summary>
+public sealed class LuluStreamAdapter : ISiteAdapter
+{
+    public string Name => "lulustream";
+
+    public bool CanHandle(Uri uri) => SiteAdapterRegistry.MatchesHost(uri, "lulustream.com", "www.lulustream.com", "luluvdo.com");
+
+    public async Task<IReadOnlyList<SiteLink>> ResolveAsync(Uri uri, HttpClient client, CancellationToken ct)
+    {
+        var html = await SiteFetch.GetStringAsync(uri, client, ct).ConfigureAwait(false);
+        var match = Regex.Match(html, "\"file\"\\s*:\\s*\"(https?://[^\"]+\\.(?:mp4|m3u8|mkv|webm)[^\"]*)\"")
+            is { Success: true } m ? m : Regex.Match(html, "<source[^>]+src=\"(https?://[^\"]+)\"");
+        if (!match.Success)
+        {
+            throw new InvalidOperationException("lulustream：页面未包含可提取的媒体直链（视频可能需要登录或已下架）");
+        }
+
+        var url = Uri.UnescapeDataString(match.Groups[1].Value).Replace("\\/", "/");
+        return new[] { new SiteLink(url, null, null, "lulustream") };
+    }
+}
+
 /// <summary>直链兜底：非 HTTP(S) 协议或明显的文件路径直接返回。</summary>
 public sealed class DirectLinkAdapter : ISiteAdapter
 {
@@ -446,6 +639,9 @@ public static class SiteAdapterRegistry
         new RapidgatorAdapter(),
         new DropboxAdapter(),
         new OneDriveAdapter(),
+        new ArchiveOrgAdapter(),
+        new GofileAdapter(),
+        new LuluStreamAdapter(),
         new DirectLinkAdapter()
     };
 
