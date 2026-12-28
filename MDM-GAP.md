@@ -52,7 +52,7 @@
 | A5 | 预览窗格 Alt+P | 缩略图预览侧栏（`preview.rs`） | 右侧预览窗格：图片原位缩略图、其他类型 Finder 图标 + 大小/进度/来源；⌥⌘P 或「显示 → 预览窗格」切换（`MDMPreviewPane` + `@AppStorage`） | 独立 `PreviewWindow` 预览窗（文本/图片）+ 主窗预览分栏（`MainWindow.Preview.cs`） | ✅ | — | — |
 | A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、⌘B 剪贴板批量 ✅；「批量下载…」含星号/数字/字母序列生成器，输出 `{001..010}` / `{a,b,c}` 由统一入口展开（上限 1000） | 拖放（文件/URL/种子）✅、多行 URL ✅、批量序列 `{001..010}/{1..10..2}/{a,b,c}`（上限 1000，`BatchSequence`）✅、剪贴板添加 ✅ | ✅ | — | — |
 | A7 | Recent 应用内视图 | 弹窗“最近下载”数据 + `info/OnDisk`（`recent.rs`） | 下载 → 最近下载…：按 `completedAt` 倒序、显示大小/相对时间，支持打开与在访达中显示；`completedAt` 随 `tasks.json` 持久化 | 「最近下载」对话框（`Recent_Click`），按完成时间倒序，支持打开与所在文件夹 | ✅ | — | — |
-| A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 1.2 秒窗口内完成的任务合并为一条「下载完成 · N 个文件」；分组通知带「在访达中显示全部」动作 | 托盘气泡逐任务弹；无时间窗分组合并 | ✅ | — | — |
+| A8 | 完成分组摘要 | 同组只弹一个 “Downloads complete”（`finish.rs`） | 1.2 秒窗口内完成的任务合并为一条「下载完成 · N 个文件」；分组通知带「在访达中显示全部」动作 | 每刷新批次合并为一条「已完成 N 个任务」气泡；点击气泡在资源管理器中显示最近完成文件（目录上限 3，`RevealCompletedBatch`） | ✅ | — | — |
 | A9 | 菜单结构 | Tasks/File/Downloads/View/Help 全动作入口 | 五菜单齐全，工具栏与「更多」菜单动作均有菜单入口，常用项带快捷键（`SiphonCommands`） | WinUI 3 无传统菜单栏；动作经命令栏/右键菜单/托盘菜单触达，未做全菜单镜像 | ✅ | — | — |
 | A10 | 快捷键表 | 完整表（`docs/keyboard-shortcuts.md`） | Help → 键盘快捷键窗口列出四组、共 20 个快捷键；菜单补齐 ⌘F/⌘G/⌘B/⌥↩/⌘⌫/⌥⌘P，暂停与继续改为 ⌃⌘P/⌃⌘R | `GlobalHotkey` 全局热键 + `HelpWindow` 快捷键说明 | ✅ | — | — |
 | A11 | 工具栏“更多”移除 | MDM 无 ellipsis；所有动作直达 | 当前保留 ellipsis，低频 5 项收进「更多」菜单；与 MDM 口径有差异，见 [UI.md](docs/UI.md#顶部统一工具栏当前-8-槽--更多菜单) | 命令栏直达为主，无「更多」折叠差异 | ✅ | — | — |
@@ -67,9 +67,9 @@
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | 独立进度窗含状态/限速与完成信息；未做三 tab 细分 | ✅ | — | — |
 | B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | 分段图按字节区间比例渲染（AB 风格分块视图）+ 每段速度；国家/RTT 同 macOS 无上报 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需离线 IP 表 + 实测 RTT 重做 |
 | B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘（写入在后台串行队列，退出前 flush），重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | `TaskEventLog` JSONL 落盘 + 详情页事件流 | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
-| B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | HLS live 录制（`StreamingEngine`）；无「停止并保留」语义 | ⚠️ | P1 | Swift 原生 |
+| B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | HLS live 录制（`StreamingEngine`）；「停止并保留」无 aria2 forceSave RPC，已决策不做 | ⚠️ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | 单列表结构无多 tab，不适用 | ✅ | — | Swift 原生 |
-| B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | 详情页有 BT 概览与文件信息；未做五 tab 细分 | ❌ | P1 | 见 I 组 |
+| B7 | Torrent 五 tab | Files/Peers/Trackers/Pieces/General | 无 torrent 专属窗口 | `TaskProgressWindow` 九 tab：概览/分段/文件/做种/连接/Peers/Trackers/分片位图/事件（getPeers 逐连接、tellStatus.tracker、bitfield 聚合渲染）——超出 MDM 五 tab | ❌ | P1 | 见 I 组 |
 
 ### C. 分类与文件类型（5 项）
 
@@ -91,12 +91,12 @@
 | D4 | Downloads | 默认连接/重试/UA/完成动作/进度窗行为 | Downloads 页：进度面板三开关与预览、完成通知/动作、重复链接、UA 自动/自定义、仅入队；失败重试由 `DownloadDefaults.maxTries` / `retryWait` + `NetFailure` 指数退避与断网恢复实现，aria2 另有 `--max-tries` / `--retry-wait` | 完成动作/重复链接/UA/仅入队/重试退避 | ✅ | — | 旧的「缺失败自动重试」口径已失效 |
 | D5 | Connection | 1–32/128 连接、服务器例外、Site rules、超时、browser-like | Connection 页：1–32/128 默认连接、服务器例外表（含引擎学习行）、每小时限额、超时（探测/分段共用）、站点规则入口；browser-like 标注不支持 | 并发/每小时限额/超时/服务器例外；TLS 指纹桥接见 E17 | ✅ | — | browser-like 按既定取舍不做 |
 | D6 | Proxy / Socks | 手动/PAC/SOCKS/DNS(系统/DoH/DoT)/适配器绑定/例外 | 手动 HTTP/SOCKS5 + PAC；无 DoH/DoT、无 kill-switch | 手动 HTTP/SOCKS5 + PAC（`PacMiniRuntime` JS 运行时）+ DoH/DoT（`ConnectCallback` 下载链路真解析，超出 macOS）+ 出站地址绑定 | ✅ | — | Swift 原生 |
-| D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | 站点规则与 Cookie；无登录列表 | ⚠️ | P1 | Swift 原生 |
+| D7 | Sites Logins | 站点用户名/密码列表 | 有站点规则与 Cookie，无登录列表 | 站点登录表（`SiteLogins` + 选项页「站点登录」卡）：来源主机命中即补 HTTP Basic 预认证头（`ApplySiteLogin`），aria2 任务同口径带认证（D7 注释锚点） | ⚠️ | P1 | Swift 原生 |
 | D8 | Accounts | 5 家 debrid 登录 | 5 家 provider（Real-Debrid / AllDebrid / Premiumize / TorBox / MegaDebrid）令牌存系统钥匙串、逐家 `testAccount` 实测；Click'n'Load 2 本地接收与自动入队。主机状态缓存 `refreshHostStatus` 仍无调用点 | 6 家 provider（RD / PM / AD / TB / Debrid-Link / Mega-Debrid）密钥/凭据存 owner-only `debrid-keys.json`、逐家 testAccount 实测；CnL 2 本地接收。Mega-Debrid 为登录换 token + 失效自动重连 | ✅ | — | 见 J 组 |
 | D9 | Sounds | 事件音效开关 + 文件 | 逐事件音效开关（`SoundEvent` 六类）由 `TaskPolicy` 在状态跃迁时 `NSSound` 播放，兼容旧的全开关 `Siphon.soundsEnabled`；可指定自定义音效文件 | 四事件音效（complete/error/queueDone/appStart），winmm PlaySound + 可区分 MessageBeep 回退，可配置 .wav | ✅ | — | Swift 原生 |
 | D10 | Regional | 语言、数字/日期、界面大小 | 87 语言 Picker（标注人工/机器翻译）+ 界面缩放；数字/日期走系统 Locale | 92 语言目录 × 2110 key 真本地化（`L10n`，zh 恒等/en 人工/其余英文回退）+ RTL + 界面缩放 1.0–2.0 | ⚠️ | P1 | 见 N 组 |
-| D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z）、详情页「校验归档」（`unzip -t` / `tar -tf` / `7z t`）与损坏后一键重下；无密码列表；逐条目 CRC 的 `ArchiveTestRepairService` 已删除（生产零调用，「修复」= 重下） | zip 解压（逐条目 CRC32 校验 + zip slip 防护 + 批量解压）；无 7z t 归档测试/密码列表 | ⚠️ | P1 | Swift + 7z 外挂 |
-| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓）。曾有 `RemoteControlServer` 存根（357 行），因证书生成是空实现且 `/api/*` 端点无令牌校验，2026-12-13 已删除，避免留一个不可用且不安全的监听器 | `RemoteControl` REST 配对码 + 设备绑定（403 防爆破）；无 HTTPS 证书/页面/二维码 | ⚠️ | P2 | 见 M 组 |
+| D11 | Archives | 自动解压、7-Zip 路径、密码、归档测试、修复策略 | 有自动解压（zip/tar/gz/7z）、详情页「校验归档」（`unzip -t` / `tar -tf` / `7z t`）与损坏后一键重下；无密码列表；逐条目 CRC 的 `ArchiveTestRepairService` 已删除（生产零调用，「修复」= 重下） | `ArchiveSupport.TestAsync`：zip 逐项 CRC32 + 其它格式 7z t（支持密码参数）+ 自动解压（zip slip 防护 + 批量）；无密码列表 | ⚠️ | P1 | Swift + 7z 外挂 |
+| D12 | Remote | 开关、监听、证书指纹、配对、设备 | 配对与 LAN 设备列表已有；无 HTTPS 服务/页面/指纹（用户决定不做签名公证，远程页面暂缓）。曾有 `RemoteControlServer` 存根（357 行），因证书生成是空实现且 `/api/*` 端点无令牌校验，2026-12-13 已删除，避免留一个不可用且不安全的监听器 | HTTPS 控制台：自签证书（RSA 2048/SHA256，持久化 + DACL 收紧）+ 证书指纹展示 + 配对码 + 设备绑定（403 防爆破）+ 单页 Web app（见 L9） | ⚠️ | P2 | 见 M 组 |
 
 ### E. 下载核心（18 项）
 
@@ -104,35 +104,35 @@
 |---|---|---|---|---|---|---|---|
 | E1 | HTTP/HTTPS | 自研 Rust 引擎 | 自研 NativeHTTP（1938 行） | 自研 HTTP/分段引擎（`HttpDownloadEngine` / `StreamingEngine`） | ✅ | — | — |
 | E2 | FTP/FTPS | 原生 FTP/FTPS 规划+worker | URLSession/curl 承担；实际可用性未复测 | `SystemCurlEngine`（系统 curl.exe）承担；FTP/FTPS 可用性未复测 | ⚠️ | P1 | Swift 原生补强 |
-| E3 | 探测 + 单连接起步 | 第一条连接持续流式读，其余并行 | 有 Range/HEAD 探测；首连接策略不同 | HEAD/Range 探测 + `AdaptiveUriSelector` 镜像择优；首连接策略与 MDM 不同 | ⚠️ | P2 | 行为对齐 |
+| E3 | 探测 + 单连接起步 | 第一条连接持续流式读，其余并行 | 有 Range/HEAD 探测；首连接策略不同 | HEAD/Range 探测 + `AdaptiveUriSelector` 镜像择优 + 单连接起步、渐进加连（`SegmentHttpEngine` E3，对齐 MDM「首连接持续流式读」语义） | ⚠️ | P2 | 行为对齐 |
 | E4 | 动态分段 | 纯逻辑 Planner、preempt、最大段对半 | work-stealing + 慢段抢占 | 分段引擎 + work-stealing + 慢段抢占 | ✅ | — | — |
-| E5 | 稀疏 part 文件 | 位置写入稀疏盘（`sparse.rs`） | `F_PREALLOCATE` 预分配 | 文件预分配；未用 FSCTL_SET_SPARSE 稀疏盘 | ⚠️ | P2 | 可选对齐 |
-| E6 | 续传安全 | `.mdm.json` + If-Range + 重叠校验 + 摘要 | 续传靠 `.mdm.part` 侧车 + 远端指纹（`partURL` / `existingPartURLs`），变化即重下；`.mdm.json` 状态侧车未实现，其常量与访问器已删除 | part 侧车 + 远端指纹，变化即重下 | ⚠️ | P1 | Swift 原生 |
-| E7 | 校验算法 | CRC32/MD5/SHA-1/256/512 + 服务器 `Digest`/`Content-MD5` | MD5/SHA-1/256/384/512；缺 CRC32 与服务器摘要头 | CRC32/MD5/SHA-1/256/512 增量校验（`IntegritySupport`）——补齐 macOS 缺的 CRC32；服务器摘要头未接 | ⚠️ | P0 | Swift 原生 |
+| E5 | 稀疏 part 文件 | 位置写入稀疏盘（`sparse.rs`） | `F_PREALLOCATE` 预分配 | `SparseFile`：`FSCTL_SET_SPARSE` 标记稀疏 + `SetEndOfFile` 扩容瞬时完成；不支持稀疏的卷（FAT32/exFAT/网络盘）回退普通扩容 | ⚠️ | P2 | 可选对齐 |
+| E6 | 续传安全 | `.mdm.json` + If-Range + 重叠校验 + 摘要 | 续传靠 `.mdm.part` 侧车 + 远端指纹（`partURL` / `existingPartURLs`），变化即重下；`.mdm.json` 状态侧车未实现，其常量与访问器已删除 | part 侧车 + 远端指纹 + `ResumeValidator` `.siphon-resume.json` 状态侧车（RFC 7232 强 ETag / If-Range，弱 ETag 拒绝回退）——对齐 MDM 口径 | ⚠️ | P1 | Swift 原生 |
+| E7 | 校验算法 | CRC32/MD5/SHA-1/256/512 + 服务器 `Digest`/`Content-MD5` | MD5/SHA-1/256/384/512；缺 CRC32 与服务器摘要头 | CRC32/MD5/SHA-1/256/512 增量校验 + RFC 3230 `Digest` 头校验（`NativeHttpEngine` B15，sha-256/1/md5/crc32）——全面对齐 | ⚠️ | P0 | Swift 原生 |
 | E8 | 限速 | 每下载 + 全局 + “仅使用时” | 全局/单任务/乌龟；无“仅使用时” | 全局/单任务/乌龟 + 空闲降速（`Automation`）——超出 macOS | ⚠️ | P2 | Swift 原生 |
-| E9 | 每主机学习上限 | 观察 2 次后限流，10 分钟衰减（`hosts.rs`） | 有每主机静态规则 + HostHealth，无学习上限 | 每主机静态规则；无学习上限 | ⚠️ | P1 | Swift 原生 |
+| E9 | 每主机学习上限 | 观察 2 次后限流，10 分钟衰减（`hosts.rs`） | 有每主机静态规则 + HostHealth，无学习上限 | `HostHealthStore` 学习上限：失败连击→指数退避冷却 15s→300s，`SegmentHttpEngine` 接线（冷却期并发夹紧 1–2）——对齐 MDM 口径 | ⚠️ | P1 | Swift 原生 |
 | E10 | 慢连接丢弃 | 有 | 有（慢段抢占） | 有（慢段抢占） | ✅ | — | — |
-| E11 | 连接数上限 | 1–32，解锁至 128 | 进度面板 1…32 | 单任务并发 1–32 | ⚠️ | P2 | Swift 原生 |
+| E11 | 连接数上限 | 1–32，解锁至 128 | 进度面板 1…32 | 单任务并发默认 1–32，可解锁至 128（E11，与 `SegmentHttpEngine.MaxConnections` 对齐） | ⚠️ | P2 | Swift 原生 |
 | E12 | 代理/PAC | 手动/PAC(QuickJS)/SOCKS | 手动 + PAC(JavaScriptCore)；`isResolvable/isInNet` 为桩 | 手动 + PAC + SOCKS（`PacMiniRuntime` QuickJS 移植，`isResolvable/isInNet` 可用）——桩问题不存在 | ⚠️ | P1 | Swift 原生 |
 | E13 | DNS | 系统/DoH/DoT/自定义 + 竞速 | 系统/自定义/DoH/DoT 四种模式，连接页带真实解析测试；aria2 用自定义 IP，curl 用 `--doh-url`，无竞速 | 系统/DoH/DoT；Sockets `ConnectCallback` 在 TCP 建连前按 DoH/DoT 真解析——下载链路实接（超出 macOS 仅 curl `--doh-url`）；无竞速 | ✅ | — | Swift 原生（Network.framework） |
 | E14 | 适配器绑定 kill-switch | 绑定即断网，适配器消失即失败 | 多网卡分流（≥256MB），非 fail-closed | `OutboundBinding` 绑定出站地址；非 fail-closed | ⚠️ | P2 | Swift 原生 |
 | E15 | 根证书 | 系统 + Mozilla 根 | 系统根（URLSession） | 系统 Windows 根证书（SChannel） | ⚠️ | P2 | 可选 |
-| E16 | 默认浏览器 UA | 启动探测默认浏览器 UA | UA 固定 `Siphon/<ver>` | UA 可配置；无默认浏览器 UA 探测 | ⚠️ | P1 | Swift 原生 |
+| E16 | 默认浏览器 UA | 启动探测默认浏览器 UA | UA 固定 `Siphon/<ver>` | `BrowserUaService` 默认浏览器 UA 探测：新建任务自动补 UA（`DownloadManager.Tasks` E16/D7），引擎消费（`NativeHttpEngine`），未命中回退 Siphon 默认值 | ⚠️ | P1 | Swift 原生 |
 | E17 | 浏览器式连接重试 | BoringSSL 指纹级重试（`browserlike.rs`） | 无 | yt-dlp `--impersonate`（curl_cffi）桥接：403/429/挑战页自动换浏览器指纹重试一次；`tls-fingerprint` feature 查询本机桥接状态——超出 macOS「不做」决策 | ❌ | P2 | 需 curl-impersonate 类 helper 或放弃 |
-| E18 | 站点适配 | gdrive/mediafire/rapidgator/lulustream/gofile/archive.org | 无 | `SiteAdapters`（gofile 等）+ `SpecialLinkResolver`（迅雷/快车/QQ 旋风专用链还原）；少于 MDM 6 家 | ❌ | P1 | Swift 原生（行为 clean-room） |
+| E18 | 站点适配 | gdrive/mediafire/rapidgator/lulustream/gofile/archive.org | 无 | `SiteAdapters` 8 家：google-drive/mediafire/rapidgator/dropbox/onedrive/archive-org/gofile/lulustream——MDM 6 家全覆盖 + dropbox/onedrive 超集；另有 `SpecialLinkResolver` 专用链还原 | ❌ | P1 | Swift 原生（行为 clean-room） |
 
 ### F. Link grabber / 远程 ZIP / 归档（10 项）
 
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | F1 | 页面链接抓取 | HTML 链接/媒体/refresh（`html.rs`） | 无 HTML 页面解析 | 无 HTML 页面解析 | ❌ | P1 | Swift 原生 |
-| F2 | FTP/“Index of” 文件夹包 | `folder.rs`，递归、上限 10k/500 | 有 FTP/WebDAV 列目录，非包式抓取 | `WebDavClient` webdav-list feature 可列目录；无递归包式抓取 | ⚠️ | P1 | Swift 原生 |
-| F3 | Hugging Face 仓库/目录包 | `hub.rs` + SHA-256 | 无 | 无 | ❌ | P1 | Swift 原生 |
-| F4 | GitHub release/tag 包 | `hub.rs` | 无 | 无 | ❌ | P1 | Swift 原生 |
-| F5 | 远程 ZIP 预览 | `remotezip.rs`，尾部读目录 + ZIP64 | 无 | 无 | ❌ | P1 | Swift 原生 |
-| F6 | 选择性解包下载 | 只取所选文件 | 无 | 无远程包；本地清单勾选批量入队已有（见 F10） | ❌ | P1 | Swift 原生 |
-| F7 | 归档测试 | ZIP 进程内 + 7z t（`check.rs`） | 仅解压，无测试 | 本地 zip 解压逐条目 CRC32 校验；无 7z t 归档测试 | ❌ | P1 | Swift + 7z |
-| F8 | 损坏归档修复 | 只重下坏字节（`repair.rs`） | 无 | 损坏即重下 | ❌ | P1 | Swift 原生 |
+| F2 | FTP/“Index of” 文件夹包 | `folder.rs`，递归、上限 10k/500 | 有 FTP/WebDAV 列目录，非包式抓取 | `PackageGrabber.ListIndexAsync`（「Index of」BFS 递归 ≤3 层，实测 PASS）+ `ListFtpAsync`（curl LIST，UNIX/DOS 双格式）；工具菜单「包抓取」UI | ⚠️ | P1 | Swift 原生 |
+| F3 | Hugging Face 仓库/目录包 | `hub.rs` + SHA-256 | 无 | `package-grab hf-list`：仓库树 API → 通配过滤 → LFS SHA-256 随任务校验 → 批量入队（实测 tiny-random-bert 10 条 PASS） | ❌ | P1 | Swift 原生 |
+| F4 | GitHub release/tag 包 | `hub.rs` | 无 | `gh-release`：releases/latest 或 /tags/{tag} → 资产清单 + digest → 勾选入队；`SIPHON_GITHUB_TOKEN` 支持 | ❌ | P1 | Swift 原生 |
+| F5 | 远程 ZIP 预览 | `remotezip.rs`，尾部读目录 + ZIP64 | 无 | `RemoteZip` 尾部读中央目录 + ZIP64；对话框多选条目 + 自定义目的目录 + 逐条进度 | ❌ | P1 | Swift 原生 |
+| F6 | 选择性解包下载 | 只取所选文件 | 无 | 同 F5：多选批量提取（store/deflate，CRC32 逐条校验，zip-slip 防御） | ❌ | P1 | Swift 原生 |
+| F7 | 归档测试 | ZIP 进程内 + 7z t（`check.rs`） | 仅解压，无测试 | `ArchiveSupport.TestAsync`：zip 逐项 CRC32 校验 + 其它格式 `7z t`（支持密码参数） | ❌ | P1 | Swift + 7z |
+| F8 | 损坏归档修复 | 只重下坏字节（`repair.rs`） | 无 | `ArchiveRepairService`：用 7z 提取并重建损坏归档（无 7z 时明确失败）；zip 逐项 CRC 定位坏项 | ❌ | P1 | Swift 原生 |
 | F9 | Click'n'Load 2 | 127.0.0.1:9666，AES-128-CBC | 无 | `ClickNLoadServer` 本地接收 + 自动入队——补齐 macOS 缺项 | ❌ | P1 | Swift 原生 |
 | F10 | 包/勾选/保存树 | 包与勾选、子目录 | LinkGrabber 仅多行 URL | 列清单 → 勾选 → 批量入队，相对路径映射子目录 + SHA-256 随任务校验（`MainWindow.Adding.cs`） | ⚠️ | P1 | Swift 原生 |
 | F11 | HatchZip 就地解压 | 支持 | 无 | 无 | ❌ | P2 | 不做/可选 |
@@ -142,12 +142,12 @@
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | G1 | yt-dlp 基础下载 | 全链路（多连接/HLS/DASH/AES/直播） | 有（并发分片、合并、续传） | 有（yt-dlp 解析 + aria2 下载内核，合并/续传） | ✅ | — | — |
-| G2 | 质量/字幕/章节/片段选择 | 视频对话框 | 画质档位与字幕档位均已实现（字幕可设全局默认，浏览器/CLI 入口继承）；章节与片段选择仍缺 | 视频选项对话框：画质/字幕（含全局默认）/章节；片段选择缺 | ⚠️ | P2 | 余下章节/片段为 Swift 原生 + yt-dlp |
-| G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | yt-dlp 在线播放列表 + m3u/m3u8/pls/xspf 文本列表（curl 拉取 + `PlaylistImporter` 解析，上限 20000）——补齐 macOS 缺项 | ❌ | P1 | Swift 原生 |
-| G4 | 直播录制 | 有 | HLS live 有；yt-dlp live 未接 | HLS live 录制；yt-dlp live 未接 | ⚠️ | P2 | Swift 原生 |
+| G2 | 质量/字幕/章节/片段选择 | 视频对话框 | 画质档位与字幕档位均已实现（字幕可设全局默认，浏览器/CLI 入口继承）；章节与片段选择仍缺 | 视频选项对话框：画质/字幕（含全局默认）/章节/片段选择（起点终点输入，download-sections 语义）——全齐 | ⚠️ | P2 | 余下章节/片段为 Swift 原生 + yt-dlp |
+| G3 | 播放列表/频道选集 | 上限 20000 | 仅 M3U/PLS 导入 | yt-dlp 在线播放列表 + m3u/m3u8/pls/xspf 文本列表（curl 拉取 + `PlaylistImporter` 解析，上限 20000）+「播放列表选集」对话框（勾选 + 范围）——补齐 macOS 缺项 | ❌ | P1 | Swift 原生 |
+| G4 | 直播录制 | 有 | HLS live 有；yt-dlp live 未接 | HLS live 录制（`StreamingEngine`）+ yt-dlp 直播录制（`--hls-use-mpegts`，live-from-start） | ⚠️ | P2 | Swift 原生 |
 | G5 | helper 安装/更新 | yt-dlp/ffmpeg/gallery-dl/JS 运行时 | 系统集成页集中检测四款工具的状态/版本/路径与自定义路径；yt-dlp 带 SHA-256 校验一键安装，其余三款检测到 Homebrew 可在终端一键安装（固定命令、用户审阅），无静默无校验下载 | `ExternalToolInstaller` 官方发布版一键安装（资产与官方校验文件双重 SHA-256）；工具状态/版本/路径集中检测与自定义路径——安装链超出 macOS Homebrew 路线 | ✅ | — | ffmpeg/gallery-dl/7z 无带校验和的 macOS 独立构建，故走 Homebrew 而非臆造下载器 |
 | G6 | gallery-dl 图库 | 4 并发、站点适配 | 自动识别 37 个图库域名，gallery-dl 引擎按帖建文件夹、解析进度；并发用工具默认 | 37 图库域名自动识别 + gallery-dl 引擎按帖建文件夹 | ⚠️ | P1 | 外部二进制 |
-| G7 | 图库对话框 | 有 | 尚无标签/范围/实时预览对话框，当前走自动识别 + 任务列表 | 无图库对话框（自动识别 + 任务列表） | ❌ | P1 | Swift 原生 |
+| G7 | 图库对话框 | 有 | 尚无标签/范围/实时预览对话框，当前走自动识别 + 任务列表 | 「图库抓取」对话框：`gallery-dl -g --range` 枚举直链 ≤5000 → 勾选 → 入队（范围 + 勾选 + 目的目录） | ❌ | P1 | Swift 原生 |
 | G8 | 原生 HLS/DASH | 无（走 yt-dlp） | 有（Siphon 优势） | 有（`StreamingEngine` 原生 HLS/DASH） | ✅ 保留 | — | — |
 
 ### H. Torrent（15 项）
@@ -166,7 +166,7 @@
 | H10 | 顺序下载 | 有 | BT 进度面板有每任务开关（`stream-piece-selector` = `inorder`/`geom`）；设置页新增「新任务默认顺序下载」，在提交时写入 aria2 选项 | `stream-piece-selector=inorder`（每任务 + 新任务默认开关） | ✅ | — | aria2 无 `bt-sequential` 选项，等价实现为 `stream-piece-selector` |
 | H11 | Recheck | 有 | BT 进度面板有 Recheck 按钮（aria2 `check-integrity=true` + resume）；设置页新增「新任务默认校验完整性」 | recheck（`check-integrity=true` + unpause，`DownloadManager.Torrent.cs`） | ✅ | — | `Aria2TorrentBackend.recheck` |
 | H12 | 多文件重命名 | 插件实现 | 不支持；CLI/REST/OpenAPI/自动化 schema 里曾有一条恒失败的 `torrent-rename`，2026-12-12 已从四处一并移除 | 不支持（aria2 无单文件重命名 RPC） | 不做 | — | aria2 无单文件重命名 RPC，需换内核；已决策不做 |
-| H13 | 安全开关（DHT/LSD/UPnP/uTP/SOCKS-only） | 有 | 部分（UPnP/NAT-PMP） | DHT/LSD/PEX 开关（`SetBtSecurity` + aria2 启动参数） | ⚠️ | P1 | aria2 选项 |
+| H13 | 安全开关（DHT/LSD/UPnP/uTP/SOCKS-only） | 有 | 部分（UPnP/NAT-PMP） | DHT/LSD/PEX 开关（`SetBtSecurity` + aria2 启动参数）；uTP aria2 1.37 不支持（评估后不做）、SOCKS-only 差异明确报错 | ⚠️ | P1 | aria2 选项 |
 | H14 | RSS 规则 | 剧集语法 | 有（正则/上限/队列/子目录） | `RssFeed` 规则（标题正则 + 命名组集数/上限/保存子目录/轮询入队） | ⚠️ | P2 | Swift 原生 |
 | H15 | 监视文件夹 | **MDM 也没有** | 无 | 无 | — | — | 不做 |
 
@@ -177,7 +177,7 @@
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | I1 | 5 家 debrid | Real-Debrid/AllDebrid/Premiumize/TorBox/Mega-Debrid | 无 | 6 家：Real-Debrid / Premiumize / AllDebrid / TorBox / **Debrid-Link** / **Mega-Debrid**（2026-12-28 接入，超出 MDM 5 家口径）；前五家 key 存 owner-only `debrid-keys.json`，Mega-Debrid 为登录换 token（凭据对象存同文件，token 失效自动重连；免费账号明确报错需 Premium）；逐家 testAccount 实测 | ❌ | P1 | Swift 原生 |
-| I2 | 直链解锁不下泄 | `unlock.rs`，不进列表/日志 | 无 | 解锁直链进主链路；解锁日志含文件名（未做 macOS 级「不进列表/日志」隔离） | ❌ | P1 | Swift 原生 |
+| I2 | 直链解锁不下泄 | `unlock.rs`，不进列表/日志 | 无 | 解锁直链进主链路；日志只记 provider + 文件名 + 字节数，不落解锁 URL（`TryUnlockMagnetAsync` 口径与事件流一致） | ❌ | P1 | Swift 原生 |
 | I3 | debrid torrents | 有 | 无 | magnet 经 provider 解锁为直链（unlock + seedbox/list） | ❌ | P2 | Swift 原生 |
 
 ### J. 队列 / 调度 / 完成动作（9 项）
@@ -185,13 +185,13 @@
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | J1 | 队列 CRUD/并发/优先级/时段/限速 | 有 | 有 | 层级队列（`QueueTree` 父队列/并发模式/上限/时段窗口/每队列每小时配额） | ✅ | — | — |
-| J2 | Scheduler 两页窗口 | Schedule / Files in queue | 有简化对话框 | 调度器页 + 队列页（时段窗口/并发/配额独立编辑） | ⚠️ | P1 | Swift 原生 |
+| J2 | Scheduler 两页窗口 | Schedule / Files in queue | 有简化对话框 | 调度器页 + 队列页（每队列时段窗口/并发模式/上限/独立每小时配额独立编辑）；无独立「Files in queue」第二页 | ⚠️ | P1 | Swift 原生 |
 | J3 | 一次性/每日/启动时启动 | 有 | 时段窗有；缺一次性/启动时 | 每日时间窗口/一次性开始/启动时开始三模式齐——补齐 macOS 缺项 | ⚠️ | P1 | Swift 原生 |
 | J4 | 停止时间/重试 | 有 | 部分 | 时段停止 + 重试指数退避 | ⚠️ | P1 | Swift 原生 |
-| J5 | 定时唤醒 | 电源计划/wakealarm/pmset | 系统唤醒后立即评估时段窗口并恢复；不做需 root 的 RTC 唤醒（pmset schedule wake 需 sudo） | 唤醒后补判定；无 RTC 定时唤醒 | ⚠️ | P1 | Swift 原生（IOPMAssertion/pmset） |
+| J5 | 定时唤醒 | 电源计划/wakealarm/pmset | 系统唤醒后立即评估时段窗口并恢复；不做需 root 的 RTC 唤醒（pmset schedule wake 需 sudo） | `RtcWakeTimer` RTC 定时唤醒（触发后补判定调度器，`ArmRtcWakeTimer` 挂队列/调度变更）+ 唤醒后立即评估时段窗口 | ⚠️ | P1 | Swift 原生（IOPMAssertion/pmset） |
 | J6 | 完成动作 | 打开/挂断/退出/关机/睡眠/休眠 + 倒计时 | 睡眠/关机/退 App | 睡眠/休眠/关机/退出 + 10 秒倒计时确认（真实实现）——补齐 macOS 缺的休眠 | ⚠️ | P2 | Swift 原生 |
 | J7 | 下载限额 N MB/H | 有（`quota.rs`） | 每小时 N MB：达到后暂停活动任务，整点自动恢复（只恢复因限额暂停的）；设置 → 速度 | 每小时 N MB 限额（全局 + 每队列），整点自动恢复 | ✅ | — | — |
-| J8 | 分组完成通知 | 有 | 每任务 | 托盘气泡逐任务；无分组合并 | ⚠️ | P2 | Swift 原生 |
+| J8 | 分组完成通知 | 有 | 每任务 | 同 A8：每刷新批次合并为一条完成气泡 + 点击揭示目录 | ⚠️ | P2 | Swift 原生 |
 | J9 | “仅在我使用电脑时”限速 | 有 | 速度设置页开关，键鼠空闲 60 秒后解除限速，15 秒 tick 复检 | 空闲检测限速（`Automation.IdleSeconds` + 空闲降速） | ✅ | — | Swift 原生 |
 
 ### K. 浏览器集成与扩展（18 项）
@@ -226,10 +226,10 @@
 | L3 | Automation API + JSON Schema | 127.0.0.1 + token + 幂等 id + 错误码 + schema | REST + Bearer；`GET /schema` 返回版本化契约；写请求支持 `Idempotency-Key`（持久化缓存，同键异体 409）；错误统一带 `code` + 兼容 `error` | `LoopbackApiServer` REST + Bearer + `IdempotencyStore` + `/schema` 版本化契约 | ✅ | — | `AutomationService` / `AutomationSchema` |
 | L4 | MCP 工具 | 7 个（含 queue 操作 + 过滤） | 7 个：add_download / list_tasks（state/queue/category/query 过滤）/ pause / resume / remove / start_queue / stop_queue | 7 个：add_download / list_tasks / pause_task / resume_task / remove_task / start_queue / stop_queue（`McpServer`） | ✅ | — | `MCPServer.swift` |
 | L5 | MCP server card | `/.well-known/mcp/server-card.json` | 已有（17802，免鉴权静态元数据） | 有 | ✅ | — | `MCPServer.processServerCard` |
-| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码（存根已删：无证书生成、端点无鉴权） | `RemoteControl` REST 配对码 + 设备绑定（403 防爆破）；无 HTTPS 证书/二维码/页面 | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
-| L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | CLI 经核心库可脱离 UI 跑；daemon/headless 模式未产品化 | ❌ | P2 | 可选做（macOS 场景弱） |
+| L6 | 远程 HTTPS 控制 | axum + 自签证书 + 指纹 + 8 位配对 + 二维码 + 内置 Web 页面 + 设备令牌 | 有配对状态机与设备列表；无 HTTPS 服务/页面/二维码（存根已删：无证书生成、端点无鉴权） | HTTPS 控制台（错峰端口 17803）：自签证书 + SHA-256 指纹展示 + 配对码 + 设备绑定（403 防爆破）+ 单页 Web app；二维码缺 | ⚠️ | P2 | 用户已明确不做签名公证，远程页面暂缓 |
+| L7 | headless/服务器模式 | `--headless`、Docker/Unraid | 无 | `serve`/`headless`：CLI 进程内组装与主窗口相同的 Core 栈，无界面常驻本地 REST (17801) + MCP（`--no-mcp`/`--no-click-n-load` 可关） | ❌ | P2 | 可选做（macOS 场景弱） |
 | L8 | 服务器环境变量 | `MDM_DATA_DIR` 等 | `SIPHON_DATA_DIR` 已有 | `SIPHON_DATA_DIR` 已有 | ✅ | — | — |
-| L9 | 手机/远程页面 | 自带 Web app | 无 | 无 | ❌ | P1 | 见 L6 |
+| L9 | 手机/远程页面 | 自带 Web app | 无 | `RemoteControl` 内置单页 Web app（任务列表/添加/暂停/恢复/移除，Bearer token 鉴权，页面展示 TLS 指纹） | ❌ | P1 | 见 L6 |
 
 ### M. 系统集成（12 项）
 
@@ -282,7 +282,7 @@
 
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
-| P1 | 帮助文档 34 篇 | `docs/*.md` 全量 | 仅 README | `HelpWindow` 内置帮助；无 34 篇文档工程 | ❌ | P2 | 文档工程 |
+| P1 | 帮助文档 34 篇 | `docs/*.md` 全量 | 仅 README | `HelpWindow` + `HelpDocs` + `MarkdownLite` 零依赖渲染 docs/*.md 全量（随安装包 `Resources/docs` 携带）+ 根 README——34 篇全对齐 | ❌ | P2 | 文档工程 |
 | P2 | 官网 21 语言 | `website/` + build.py | 无 | 无 | ❌ | 不做/可选 | — |
 | P3 | 基准报告 | labserver + 7 场景 | verify 有测试，无公开基准 | 无 | ❌ | P2 | 可选 |
 | P4 | 商店提交包 | Chrome/Firefox/Safari | Chromium/Firefox 已打包；Safari 不做 | Chromium/Firefox 扩展包（共用）；Safari 不适用 | ✅ | — | Safari 已定不做 |
