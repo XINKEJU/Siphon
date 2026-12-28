@@ -72,11 +72,12 @@ public sealed partial class MainWindow : Window
     private int _findNextIndex = -1;
     /// <summary>A8：最近一批完成任务的落盘路径；点击托盘气泡时在资源管理器中显示。</summary>
     private readonly List<string> _completedForReveal = new();
-    /// <summary>14 列的逻辑列名，供列设置对话框使用。</summary>
+    /// <summary>18 列的逻辑列名，供列设置对话框使用（14-17 为 A2 对齐 MDM 追加）。</summary>
     private static readonly string[] ColumnNames =
     {
         L10n.T("文件名"), L10n.T("队列"), L10n.T("大小"), L10n.T("状态"), L10n.T("剩余时间"), L10n.T("传输速率"), L10n.T("上次尝试"),
-        L10n.T("描述"), L10n.T("添加时间"), L10n.T("来源"), L10n.T("连接"), L10n.T("分享率"), L10n.T("上传速率"), L10n.T("保存到")
+        L10n.T("描述"), L10n.T("添加时间"), L10n.T("来源"), L10n.T("连接"), L10n.T("分享率"), L10n.T("上传速率"), L10n.T("保存到"),
+        L10n.T("序号"), L10n.T("下载用时"), L10n.T("平均速度"), L10n.T("种子数")
     };
     private readonly Dictionary<Guid, TaskProgressWindow> _progressWindows = new();
     /// <summary>断网时被自动暂停的任务，恢复联网后逐个继续（C14）。</summary>

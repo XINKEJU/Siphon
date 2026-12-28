@@ -86,6 +86,8 @@ public sealed class Aria2Engine : IDownloadEngine
                 }
 
                 task.Peers = peers;
+                // A2：BT 任务的做种数；HTTP 任务 numSeeders 恒为 0。
+                task.Seeders = (int)GetLong(status, "numSeeders");
                 progress.Report(new TransferProgress(downloaded, task.Total, speed, peers));
                 ApplyFiles(task, status);
 

@@ -190,6 +190,12 @@ public sealed partial class MainWindow : Window{
             desired.Reverse();
         }
 
+        // A2 序号列：排序确定显示顺序后回写 1..N；Set 内部去重，顺序不变时不会刷 UI。
+        for (var i = 0; i < desired.Count; i++)
+        {
+            desired[i].IndexText = (i + 1).ToString();
+        }
+
         if (!SameSequence(desired))
         {
             _visibleTasks.Clear();
@@ -268,12 +274,19 @@ public sealed partial class MainWindow : Window{
         11 => (a, b) => Tie(a, b, CompareText(a.ShareRatio, b.ShareRatio)),
         12 => (a, b) => Tie(a, b, CompareText(a.UploadText, b.UploadText)),
         13 => (a, b) => Tie(a, b, CompareText(a.SaveTo, b.SaveTo)),
+        14 => (a, b) => Tie(a, b, DisplayIndex(a).CompareTo(DisplayIndex(b))),
+        15 => (a, b) => Tie(a, b, a.ElapsedSeconds.CompareTo(b.ElapsedSeconds)),
+        16 => (a, b) => Tie(a, b, a.AverageBytesPerSecond.CompareTo(b.AverageBytesPerSecond)),
+        17 => (a, b) => Tie(a, b, a.Snapshot.Seeders.CompareTo(b.Snapshot.Seeders)),
         _ => null
     };
     private static int CompareText(string left, string right) =>
         string.Compare(left, right, StringComparison.CurrentCultureIgnoreCase);
     private static int Tie(TaskRow a, TaskRow b, int result) =>
         result != 0 ? result : a.Snapshot.CreatedAt.CompareTo(b.Snapshot.CreatedAt);
+    /// <summary>序号列的当前显示序号；未回写时按 0 处理，避免文本比较把 "10" 排在 "2" 前。</summary>
+    private static int DisplayIndex(TaskRow row) =>
+        int.TryParse(row.IndexText, out var number) ? number : 0;
     private static double RemainingSeconds(TaskRow row)
     {
         var task = row.Snapshot;
@@ -479,7 +492,7 @@ public sealed partial class MainWindow : Window{
             return false;
         }
 
-        // A2/A3：14 列逐列过滤，全部命中的列取交集，文本随 ui-state.json 持久化。
+        // A2/A3：18 列逐列过滤，全部命中的列取交集，文本随 ui-state.json 持久化。
         if (_columns.HasAnyFilter)
         {
             for (var index = 0; index < ColumnLayout.ColumnCount; index++)
@@ -517,6 +530,10 @@ public sealed partial class MainWindow : Window{
         11 => row.ShareRatio,
         12 => row.UploadText,
         13 => row.SaveTo,
+        14 => row.IndexText,
+        15 => row.ElapsedText,
+        16 => row.AvgSpeedText,
+        17 => row.SeedersText,
         _ => ""
     };
     /// <summary>

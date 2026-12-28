@@ -46,8 +46,8 @@
 | # | 能力 | MDM 事实 | macOS 现状 | Windows 现状 | 差距 | 优先级 | 路径 |
 |---|---|---|---|---|---|---|---|
 | A1 | 工具栏 11 项 | Add URL / Add Torrent / Resume / Stop / Stop All / Delete / Delete Completed / Options / Scheduler / Start Queue / Stop Queue（`app.rs` 工具栏数组） | 当前为 8 槽工具栏 + `ellipsis`「更多」菜单（`ContentView+Toolbar.swift`）：左侧栏 / 标题+新建 / 下载小窗 / 暂停或继续所选 / 删除所选 / 更多 / 搜索 / 右侧栏；更多含删除已完成、停止全部、启停全部队列、计划任务。Add Torrent 走 `.torrent`/`.metalink`/`.meta4` 文件选择器 | 命令栏直达：添加 URL / 添加种子 / 从剪贴板添加 / 继续 / 停止 / 删除 / 全选 / 不限速与全局限速；Add Torrent 走文件选择器与拖放 | ⚠️ | P1 | MDM 的 11 项直达口径已调整 |
-| A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | AppKit `NSTableView` 实装 14 列：排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（`TaskTableView.swift`） | 自绘列布局（`Columns` 资源 + SlotWidth 0–8 槽位），列宽持久化、列设置 flyout；未达 14 列 | ✅ | — | — |
-| A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 表头右键「过滤…」逐列过滤；「显示 → 显示列…」打开 14 列显隐窗口，均写入同一布局 | 「列设置…」显隐窗；无逐列过滤 | ✅ | — | — |
+| A2 | 14 列列表 | 14 列可排序、拖宽、显隐、每列过滤（`list.rs`、`selection.rs`） | AppKit `NSTableView` 实装 14 列：排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（`TaskTableView.swift`） | 18 列任务表（`ColumnLayout` 0–17）：原 14 列 + 序号/下载用时/平均速度/种子数，排序、拖宽、重排、显隐、每列过滤，列宽/顺序/过滤条件持久化（ui-state.json）；种子数来自 aria2 `numSeeders` | ✅ | — | — |
+| A3 | 列过滤 / Columns 窗口 | 每列过滤 + `/show columns` 列选择窗 | 表头右键「过滤…」逐列过滤；「显示 → 显示列…」打开 14 列显隐窗口，均写入同一布局 | 「列设置与过滤」对话框逐列显隐 + 过滤文本；表头右键菜单同样支持显隐与「按列过滤…」；全部随 ui-state.json 持久化 | ✅ | — | — |
 | A4 | Find 窗口 | 独立 Find + Find Next（`find.rs`） | 已有 `.searchable` + 查找下一个对话框 | 顶部搜索框 + 「清除搜索与筛选」按钮 | ✅ | — | — |
 | A5 | 预览窗格 Alt+P | 缩略图预览侧栏（`preview.rs`） | 右侧预览窗格：图片原位缩略图、其他类型 Finder 图标 + 大小/进度/来源；⌥⌘P 或「显示 → 预览窗格」切换（`MDMPreviewPane` + `@AppStorage`） | 独立 `PreviewWindow` 预览窗（文本/图片）+ 主窗预览分栏（`MainWindow.Preview.cs`） | ✅ | — | — |
 | A6 | 拖放 / 批量 / 剪贴板批量 | droptarget + Batch + 剪贴板批量（`batch.rs`、`clipbatch.rs`） | 拖放 ✅、多行批量 ✅、⌘B 剪贴板批量 ✅；「批量下载…」含星号/数字/字母序列生成器，输出 `{001..010}` / `{a,b,c}` 由统一入口展开（上限 1000） | 拖放（文件/URL/种子）✅、多行 URL ✅、批量序列 `{001..010}/{1..10..2}/{a,b,c}`（上限 1000，`BatchSequence`）✅、剪贴板添加 ✅ | ✅ | — | — |
@@ -65,7 +65,7 @@
 |---|---|---|---|---|---|---|---|
 | B1 | 每任务独立窗口 | 每个下载各自一个进度窗（`progress.rs`） | 单例面板复用（`MDMProgressPanel.swift:11-30`） | 每任务独立 `TaskProgressWindow`（`_progressWindows` 字典按 GID 分发）——超出 macOS 单面板 | ⚠️ | P0 | Swift 原生 |
 | B2 | 三 tab：Status/Limiter/Completion | 完整三 tab（`progress.rs:93-105`） | 三 tab 已有 | 独立进度窗含状态/限速与完成信息；未做三 tab 细分 | ✅ | — | — |
-| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | 分段图按字节区间比例渲染（AB 风格分块视图）+ 每段速度；国家/RTT 同 macOS 无上报 | ⚠️ | P1 | 逐连接速度已补齐；geo/RTT 需离线 IP 表 + 实测 RTT 重做 |
+| B3 | 连接表（服务器/速度/进度/国家/RTT） | 连接表 + geo 国家 + RTT（`server.rs`、`mdm-geo`） | 连接表逐条显示字节区间与 EWMA 速度；国家/RTT 无任何引擎上报（aria2 `getPeers` 与 HTTP 分段引擎都不带），空字段已于 2026-12-13 移除 | 分段图按字节区间比例渲染 + 每段速度；`PeerGeo.cs` 离线 geo 国家标签（ip-api.com 批量解析 + 本地缓存）与 ICMP RTT 实测，逐连接展示 | ✅ | — | — |
 | B4 | 事件流 | 引擎事件进度/完成/失败 | `TaskEventLog` 记录真实状态跃迁并 JSONL 落盘（写入在后台串行队列，退出前 flush），重启后仍可查看；进度窗口「事件」标签按时间倒序显示（最多 30 条） | `TaskEventLog` JSONL 落盘 + 详情页事件流 | ✅ | — | `MDMEngineSnapshot` 不再写死空数组 |
 | B5 | Stop and keep（直播保流） | `Download::keep` 保留已收字节 | HLS live 有录制；NativeHTTP 无“停止并保留”语义 | HLS live 录制（`StreamingEngine`）；「停止并保留」以暂停等价覆盖：原生引擎暂停保留 `.siphon-seg-part`/`.siphon-parts` 字节并可续传，aria2 暂停保留控制文件——与 `Download::keep` 目的（不丢已收字节）一致，无需独立语义 | ✅ | P1 | Swift 原生 |
 | B6 | 隐藏 tab / 重显 | 右键 Hide tab / Show hidden tabs | 标签右键「隐藏此标签页」，眼睛菜单恢复；至少保留一个 | 单列表结构无多 tab，不适用 | ✅ | — | Swift 原生 |

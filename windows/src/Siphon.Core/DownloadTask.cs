@@ -70,6 +70,9 @@ public sealed class DownloadTask
     /// <summary>aria2 报告的连接数 / 做种数；原生引擎为 0。</summary>
     public int Peers { get; set; }
 
+    /// <summary>A2：aria2 报告的做种数（numSeeders）；仅 BT 任务非零，对齐 MDM 种子数列。</summary>
+    public int Seeders { get; set; }
+
     public string Queue { get; set; } = "Default";
 
     public int Priority { get; set; }
@@ -147,6 +150,7 @@ public sealed class DownloadTask
         WasActive = WasActive,
         Speed = Speed,
         Peers = Peers,
+        Seeders = Seeders,
         Queue = Queue,
         Priority = Priority,
         Error = Error,

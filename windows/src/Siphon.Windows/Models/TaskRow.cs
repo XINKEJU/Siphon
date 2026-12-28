@@ -8,7 +8,7 @@ using Windows.UI;
 namespace Siphon.Windows.Models;
 
 /// <summary>
-/// 14 列任务表的行视图模型。核心层 <see cref="DownloadTask"/> 是线程安全的纯数据，
+/// 18 列任务表的行视图模型。核心层 <see cref="DownloadTask"/> 是线程安全的纯数据，
 /// 这里负责把快照格式化成界面文本并触发 PropertyChanged。
 /// </summary>
 public sealed class TaskRow : INotifyPropertyChanged
@@ -54,6 +54,10 @@ public sealed class TaskRow : INotifyPropertyChanged
     private string _shareRatio = "";
     private string _uploadText = "";
     private string _saveTo = "";
+    private string _indexText = "";
+    private string _elapsedText = "";
+    private string _avgSpeedText = "";
+    private string _seedersText = "";
     private string _categoryKey = "general";
     private string _fileGlyph = GlyphMap.DefaultFile;
     private ImageSource? _thumbnail;
@@ -106,6 +110,12 @@ public sealed class TaskRow : INotifyPropertyChanged
     public string ShareRatio { get => _shareRatio; private set => Set(ref _shareRatio, value); }
     public string UploadText { get => _uploadText; private set => Set(ref _uploadText, value); }
     public string SaveTo { get => _saveTo; private set => Set(ref _saveTo, value); }
+
+    /// <summary>A2 序号：可见行的显示顺序（1 起），由列表排序后回写，不随任务快照变化。</summary>
+    public string IndexText { get => _indexText; set => Set(ref _indexText, value); }
+    public string ElapsedText { get => _elapsedText; private set => Set(ref _elapsedText, value); }
+    public string AvgSpeedText { get => _avgSpeedText; private set => Set(ref _avgSpeedText, value); }
+    public string SeedersText { get => _seedersText; private set => Set(ref _seedersText, value); }
     public string CategoryKey { get => _categoryKey; private set => Set(ref _categoryKey, value); }
     public string FileGlyph { get => _fileGlyph; private set => Set(ref _fileGlyph, value); }
 
@@ -158,6 +168,9 @@ public sealed class TaskRow : INotifyPropertyChanged
         ShareRatio = "—";
         UploadText = "—";
         SaveTo = Path.GetDirectoryName(task.Destination) ?? "—";
+        ElapsedText = ElapsedSeconds > 0 ? FormatDuration(ElapsedSeconds) : "—";
+        AvgSpeedText = AverageBytesPerSecond > 0 ? TaskNaming.FormatBytes((long)AverageBytesPerSecond) + "/s" : "—";
+        SeedersText = task.State == DownloadState.Downloading && task.Seeders > 0 ? task.Seeders.ToString() : "—";
         CategoryKey = TaskNaming.CategoryKey(task.Name, task.Category);
         FileGlyph = GlyphMap.ForExtension(task.Name, CategoryKey);
         Progress = task.ProgressPercent;
@@ -224,6 +237,43 @@ public sealed class TaskRow : INotifyPropertyChanged
     /// 状态列文案：下载中/已停止时带上百分比，和 AB Download Manager 的
     /// 「39% Downloading」同一个思路 —— 不用再去看右下角的进度条。
     /// </summary>
+    /// <summary>
+    /// A2 下载用时（秒）：LastAttemptAt 是最近一次开始下载的时间点；
+    /// 进行中按当前时间推进（随快照刷新持续更新），完成按完成时间点结算。
+    /// 没有独立的 StartedAt 累计口径（暂停会重置计时），与 MDM 的单次运行用时语义一致。
+    /// </summary>
+    public double ElapsedSeconds
+    {
+        get
+        {
+            var task = Snapshot;
+            if (task.LastAttemptAt is not { } start)
+            {
+                return 0;
+            }
+
+            var end = task.State == DownloadState.Downloading
+                ? DateTimeOffset.Now
+                : (task.CompletedAt ?? task.LastAttemptAt).Value;
+            return Math.Max(0, (end - start).TotalSeconds);
+        }
+    }
+
+    /// <summary>A2 平均速度：已下载字节除以单次运行用时。</summary>
+    public double AverageBytesPerSecond => ElapsedSeconds > 0 ? Snapshot.Downloaded / ElapsedSeconds : 0;
+
+    /// <summary>时长写法与剩余时间列一致：1h 5m / 5m 30s / 30s。</summary>
+    private static string FormatDuration(double seconds)
+    {
+        var span = TimeSpan.FromSeconds(seconds);
+        if (span.TotalHours >= 1)
+        {
+            return $"{(int)span.TotalHours}h {span.Minutes}m";
+        }
+
+        return span.TotalMinutes >= 1 ? $"{span.Minutes}m {span.Seconds}s" : $"{span.Seconds}s";
+    }
+
     private static string StatusTextOf(DownloadTask task) => task.State switch
     {
         DownloadState.Downloading => L10n.T("下载中 {0:0}%", task.ProgressPercent),

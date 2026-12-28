@@ -2768,3 +2768,7 @@ pywal 缺少 special.background	pywal is missing special.background
 归档密码列表	Archive password list
 归档需要密码，按密码列表尝试（{0} 个候选）	Archive needs a password; trying the password list ({0} candidates)
 手机相机扫描后自动打开页面并提交配对码。	Scan with your phone camera to open the page and submit the pairing code automatically.
+下载用时	Elapsed
+平均速度	Avg. speed
+序号	#
+种子数	Seeds

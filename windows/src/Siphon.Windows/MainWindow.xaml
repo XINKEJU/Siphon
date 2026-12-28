@@ -422,7 +422,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 14 列任务表：列宽/显隐由共享 ColumnLayout 驱动，点击表头排序、拖右侧分隔条调宽、
+                <!-- 18 列任务表：列宽/显隐由共享 ColumnLayout 驱动，点击表头排序、拖右侧分隔条调宽、
                      右键表头可切换列的显示。 -->
                 <Grid x:Name="TaskListHost" Grid.Row="1" Grid.Column="0" SizeChanged="TaskListHost_SizeChanged">
                 <ListView x:Name="TaskList"
@@ -461,6 +461,10 @@
                                     <ToggleMenuFlyoutItem Text="分享率" Tag="11" IsChecked="True" Click="ColumnVisibility_Click" />
                                     <ToggleMenuFlyoutItem Text="上传速率" Tag="12" IsChecked="True" Click="ColumnVisibility_Click" />
                                     <ToggleMenuFlyoutItem Text="保存到" Tag="13" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="序号" Tag="14" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="下载用时" Tag="15" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="平均速度" Tag="16" IsChecked="True" Click="ColumnVisibility_Click" />
+                                    <ToggleMenuFlyoutItem Text="种子数" Tag="17" IsChecked="True" Click="ColumnVisibility_Click" />
                                     <MenuFlyoutSeparator />
                                     <MenuFlyoutSubItem Text="按列过滤…">
                                         <MenuFlyoutItem Text="文件名" Tag="0" Click="ColumnFilterMenu_Click" />
@@ -477,6 +481,10 @@
                                         <MenuFlyoutItem Text="分享率" Tag="11" Click="ColumnFilterMenu_Click" />
                                         <MenuFlyoutItem Text="上传速率" Tag="12" Click="ColumnFilterMenu_Click" />
                                         <MenuFlyoutItem Text="保存到" Tag="13" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="序号" Tag="14" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="下载用时" Tag="15" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="平均速度" Tag="16" Click="ColumnFilterMenu_Click" />
+                                        <MenuFlyoutItem Text="种子数" Tag="17" Click="ColumnFilterMenu_Click" />
                                     </MenuFlyoutSubItem>
                                     <MenuFlyoutItem Text="清空列过滤" Click="ClearColumnFilters_Click" />
                                 </MenuFlyout>
@@ -496,6 +504,10 @@
                                 <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
                                 <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
                                 <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth14, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth15, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth16, Source={StaticResource Columns}}" />
+                                <ColumnDefinition Width="{Binding SlotWidth17, Source={StaticResource Columns}}" />
                             </Grid.ColumnDefinitions>
 
                             <Grid Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Tag="0" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
@@ -638,6 +650,46 @@
                                                       PointerMoved="Gripper_PointerMoved"
                                                       PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
                             </Grid>
+                            <Grid Grid.Column="{Binding Column14, Source={StaticResource Columns}}" Tag="14" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="序号" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph14" Style="{StaticResource SiphonSortGlyphStyle}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="14" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column15, Source={StaticResource Columns}}" Tag="15" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="下载用时" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph15" Style="{StaticResource SiphonSortGlyphStyle}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="15" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column16, Source={StaticResource Columns}}" Tag="16" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="平均速度" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph16" Style="{StaticResource SiphonSortGlyphStyle}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="16" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
+                            <Grid Grid.Column="{Binding Column17, Source={StaticResource Columns}}" Tag="17" Background="Transparent" Tapped="ColumnHeader_Tapped" PointerPressed="Header_PointerPressed" PointerMoved="Header_PointerMoved" PointerReleased="Header_PointerReleased" PointerCaptureLost="Header_PointerReleased">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="种子数" Style="{StaticResource SiphonColumnHeaderStyle}" />
+                                    <TextBlock x:Name="SortGlyph17" Style="{StaticResource SiphonSortGlyphStyle}" />
+                                </StackPanel>
+                                <Border Width="8" HorizontalAlignment="Right" Background="Transparent"
+                                                AutomationProperties.Name="列宽分隔条" Tag="17" PointerPressed="Gripper_PointerPressed"
+                                                      PointerMoved="Gripper_PointerMoved"
+                                                      PointerReleased="Gripper_PointerReleased" PointerCaptureLost="Gripper_PointerReleased" />
+                            </Grid>
                         </Grid>
 
                         </StackPanel>
@@ -664,6 +716,10 @@
                                     <ColumnDefinition Width="{Binding SlotWidth11, Source={StaticResource Columns}}" />
                                     <ColumnDefinition Width="{Binding SlotWidth12, Source={StaticResource Columns}}" />
                                     <ColumnDefinition Width="{Binding SlotWidth13, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth14, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth15, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth16, Source={StaticResource Columns}}" />
+                                    <ColumnDefinition Width="{Binding SlotWidth17, Source={StaticResource Columns}}" />
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="{Binding Column0, Source={StaticResource Columns}}" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
@@ -717,8 +773,16 @@
                                 <TextBlock Grid.Column="{Binding Column13, Source={StaticResource Columns}}" Text="{Binding SaveTo}" Style="{StaticResource SiphonCellMetaTextStyle}"
                                            ToolTipService.ToolTip="{Binding SaveTo}"
                                            Visibility="{Binding Visible13, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column14, Source={StaticResource Columns}}" Text="{Binding IndexText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible14, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column15, Source={StaticResource Columns}}" Text="{Binding ElapsedText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible15, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column16, Source={StaticResource Columns}}" Text="{Binding AvgSpeedText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible16, Source={StaticResource Columns}}" />
+                                <TextBlock Grid.Column="{Binding Column17, Source={StaticResource Columns}}" Text="{Binding SeedersText}" Style="{StaticResource SiphonCellMetaTextStyle}"
+                                           Visibility="{Binding Visible17, Source={StaticResource Columns}}" />
 
-                                <ProgressBar Grid.Column="0" Grid.ColumnSpan="14"
+                                <ProgressBar Grid.Column="0" Grid.ColumnSpan="18"
                                              Height="2" Minimum="0" Maximum="100"
                                              Value="{Binding Progress}"
                                              Foreground="{Binding StatusBrush}"

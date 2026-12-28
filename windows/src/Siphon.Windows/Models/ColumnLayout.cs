@@ -6,20 +6,21 @@ using Siphon.Core;
 namespace Siphon.Windows.Models;
 
 /// <summary>
-/// 14 列的共享列宽与显隐状态。声明在 App.xaml 的全局资源里，
+/// 18 列的共享列宽与显隐状态。声明在 App.xaml 的全局资源里，
 /// 表头与每个数据行的 ColumnDefinition 都绑定到同一份实例，拖动表头即可同步所有行。
 /// 状态持久化到 %LOCALAPPDATA%\Siphon\ui-state.json。
 /// </summary>
 public sealed class ColumnLayout : INotifyPropertyChanged
 {
-    public const int ColumnCount = 14;
+    public const int ColumnCount = 18;
 
     private const double MinWidth = 56;
     private const double ColumnSpacing = 8;
     private const double HorizontalPadding = 28;
 
     private static readonly double[] DefaultWidths =
-        { 250, 90, 90, 110, 90, 100, 130, 130, 130, 200, 70, 90, 100, 200 };
+        // 0-13：原有列；14-17：A2 对齐 MDM 追加的 序号/下载用时/平均速度/种子数。
+        { 250, 90, 90, 110, 90, 100, 130, 130, 130, 200, 70, 90, 100, 200, 64, 110, 110, 80 };
 
     private readonly double[] _widths = (double[])DefaultWidths.Clone();
     private readonly double[] _remembered = (double[])DefaultWidths.Clone();
@@ -58,6 +59,10 @@ public sealed class ColumnLayout : INotifyPropertyChanged
     public GridLength Width11 => WidthAt(11);
     public GridLength Width12 => WidthAt(12);
     public GridLength Width13 => WidthAt(13);
+    public GridLength Width14 => WidthAt(14);
+    public GridLength Width15 => WidthAt(15);
+    public GridLength Width16 => WidthAt(16);
+    public GridLength Width17 => WidthAt(17);
 
     /// <summary>视觉槽位宽度：ColumnDefinition 按槽位取值，列重排后槽位承载不同逻辑列。</summary>
     public GridLength SlotWidth0 => SlotWidthAt(0);
@@ -74,6 +79,10 @@ public sealed class ColumnLayout : INotifyPropertyChanged
     public GridLength SlotWidth11 => SlotWidthAt(11);
     public GridLength SlotWidth12 => SlotWidthAt(12);
     public GridLength SlotWidth13 => SlotWidthAt(13);
+    public GridLength SlotWidth14 => SlotWidthAt(14);
+    public GridLength SlotWidth15 => SlotWidthAt(15);
+    public GridLength SlotWidth16 => SlotWidthAt(16);
+    public GridLength SlotWidth17 => SlotWidthAt(17);
 
     /// <summary>逻辑列当前所在的视觉槽位，供单元格绑定 Grid.Column。</summary>
     public int Column0 => _positionOf[0];
@@ -90,6 +99,10 @@ public sealed class ColumnLayout : INotifyPropertyChanged
     public int Column11 => _positionOf[11];
     public int Column12 => _positionOf[12];
     public int Column13 => _positionOf[13];
+    public int Column14 => _positionOf[14];
+    public int Column15 => _positionOf[15];
+    public int Column16 => _positionOf[16];
+    public int Column17 => _positionOf[17];
 
     public Visibility Visible0 => VisibleAt(0);
     public Visibility Visible1 => VisibleAt(1);
@@ -105,6 +118,10 @@ public sealed class ColumnLayout : INotifyPropertyChanged
     public Visibility Visible11 => VisibleAt(11);
     public Visibility Visible12 => VisibleAt(12);
     public Visibility Visible13 => VisibleAt(13);
+    public Visibility Visible14 => VisibleAt(14);
+    public Visibility Visible15 => VisibleAt(15);
+    public Visibility Visible16 => VisibleAt(16);
+    public Visibility Visible17 => VisibleAt(17);
 
     public bool IsVisible(int index) => index >= 0 && index < ColumnCount && _visible[index];
 
