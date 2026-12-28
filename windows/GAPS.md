@@ -366,3 +366,16 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 | N8 CLDR | **核实为已对齐**：.NET 8 Windows 默认 ICU 模式（Win10 1903+ 系统自带 ICU），CultureInfo/DateTimeFormat/CompareInfo 数据源即 CLDR，与 macOS Foundation Locale 同源；数字分组、日期时间、货币、排序按区域一致，无需额外代码 | 文档结论（.NET 8 官方全球化行为） |
 | N10 图标集 | **核实为已对齐**：实测解析 ICO 目录——AppIcon.ico 含 16/20/24/32/40/48/64/96/128/256 十个尺寸（> MDM 4 尺寸），托盘 SiphonTray/SiphonTrayDark.ico 亦多尺寸；UI 符号走系统 Segoe Fluent Icons，与 macOS SF Symbols 同口径 | PowerShell 解析 ICO 头逐尺寸列出 |
 | P1 帮助文档 | 新增 `HelpDocs`（文档定位：`<exe>\Resources\docs` → `SiphonPaths.Root\docs` → 开发时向上回溯 `<repo>/docs`）+ `MarkdownLite`（零依赖 md→html：标题/列表/表格/代码块/引用/水平线/行内 code/粗体/斜体/链接）+ `HelpWindow`（帮助菜单「帮助文档…」+ Ctrl+F1，左列表右 WebView2，深浅色跟随主题模式）；打包脚本复制 docs/*.md → `Resources\docs`。文档源 = docs/ 9 篇 + README（MDM 34 篇，Siphon 文档集本身即此规模，记客观差异） | 临时 console 探针：10 篇全部发现、标题提取正确、h1/code/table/th 渲染 PASS、无残留 md 标记；GUI 启动冒烟存活 |
+
+### 13 维护性重构：超大 code-behind / 调度器拆分（2026-12-28）
+
+| 文件（原行数） | 拆分后 | 说明 |
+| --- | --- | --- |
+| MainWindow.xaml.cs（5210） | `MainWindow.xaml.cs` 769（骨架：生命周期/窗口/热键/启动参数/剪贴板监听）+ List 868（任务列表/筛选/排序/列交互/导航徽标）+ Detail 669（详情检查器/分段图/状态栏/速度图/任务栏进度）+ Ops 370（暂停/恢复/删除/队列/文件操作）+ Adding 1336（添加 URL/种子/拖放/Link Grabber/包抓取/视频选项/播放列表/图库/远程 ZIP）+ Dialogs 805（主题/缩放/限速/属性/校验/列设置/预览/帮助）+ Tray 334（托盘/迷你窗/面板开合） | WinUI partial class 按功能域分文件 |
+| OptionsWindow.xaml.cs（4419） | `OptionsWindow.xaml.cs` 220（骨架：导航/构造/保存/页面构建 helper）+ Tasks 765 + Net 1379（网络/文件类型/网盘/归档/站点/浏览器/远程）+ Proxy 708 + Look 691（外观/区域/RSS/通知）+ Platform 682（插件/API/CLI/高级/关于） | 按设置页语义分组 |
+| DownloadManager.cs（3293） | `DownloadManager.cs` 412（字段/构造/初始化/快照/事件/持久化调度/Tick/Dispose）+ Tasks 570（任务 CRUD/命名/去重/自动分类）+ Settings 635（40+ Set* 配置项）+ Queues 766（队列树/配额/调度器/RTC 唤醒）+ Run 368（任务执行/磁力解锁/自动解压/站点解析/Webhook）+ Torrent 368（select/recheck/rename/files/peers/trackers/bitfield）+ Persistence 90（sidecar/代理与头清洗） | 调度器按职责分域 |
+| 工具 | `tools/split_partial.py` + 3 份 spec（JSON names/ranges 映射）：成员块（含 XML doc/attribute）机械搬移，未分配成员断言失败；源文件覆写放在全部组文件写出之后（中途失败不破坏源）；编译器兜底验证成员无缺失/重复 | 全部成员守恒（编译 0/0） |
+
+**行为零变化**：纯搬移（不改任何语句、顺序、文案）。验证：`dotnet build` 0 警告 0 错误；GUI 启动存活；CLI `api-status/list/schema/feature` 经 REST 全链路 PASS。
+
+**后续阈值约定**：单文件 > 2000 行即拆；ProtocolSupport（1779，协议判定表）与 LoopbackApiServer（1755，REST 端点集）内部高度内聚，暂不拆；再次增长越过阈值时同法处理。

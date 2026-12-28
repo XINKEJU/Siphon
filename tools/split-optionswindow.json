@@ -1,0 +1,75 @@
+{
+  "using_count": 11,
+  "namespace": "namespace Siphon.Windows;",
+  "declaration": "public sealed partial class OptionsWindow : Window",
+  "skeleton": "Main",
+  "file_prefix": "OptionsWindow.",
+  "ranges": {
+    "Main": [
+      [
+        1,
+        25
+      ]
+    ]
+  },
+  "names": {
+    "Main": [
+      "OptionsWindow",
+      "Close_Click",
+      "SaveConfig",
+      "Nav_SelectionChanged",
+      "AddHeader",
+      "Card",
+      "Field",
+      "AddNotImplemented",
+      "InfoLine"
+    ],
+    "Tasks": [
+      "BuildGeneralPage",
+      "BuildRetryCard",
+      "BuildGlobalHotkeyCard",
+      "BuildMiniWindowCard",
+      "BuildCustomCategoriesCard",
+      "BuildQueuePage",
+      "IsDescendant",
+      "BuildActionsPage",
+      "BuildSchedulerPage",
+      "SchedulerSummary"
+    ],
+    "Net": [
+      "BuildNetworkPage",
+      "AutomationSummary",
+      "BuildFileTypesPage",
+      "CaptureCatalog",
+      "CaptureCanonical",
+      "NormalizeType",
+      "BuildDebridPage",
+      "BuildArchivesPage",
+      "BuildSitesPage",
+      "BuildBrowserPage",
+      "BuildRemotePage",
+      "readonly",
+      "SelectMany"
+    ],
+    "Proxy": [
+      "BuildProxyPage"
+    ],
+    "Look": [
+      "BuildAppearancePage",
+      "BuildRegionalPage",
+      "BuildRssPage",
+      "BuildDynamicFontCard",
+      "BuildNotificationsPage"
+    ],
+    "Platform": [
+      "BuildPluginsPage",
+      "BuildApiPage",
+      "MaskToken",
+      "BuildCliPage",
+      "FindCli",
+      "BuildAdvancedPage",
+      "DescribeTool",
+      "BuildAboutPage"
+    ]
+  }
+}

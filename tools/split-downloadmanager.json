@@ -1,0 +1,147 @@
+{
+  "using_count": 2,
+  "namespace": "namespace Siphon.Core;",
+  "declaration": "public sealed partial class DownloadManager : IAsyncDisposable",
+  "skeleton": "Main",
+  "file_prefix": "DownloadManager.",
+  "ranges": {
+    "Main": [
+      [
+        1,
+        66
+      ],
+      [
+        116,
+        125
+      ]
+    ]
+  },
+  "names": {
+    "Main": [
+      "Initialize",
+      "GetSnapshot",
+      "Find",
+      "RaiseChanged",
+      "SaveNow",
+      "SaveSoon",
+      "Schedule",
+      "Tick",
+      "DisposeAsync",
+      "DownloadManager"
+    ],
+    "Tasks": [
+      "Add",
+      "AddTorrent",
+      "AddMetalink",
+      "AddTaskInternal",
+      "Pause",
+      "Resume",
+      "Remove",
+      "PauseAll",
+      "ResumeAll",
+      "RemoveCompleted",
+      "SetPriority",
+      "InferTaskName",
+      "NormalizeConflictPolicy",
+      "ResolveDestination",
+      "ExpandDirectory",
+      "SanitizeText",
+      "UniqueDirectoryPath",
+      "TryAutoCategorize",
+      "ApplyDefaultUserAgent",
+      "ApplySiteLogin"
+    ],
+    "Settings": [
+      "SetGlobalConcurrent",
+      "SetSpeedLimit",
+      "ApplyRuntimeSpeedLimit",
+      "SetGlobalUploadLimit",
+      "SetSequentialDownload",
+      "SetBtSecurity",
+      "SetDefaultBrowserUserAgent",
+      "SetArchiveSettings",
+      "SetDebridAutoUnlock",
+      "SetDownloadDirectory",
+      "SetConflictPolicy",
+      "SetNotificationsEnabled",
+      "SetSegmentDownload",
+      "SetSegmentConcurrency",
+      "SetAutoCategorize",
+      "SetCaptureRules",
+      "SetCompletionAction",
+      "SetCompletionSound",
+      "SetIdleLimit",
+      "SetHourlyQuota",
+      "SetScheduler",
+      "SetAutoRetry",
+      "SetProxy",
+      "SetOutboundInterface",
+      "SetDns",
+      "SetMirrorFailover",
+      "SetResolveSiteLinks",
+      "SetWebhook",
+      "SetExternalTools",
+      "SetTheme",
+      "SetMaterial",
+      "SetClickNLoad",
+      "SetTaskProxy",
+      "SendTestWebhookAsync",
+      "GetAutomationStatus"
+    ],
+    "Queues": [
+      "StartQueue",
+      "StopQueue",
+      "QueueSubtreeUsed",
+      "QueueQuotaBlocked",
+      "BuildQueueQuotaStatus",
+      "SetQueuePolicy",
+      "ClearQueuePolicy",
+      "SetQueueParent",
+      "GetQueueTree",
+      "GetQueues",
+      "QueueWindowOpen",
+      "AutomationTick",
+      "UpdateQuota",
+      "ResumeQuotaPaused",
+      "ResumeQueueQuotaPaused",
+      "EvaluateScheduler",
+      "NextSchedulerEvent",
+      "NextSchedulerBoundary",
+      "ArmRtcWakeTimer",
+      "TryParseTimeOfDay"
+    ],
+    "Run": [
+      "RunTaskAsync",
+      "TryUnlockMagnetAsync",
+      "TryAutoExtractAsync",
+      "ResolveSiteLinkAsync",
+      "FireWebhook",
+      "GetTotals",
+      "TransferProgress",
+      "public"
+    ],
+    "Torrent": [
+      "SetTorrentSeedingAsync",
+      "SelectTorrentFilesAsync",
+      "RecheckTorrentAsync",
+      "RenameTorrentFileAsync",
+      "GetTorrentFilesAsync",
+      "GetTorrentPeersAsync",
+      "GetTorrentTrackersAsync",
+      "GetTorrentBitfieldAsync",
+      "EnumerateBitfieldBits",
+      "ParseLong"
+    ],
+    "Persistence": [
+      "WriteSidecar",
+      "NormalizeProxy",
+      "SanitizeHeaders"
+    ]
+  },
+  "replace_in_header": [
+    {
+      "from": "public sealed class DownloadManager : IAsyncDisposable",
+      "to": "public sealed partial class DownloadManager : IAsyncDisposable"
+    }
+  ]
+}
