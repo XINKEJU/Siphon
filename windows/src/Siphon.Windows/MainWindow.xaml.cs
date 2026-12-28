@@ -372,7 +372,8 @@ public sealed partial class MainWindow : Window
 
             // C9：应用启动事件音效（配置了 .wav 播放配置，否则系统提示音）。
             EventSoundPlayer.Play(EventSoundPlayer.AppStartKey,
-                _manager.Config.EventSounds, _manager.Config.EventSoundsEnabled);
+                _manager.Config.EventSounds, _manager.Config.EventSoundsEnabled,
+                _manager.Config.EventSoundsDisabled);
 
             // C13：按配置启动后台剪贴板监听（窗口隐藏到托盘时仍在 UI 线程计时）。
             EnsureClipboardMonitor(_manager.Config.ClipboardMonitorEnabled);
@@ -996,14 +997,15 @@ public sealed partial class MainWindow : Window
         // C9：四事件音效 —— 完成 / 失败 / 全部队列完成。
         var sounds = (IReadOnlyDictionary<string, string>)(_manager?.Config.EventSounds ?? new Dictionary<string, string>());
         var soundsEnabled = _manager?.Config.EventSoundsEnabled ?? false;
+        var soundsDisabled = _manager?.Config.EventSoundsDisabled ?? new List<string>();
         if (completed > 0)
         {
-            EventSoundPlayer.Play(EventSoundPlayer.CompleteKey, sounds, soundsEnabled);
+            EventSoundPlayer.Play(EventSoundPlayer.CompleteKey, sounds, soundsEnabled, soundsDisabled);
         }
 
         if (failed > 0)
         {
-            EventSoundPlayer.Play(EventSoundPlayer.ErrorKey, sounds, soundsEnabled);
+            EventSoundPlayer.Play(EventSoundPlayer.ErrorKey, sounds, soundsEnabled, soundsDisabled);
         }
 
         if (snapshots.Count > 0
@@ -1012,7 +1014,7 @@ public sealed partial class MainWindow : Window
             if (!_queueDonePlayed)
             {
                 _queueDonePlayed = true;
-                EventSoundPlayer.Play(EventSoundPlayer.QueueDoneKey, sounds, soundsEnabled);
+                EventSoundPlayer.Play(EventSoundPlayer.QueueDoneKey, sounds, soundsEnabled, soundsDisabled);
             }
         }
         else

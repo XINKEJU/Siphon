@@ -1687,6 +1687,31 @@ public sealed partial class OptionsWindow : Window
                 StatusText.Text = $"{EventSoundPlayer.DisplayName(key)} 音效路径已保存";
             };
 
+            // D9：逐事件独立开关（对齐 macOS TaskPolicy 的 SoundEvent 逐事件开关）。
+            var enabledRow = new CheckBox
+            {
+                Content = "启用",
+                IsChecked = !_manager.Config.EventSoundsDisabled.Contains(key, StringComparer.OrdinalIgnoreCase),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            enabledRow.Click += (_, _) =>
+            {
+                var list = _manager.Config.EventSoundsDisabled;
+                if (enabledRow.IsChecked == true)
+                {
+                    list.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
+                }
+                else if (!list.Contains(key, StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Add(key);
+                }
+
+                SaveConfig();
+                StatusText.Text = enabledRow.IsChecked == true
+                    ? $"{EventSoundPlayer.DisplayName(key)} 音效已启用"
+                    : $"{EventSoundPlayer.DisplayName(key)} 音效已单独关闭";
+            };
+
             soundRows.Children.Add(new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1700,6 +1725,7 @@ public sealed partial class OptionsWindow : Window
                         VerticalAlignment = VerticalAlignment.Center,
                         Width = 92
                     },
+                    enabledRow,
                     box,
                     browse,
                     test,
@@ -1711,7 +1737,7 @@ public sealed partial class OptionsWindow : Window
         PagePanel.Children.Add(Card(
             soundsToggle,
             soundRows,
-            InfoLine("触发点：任务完成、任务失败、全部队列完成、应用启动；播放失败会自动回退系统提示音。")));
+            InfoLine("触发点：任务完成、任务失败、全部队列完成、应用启动；每个事件可单独关闭（关闭后回退系统提示音）；播放失败会自动回退系统提示音。")));
 
         // ------------------------------------------------------------------
         // C13：后台剪贴板监听

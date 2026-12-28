@@ -1,5 +1,5 @@
-2247
-684	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
+2250
+687	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 412	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
 52	windows\src\Siphon.Core\AutoUpdater.cs

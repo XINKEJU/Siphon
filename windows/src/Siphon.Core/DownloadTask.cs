@@ -403,6 +403,12 @@ public sealed class SiphonConfig
     /// <summary>C9：启用事件音效总开关（替代旧 CompletionSound 语义，二者任一开启即生效）。</summary>
     public bool EventSoundsEnabled { get; set; }
 
+    /// <summary>
+    /// D9：逐事件独立关闭列表（事件键）。不在列表中的事件沿用总开关；
+    /// 列表内的事件关闭时不播 .wav、回退系统提示音（与总开关关闭语义一致）。
+    /// </summary>
+    public List<string> EventSoundsDisabled { get; set; } = new();
+
     /// <summary>C13：后台剪贴板链接监听开关。</summary>
     public bool ClipboardMonitorEnabled { get; set; }
 

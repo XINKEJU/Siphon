@@ -301,3 +301,17 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 - **feature**：`ytdlp-options`（quality/subs/embed-subs/start/end/chapters/live → options JSON + args 预览），CLI 与 UI 联调用；兼容数值/字符串两种入参（CLI 把 90 解析成 Int64 的坑已修）。
 - **已知限制**：真实站点端到端（含直播）依赖本机 yt-dlp，与阶段二 G3/G7 同口径记录「依赖外部工具，未实测真实下载」；字幕嵌入需 ffmpeg。
 - 验证：Siphon.Core / Siphon.Windows / Siphon.Cli 三项目构建 0 警告 0 错误；i18n 基线 2247 条 / 82 文件，双平台 --check **PASS**。
+
+### 12.4 K15 / D9 / D12 / A11（2026-12-28，阶段三第 5 项）
+
+本批为「核实 + 决策」批次：源码逐项核对后发现三项已在早前会话实现（计划初版现状过时），一项补齐真实差距。
+
+| 项 | 结论 | 依据 |
+| --- | --- | --- |
+| K15 安装器自动绑定 | ✅ 决策：**不做**——MDM 无此概念（安装器绑定），macOS 也「已改手动」对齐；Windows 口径 = 手动写入 + 每次启动自愈（App.xaml.cs 注释明确与 macOS `NativeMessagingHostInstaller.repairIfNeeded` 对齐），设置页「浏览器扩展」页提供手动写网关 | 决策记录 |
+| D9 逐事件音效 | ✅ 补齐——自定义 .wav + 文件选择器 + 「测试」播放此前已实现（计划现状列「无自定义音频文件」过时）；本轮补 macOS TaskPolicy 的**逐事件独立开关**：`config.EventSoundsDisabled`（关闭列表）+ 设置页每行「启用」勾选 + 四个 Play 调用点传递 | 构建 0/0；关闭事件 → 回退可区分系统提示音（与总开关关闭语义一致） |
+| D9 事件数口径 | MDM-GAP 称 SoundEvent「六类」，但 macOS 枚举实况只有 4 类（completed / failed / queueStarted / queueStopped）；Windows 4 类且另含 appStart——**以两端实现为准**，不做虚构的第六类 | 源码核对 TaskPolicy.swift:121 |
+| D12 远程设备管理 UI | ✅ 核实已实现——设置页远程区已有设备列表（名称 + 配对时间）+ 逐设备「吊销」按钮；`RemoteControlServer.Devices` / `RevokeDevices(id)` API 完整；HTTPS 服务 + 8 位配对码 + 证书指纹此前实测 PASS | 源码核对 OptionsWindow 远程区 + RemoteControl.cs:653/669 |
+| A11 工具栏直达 | ✅ 核实已实现——工具栏已为 **11 项直达、无「更多」折叠**（计划现状列「8 槽 + ellipsis」过时），队列启停合成一个切换按钮，对齐 MDM「所有动作直达」口径 | 源码核对 MainWindow.xaml:329 |
+
+验证：Siphon.Windows / Siphon.Cli 构建 0 警告 0 错误；i18n 基线随新增文案更新，双平台 --check PASS。

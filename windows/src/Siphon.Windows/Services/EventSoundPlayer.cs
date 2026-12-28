@@ -54,12 +54,16 @@ public static class EventSoundPlayer
     };
 
     /// <summary>
-    /// 播放指定事件音效。sounds 是 config.EventSounds；enabled 是 config.EventSoundsEnabled。
-    /// 路径为空 / 文件不存在 / 未启用时回退 MessageBeep；播放失败同样回退，不静默吞掉事件。
+    /// 播放指定事件音效。sounds 是 config.EventSounds；enabled 是 config.EventSoundsEnabled；
+    /// disabled 是 config.EventSoundsDisabled（D9 逐事件关闭列表）。
+    /// 路径为空 / 文件不存在 / 未启用 / 事件被单独关闭时回退 MessageBeep；播放失败同样回退，不静默吞掉事件。
     /// </summary>
-    public static void Play(string key, IReadOnlyDictionary<string, string> sounds, bool enabled)
+    public static void Play(string key, IReadOnlyDictionary<string, string> sounds, bool enabled,
+        IReadOnlyCollection<string>? disabled = null)
     {
-        var path = enabled
+        // D9：事件被逐事件关闭时不播 .wav——与总开关关闭一致，回退可区分的系统提示音。
+        var eventEnabled = enabled && (disabled is null || !disabled.Contains(key, StringComparer.OrdinalIgnoreCase));
+        var path = eventEnabled
             && sounds.TryGetValue(key, out var configured)
             && !string.IsNullOrWhiteSpace(configured)
             && File.Exists(configured)
