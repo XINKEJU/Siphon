@@ -234,7 +234,29 @@ public sealed partial class TaskProgressWindow : Window
         }
     }
 
-    private sealed record PeerRow(string Peer, string Client, string Down, string Up);
+    private sealed record PeerRow(string Peer, string Client, string Country, string Rtt, string Down, string Up);
+
+    /// <summary>从 aria2 的 peer 字段（ip:port）剥离端口；IPv6 带方括号取括号内，多冒号原样保留。</summary>
+    private static string IpOfPeer(string peer)
+    {
+        peer = peer.Trim();
+        if (peer.StartsWith('['))
+        {
+            var end = peer.IndexOf(']');
+            return end > 1 ? peer[1..end] : peer;
+        }
+
+        if (peer.Count(c => c == ':') == 1)
+        {
+            var idx = peer.LastIndexOf(':');
+            if (idx > 0 && peer[(idx + 1)..].All(char.IsDigit))
+            {
+                return peer[..idx];
+            }
+        }
+
+        return peer;
+    }
     private sealed record TrackerRow(string Url, string Status, string Seeds, string Leeches);
 
     /// <summary>B7：分片位图单元格。每个 UI 格聚合若干真实分片，≥50% 完成视为填充。</summary>
@@ -281,12 +303,25 @@ public sealed partial class TaskProgressWindow : Window
             try
             {
                 var peers = await _manager.GetTorrentPeersAsync(task.Id);
+
+                // B3：geo 国家与 RTT 异步预热，本次刷新先用已有缓存，解析完成后下个 tick 显示。
+                var remoteIps = peers
+                    .Select(p => IpOfPeer(p["peer"]?.ToString() ?? ""))
+                    .Where(ip => ip.Length > 0)
+                    .ToList();
+                PeerGeoStore.WarmAsync(remoteIps);
+                PeerRttStore.WarmAsync(remoteIps);
+
                 PeersList.Items.Clear();
                 foreach (var peer in peers)
                 {
+                    var peerAddress = peer["peer"]?.ToString() ?? "";
+                    var ip = IpOfPeer(peerAddress);
                     PeersList.Items.Add(new PeerRow(
-                        peer["peer"]?.ToString() ?? "",
+                        peerAddress,
                         peer["client"]?.ToString() ?? "",
+                        PeerGeoStore.CachedCountry(ip) is { Length: > 0 } country ? country : "未知",
+                        PeerRttStore.CachedRtt(ip),
                         TaskNaming.FormatBytes(Convert.ToInt64(peer["downloadSpeed"])) + "/s",
                         TaskNaming.FormatBytes(Convert.ToInt64(peer["uploadSpeed"])) + "/s"));
                 }

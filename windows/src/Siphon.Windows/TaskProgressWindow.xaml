@@ -128,14 +128,18 @@
                                     <Grid Padding="8,4" ColumnSpacing="8" Background="{ThemeResource SiphonSurfaceAltBrush}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="110" />
-                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="60" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="90" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="远端" FontSize="11" Opacity="0.65" />
                                         <TextBlock Grid.Column="1" Text="客户端" FontSize="11" Opacity="0.65" />
-                                        <TextBlock Grid.Column="2" Text="下载/s" FontSize="11" Opacity="0.65" />
-                                        <TextBlock Grid.Column="3" Text="上传/s" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="2" Text="国家" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="3" Text="RTT" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="4" Text="下载/s" FontSize="11" Opacity="0.65" />
+                                        <TextBlock Grid.Column="5" Text="上传/s" FontSize="11" Opacity="0.65" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.HeaderTemplate>
@@ -144,14 +148,18 @@
                                     <Grid Padding="8,4" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="110" />
-                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="60" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="90" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{Binding Peer}" FontSize="12" IsTextSelectionEnabled="True" />
                                         <TextBlock Grid.Column="1" Text="{Binding Client}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="2" Text="{Binding Down}" FontSize="12" />
-                                        <TextBlock Grid.Column="3" Text="{Binding Up}" FontSize="12" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Country}" FontSize="12" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Rtt}" FontSize="12" />
+                                        <TextBlock Grid.Column="4" Text="{Binding Down}" FontSize="12" />
+                                        <TextBlock Grid.Column="5" Text="{Binding Up}" FontSize="12" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>

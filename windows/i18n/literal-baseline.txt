@@ -1,11 +1,11 @@
-2215
+2224
 684	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 391	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
 52	windows\src\Siphon.Core\AutoUpdater.cs
 48	windows\src\Siphon.Core\ProtocolSupport.cs
+45	windows\src\Siphon.Windows\TaskProgressWindow.xaml.cs
 44	windows\src\Siphon.Core\PluginHost.cs
-44	windows\src\Siphon.Windows\TaskProgressWindow.xaml.cs
 40	windows\src\Siphon.Core\ArchiveSupport.cs
 35	windows\src\Siphon.Core\Ed2kSupport.cs
 34	windows\src\Siphon.Core\IntegritySupport.cs
@@ -42,6 +42,7 @@
 9	windows\src\Siphon.Core\DnsRouting.cs
 8	windows\src\Siphon.Core\MirrorSupport.cs
 8	windows\src\Siphon.Core\OutboundBinding.cs
+8	windows\src\Siphon.Core\PeerGeo.cs
 7	windows\src\Siphon.Core\Aria2Engine.cs
 7	windows\src\Siphon.Core\ClickNLoadServer.cs
 7	windows\src\Siphon.Core\PreviewServer.cs

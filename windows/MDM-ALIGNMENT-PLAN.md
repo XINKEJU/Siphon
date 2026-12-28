@@ -13,7 +13,7 @@
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
 - 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
-- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate，详见 GAPS.md 第 12 节）。剩余差距集中在 P2 长尾：B3 连接表 geo/RTT、E2/E3/E5/E11/E15 下载核心补强、G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`），详见 GAPS.md 第 12 节。剩余差距集中在 P2 长尾：E2/E3/E5/E11/E15 下载核心补强、G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -34,7 +34,7 @@
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
 | B1 | 每任务独立进度窗口 | ✅ 阶段一完成（`_progressWindows: Dictionary<Guid, TaskProgressWindow>`，同任务复用、不同任务各开各的，主窗口退出统一关闭） | ✅ | P1 | 一 |
-| B3 | 连接表 geo 国家 / RTT | 只显示连接/做种计数，无逐连接地址（aria2 `getPeers` 可给 ip/speed，未消费） | ⚠️ | P2 | 三 |
+| B3 | 连接表 geo 国家 / RTT | ✅ 阶段三完成（Peers tab 新增「国家」「RTT」两列；`PeerGeoStore`：特殊段离线标签（局域网/回环/运营商内网/链路本地）+ 本地持久缓存 geo-cache.json（ip→国家码，上限 1 万条）+ ip-api 批量解析（100 IP/次、全局节流 4.5 秒、失败不缓存不伪造）；`PeerRttStore`：ICMP 实测 1 秒超时、缓存 60 秒、并发上限 8，不通显示「-」；`feature peer-geo` lookup/rtt/clear） | ✅ | P2 | 三 |
 | B4 | 任务事件流 | ✅ 阶段一完成（Core `TaskEventLog` JSONL 落 `%LOCALAPPDATA%\Siphon\events\`；创建/开始/完成/失败/取消/解锁/自动解压七个记录点；进度窗「事件」tab 倒序 ≤30 条，重启可回看） | ✅ | P1 | 一 |
 | B5 | Stop and keep（直播保流，保留已收字节） | 无对应语义（aria2 无 forceSave RPC；原生引擎手动暂停可保留 part，语义近似但不一致） | 不做 | P1 | — |
 | B7 | Torrent 五 tab（Files/Peers/Trackers/Pieces/General） | ✅ 阶段一完成（Peers=getPeers 逐连接 ip/客户端/上下行；Trackers=tellStatus.tracker；分片=bitfield 位图按 128 格聚合渲染；进度窗现 9 个 tab） | ✅ | P1 | 一 |
@@ -220,6 +220,7 @@
 ### 阶段三：长尾与工程化（P2）——进行中
 
 1. **E17**：✅ 2026-12-28 完成——决策：不内置 curl-impersonate（多 10–20MB 分发体积 + 一份签名与许可，且 .NET SslStream 无法定制 ClientHello）；改为借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）做一次性反爬重试，与 macOS / rust 三端同构。落地：`TlsFingerprintSupport`（`--list-impersonate-targets` 探测按二进制路径+修改时间缓存，取最新 Chrome 指纹）、`ExternalToolEngine`/`PlaylistSupport` 失败且 `LooksBlocked`（403/429/cloudflare/captcha/challenge 等模式，与 rust 端一致）时重试一次、设置页高级区说明 + `feature tls-fingerprint` 查询。直链引擎的 TLS 指纹伪装记入 GAPS.md 差异表。
+2. **B3**：✅ 2026-12-28 完成——`PeerGeo.cs`（geo 三层数据源 + ICMP RTT）接 Peers tab 两列 + `feature peer-geo`；实测见 GAPS.md 第 12 节。与 macOS「空字段宁可移除」的决策不同，Windows 用真实数据源补齐了 MDM 的 geo/RTT 契约（geo 为在线批量解析 + 本地缓存，RTT 为 ICMP 实测，均如实标注来源与失败态）。
 2. **B3**：连接表 geo/RTT（离线 IP 表 + `aria2.getPeers` 速度列先行）。
 3. **E2/E3/E5/E11/E15**：FTP 补强、首连接语义、稀疏预分配接入分段引擎、128 连接解锁、Mozilla 根证书。
 4. **G2/G4/G6**：yt-dlp 章节/片段、live 录制、图库并发。

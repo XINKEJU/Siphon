@@ -252,3 +252,21 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | E17 feature | `TlsFingerprintService`（`tls-fingerprint`）：action=status（决策/路径/目标/可用性）+ action=test（blocked 判定） | `feature list` 计入，CLI 冒烟全 PASS |
 
 验证：`dotnet build` Debug 0 警告 0 错误；i18n 字面量基线更新（2215 条 / 80 文件），双平台 `--check` **PASS**。
+
+### 12.1 B3 连接表 geo 国家 / RTT（2026-12-28，阶段三第 2 项）
+
+**口径说明**：macOS 对 B3 的处理是「空字段宁可移除」（ProductContract.swift：getPeers 与分段引擎都不上报国家/RTT）；Windows 这轮用真实数据源补齐，不伪造：
+
+- **geo 国家**（`PeerGeoStore`）三层：① 特殊段离线判定（回环/局域网 RFC1918/运营商内网 CGNAT/链路本地/IPv6 ULA→中文标签）；② 本地持久缓存 `%LOCALAPPDATA%\Siphon\geo-cache.json`（ip→国家码，上限 10000 条，原子写，重启仍命中）；③ 缓存未命中且网络可用 → ip-api.com/batch 批量解析（100 IP/次、全局节流 ≥4.5 秒、失败不缓存，UI 显示「未知」）。
+- **RTT**（`PeerRttStore`）：ICMP Echo 实测，1 秒超时、结果缓存 60 秒、并发上限 8；不响应 ICMP 的 peer 显示「-」（网关/部分 ISP 拦 ICMP 属正常）。
+- **UI**：任务进度窗 Peers tab 新增「国家」「RTT」两列；预热异步（`WarmAsync`），本次刷新先显示缓存值，解析完成后下个 tick（≤4 秒）生效；IPv6 peer 剥端口兼容方括号写法。
+- **feature**：`peer-geo` action=lookup（geo 解析）/ rtt（同步实测）/ clear（清缓存）。
+
+| 验证 | 结果 |
+| --- | --- |
+| `feature peer-geo action=lookup ips=8.8.8.8,114.114.114.114,192.168.1.1,127.0.0.1,100.64.1.1` | 局域网/回环/运营商内网 标签正确；8.8.8.8→US、114.114.114.114→CN **PASS** |
+| 二次查询 | 全部命中缓存（瞬时返回），geo-cache.json 落盘 `{"8.8.8.8":"US","114.114.114.114":"CN"}` **PASS** |
+| `action=rtt` | 8.8.8.8→204/207 ms 实测 PASS；114.114.114.114/192.168.1.1 不响应 ICMP →「-」如实显示 |
+| 构建 / i18n | Debug 0 警告 0 错误；基线 2224 条 / 81 文件，双平台 `--check` **PASS** |
+
+已知限制：geo 依赖 ip-api.com 免费接口（HTTPS 需付费 key，故走 HTTP 明文——只上传 peer IP 本身，不含用户数据；离线时只显示缓存与特殊段标签，不影响下载）。
