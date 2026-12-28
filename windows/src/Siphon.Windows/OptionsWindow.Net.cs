@@ -81,7 +81,7 @@ public sealed partial class OptionsWindow : Window{
         {
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Text = AutomationSummary()
+            Text = _manager.GetAutomationStatus().Describe()
         };
 
         var applyAutomation = new Button
@@ -95,7 +95,7 @@ public sealed partial class OptionsWindow : Window{
             _manager.SetIdleLimit(idleToggle.IsOn, idleLimitBox.Text.Trim(),
                 double.IsNaN(idleMinutes.Value) ? 5 : (int)idleMinutes.Value);
             _manager.SetHourlyQuota(quotaToggle.IsOn, quotaBox.Text.Trim());
-            statusLine.Text = AutomationSummary();
+            statusLine.Text = _manager.GetAutomationStatus().Describe();
             StatusText.Text = "网络、空闲限速与每小时配额已保存并生效";
         };
 
@@ -312,63 +312,12 @@ public sealed partial class OptionsWindow : Window{
 
         RefreshMappings();
     }
-    private string AutomationSummary()
-    {
-        var status = _manager.GetAutomationStatus();
-        var quota = status.HourlyQuotaEnabled
-            ? $"{TaskNaming.FormatBytes(status.QuotaUsedBytes)} / {TaskNaming.FormatBytes(status.QuotaLimitBytes)}" +
-              (status.QuotaExhausted ? "（已用尽，已暂停）" : "")
-            : "已关闭";
-        return $"空闲 {status.IdleSeconds:0} 秒 · 空闲降速：{(status.IdleActive ? "已生效" : "未触发")} · " +
-               $"当前生效限速：{(status.EffectiveSpeedLimitBytes > 0 ? TaskNaming.FormatBytes(status.EffectiveSpeedLimitBytes) + "/s" : "不限速")}\n" +
-               $"本小时用量（{status.QuotaHour}）：{quota}";
-    }
 
     // ------------------------------------------------------------------
     // 3. 队列
     // ------------------------------------------------------------------
-    /// <summary>
-    /// 与 macOS 文件类型页同一份分组目录：标签网格按「文件到底是什么」分组，
-    /// 而不是把 60 多个扩展名挤成一行空格分隔文本。
-    /// </summary>
-    private static readonly (string Title, string[] Types)[] CaptureCatalog =
-    {
-        ("压缩包", new[] { "ZIP", "RAR", "7Z", "TAR", "GZ", "BZ2", "XZ", "TGZ", "TBZ2", "LZ", "LZMA" }),
-        ("文档与电子书", new[]
-        {
-            "PDF", "DOC", "DOCX", "XLS", "XLSX", "PPT", "PPTX", "ODT", "ODS", "ODP", "RTF",
-            "EPUB", "MOBI", "AZW", "AZW3", "DJVU"
-        }),
-        ("安装包与镜像", new[]
-        {
-            "EXE", "MSI", "DMG", "PKG", "DEB", "RPM", "APK", "IPA", "APPIMAGE",
-            "ISO", "IMG", "VMDK", "VDI", "VHD"
-        }),
-        ("音视频", new[]
-        {
-            "MP3", "M4A", "AAC", "FLAC", "OGG", "WAV", "WMA", "OPUS", "AIFF", "APE",
-            "MP4", "M4V", "MKV", "WEBM", "AVI", "MOV", "FLV", "WMV",
-            "MPG", "MPEG", "3GP", "3G2", "TS", "M2TS", "VOB", "OGV"
-        }),
-        ("其他", new[] { "TORRENT", "GGUF", "SAFETENSORS", "ONNX", "GLB", "STL", "OBJ", "FBX" })
-    };
-    private static string[] CaptureCanonical => CaptureCatalog.SelectMany(group => group.Types).ToArray();
-
-    static OptionsWindow()
-    {
-        // 设置页目录与 /rules 握手返回的默认白名单必须完全一致，否则用户在界面里
-        // 看到的「全部接管」和扩展实际拿到的白名单会不一致。
-        var catalog = CaptureCanonical;
-        var wire = BrowserCaptureTypes.Default;
-        if (!catalog.OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
-                .SequenceEqual(wire.OrderBy(t => t, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                "CaptureCatalog 与 BrowserCaptureTypes.Default 不一致，请同步两处类型表。");
-        }
-    }
-    private static string NormalizeType(string value)
-        => (value ?? "").Trim().TrimStart('.', '。').ToUpperInvariant();
+    // 「文件类型」的分组目录已下沉 Core（BrowserCaptureTypes.Groups），
+    // 白名单全集 Default 由同一份分组平铺生成——单一事实来源，无需再校验一致性。
     private void BuildFileTypesPage()
     {
         AddHeader("文件类型", "这里决定哪些下载会自动交给 Siphon。改动立即生效，不需要重启浏览器。");
@@ -376,7 +325,7 @@ public sealed partial class OptionsWindow : Window{
         // 白名单为空表示不限制，等价于「全部接管」；这与扩展握手读到的语义一致。
         var configured = _manager.Config.CaptureExtensions;
         var enabled = new HashSet<string>(
-            configured.Count == 0 ? CaptureCanonical : configured.Select(NormalizeType),
+            configured.Count == 0 ? BrowserCaptureTypes.Default : configured.Select(BrowserCaptureTypes.Normalize),
             StringComparer.OrdinalIgnoreCase);
         var repainters = new List<Action>();
 
@@ -386,7 +335,7 @@ public sealed partial class OptionsWindow : Window{
         {
             var current = _manager.Config.CaptureExtensions;
             status.Text = current.Count == 0
-                ? $"未设置白名单：{CaptureCanonical.Length} 种类型全部接管。"
+                ? $"未设置白名单：{BrowserCaptureTypes.Default.Length} 种类型全部接管。"
                 : enabled.Count == 0
                     ? "白名单为空即不限制；取消勾选不会关闭接管，只会缩小范围。"
                     : $"已接管 {enabled.Count} 种类型。";
@@ -394,13 +343,13 @@ public sealed partial class OptionsWindow : Window{
 
         List<string> CurrentExtensions()
         {
-            var known = CaptureCanonical.Where(enabled.Contains).ToList();
-            if (known.Count == CaptureCanonical.Length && enabled.Count == known.Count)
+            var known = BrowserCaptureTypes.Default.Where(enabled.Contains).ToList();
+            if (known.Count == BrowserCaptureTypes.Default.Length && enabled.Count == known.Count)
             {
                 return new List<string>();
             }
 
-            var extras = enabled.Except(CaptureCanonical, StringComparer.OrdinalIgnoreCase)
+            var extras = enabled.Except(BrowserCaptureTypes.Default, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(type => type, StringComparer.OrdinalIgnoreCase);
             return known.Concat(extras).ToList();
         }
@@ -463,7 +412,7 @@ public sealed partial class OptionsWindow : Window{
         }
 
         var groups = new StackPanel { Spacing = 10 };
-        foreach (var group in CaptureCatalog)
+        foreach (var group in BrowserCaptureTypes.Groups)
         {
             var flow = new ChipFlowPanel();
             foreach (var type in group.Types)
@@ -498,7 +447,7 @@ public sealed partial class OptionsWindow : Window{
 
         void ShowExtras()
         {
-            var extras = enabled.Except(CaptureCanonical, StringComparer.OrdinalIgnoreCase)
+            var extras = enabled.Except(BrowserCaptureTypes.Default, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(type => type, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             extrasFlow.Children.Clear();
@@ -514,7 +463,7 @@ public sealed partial class OptionsWindow : Window{
         var addType = new Button { Content = "添加" };
         void AddType()
         {
-            var type = NormalizeType(newType.Text);
+            var type = BrowserCaptureTypes.Normalize(newType.Text);
             if (type.Length == 0 || type.Contains(' '))
             {
                 return;
@@ -544,7 +493,7 @@ public sealed partial class OptionsWindow : Window{
         allOn.Click += (_, _) =>
         {
             enabled.Clear();
-            foreach (var type in CaptureCanonical)
+            foreach (var type in BrowserCaptureTypes.Default)
             {
                 enabled.Add(type);
             }

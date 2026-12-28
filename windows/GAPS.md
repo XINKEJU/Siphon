@@ -464,3 +464,15 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 **测试**：`LinkScannerTests.cs` 17 例（151 → 168，两遍 PASS）。覆盖：空白拒绝、单链接、中英标点尾部修剪、路径内部括号不误删、四协议全识别、忽略大小写去重、长度阈值（"http://a" 恰 8 字符被拒）、多链接保序去重；DescribeUrl 的 magnet/ed2k/ftp/非法 URI/无文件名/视频/软件/种子/未知扩展名九种文案分支。
 
 **网络插曲**：api.nuget.org 与国内镜像当日均不可达，Windows 工程改用离线 restore（`--configfile` 指向空源配置，包全在本地缓存）+ `-p:Platform=x64`（WindowsAppSDKSelfContained 必须显式指定架构）构建通过。
+
+### 16 P1（续）：OptionsWindow.Net 纯逻辑下沉（2026-12-28）
+
+三处下沉，行为零变化：
+
+1. **CaptureCatalog → `BrowserCaptureTypes.Groups`（单一事实来源）**：设置页「文件类型」的分组目录（原 OptionsWindow.Net 手写一份）迁入 Core；`BrowserCaptureTypes.Default` 改为由 `Groups` 平铺生成（值不变）。原先靠 OptionsWindow 静态构造器在运行时校验「UI 目录与握手白名单一致」，现在两者出自同一份数据，天然一致，该校验（throw）删除。`CaptureCanonical` 的 5 处调用点改用 `BrowserCaptureTypes.Default`。
+2. **NormalizeType → `BrowserCaptureTypes.Normalize`**：归一化用户输入的扩展名（去空白、去中英前导点、转大写）。
+3. **AutomationSummary → `AutomationStatus.Describe()`**：空闲降速 + 每小时配额的人读摘要文案（纯投影，`AutomationStatus` 本就在 Core）。设置页与本地 REST（`/automation` 返回 status 原始 JSON）语义不冲突——REST 给机器，Describe 给人。
+
+**测试**：`CaptureTypesAndAutomationTests.cs` 9 例（168 → 177，两遍 PASS）。覆盖：Groups 平铺 = Default、无重复全大写、每组代表类型抽查（防平铺丢组）、分组标题稳定、Normalize 五种输入；Describe 的配额开/关/用尽后缀、空闲未触发、不限速回落。
+
+**再次踩坑自记**：Assert.Equal 对数组是引用比较（14 节教训），本轮又踩一次才想起——序列断言一律 `string.Join` 后比较字符串。

@@ -67,6 +67,21 @@ public sealed class AutomationStatus
     /// <summary>G06：每个队列自己的每小时配额用量。</summary>
     public List<QueueQuotaStatus> QueueQuotas { get; set; } = new();
 
+    /// <summary>
+    /// 空闲降速 + 每小时配额的人读摘要（P1 重构自 OptionsWindow.Net 的 AutomationSummary，
+    /// 设置页与本地 REST 接口共用同一投影文案）。
+    /// </summary>
+    public string Describe()
+    {
+        var quota = HourlyQuotaEnabled
+            ? $"{TaskNaming.FormatBytes(QuotaUsedBytes)} / {TaskNaming.FormatBytes(QuotaLimitBytes)}" +
+              (QuotaExhausted ? "（已用尽，已暂停）" : "")
+            : "已关闭";
+        return $"空闲 {IdleSeconds:0} 秒 · 空闲降速：{(IdleActive ? "已生效" : "未触发")} · " +
+               $"当前生效限速：{(EffectiveSpeedLimitBytes > 0 ? TaskNaming.FormatBytes(EffectiveSpeedLimitBytes) + "/s" : "不限速")}\n" +
+               $"本小时用量（{QuotaHour}）：{quota}";
+    }
+
     public bool SchedulerEnabled { get; set; }
     public string SchedulerMode { get; set; } = "";
     public string SchedulerState { get; set; } = "";
