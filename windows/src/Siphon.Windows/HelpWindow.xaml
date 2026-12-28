@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Siphon.Windows.HelpWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="帮助文档">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="250" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <ListView x:Name="DocList" Grid.Column="0" SelectionChanged="DocList_SelectionChanged"
+                  SelectionMode="Single" Margin="8">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{x:Bind}" TextTrimming="CharacterEllipsis" Margin="4,6" />
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <Grid Grid.Column="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+            <WebView2 x:Name="Browser" />
+            <TextBlock x:Name="EmptyHint" Text="未找到文档目录（docs/*.md）。安装版请确认 Resources\docs 随包分发。"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="16"
+                       Visibility="Collapsed" TextWrapping="Wrap" />
+        </Grid>
+    </Grid>
+</Window>

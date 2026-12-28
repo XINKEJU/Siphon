@@ -354,3 +354,15 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 | 差异保留 | 与 macOS 相同：不做 EV 证书硬件 token 流程、不做微软商店分发签名；正式证书置备前产物不带签名，SmartScreen 提示照旧 | — |
 
 实测记录：`-SkipPublish -Version 0.6.3 -SignPfxPath <自签测试证书> -AllowUntrustedRoot` 全流程 PASS（MSI 58.2 MB + 便携 zip 71.0 MB 重出）；时间戳服务 RFC3161 打戳成功。测试证书已标注 `NOT for release`，30 天过期，测试 PFX 文件已删除。
+
+### 12.8 阶段三收口：uTP/SOCKS-only、L1、L7、N8/N10、P1（2026-12-28）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| uTP 评估 | aria2 1.37.0 全量选项核对（`--help=bt`）**无任何 uTP 选项**——aria2 的 peer wire 仅 TCP，uTP 属内核级缺失：不可配置、不可标注、换内核（libtorrent）才可能有。与 macOS 同内核（aria2），两端同缺，记内核差异而非 Windows 差距 | aria2c --help=bt 全文 grep |
+| SOCKS-only 评估 | BT / 磁力 / Metalink 不支持 SOCKS 代理（aria2 `--all-proxy` 仅 http）；Windows 已实现**明确报错而非静默直连**（Aria2Engine.cs:204-211）。HTTP(S) 侧 SOCKS5 全覆盖：原生/分段/HLS/DASH 引擎、curl、yt-dlp、gallery-dl（ExternalToolEngine 统一注入） | 既有实现核对 + OptionsWindow 说明文案 |
+| L1 gallery-* CLI | `gallery-add <url> [--dir/--category/--queue/--later]` → `/add engine=gallery-dl`（GUI 图库抓取对话框早已支持，CLI 此前缺直达命令；macOS CLI 也无 gallery-*，GAP 注明「待补」，Windows 先行补齐）；`gallery-check [--local]` → 新 `external-tools` feature，探测 yt-dlp / gallery-dl 的解析路径（配置 > 应用目录 > PATH）、`--version` 与来源 | CLI `--local` 冒烟：gallery-check 如实报告本机未安装；serve 实例下 gallery-add 建任务 + list + remove 全链路 PASS |
+| L7 headless | CLI `serve|headless [--no-mcp] [--no-click-n-load]`：CLI 进程内组装与 GUI 完全相同的 `DownloadManager.Initialize()` + 本地 REST(17801) + MCP(17802) + Click'n'Load(9666，随配置)，`SiphonPaths.Root` 照常生效（便携模式可用），Ctrl+C 优雅退出（DisposeAsync 落盘）。Docker/Unraid 按 MDM-GAP P7 口径「不做」（Windows 容器镜像 2GB+ 且许可受限；headless CLI + 计划任务覆盖同一场景） | 后台起 serve → `api-status` 返回 ok/version/port → gallery-add/list/remove 全通过 → 停止 |
+| N8 CLDR | **核实为已对齐**：.NET 8 Windows 默认 ICU 模式（Win10 1903+ 系统自带 ICU），CultureInfo/DateTimeFormat/CompareInfo 数据源即 CLDR，与 macOS Foundation Locale 同源；数字分组、日期时间、货币、排序按区域一致，无需额外代码 | 文档结论（.NET 8 官方全球化行为） |
+| N10 图标集 | **核实为已对齐**：实测解析 ICO 目录——AppIcon.ico 含 16/20/24/32/40/48/64/96/128/256 十个尺寸（> MDM 4 尺寸），托盘 SiphonTray/SiphonTrayDark.ico 亦多尺寸；UI 符号走系统 Segoe Fluent Icons，与 macOS SF Symbols 同口径 | PowerShell 解析 ICO 头逐尺寸列出 |
+| P1 帮助文档 | 新增 `HelpDocs`（文档定位：`<exe>\Resources\docs` → `SiphonPaths.Root\docs` → 开发时向上回溯 `<repo>/docs`）+ `MarkdownLite`（零依赖 md→html：标题/列表/表格/代码块/引用/水平线/行内 code/粗体/斜体/链接）+ `HelpWindow`（帮助菜单「帮助文档…」+ Ctrl+F1，左列表右 WebView2，深浅色跟随主题模式）；打包脚本复制 docs/*.md → `Resources\docs`。文档源 = docs/ 9 篇 + README（MDM 34 篇，Siphon 文档集本身即此规模，记客观差异） | 临时 console 探针：10 篇全部发现、标题提取正确、h1/code/table/th 渲染 PASS、无残留 md 标记；GUI 启动冒烟存活 |

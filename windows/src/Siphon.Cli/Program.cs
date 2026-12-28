@@ -63,6 +63,11 @@ internal static class Program
                 case "torrent-recheck": await TorrentRecheck(args[1..]); break;
                 case "torrent-seed": await TorrentSeed(args[1..]); break;
                 case "video-info": await VideoInfo(args[1..]); break;
+                case "gallery-add":
+                case "gallery": await GalleryAdd(args[1..]); break;
+                case "gallery-check": await GalleryCheck(args[1..]); break;
+                case "serve":
+                case "headless": return await Serve(args[1..]);
                 case "theme-import": ThemeImport(args[1..]); break;
                 case "feature": await Feature(args[1..]); break;
                 case "features": await Features(args[1..]); break;
@@ -120,6 +125,13 @@ internal static class Program
               torrent-recheck <id>                       (按 aria2 check-integrity 触发重新校验)
               torrent-seed <id> [--seed-ratio N] [--seed-minutes N] [--upload-limit BYTES]
               video-info <url> [--quality auto|1080p|720p|480p|audio]
+              gallery-add <url> [--dir <path>] [--category <cat>] [--queue <q>] [--later]
+                                   用 gallery-dl 引擎抓取图库（gallery | gallery-add 均可）
+              gallery-check [--local]
+                                   探测 yt-dlp / gallery-dl 的路径、版本与来源
+              serve | headless [--no-mcp] [--no-click-n-load]
+                                   headless 服务器模式：无界面常驻，本地 API (17801)
+                                   与完整下载引擎在 CLI 进程内运行；Ctrl+C 优雅退出
               theme-import <file>  导入 role map / Base16 / pywal 主题
               features             列出全部已实现的 macOS 对齐功能
               feature <name> [key=value ... | '{json}'] [--local]
@@ -400,6 +412,117 @@ internal static class Program
         }
 
         Console.WriteLine(Json.ToJson(await Post("/video/info", payload), indented: true));
+    }
+
+    private static async Task GalleryAdd(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            throw new CliException(1, "missing url");
+        }
+
+        var payload = new JsonObject { ["url"] = args[0], ["engine"] = "gallery-dl" };
+        var rest = args[1..];
+        for (var i = 0; i < rest.Length; i++)
+        {
+            switch (rest[i])
+            {
+                case "--dir" when i + 1 < rest.Length: payload["dir"] = rest[++i]; break;
+                case "--category" when i + 1 < rest.Length: payload["category"] = rest[++i]; break;
+                case "--queue" when i + 1 < rest.Length: payload["queue"] = rest[++i]; break;
+                case "--later": payload["later"] = true; break;
+            }
+        }
+
+        var result = await Post("/add", payload);
+        var id = result["id"]?.ToString();
+        Console.WriteLine(string.IsNullOrEmpty(id) ? "ok: gallery task added" : $"ok: gallery task {id}");
+    }
+
+    private static async Task GalleryCheck(string[] args)
+    {
+        var local = args.Contains("--local");
+        JsonNode result;
+        if (local)
+        {
+            result = await FeatureRegistry.InvokeAsync("external-tools", new JsonObject());
+        }
+        else
+        {
+            result = await Post("/feature/external-tools", new JsonObject());
+        }
+
+        var tools = result["tools"];
+        foreach (var name in new[] { "yt-dlp", "gallery-dl" })
+        {
+            var node = tools?[name];
+            if (node is null)
+            {
+                Console.WriteLine($"{name}: unknown");
+                continue;
+            }
+
+            var found = node["found"]?.GetValue<bool>() ?? false;
+            if (!found)
+            {
+                Console.WriteLine($"{name}: not found ({node["error"]?.ToString() ?? "未安装"})");
+                continue;
+            }
+
+            Console.WriteLine($"{name}: {node["path"]} [{node["source"]}] {node["version"]}");
+        }
+    }
+
+    /// <summary>
+    /// L7：headless 服务器模式。无 WinUI 依赖——在 CLI 进程内组装与主窗口相同的
+    /// DownloadManager + 本地 REST/MCP/Click'n'Load 服务，供服务器与自动化场景常驻。
+    /// </summary>
+    private static async Task<int> Serve(string[] args)
+    {
+        var noMcp = args.Contains("--no-mcp");
+        var noClickNLoad = args.Contains("--no-click-n-load");
+
+        var manager = new DownloadManager();
+        Console.WriteLine($"Siphon headless · 数据目录 {SiphonPaths.Root}");
+        try
+        {
+            manager.Initialize();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"引擎初始化失败：{ex.Message}");
+            return 3;
+        }
+
+        using var server = new LoopbackApiServer(manager);
+        server.Start();
+
+        using McpServer? mcp = noMcp ? null : new McpServer(manager);
+        mcp?.Start();
+
+        ClickNLoadServer? clickNLoad = null;
+        if (!noClickNLoad && manager.Config.ClickNLoadEnabled)
+        {
+            clickNLoad = new ClickNLoadServer(manager);
+            clickNLoad.Start();
+        }
+
+        Console.WriteLine($"本地接口 127.0.0.1:{server.Port} · MCP{(!noMcp ? "" : " 已禁用")}"
+                          + (clickNLoad is not null ? " · Click'n'Load 9666" : ""));
+        Console.WriteLine("Ctrl+C 退出（任务状态自动保存）。");
+
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            exit.TrySetResult();
+        };
+
+        await exit.Task.ConfigureAwait(false);
+        Console.WriteLine("正在退出…");
+        await manager.DisposeAsync().ConfigureAwait(false);
+        clickNLoad?.Dispose();
+        return 0;
     }
 
     private static async Task Schema()

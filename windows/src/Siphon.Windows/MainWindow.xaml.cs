@@ -4758,6 +4758,13 @@ public sealed partial class MainWindow : Window
 
     private void MenuExit_Click(object sender, RoutedEventArgs e) => ExitFromTray();
 
+    // P1：内置帮助文档（docs/*.md 离线渲染）。
+    private void HelpDocs_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new HelpWindow(this);
+        window.Activate();
+    }
+
     private async void Shortcuts_Click(object sender, RoutedEventArgs e)
     {
         const string body =

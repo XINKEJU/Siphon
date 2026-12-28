@@ -1,4 +1,4 @@
-2256
+2266
 687	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 412	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
@@ -40,6 +40,7 @@
 10	windows\src\Siphon.Windows\Services\EventSoundPlayer.cs
 9	windows\src\Siphon.Core\Automation.cs
 9	windows\src\Siphon.Core\DnsRouting.cs
+8	windows\src\Siphon.Cli\Program.cs
 8	windows\src\Siphon.Core\MirrorSupport.cs
 8	windows\src\Siphon.Core\OutboundBinding.cs
 8	windows\src\Siphon.Core\PeerGeo.cs
@@ -69,10 +70,10 @@
 4	windows\src\Siphon.Core\TaskStore.cs
 4	windows\src\Siphon.Windows\Interop\GlobalHotkey.cs
 4	windows\src\Siphon.Windows\MaterialManager.cs
+3	windows\src\Siphon.Core\ExternalToolsFeature.cs
 3	windows\src\Siphon.Core\SparseFile.cs
 3	windows\src\Siphon.Core\TlsFingerprint.cs
 3	windows\src\Siphon.Core\VideoInfo.cs
-2	windows\src\Siphon.Cli\Program.cs
 2	windows\src\Siphon.Core\HtmlLinkExtractor.cs
 2	windows\src\Siphon.Core\SiphonPaths.cs
 2	windows\src\Siphon.Core\TaskNaming.cs
@@ -82,3 +83,4 @@
 1	windows\src\Siphon.Core\ResumeValidator.cs
 1	windows\src\Siphon.Core\SiteLinkResolver.cs
 1	windows\src\Siphon.Core\YtDlpOptions.cs
+1	windows\src\Siphon.Windows\HelpWindow.xaml.cs

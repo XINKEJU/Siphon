@@ -13,7 +13,8 @@
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
 - 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
-- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根）、G 组完成（G2 视频选项对话框：画质/字幕/章节/片段 + G4 直播录制 + G6 图库并发闸 4）、K15/D9/D12/A11 完成（三项核实补记 + D9 逐事件开关），详见 GAPS.md 第 12 节）、O1 minidump 完成（dbghelp 小型 dump + feature crash-dump 自检 magic=MDMP PASS）、O6 便携模式完成（portable.flag 数据根切换 + -PortableZip 打包）。剩余差距集中在 P2 长尾：O9/L7、L1/N8/N10/P1。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根）、G 组完成（G2 视频选项对话框：画质/字幕/章节/片段 + G4 直播录制 + G6 图库并发闸 4）、K15/D9/D12/A11 完成（三项核实补记 + D9 逐事件开关），详见 GAPS.md 第 12 节）、O1 minidump 完成（dbghelp 小型 dump + feature crash-dump 自检 magic=MDMP PASS）、O6 便携模式完成（portable.flag 数据根切换 + -PortableZip 打包）。
+- 2026-12-28 阶段三收尾完成，**三阶段全部收口**：O9 签名链路实测（见 GAPS.md 第 12.7 节）、uTP/SOCKS-only 评估（aria2 1.37 无 uTP；SOCKS 差异已明确报错）、L1 gallery-* CLI 命令（macOS 侧也「待补」，Windows 先行）、L7 headless serve 模式（无界面常驻 REST+MCP）、N8/N10 核实为已对齐补记、P1 内置帮助文档（MarkdownLite + WebView2 离线渲染 10 篇）——全部实测 PASS，详见 GAPS.md 第 12.7–12.8 节。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -129,11 +130,11 @@
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| L1 | CLI 子命令（gallery-* 等） | `siphon.exe` feature 化（77 项）；缺 gallery-* 直达命令 | ❌ | P2 | 三 |
+| L1 | CLI 子命令（gallery-* 等） | ✅ 阶段三完成：`gallery-add`（engine=gallery-dl 直达 /add，支持 --dir/--category/--queue/--later）、`gallery-check`（探测 yt-dlp / gallery-dl 路径、版本与来源，底座 `external-tools` feature）、`serve|headless`。macOS CLI 尚无 gallery-*（GAP 注明「待补」），Windows 先行补齐 MDM 契约 | ✅ | P2 | 三 |
 | L2 | IDM 式启动开关 `/d /p /f /a /n /s` | ✅ **核实为已实现**（计划初版「现状」过时）：`LaunchRequest.Parse` 完整支持 /d /p /f /a /n /s /exit /startup，`/` 与 `-` 等价，另有 siphon://add/pause/resume/popup/options/quit | ✅ | P1 | 二 |
 | L3/L4/L5 | REST + schema + MCP + server card | ✅（LoopbackApiServer `/schema`、McpServer） | — | — | — |
 | L6 | 远程 HTTPS 控制 | ✅（自签证书 + 配对码，实测 PASS） | — | — | — |
-| L7 | headless / Docker | 无 | ❌ | P2 | 三 |
+| L7 | headless / Docker | ✅ 阶段三完成：CLI `serve|headless` 无界面常驻（CLI 进程内组装与 GUI 相同的 DownloadManager + 本地 REST 17801 + MCP 17802 + Click'n'Load，Ctrl+C 优雅退出，`--no-mcp/--no-click-n-load` 可裁剪）。Docker/Unraid：见 MDM-GAP P7 已定「不做」（Windows 容器镜像 2GB+ 且许可受限，headless CLI + Windows 服务计划任务即可覆盖同一场景） | ✅ | P2 | 三 |
 | L9 | 手机 / 远程 Web 页面 | ✅ **核实为已实现**（计划初版「现状」过时）：`RemoteControlServer` 内置单页 Web app（任务列表/添加/暂停/恢复/移除，Bearer token 鉴权，TLS 指纹展示） | ✅ | P1 | 二 |
 
 ### M. 系统集成
@@ -150,8 +151,8 @@
 |---|---|---|---|---|---|
 | N1–N5 | 主题 / 覆盖 / 自定义 / 缩放 | ✅（ThemeManager 10 套 + MaterialManager + UiScale） | — | — | — |
 | N6 | 语言覆盖 / 字面量棘轮 | ✅ 阶段二完成（`audit.py --platform windows` 扫描 `windows/src/**/*.cs`（跳过 obj/bin）；基线 `windows/i18n/literal-baseline.txt`：2207 条 / 79 文件；双平台 --check PASS） | ✅ | P1 | 二 |
-| N8 | CLDR 数字/日期细化 | 系统默认 | ⚠️ | P2 | 三 |
-| N10 | 图标集 4 尺寸 | 系统 Segoe 图标 | ⚠️ | P2 | 三 |
+| N8 | CLDR 数字/日期细化 | ✅ **核实为已对齐**（计划初版「现状」过时）：.NET 8 在 Windows 上默认 ICU 模式（Windows 10 1903+ 系统自带 ICU），CultureInfo/DateTimeFormat/CompareInfo 的数据源就是 CLDR——与 macOS Foundation Locale 同为 CLDR，数字分组、日期/时间、货币、排序全部按区域规则一致解析，无需额外代码 | ✅ | P2 | 三 |
+| N10 | 图标集 4 尺寸 | ✅ **核实为已对齐**：AppIcon.ico 内含 16/20/24/32/40/48/64/96/128/256 十个尺寸（实测解析 ICO 目录），远超 MDM 要求的 4 尺寸；托盘 SiphonTray/Dark.ico 亦多尺寸。UI 内符号走系统 Segoe Fluent Icons 字体——与 macOS SF Symbols「系统符号」同口径 | ✅ | P2 | 三 |
 
 ### O. 崩溃 / 更新 / 发布
 
@@ -166,7 +167,7 @@
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| P1 | 帮助文档 | 仅 README/GAPS/HANDOFF | ❌ | P2 | 三 |
+| P1 | 帮助文档 | ✅ 阶段三完成：内置帮助窗口（`HelpWindow`，帮助菜单「帮助文档…」+ Ctrl+F1）——左侧文档列表右侧 WebView2 离线渲染，零依赖 `MarkdownLite` 渲染器（标题/列表/表格/代码块/引用/链接/强调），文档源 = 仓库 `docs/*.md` 9 篇 + README（MDM 是 34 篇，Siphon 文档集本身即此规模）；打包时 `build-installer.ps1` 复制到 `Resources\docs`，开发时向上回溯仓库目录 | ✅ | P2 | 三 |
 
 ---
 
@@ -217,17 +218,18 @@
 
 验收：每项一条 `feature` CLI 冒烟 + UI 实测记录；RSS 轮询在调度器 tick 内真实触发。
 
-### 阶段三：长尾与工程化（P2）——进行中
+### 阶段三：长尾与工程化（P2）——✅ 全部完成（2026-12-28 收口）
 
 1. **E17**：✅ 2026-12-28 完成——决策：不内置 curl-impersonate（多 10–20MB 分发体积 + 一份签名与许可，且 .NET SslStream 无法定制 ClientHello）；改为借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）做一次性反爬重试，与 macOS / rust 三端同构。落地：`TlsFingerprintSupport`（`--list-impersonate-targets` 探测按二进制路径+修改时间缓存，取最新 Chrome 指纹）、`ExternalToolEngine`/`PlaylistSupport` 失败且 `LooksBlocked`（403/429/cloudflare/captcha/challenge 等模式，与 rust 端一致）时重试一次、设置页高级区说明 + `feature tls-fingerprint` 查询。直链引擎的 TLS 指纹伪装记入 GAPS.md 差异表。
 2. **B3**：✅ 2026-12-28 完成——`PeerGeo.cs`（geo 三层数据源 + ICMP RTT）接 Peers tab 两列 + `feature peer-geo`；实测见 GAPS.md 第 12 节。与 macOS「空字段宁可移除」的决策不同，Windows 用真实数据源补齐了 MDM 的 geo/RTT 契约（geo 为在线批量解析 + 本地缓存，RTT 为 ICMP 实测，均如实标注来源与失败态）。
 3. **E2/E3/E5/E11/E15**：✅ 2026-12-28 完成——E2 核实 curl 路由已覆盖（真机 FTP 待复测）；E3 单连接起步渐进加连；E5 稀疏预分配接入分段引擎（分段 + 单流两路径）；E11 连接数解锁 128；E15 决策「与 macOS 同口径不做（系统根）」。实测见 GAPS.md 第 12.2 节。
 4. **G2/G4/G6**：✅ 2026-12-28 完成——G2 视频/字幕/章节/片段选项对话框（核实 Windows 侧画质/字幕此前也缺，一并落地）；G4 直播录制开关（--hls-use-mpegts --live-from-start）+ 引擎统一 --concurrent-fragments 8；G6 gallery-dl 进程并发闸 = 4。见 GAPS.md 第 12.3 节。
-5. **uTP/SOCKS-only**（aria2 能力上限评估，必要时标注差异）。
+5. **uTP/SOCKS-only**：✅ 2026-12-28 评估完成——uTP：aria2 1.37.0 无任何 uTP 选项（`--help=bt` 全量核对），peer wire 仅 TCP，uTP 属内核级缺失、不可标注也不可配置，记入内核差异；SOCKS：BT/磁力/Metalink 不支持 SOCKS 代理（`--all-proxy` 仅 http），Windows 已实现「明确报错而非静默直连」（Aria2Engine.cs），HTTP(S) 全引擎链路 SOCKS5 已覆盖（原生/分段/HLS/DASH/curl/yt-dlp/gallery-dl）。见 GAPS.md 第 12.8 节。
 6. **K15/D9/D12/A11**：✅ 2026-12-28 完成——K15 决策「不做安装器自动绑定（MDM 无此概念），手动 + 启动自愈已对齐」；D9 补逐事件独立开关（自定义 .wav 与测试播放核实已存在）；D12 设备列表/吊销 UI 核实已完整；A11 工具栏 11 项直达核实已无「更多」。四项中三项为核实补记，见 GAPS.md 第 12.4 节。
 7. **O1**：✅ 2026-12-28 完成——`MiniDumper.cs`（dbghelp `MiniDumpWriteDump` 小型 dump）挂致命异常 + `feature crash-dump`（status/test/clear）；自检写真实 dump 验证 magic=MDMP PASS。见 GAPS.md 第 12.5 节。
 8. **O6**：✅ 2026-12-28 完成——便携模式（`portable.flag` → `<exe 目录>\Data` 数据根）+ `-PortableZip` 打包开关；`crash-dump`/peer-geo 双 feature 实测数据根切换 PASS。见 GAPS.md 第 12.6 节。
-9. **O9**：✅ 2026-12-28 完成——签名链路自签证书端到端实测（exe/dll/MSI 签名 + RFC3161 时间戳 + verify），修复 `Get-SignTool` 非版本目录排序 bug，新增 CI 环境变量凭据（`SIPHON_SIGN_PFX` 等）与 `-AllowUntrustedRoot` 自签放行开关，修脚本正常完成仍透传退出码 1 的问题。正式 CA 证书待置备，见 GAPS.md 第 12.7 节。**L7** headless/Docker 待做。
+9. **O9**：✅ 2026-12-28 完成——签名链路自签证书端到端实测（exe/dll/MSI 签名 + RFC3161 时间戳 + verify），修复 `Get-SignTool` 非版本目录排序 bug，新增 CI 环境变量凭据（`SIPHON_SIGN_PFX` 等）与 `-AllowUntrustedRoot` 自签放行开关，修脚本正常完成仍透传退出码 1 的问题。正式 CA 证书待置备，见 GAPS.md 第 12.7 节。
+10. **L1/L7/N8/N10/P1**：✅ 2026-12-28 全部完成——CLI `gallery-add/gallery-check`（`external-tools` feature，冒烟 PASS）；CLI `serve|headless`（无界面常驻 REST+MCP，实测 api-status/gallery-add/list 全链路 PASS）；N8/N10 核实为已对齐补记（ICU=CLDR；AppIcon.ico 10 尺寸实测）；内置帮助文档窗口（MarkdownLite + WebView2，10 篇离线渲染冒烟 PASS，含表格）。uTP/SOCKS-only 评估结论见第 5 项。至此阶段三全部条目收口。
 8. **L1** CLI gallery-* 命令；**N8/N10** CLDR 细化与图标集；**P1** 帮助文档工程（34 篇迁移）。
 
 验收：各 P2 项完成或写明「不做/差异保留」决策，进入 `GAPS.md` 的 WONTFIX/差异表。

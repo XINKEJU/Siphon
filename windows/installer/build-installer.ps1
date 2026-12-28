@@ -295,6 +295,18 @@ if (-not $SkipPublish) {
     Copy-Item (Join-Path $i18nSource '*') $i18nStage -Recurse -Force
     $i18nCount = (Get-ChildItem $i18nStage -File | Measure-Object).Count
     Write-Host "已复制界面文案 $i18nCount 个文件到 $i18nStage"
+
+    # 5) P1 帮助文档：HelpWindow 从 <exe 目录>\Resources\docs 读 docs/*.md 离线渲染。
+    $docsSource = Join-Path $repoRoot 'docs'
+    if (-not (Test-Path $docsSource)) {
+        throw "缺少帮助文档目录：$docsSource"
+    }
+
+    $docsStage = Join-Path $stageDir 'Resources\docs'
+    New-Item -ItemType Directory -Force $docsStage | Out-Null
+    Copy-Item (Join-Path $docsSource '*.md') $docsStage -Force
+    $docsCount = (Get-ChildItem $docsStage -File | Measure-Object).Count
+    Write-Host "已复制帮助文档 $docsCount 篇到 $docsStage"
 }
 
 # 瘦身放在 publish 之后、WXS 清单生成之前：这样被删掉的文件不会进 MSI。

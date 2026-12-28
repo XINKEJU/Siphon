@@ -230,6 +230,11 @@
                 </MenuBarItem>
 
                 <MenuBarItem Title="帮助">
+                    <MenuFlyoutItem Text="帮助文档…" Click="HelpDocs_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F1" Modifiers="Control" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem Text="快捷键与菜单…" Click="Shortcuts_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Key="F1" />
