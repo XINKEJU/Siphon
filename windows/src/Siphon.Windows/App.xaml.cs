@@ -34,6 +34,13 @@ public partial class App : Application
             {
                 SiphonLog.Error($"AppDomain 未处理异常：{e.ExceptionObject}");
             }
+
+            // O1：进程即将终止（IsTerminating）时写 minidump——同步、尽快、尽力，
+            // 失败不抛。非终止通知（如被 UI handler 兜住后手动上抛）不写，避免噪音。
+            if (e.IsTerminating)
+            {
+                MiniDumper.WriteDump("AppDomain 未处理异常（进程终止）");
+            }
         };
 
         TaskScheduler.UnobservedTaskException += (_, e) =>

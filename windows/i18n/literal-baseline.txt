@@ -1,4 +1,4 @@
-2250
+2256
 687	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 412	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
@@ -47,11 +47,11 @@
 7	windows\src\Siphon.Core\ClickNLoadServer.cs
 7	windows\src\Siphon.Core\PreviewServer.cs
 7	windows\src\Siphon.Core\RtcWakeTimer.cs
+7	windows\src\Siphon.Windows\App.xaml.cs
 7	windows\src\Siphon.Windows\ThemeManager.cs
 6	windows\src\Siphon.Core\Aria2Bootstrap.cs
 6	windows\src\Siphon.Core\CustomTheme.cs
 6	windows\src\Siphon.Core\ProcessRunner.cs
-6	windows\src\Siphon.Windows\App.xaml.cs
 6	windows\src\Siphon.Windows\Interop\JumpList.cs
 6	windows\src\Siphon.Windows\Interop\TaskbarThumbBar.cs
 6	windows\src\Siphon.Windows\Interop\UrlSchemeRegistrar.cs
@@ -59,6 +59,7 @@
 6	windows\src\Siphon.Windows\PreviewWindow.xaml.cs
 5	windows\src\Siphon.BrowserHost\Program.cs
 5	windows\src\Siphon.Core\Localization.cs
+5	windows\src\Siphon.Core\MiniDumper.cs
 5	windows\src\Siphon.Windows\Interop\ShellLauncher.cs
 4	windows\src\Siphon.Core\BrowserUserAgent.cs
 4	windows\src\Siphon.Core\LoopbackApiServer.cs

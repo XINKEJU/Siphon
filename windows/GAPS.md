@@ -315,3 +315,15 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | A11 工具栏直达 | ✅ 核实已实现——工具栏已为 **11 项直达、无「更多」折叠**（计划现状列「8 槽 + ellipsis」过时），队列启停合成一个切换按钮，对齐 MDM「所有动作直达」口径 | 源码核对 MainWindow.xaml:329 |
 
 验证：Siphon.Windows / Siphon.Cli 构建 0 警告 0 错误；i18n 基线随新增文案更新，双平台 --check PASS。
+
+### 12.5 O1 崩溃 minidump（2026-12-28，阶段三第 6 项）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| 写 dump | `MiniDumper.WriteDump`：dbghelp `MiniDumpWriteDump`，小型 dump 类型（WithDataSegs + WithHandleData + WithUnloadedModules + WithThreadInfo，不抓全内存），落 `%LOCALAPPDATA%\Siphon\logs\crash-<时间戳>-<pid>.dmp`；崩溃路径上失败只记 Debug 不抛 | `feature crash-dump action=test` 自检：**2323041 字节（2.2MB），magic=MDMP PASS** |
+| 触发点 | `AppDomain.CurrentDomain.UnhandledException` 且 `IsTerminating=true`（进程确定终止时同步写）；UI 线程被 handler 兜住的异常（Handled=true）不写，避免噪音 dump；TaskScheduler 未观察异常只记日志 | 源码接线 App.xaml.cs |
+| feature | `crash-dump` action=status（目录清单/总量/最近 dump）/ test（对当前进程真实写一个 dump 验证链路）/ clear（清理） | status 列出 dump 文件 PASS；clear removed=1 PASS |
+| O2 符号化 | dump 内含模块与线程信息；符号化按需用 WinDbg/VS 加载 + 对应版本 PDB（构建不带 PDB 分发，与 MDM 口径一致） | 决策记录 |
+
+- 冒烟时抓到并修复一个真 bug：`SafeFileHandle.SetHandleAsInvalid()` 会让 `FileStream.Dispose` 不 CloseHandle——dump 写完后文件一直被自身占用，后续读取报「being used by another process」。改为同步调用完成后直接 `Dispose`。
+- 构建三项目 0 警告 0 错误；i18n 基线 2256 条 / 83 文件，双平台 --check **PASS**。
