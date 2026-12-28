@@ -124,6 +124,12 @@ public sealed class EngineRouter
             return _curl;
         }
 
+        // K11：带表单体（POST 重放）的任务只有原生引擎支持，其他引擎不重放表单。
+        if (!string.IsNullOrEmpty(task.PostData))
+        {
+            return PickHttp(_nativeWithHealth, _nativeFailover, task);
+        }
+
         if (TaskNaming.RequiresAria2(task.Protocol, task.Source))
         {
             return _aria2;

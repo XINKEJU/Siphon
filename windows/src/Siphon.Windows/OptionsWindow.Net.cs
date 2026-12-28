@@ -298,6 +298,52 @@ public sealed partial class OptionsWindow : Window{
         };
         uaToggle.Toggled += (_, _) => _manager.SetDefaultBrowserUserAgent(uaToggle.IsOn);
 
+        // ---------------- H9：公共 tracker 注入 ----------------
+        var publicTrackerToggle = new ToggleSwitch
+        {
+            Header = L10n.T("注入公共 tracker（H9）"),
+            IsOn = _manager.Config.PublicTrackersEnabled,
+            OnContent = L10n.T("开启"),
+            OffContent = L10n.T("关闭")
+        };
+        var customTrackersBox = new TextBox
+        {
+            Header = L10n.T("补充 tracker（逗号 / 换行分隔）"),
+            Text = _manager.Config.PublicTrackersCustom,
+            PlaceholderText = L10n.T("udp://tracker.example.com:6969/announce"),
+            Height = 72,
+            AcceptsReturn = true
+        };
+        var trackersApply = new Button { Content = L10n.T("应用 tracker 设置") };
+        trackersApply.Click += (_, _) =>
+        {
+            _manager.SetPublicTrackers(publicTrackerToggle.IsOn, customTrackersBox.Text);
+            StatusText.Text = L10n.T("tracker 设置已保存；对之后添加的 BT / 磁力任务生效。");
+        };
+
+        // ---------------- H15：监视文件夹 ----------------
+        var watchBox = new TextBox
+        {
+            Header = L10n.T("监视文件夹（H15，每行一个）"),
+            Text = string.Join("\r\n", _manager.Config.WatchDirectories),
+            PlaceholderText = L10n.T("目录里出现新的 .torrent 文件即自动入队"),
+            Height = 90,
+            AcceptsReturn = true
+        };
+        var watchApply = new Button { Content = L10n.T("应用监视文件夹") };
+        watchApply.Click += (_, _) =>
+        {
+            var directories = watchBox.Text
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(dir => dir.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            _manager.SetWatchDirectories(directories);
+            StatusText.Text = directories.Count == 0
+                ? L10n.T("监视文件夹已清空")
+                : L10n.T("已监视 {0} 个文件夹；新出现的 .torrent 会自动入队", directories.Count);
+        };
+
         PagePanel.Children.Add(Card(
             Field(L10n.T("全局上传限速"), uploadBox, L10n.T("只作用于 aria2 / BT 做种（max-overall-upload-limit）；aria2 运行中立即生效。")),
             uploadApply,
@@ -308,7 +354,13 @@ public sealed partial class OptionsWindow : Window{
             pexToggle,
             btApply,
             InfoLine(L10n.T("DHT / LSD / PEX 通过 aria2 启动参数生效，改动后需重启 aria2（重启应用即可）。")),
-            uaToggle));
+            uaToggle,
+            publicTrackerToggle,
+            customTrackersBox,
+            trackersApply,
+            watchBox,
+            watchApply,
+            InfoLine(L10n.T("监视文件夹改动立即生效；已存在的 .torrent 不会重复入队。"))));
 
         RefreshMappings();
     }

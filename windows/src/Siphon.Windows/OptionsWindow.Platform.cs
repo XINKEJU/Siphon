@@ -1,4 +1,7 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI.Xaml;
@@ -8,6 +11,7 @@ using Siphon.Windows.Controls;
 using Siphon.Windows.Interop;
 using Siphon.Windows.Services;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 namespace Siphon.Windows;
 public sealed partial class OptionsWindow : Window{
@@ -225,6 +229,25 @@ public sealed partial class OptionsWindow : Window{
     // ------------------------------------------------------------------
     // 11. 代理与 DNS
     // ------------------------------------------------------------------
+    /// <summary>D13：把导入的设置逐属性回填运行中的 Config 实例并落盘（Config 为 get-only 不能整体替换）。</summary>
+    private void ApplyImportedSettings(SiphonConfig imported)
+    {
+        var config = _manager.Config;
+        foreach (var property in typeof(SiphonConfig).GetProperties(
+                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (!property.CanRead || !property.CanWrite ||
+                property.GetCustomAttributes(false).Any(attr => attr is System.Text.Json.Serialization.JsonIgnoreAttribute))
+            {
+                continue;
+            }
+
+            property.SetValue(config, property.GetValue(imported));
+        }
+
+        config.Save();
+    }
+
     private void BuildAdvancedPage()
     {
         AddHeader(L10n.T("高级"), L10n.T("数据目录、运行路径、外部工具、完整性守卫与更新通道。"));
@@ -267,6 +290,7 @@ public sealed partial class OptionsWindow : Window{
             InfoLine(L10n.T("配置文件：{0}", SiphonPaths.ConfigFile)),
             InfoLine(L10n.T("日志文件：{0}（2 MB 轮转）", SiphonLog.FilePath)),
             InfoLine($"aria2c：{SiphonPaths.FindAria2() ?? L10n.T("未找到")}"),
+            InfoLine(JsRuntimeProbe.Describe()),
             InfoLine(L10n.T("任务数量：{0}", _manager.GetSnapshot().Count)),
             InfoLine(L10n.T("UI 冻结看门狗（C15）：{0}", watchdogText)),
             InfoLine(L10n.T("冻结超过 30 秒会写入 logs/siphon.log 与 logs/freeze-*.txt（线程/句柄/IPC 状态，不生成转储）。")),
@@ -274,6 +298,76 @@ public sealed partial class OptionsWindow : Window{
             {
                 Orientation = Orientation.Horizontal,
                 Children = { openData, openLogs }
+            }));
+
+        // D13：设置导出/导入（MDM settingsio 口径）——config.json 全量导出为 JSON，
+        // 导入后逐属性回填运行中的配置实例（Config 为 get-only，不能整体替换）。
+        var exportSettings = new Button { Content = L10n.T("导出设置…") };
+        exportSettings.Click += async (_, _) =>
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = "siphon-settings"
+            };
+            picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            try
+            {
+                await FileIO.WriteTextAsync(file, JsonSerializer.Serialize(_manager.Config, Json.Options));
+                StatusText.Text = L10n.T("设置已导出：{0}", file.Path);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = L10n.T("导出失败：{0}", ex.Message);
+            }
+        };
+
+        var importSettings = new Button { Content = L10n.T("导入设置…"), Margin = new Thickness(8, 0, 0, 0) };
+        importSettings.Click += async (_, _) =>
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            try
+            {
+                var text = await FileIO.ReadTextAsync(file);
+                var imported = JsonSerializer.Deserialize<SiphonConfig>(text, Json.Options);
+                if (imported is null)
+                {
+                    StatusText.Text = L10n.T("导入失败：文件不是有效的 Siphon 设置");
+                    return;
+                }
+
+                ApplyImportedSettings(imported);
+                StatusText.Text = L10n.T("设置已导入；引擎与代理等部分设置需要重启应用后完全生效。");
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = L10n.T("导入失败：{0}", ex.Message);
+            }
+        };
+
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("设置导出/导入（D13）：导出 config.json 全部设置；导入会覆盖当前设置并落盘。")),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { exportSettings, importSettings }
             }));
 
         var ytDlpPath = new TextBox

@@ -401,7 +401,8 @@ public sealed partial class LoopbackApiServer : IDisposable{
                 Headers = GetHeaders(json),
                 Engine = GetString(json, "engine"),
                 Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy"),
-                Mirrors = ReadMirrors(json)
+                Mirrors = ReadMirrors(json),
+                PostData = GetString(json, "post_data")
             };
 
             var created = urls.Select(url => _manager.Add(url, options)).ToList();
@@ -442,7 +443,9 @@ public sealed partial class LoopbackApiServer : IDisposable{
             {
                 Name = GetString(json, "filename") ?? GetString(json, "name"),
                 Headers = headers,
-                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy")
+                Proxy = GetString(json, "proxy") ?? GetString(json, "Siphon.Proxy"),
+                // K11：表单重放——扩展拦截到的表单体由原生引擎 POST 重放。
+                PostData = GetString(json, "post_data")
             };
 
             // D6：excludedSites 规则真实参与接管判断——命中排除站点直接拒绝。

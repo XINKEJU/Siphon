@@ -188,7 +188,13 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                         return;
                     }
 
-                    task.Downloaded = sample.Downloaded;
+                    if (sample.Downloaded > task.Downloaded || sample.Speed > 0)
+                {
+                    // H19：有实际字节推进才刷新「上次推进时刻」，调度器据此判 stall。
+                    task.LastProgressAt = DateTimeOffset.Now;
+                }
+
+                task.Downloaded = sample.Downloaded;
                     if (sample.Total > 0)
                     {
                         task.Total = sample.Total;

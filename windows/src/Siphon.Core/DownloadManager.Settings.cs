@@ -134,6 +134,47 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         RaiseChanged();
     }
+
+    /// <summary>H9：公共 tracker 注入开关与用户补充列表。</summary>
+    public void SetPublicTrackers(bool enabled, string custom)
+    {
+        lock (_gate)
+        {
+            Config.PublicTrackersEnabled = enabled;
+            Config.PublicTrackersCustom = (custom ?? "").Trim();
+            Config.Save();
+        }
+
+        PublicTrackers.Apply(Config);
+        RaiseChanged();
+    }
+
+    /// <summary>H15：监视文件夹列表；空列表关闭监听。</summary>
+    public void SetWatchDirectories(IReadOnlyList<string> directories)
+    {
+        lock (_gate)
+        {
+            Config.WatchDirectories = directories
+                .Where(dir => !string.IsNullOrWhiteSpace(dir))
+                .Select(dir => dir.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            Config.Save();
+        }
+
+        if (Config.WatchDirectories.Count == 0)
+        {
+            _torrentWatcher?.Dispose();
+            _torrentWatcher = null;
+        }
+        else
+        {
+            _torrentWatcher ??= new TorrentFolderWatcher(this, () => Config.WatchDirectories);
+            _torrentWatcher.RebuildWatchers();
+        }
+
+        RaiseChanged();
+    }
     /// <summary>D11：归档自动解压、密码（主密码 + 密码列表）与自定义 7z 路径。</summary>
     public void SetArchiveSettings(bool autoExtract, string? password, string? sevenZipPath,
         IEnumerable<string>? passwordList = null)
@@ -396,6 +437,19 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         }
 
         GlobalProxy.Apply(Config);
+        SiteTrust.Apply(Config);
+        PublicTrackers.Apply(Config);
+        // H15：目录表变化时重建监听（TorrentFolderWatcher 自身也会周期性重建）。
+        if (Config.WatchDirectories.Count == 0)
+        {
+            _torrentWatcher?.Dispose();
+            _torrentWatcher = null;
+        }
+        else
+        {
+            _torrentWatcher ??= new TorrentFolderWatcher(this, () => Config.WatchDirectories);
+            _torrentWatcher.RebuildWatchers();
+        }
         RaiseChanged();
         return parsedMode == ProxyMode.Manual ? normalized : null;
     }

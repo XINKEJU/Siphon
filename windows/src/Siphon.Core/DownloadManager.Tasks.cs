@@ -79,12 +79,22 @@ public sealed partial class DownloadManager : IAsyncDisposable{
                 .Where(m => !string.IsNullOrWhiteSpace(m))
                 .Select(m => m.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList()
+                .ToList(),
+            PostData = options.PostData
         };
 
         // E16 / D7：新建任务补默认浏览器 UA 与站点登录预认证头。
         ApplyDefaultUserAgent(task);
         ApplySiteLogin(task);
+        // E23：站点规则补 UA / 请求头 / 代理（任务自己的值优先，只补空缺）。
+        SiteRuleSet.Apply(task, SiteRuleSet.Match(Config.SiteRules, task.Source));
+        // E25：视频 / 图库 / 游戏页面交给 yt-dlp 解析（用户显式指定引擎时不干预）。
+        if (options.Engine is null &&
+            task.Protocol is "http" or "https" &&
+            VideoPageDetector.IsPage(task.Source))
+        {
+            task.PreferredEngine = "ytdlp";
+        }
 
         AddTaskInternal(task, options.Later);
         return task.Clone();
@@ -438,6 +448,327 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         RaiseChanged();
         SaveSoon();
         Schedule();
+    }
+
+    // ------------------------------------------------------------------
+    // A16：移动/重命名（MDM Ctrl+M 口径）。下载中的任务拒绝；
+    // 文件/目录已落盘时连 sidecar（.siphon-meta / .siphon-resume.json）一起迁移。
+    // 返回 null 表示成功，否则为可直接展示的错误文案。
+    // ------------------------------------------------------------------
+
+    /// <summary>A16：把任务移动到新目录；未开始（无文件）的任务只改 Destination。</summary>
+    public string? MoveTask(Guid id, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return L10n.T("目标目录为空");
+        }
+
+        string source;
+        lock (_gate)
+        {
+            if (!_tasks.TryGetValue(id, out var task))
+            {
+                return L10n.T("任务不存在");
+            }
+
+            if (task.State is DownloadState.Downloading or DownloadState.Queued)
+            {
+                return L10n.T("任务正在下载，先停止再移动");
+            }
+
+            source = task.Destination;
+        }
+
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return L10n.T("任务还没有目标路径");
+        }
+
+        var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (name.Length == 0)
+        {
+            return L10n.T("任务目标路径无效：{0}", source);
+        }
+
+        string target;
+        try
+        {
+            directory = Path.GetFullPath(directory);
+            Directory.CreateDirectory(directory);
+            target = File.Exists(source)
+                ? TaskNaming.UniquePath(directory, name)
+                : UniqueDirectoryPath(directory, name);
+        }
+        catch (Exception ex)
+        {
+            return L10n.T("目标目录无效：{0}", ex.Message);
+        }
+
+        if (string.Equals(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (File.Exists(source))
+            {
+                File.Move(source, target);
+            }
+            else if (Directory.Exists(source))
+            {
+                Directory.Move(source, target);
+            }
+
+            MoveSidecars(source, target);
+
+            lock (_gate)
+            {
+                if (_tasks.TryGetValue(id, out var task))
+                {
+                    task.Destination = target;
+                    _dirty = true;
+                }
+            }
+
+            RaiseChanged();
+            SaveSoon();
+            SiphonLog.Info(L10n.T("已移动：{0} → {1}", name, directory));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return L10n.T("移动失败：{0}", ex.Message);
+        }
+    }
+
+    /// <summary>A16：重命名任务文件（同名已存在时拒绝，不做自动编号）。</summary>
+    public string? RenameTask(Guid id, string newName)
+    {
+        newName = (newName ?? "").Trim();
+        if (newName.Length == 0)
+        {
+            return L10n.T("文件名不能为空");
+        }
+
+        if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return L10n.T("文件名包含非法字符");
+        }
+
+        string source;
+        lock (_gate)
+        {
+            if (!_tasks.TryGetValue(id, out var task))
+            {
+                return L10n.T("任务不存在");
+            }
+
+            if (task.State is DownloadState.Downloading or DownloadState.Queued)
+            {
+                return L10n.T("任务正在下载，先停止再重命名");
+            }
+
+            source = task.Destination;
+        }
+
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return L10n.T("任务还没有目标路径");
+        }
+
+        var directory = Path.GetDirectoryName(source);
+        if (string.IsNullOrEmpty(directory))
+        {
+            return L10n.T("任务目标路径无效：{0}", source);
+        }
+
+        var target = Path.Combine(directory, newName);
+        if (string.Equals(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_gate)
+            {
+                if (_tasks.TryGetValue(id, out var task))
+                {
+                    task.Name = newName;
+                    _dirty = true;
+                }
+            }
+
+            RaiseChanged();
+            SaveSoon();
+            return null;
+        }
+
+        if (File.Exists(target) || Directory.Exists(target))
+        {
+            return L10n.T("同名文件已存在：{0}", newName);
+        }
+
+        try
+        {
+            if (File.Exists(source))
+            {
+                File.Move(source, target);
+            }
+            else if (Directory.Exists(source))
+            {
+                Directory.Move(source, target);
+            }
+
+            MoveSidecars(source, target);
+
+            lock (_gate)
+            {
+                if (_tasks.TryGetValue(id, out var task))
+                {
+                    task.Name = newName;
+                    task.Destination = target;
+                    _dirty = true;
+                }
+            }
+
+            RaiseChanged();
+            SaveSoon();
+            SiphonLog.Info(L10n.T("已重命名：{0} → {1}", Path.GetFileName(source), newName));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return L10n.T("重命名失败：{0}", ex.Message);
+        }
+    }
+
+    /// <summary>A16：sidecar（F3 元数据 + 续传状态）跟着目标文件一起改名/移动。</summary>
+    private static void MoveSidecars(string from, string to)
+    {
+        foreach (var suffix in (ReadOnlySpan<string>)[SidecarContract.Suffix, ResumeStateStore.Suffix])
+        {
+            var fromPath = from + suffix;
+            if (!File.Exists(fromPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Move(fromPath, to + suffix, overwrite: false);
+            }
+            catch
+            {
+                // sidecar 迁移失败不影响主文件移动。
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // E21：刷新下载地址（MDM download.rs refresh_target 口径：签名 CDN 链接过期后
+    // 重新问原始地址，拿到同一文件的新链接再继续）。
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// E21：任务地址失效后重新解析。优先用站点适配器重解析 Origin；
+    /// 否则抓取 Origin 页面按任务名找新直链。成功后更新 Source/Mirrors，
+    /// 任务若处于停止/出错状态则按新地址自动恢复。返回 null 表示成功。
+    /// </summary>
+    public async Task<string?> RefreshDownloadAddressAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        DownloadTask? task;
+        lock (_gate)
+        {
+            if (!_tasks.TryGetValue(id, out task))
+            {
+                return L10n.T("任务不存在");
+            }
+        }
+
+        var origin = task.Origin;
+        if (string.IsNullOrWhiteSpace(origin) || !Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+        {
+            return L10n.T("任务没有原始页面地址，无法刷新");
+        }
+
+        string? refreshed = null;
+        IReadOnlyList<string> mirrors = Array.Empty<string>();
+        try
+        {
+            if (SiteLinkResolver.TryGetSite(originUri, out _))
+            {
+                (refreshed, mirrors, _) = await SiteLinkResolver
+                    .ResolveAsync(origin, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var html = await FetchPageTextAsync(origin, cancellationToken).ConfigureAwait(false);
+                var links = HtmlLinkExtractor.Extract(html, origin);
+                var stem = Path.GetFileNameWithoutExtension(task.Name);
+                refreshed = links.FirstOrDefault(link =>
+                    TaskNaming.DetectProtocol(link) is "http" or "https" &&
+                    (link.Contains(stem, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(Path.GetFileName(new Uri(link).AbsolutePath), task.Name,
+                         StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return L10n.T("刷新失败：{0}", ex.Message);
+        }
+
+        if (string.IsNullOrWhiteSpace(refreshed) ||
+            string.Equals(refreshed, task.Source, StringComparison.Ordinal))
+        {
+            return L10n.T("原始地址上没有找到与「{0}」匹配的新链接", task.Name);
+        }
+
+        lock (_gate)
+        {
+            task.Source = refreshed;
+            foreach (var mirror in mirrors)
+            {
+                if (!task.Mirrors.Contains(mirror, StringComparer.OrdinalIgnoreCase))
+                {
+                    task.Mirrors.Add(mirror);
+                }
+            }
+
+            _dirty = true;
+        }
+
+        RaiseChanged();
+        SaveSoon();
+        SiphonLog.Info(L10n.T("已刷新下载地址：{0}", task.Name));
+
+        if (task.State is DownloadState.Stopped or DownloadState.Error)
+        {
+            try
+            {
+                Resume(id);
+            }
+            catch
+            {
+                // 恢复失败不掩盖刷新成功；用户可手动继续。
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<string> FetchPageTextAsync(string url, CancellationToken cancellationToken)
+    {
+        using var client = OutboundBinding.CreateClient() ?? new HttpClient();
+        client.Timeout = TimeSpan.FromSeconds(30);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Siphon/");
+        return await client.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
     }
     private void TryAutoCategorize(DownloadTask task)
     {

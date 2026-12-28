@@ -45,6 +45,237 @@ public sealed partial class MainWindow : Window{
         Clipboard.SetContent(package);
         CommandHint.Text = L10n.T("已复制：{0}", row.Snapshot.Source);
     }
+
+    // ------------------------------------------------------------------
+    // A16：移动/重命名（MDM Ctrl+M 口径）；A17：删除丢失任务。
+    // ------------------------------------------------------------------
+
+    private void MoveMenu_Click(object sender, RoutedEventArgs e) => MoveSelected();
+    private void RenameMenu_Click(object sender, RoutedEventArgs e) => RenameSelected();
+    private void RemoveMissingMenu_Click(object sender, RoutedEventArgs e) => RemoveMissing();
+    private void RefreshAddressMenu_Click(object sender, RoutedEventArgs e) => RefreshSelectedAddress();
+    private void SaveTorrentMenu_Click(object sender, RoutedEventArgs e) => SaveSelectedTorrent();
+
+    /// <summary>H18：导出任务的 .torrent 文件（本地 .torrent 来源，或 aria2 bt-save-metadata 的产物）。</summary>
+    private async void SaveSelectedTorrent()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var row = _selected;
+        if (row is null)
+        {
+            CommandHint.Text = L10n.T("请先选择一个任务");
+            return;
+        }
+
+        var candidates = new List<string>();
+        var stored = row.Snapshot.TorrentFile;
+        if (!string.IsNullOrWhiteSpace(stored) && File.Exists(stored))
+        {
+            candidates.Add(stored);
+        }
+
+        var directory = Path.GetDirectoryName(row.Snapshot.Destination);
+        if (directory is not null && Directory.Exists(directory))
+        {
+            // H18：磁力任务开启 bt-save-metadata 后，aria2 把元数据写在下载目录。
+            var guess = Path.Combine(directory,
+                Path.GetFileNameWithoutExtension(row.Snapshot.Destination) + ".torrent");
+            if (File.Exists(guess))
+            {
+                candidates.Add(guess);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            CommandHint.Text = L10n.T("该任务没有可导出的 .torrent（.torrent 来源或磁力任务需在元数据解析后）");
+            return;
+        }
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads,
+            SuggestedFileName = Path.GetFileNameWithoutExtension(row.Snapshot.Destination)
+        };
+        picker.FileTypeChoices.Add("Torrent", new List<string> { ".torrent" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker,
+            WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        try
+        {
+            File.Copy(candidates[0], file.Path, overwrite: true);
+            CommandHint.Text = L10n.T("已保存 .torrent：{0}", file.Path);
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = L10n.T("保存失败：{0}", ex.Message);
+        }
+    }
+
+    /// <summary>E21：签名链接过期后按 Origin 重新解析下载地址，成功即自动恢复任务。</summary>
+    private async void RefreshSelectedAddress()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var rows = SelectedRows().Where(row => row.Snapshot.Protocol is "http" or "https").ToList();
+        if (rows.Count == 0)
+        {
+            CommandHint.Text = L10n.T("请选择 http(s) 任务再刷新地址");
+            return;
+        }
+
+        var errors = new List<string>();
+        var refreshed = 0;
+        foreach (var row in rows)
+        {
+            var error = await _manager.RefreshDownloadAddressAsync(row.Id);
+            if (error is null)
+            {
+                refreshed++;
+            }
+            else
+            {
+                errors.Add($"{row.FileName}: {error}");
+            }
+        }
+
+        CommandHint.Text = errors.Count == 0
+            ? L10n.T("已刷新 {0} 个任务的下载地址", refreshed)
+            : L10n.T("已刷新 {0} 个，{1} 个失败", refreshed, errors.Count) + " · " + errors[0];
+        UpdateDetail();
+    }
+
+    /// <summary>A16：把选中任务移到新目录；逐个迁移，单个失败不阻断其余。</summary>
+    private async void MoveSelected()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var rows = SelectedRows();
+        if (rows.Count == 0)
+        {
+            CommandHint.Text = L10n.T("请先选择一个任务");
+            return;
+        }
+
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker,
+            WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null)
+        {
+            return;
+        }
+
+        var errors = new List<string>();
+        var moved = 0;
+        await System.Threading.Tasks.Task.Run(() =>
+        {
+            foreach (var row in rows)
+            {
+                var error = _manager.MoveTask(row.Id, folder.Path);
+                if (error is null)
+                {
+                    moved++;
+                }
+                else
+                {
+                    errors.Add($"{row.FileName}: {error}");
+                }
+            }
+        });
+
+        CommandHint.Text = errors.Count == 0
+            ? L10n.T("已移动 {0} 个任务到 {1}", moved, folder.Path)
+            : L10n.T("已移动 {0} 个，{1} 个失败", moved, errors.Count) + " · " + errors[0];
+        UpdateDetail();
+        UpdateCommandState();
+    }
+
+    /// <summary>A16：重命名单个任务的目标文件（同名已存在时由 Core 拒绝）。</summary>
+    private async void RenameSelected()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var row = _selected;
+        if (row is null)
+        {
+            CommandHint.Text = L10n.T("请先选择一个任务");
+            return;
+        }
+
+        var box = new TextBox { Text = row.FileName };
+        var dialog = new ContentDialog
+        {
+            Title = L10n.T("重命名"),
+            Content = box,
+            PrimaryButtonText = L10n.T("应用"),
+            CloseButtonText = L10n.T("取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var newName = box.Text.Trim();
+        if (newName.Length == 0 || string.Equals(newName, row.FileName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var error = await System.Threading.Tasks.Task.Run(() => _manager.RenameTask(row.Id, newName));
+        if (error is not null)
+        {
+            CommandHint.Text = error;
+            return;
+        }
+
+        CommandHint.Text = L10n.T("已重命名为：{0}", newName);
+        UpdateDetail();
+    }
+
+    /// <summary>A17：删除所有「已完成但文件已不在盘上」的任务。</summary>
+    private void RemoveMissing()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var ids = _allRows.Where(row => row.IsMissing).Select(row => row.Id).ToList();
+        if (ids.Count == 0)
+        {
+            CommandHint.Text = L10n.T("没有文件丢失的任务");
+            return;
+        }
+
+        foreach (var id in ids)
+        {
+            _manager.Remove(id);
+        }
+
+        CommandHint.Text = L10n.T("已删除 {0} 个文件丢失的任务", ids.Count);
+    }
     private void Resume_Click(object sender, RoutedEventArgs e) => ResumeSelected();
     private void Stop_Click(object sender, RoutedEventArgs e) => StopSelected();
     private void Remove_Click(object sender, RoutedEventArgs e) => RemoveSelected();

@@ -43,6 +43,7 @@ public sealed class TaskRecord
     [JsonPropertyName("retryCount")] public int RetryCount { get; set; }
     [JsonPropertyName("proxy")] public string? Proxy { get; set; }
     [JsonPropertyName("ytDlpOptions")] public string? YtDlpOptions { get; set; }
+    [JsonPropertyName("postData")] public string? PostData { get; set; }
     [JsonPropertyName("torrentFile")] public string? TorrentFile { get; set; }
     [JsonPropertyName("metalinkFile")] public string? MetalinkFile { get; set; }
 
@@ -108,6 +109,7 @@ public sealed class TaskRecord
             RetryCount = task.RetryCount,
             Proxy = task.Proxy,
             YtDlpOptions = task.YtDlpOptions,
+            PostData = task.PostData,
             TorrentFile = task.TorrentFile,
             MetalinkFile = task.MetalinkFile
         };
@@ -147,6 +149,7 @@ public sealed class TaskRecord
             RetryCount = RetryCount,
             Proxy = Proxy,
             YtDlpOptions = YtDlpOptions,
+            PostData = PostData,
             TorrentFile = TorrentFile,
             MetalinkFile = MetalinkFile
         };

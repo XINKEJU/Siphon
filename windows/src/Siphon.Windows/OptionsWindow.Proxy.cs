@@ -723,6 +723,192 @@ public sealed partial class OptionsWindow : Window{
             healthRow,
             healthSummary,
             healthPanel));
+
+        // ---------------- E23：站点规则 ----------------
+        var siteRulePanel = new StackPanel { Spacing = 4 };
+        var ruleSite = new TextBox { Width = 150, Height = 30, PlaceholderText = L10n.T("站点后缀，如 github.com") };
+        var ruleUa = new TextBox { Width = 180, Height = 30, PlaceholderText = L10n.T("User-Agent（可空）") };
+        var ruleHeaders = new TextBox { Width = 200, Height = 30, PlaceholderText = L10n.T("请求头，K: V; K: V") };
+        var ruleProxy = new TextBox { Width = 140, Height = 30, PlaceholderText = L10n.T("代理（可空，跟随全局）") };
+
+        static Dictionary<string, string> ParseHeaderList(string text) =>
+            text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => (part.IndexOf(':') is > 0 and var at
+                    ? (part[..at].Trim(), part[(at + 1)..].Trim())
+                    : (part.Trim(), "")))
+                .Where(pair => pair.Item1.Length > 0)
+                .ToDictionary(pair => pair.Item1, pair => pair.Item2, StringComparer.OrdinalIgnoreCase);
+
+        void RebuildSiteRules()
+        {
+            siteRulePanel.Children.Clear();
+            if (config.SiteRules.Count == 0)
+            {
+                siteRulePanel.Children.Add(InfoLine(L10n.T("还没有站点规则。")));
+                return;
+            }
+
+            for (var index = 0; index < config.SiteRules.Count; index++)
+            {
+                var rule = config.SiteRules[index];
+                var ruleIndex = index;
+                var siteBox = new TextBox { Text = rule.Site, Width = 150, Height = 30 };
+                var uaBox = new TextBox { Text = rule.UserAgent, Width = 180, Height = 30 };
+                var headerBox = new TextBox
+                {
+                    Text = string.Join("; ", rule.Headers.Select(kv => $"{kv.Key}: {kv.Value}")),
+                    Width = 200,
+                    Height = 30
+                };
+                var proxyBox = new TextBox { Text = rule.Proxy, Width = 140, Height = 30 };
+
+                void SaveRule()
+                {
+                    rule.Site = siteBox.Text.Trim();
+                    rule.UserAgent = uaBox.Text.Trim();
+                    rule.Headers = ParseHeaderList(headerBox.Text);
+                    rule.Proxy = proxyBox.Text.Trim();
+                    SaveConfig();
+                }
+
+                siteBox.LostFocus += (_, _) => SaveRule();
+                uaBox.LostFocus += (_, _) => SaveRule();
+                headerBox.LostFocus += (_, _) => SaveRule();
+                proxyBox.LostFocus += (_, _) => SaveRule();
+
+                var del = new Button { Content = L10n.T("删除") };
+                del.Click += (_, _) =>
+                {
+                    config.SiteRules.RemoveAt(ruleIndex);
+                    SaveConfig();
+                    RebuildSiteRules();
+                };
+
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                line.Children.Add(siteBox);
+                line.Children.Add(uaBox);
+                line.Children.Add(headerBox);
+                line.Children.Add(proxyBox);
+                line.Children.Add(del);
+                siteRulePanel.Children.Add(line);
+            }
+        }
+
+        var addSiteRule = new Button
+        {
+            Content = L10n.T("添加规则"),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        addSiteRule.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(ruleSite.Text.Trim()))
+            {
+                StatusText.Text = L10n.T("添加失败：需要站点后缀");
+                return;
+            }
+
+            config.SiteRules.Add(new SiteRule
+            {
+                Site = ruleSite.Text.Trim(),
+                UserAgent = ruleUa.Text.Trim(),
+                Headers = ParseHeaderList(ruleHeaders.Text),
+                Proxy = ruleProxy.Text.Trim()
+            });
+            SaveConfig();
+            RebuildSiteRules();
+            ruleSite.Text = "";
+            ruleUa.Text = "";
+            ruleHeaders.Text = "";
+            ruleProxy.Text = "";
+            StatusText.Text = L10n.T("站点规则已保存；之后添加的任务会自动套用。");
+        };
+
+        RebuildSiteRules();
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("站点规则（E23）：命中的站点按规则补 User-Agent / 请求头 / 代理；任务自己的值优先。")),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { ruleSite, ruleUa, ruleHeaders, ruleProxy, addSiteRule }
+            },
+            siteRulePanel));
+
+        // ---------------- E22：站点自有证书 ----------------
+        var certPanel = new StackPanel { Spacing = 4 };
+        var certHost = new TextBox { Width = 200, Height = 30, PlaceholderText = L10n.T("站点，如 nas.corp.local") };
+        var certThumb = new TextBox { Width = 340, Height = 30, PlaceholderText = L10n.T("SHA-256 指纹（留空=信任该站任意证书）") };
+
+        void RebuildCerts()
+        {
+            certPanel.Children.Clear();
+            if (config.SiteTrustedCertificates.Count == 0)
+            {
+                certPanel.Children.Add(InfoLine(L10n.T("还没有受信任的站点证书。")));
+                return;
+            }
+
+            foreach (var host in config.SiteTrustedCertificates.Keys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToList())
+            {
+                var thumbBox = new TextBox
+                {
+                    Text = config.SiteTrustedCertificates[host],
+                    Width = 360,
+                    Height = 30
+                };
+                var hostLabel = new TextBlock { Text = host, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+                thumbBox.LostFocus += (_, _) =>
+                {
+                    config.SiteTrustedCertificates[host] = thumbBox.Text.Trim();
+                    SaveConfig();
+                };
+                var del = new Button { Content = L10n.T("删除") };
+                del.Click += (_, _) =>
+                {
+                    config.SiteTrustedCertificates.Remove(host);
+                    SaveConfig();
+                    RebuildCerts();
+                };
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                line.Children.Add(hostLabel);
+                line.Children.Add(thumbBox);
+                line.Children.Add(del);
+                certPanel.Children.Add(line);
+            }
+        }
+
+        var addCert = new Button
+        {
+            Content = L10n.T("信任站点"),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        addCert.Click += (_, _) =>
+        {
+            var host = certHost.Text.Trim().TrimEnd('.').ToLowerInvariant();
+            if (host.Length == 0)
+            {
+                StatusText.Text = L10n.T("添加失败：需要站点域名");
+                return;
+            }
+
+            config.SiteTrustedCertificates[host] = certThumb.Text.Trim();
+            SaveConfig();
+            RebuildCerts();
+            certHost.Text = "";
+            certThumb.Text = "";
+            StatusText.Text = L10n.T("已信任站点证书：{0}（之后添加的 http(s) 任务即生效）", host);
+        };
+
+        RebuildCerts();
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("站点自有证书（E22）：自签 / 私有 CA 的站点记入这里，原生 HTTP 引擎对命中站点放行 TLS 校验。")),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { certHost, certThumb, addCert }
+            },
+            certPanel));
     }
 
     // ------------------------------------------------------------------

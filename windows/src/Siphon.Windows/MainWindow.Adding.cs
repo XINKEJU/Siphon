@@ -462,6 +462,19 @@ public sealed partial class MainWindow : Window{
                         AddMetalinkFromPath(file.Path);
                         acted = true;
                     }
+                    else if (extension is ".ef2" or ".txt" or ".htm" or ".html" or ".csv")
+                    {
+                        // E24：地址列表文件（IDM .ef2 块或每行一个地址的文本）拖入即导入。
+                        try
+                        {
+                            var text = File.ReadAllText(file.Path);
+                            acted = AddLinksFromText(text, L10n.T("已从 {0} 导入", file.Name));
+                        }
+                        catch (Exception ex)
+                        {
+                            CommandHint.Text = L10n.T("列表文件读取失败：{0}", ex.Message);
+                        }
+                    }
                     else
                     {
                         CommandHint.Text = L10n.T("拖入的文件不是 .torrent / .metalink：{0}", file.Name);

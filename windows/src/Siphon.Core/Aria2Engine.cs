@@ -302,6 +302,22 @@ public sealed class Aria2Engine : IDownloadEngine
             options["stream-piece-selector"] = "inorder";
         }
 
+        // H9：公共 tracker 注入（默认列表 + 用户补充），BT / 磁力任务生效。
+        if (task.Protocol is "torrent" or "bittorrent" or "magnet")
+        {
+            var trackers = PublicTrackers.BtTrackerValue();
+            if (!string.IsNullOrWhiteSpace(trackers))
+            {
+                options["bt-tracker"] = trackers;
+            }
+
+            // H18：磁力任务把 aria2 解析出的元数据存成 .torrent，供「保存 .torrent…」导出。
+            if (task.Protocol == "magnet")
+            {
+                options["bt-save-metadata"] = "true";
+            }
+        }
+
         // D7：来源主机在站点登录表里时，给 aria2 任务带上 HTTP Basic 认证。
         if (Uri.TryCreate(task.Source, UriKind.Absolute, out var siteUri) &&
             SiteLogins.Find(siteUri.Host) is { } login)

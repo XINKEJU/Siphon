@@ -21,6 +21,8 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             SiphonLog.Exception(L10n.T("UI 线程未处理异常"), e.Exception);
+            // O11：崩溃报告 + 模块索引落 logs/crash/（UI 线程异常也记录，便于回溯）。
+            CrashReporter.WriteReport(L10n.T("UI 线程未处理异常"), e.Exception);
             e.Handled = true;
         };
 
@@ -29,6 +31,8 @@ public partial class App : Application
             if (e.ExceptionObject is Exception exception)
             {
                 SiphonLog.Exception(L10n.T("AppDomain 未处理异常"), exception);
+                // O11：崩溃报告 + 模块索引。
+                CrashReporter.WriteReport(L10n.T("AppDomain 未处理异常"), exception);
             }
             else
             {

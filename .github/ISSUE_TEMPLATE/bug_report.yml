@@ -1,78 +1,35 @@
-name: "Bug 反馈"
-description: "下载失败、崩溃、行为异常等问题"
+name: 缺陷反馈
+description: 报告一个可复现的功能问题
 labels: ["bug"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        感谢反馈。提交前请先搜索是否已有同类问题。
-        崩溃问题请附 `%LOCALAPPDATA%\Siphon\logs\` 下最新的 `.dmp`（minidump）与 `siphon.log`。
   - type: input
     id: version
     attributes:
-      label: "Siphon 版本"
-      description: "主窗口右上角「关于」或 `siphon --version` 输出"
-      placeholder: "0.6.4 (build 12)"
-    validations:
-      required: true
-  - type: dropdown
-    id: area
-    attributes:
-      label: "问题域"
-      options:
-        - "下载（HTTP/HTTPS）"
-        - "下载（FTP/FTPS）"
-        - "BT / 磁力 / 种子"
-        - "yt-dlp 视频 / 播放列表 / 直播"
-        - "gallery-dl 图库"
-        - "浏览器扩展 / 接管"
-        - "Debrid 解锁"
-        - "队列 / 调度器 / 计划"
-        - "代理 / PAC / DoH / 绑定"
-        - "UI / 主题 / 语言"
-        - "崩溃 / 卡死 / 无响应"
-        - "其它"
+      label: Siphon 版本
+      placeholder: 例如 0.6.4
     validations:
       required: true
   - type: textarea
-    id: repro
+    id: steps
     attributes:
-      label: "复现步骤"
-      placeholder: |
-        1. 添加任务 …
-        2. …
+      label: 复现步骤
+      placeholder: 1. ... 2. ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: "期望行为与实际行为"
+      label: 期望行为
     validations:
       required: true
-  - type: dropdown
-    id: engine
+  - type: textarea
+    id: actual
     attributes:
-      label: "任务引擎（如已知）"
-      options:
-        - "aria2"
-        - "native（分段/单流）"
-        - "yt-dlp"
-        - "gallery-dl"
-        - "7z / 解压"
-        - "不确定"
+      label: 实际行为
     validations:
-      required: false
+      required: true
   - type: textarea
     id: logs
     attributes:
-      label: "日志 / minidump / 截图"
-      description: "日志在 `%LOCALAPPDATA%\Siphon\logs\siphon.log`；崩溃 dump 同目录 `.dmp`。粘贴关键片段即可，长文件请用附件。"
-    validations:
-      required: false
-  - type: input
-    id: url
-    attributes:
-      label: "相关 URL（可脱敏）"
-      description: "不要粘贴带签名/令牌的完整链接；可用 `…` 截断查询串"
-    validations:
-      required: false
+      label: 日志摘录（%LOCALAPPDATA%\Siphon\logs\siphon.log）
+      render: shell

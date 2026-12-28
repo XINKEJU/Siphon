@@ -95,6 +95,17 @@ public sealed class DownloadTask
     /// <summary>浏览器扩展附加的 Cookie / Referer / User-Agent 等请求头。</summary>
     public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// K11：表单重放（POST）。浏览器扩展接管表单提交产生的下载时带上表单体，
+    /// 原生 HTTP 引擎用 POST + application/x-www-form-urlencoded 重放请求取文件；
+    /// 空 = 普通 GET。仅原生引擎支持（aria2/curl 不重放表单）。
+    /// </summary>
+    public string? PostData { get; set; }
+
+    /// <summary>H19：最近一次有实际字节推进的时刻（运行期字段，不落盘）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset LastProgressAt { get; set; } = DateTimeOffset.Now;
+
     /// <summary>本地 .torrent 文件路径（添加种子时落盘，重启后 aria2 仍可读取）。</summary>
     public string? TorrentFile { get; set; }
 
@@ -170,7 +181,8 @@ public sealed class DownloadTask
         RetryCount = RetryCount,
         Proxy = Proxy,
         YtDlpOptions = YtDlpOptions,
-        Mirrors = new List<string>(Mirrors)
+        Mirrors = new List<string>(Mirrors),
+        PostData = PostData
     };
 }
 
@@ -198,6 +210,9 @@ public sealed class AddOptions
 
     /// <summary>G2/G4：视频扩展选项 JSON（yt-dlp 引擎消费）；为空表示默认参数。</summary>
     public string? YtDlpOptions { get; set; }
+
+    /// <summary>K11：表单重放（POST）体；空 = GET。见 <see cref="DownloadTask.PostData"/>。</summary>
+    public string? PostData { get; set; }
 }
 
 /// <summary>全局配置，持久化到 %LOCALAPPDATA%\Siphon\config.json。</summary>
@@ -430,6 +445,18 @@ public sealed class SiphonConfig
     /// <summary>A4：自定义分类（名称 → 扩展名列表，如 "设计" → [".psd", ".ai"]）。</summary>
     public Dictionary<string, List<string>> CustomCategories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// C6：自定义分类的站点限定（名称 → 域名后缀列表，如 "软件" → ["github.com"]）。
+    /// 非空时任务来源主机需命中其一才归入该分类；空列表表示不限定站点。
+    /// </summary>
+    public Dictionary<string, List<string>> CustomCategorySites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>E23：站点规则（站点后缀 → UA / 请求头 / 代理），任务添加时套用。</summary>
+    public List<SiteRule> SiteRules { get; set; } = new();
+
+    /// <summary>E22：站点自有证书信任表（host → SHA-256 指纹，留空信任该站任意证书）。</summary>
+    public Dictionary<string, string> SiteTrustedCertificates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>C2：每个分类独立的保存目录（分类名称 → 绝对路径）；空表示跟随全局下载目录。</summary>
     public Dictionary<string, string> CategoryDirectories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -551,6 +578,15 @@ public sealed class SiphonConfig
     public bool BtDhtEnabled { get; set; } = true;
     public bool BtLsdEnabled { get; set; } = true;
     public bool BtPexEnabled { get; set; } = true;
+
+    /// <summary>H9：公共 tracker 注入开关（默认开，对齐 MDM）。</summary>
+    public bool PublicTrackersEnabled { get; set; } = true;
+
+    /// <summary>H9：用户补充的 tracker 列表（逗号 / 换行 / 分号分隔），追加在默认列表之后。</summary>
+    public string PublicTrackersCustom { get; set; } = "";
+
+    /// <summary>H15：监视文件夹列表；目录里出现新的 .torrent 自动入队。</summary>
+    public List<string> WatchDirectories { get; set; } = new();
 
     /// <summary>E16：新建任务默认使用系统默认浏览器的 User-Agent（探测失败回退 Siphon UA）。</summary>
     public bool DefaultBrowserUserAgent { get; set; }

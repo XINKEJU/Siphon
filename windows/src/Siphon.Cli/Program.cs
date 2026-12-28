@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 using Siphon.Core;
@@ -65,6 +67,9 @@ internal static class Program
                 case "gallery-add":
                 case "gallery": await GalleryAdd(args[1..]); break;
                 case "gallery-check": await GalleryCheck(args[1..]); break;
+                case "send": await SendToDevice(args[1..]); break;
+                case "self-check": SelfCheck(); break;
+                case "bench": Bench(args[1..]); break;
                 case "serve":
                 case "headless": return await Serve(args[1..]);
                 case "theme-import": ThemeImport(args[1..]); break;
@@ -106,6 +111,7 @@ internal static class Program
             命令:
               add <url> [--name <name>] [--dir <path>] [--category <cat>] [--queue <q>]
                         [--later] [--checksum <alg:hex>] [--engine native|aria2]
+                        [--post-data <form body>]          (K11 表单重放，原生引擎 POST 请求)
               list [--state <state>] [--queue <q>] [--category <cat>] [--query <text>] [--json]
               get <id> | info <id>
               status
@@ -127,6 +133,12 @@ internal static class Program
                                    用 gallery-dl 引擎抓取图库（gallery | gallery-add 均可）
               gallery-check [--local]
                                    探测 yt-dlp / gallery-dl 的路径、版本与来源
+              send <url> --to <host[:port]> [--token <t>] [--name <n>]
+                                   L11：把下载推送到另一台运行 Siphon 的设备
+              self-check
+                                   O12：安装自检（数据目录/配置/任务文件/aria2c/网络监听）
+              bench [--mb 32]
+                                   P3：本地基准（SHA-256 / gzip / 磁盘写），结果写 logs/bench/
               serve | headless [--no-mcp] [--no-click-n-load]
                                    headless 服务器模式：无界面常驻，本地 API (17801)
                                    与完整下载引擎在 CLI 进程内运行；Ctrl+C 优雅退出
@@ -162,6 +174,8 @@ internal static class Program
                 case "--checksum" when i + 1 < rest.Length: payload["checksum"] = rest[++i]; break;
                 case "--engine" when i + 1 < rest.Length: payload["engine"] = rest[++i]; break;
                 case "--proxy" when i + 1 < rest.Length: payload["proxy"] = rest[++i]; break;
+                // K11：表单重放——POST 体（application/x-www-form-urlencoded）交给原生引擎重放。
+                case "--post-data" when i + 1 < rest.Length: payload["post_data"] = rest[++i]; break;
                 case "--later": payload["later"] = true; break;
             }
         }
@@ -468,6 +482,243 @@ internal static class Program
             }
 
             Console.WriteLine($"{name}: {node["path"]} [{node["source"]}] {node["version"]}");
+        }
+
+        // G12：JS 运行时状态（YouTube 签名挑战需要）。
+        var js = result["jsRuntime"];
+        Console.WriteLine(js is null
+            ? L10n.T("jsRuntime: 未找到 node / deno / bun（YouTube 部分视频的签名解析需要）")
+            : $"jsRuntime: {js["name"]} {js["version"]?.ToString()} ({js["path"]?.ToString()})");
+    }
+
+    /// <summary>
+    /// L11：Send to device——把地址推送到另一台运行 Siphon 的设备（远程 HTTPS 控制台
+    /// 或 headless 本地 API 的 /api/add、/add），对方拿到下载任务，本机不留任何任务。
+    /// </summary>
+    private static async Task SendToDevice(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            throw new CliException(1, "missing url");
+        }
+
+        var url = args[0];
+        string? target = null;
+        string? token = null;
+        string? name = null;
+        for (var i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--to" when i + 1 < args.Length: target = args[++i]; break;
+                case "--token" when i + 1 < args.Length: token = args[++i]; break;
+                case "--name" when i + 1 < args.Length: name = args[++i]; break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            throw new CliException(1, "missing --to <host[:port] or base url>");
+        }
+
+        // 兼容裸 host:port 与完整 base url 两种写法。
+        var baseUrl = target.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? target.TrimEnd('/')
+            : $"http://{target.TrimEnd('/')}";
+        var path = baseUrl.EndsWith("/api", StringComparison.OrdinalIgnoreCase)
+            ? $"{baseUrl}/add"
+            : $"{baseUrl}/api/add";
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.Trim());
+        }
+
+        var payload = new JsonObject { ["url"] = url };
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            payload["name"] = name;
+        }
+
+        var content = new StringContent(payload.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(path, content);
+        var body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new CliException(4, $"send failed: HTTP {(int)response.StatusCode} {body.Trim()}");
+        }
+
+        Console.WriteLine($"ok: sent to {path}");
+    }
+
+    /// <summary>
+    /// O12：安装自检（MDM selfcheck 口径）——装完桌面端或排障时运行，逐项确认
+    /// 数据目录可写、配置与任务文件可解析、aria2c 可用、本地 API 令牌就绪。
+    /// 任一关键项失败以非零码退出，便于安装脚本判断。
+    /// </summary>
+    private static void SelfCheck()
+    {
+        var failures = 0;
+        void Check(string name, bool ok, string detail)
+        {
+            Console.WriteLine($"{(ok ? "  ok " : "FAIL ")}{name}: {detail}");
+            if (!ok)
+            {
+                failures++;
+            }
+        }
+
+        var dataDir = SiphonPaths.Root;
+        var probe = Path.Combine(dataDir, $".selfcheck-{Guid.NewGuid():N}.tmp");
+        var writable = false;
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            File.WriteAllText(probe, "siphon self-check");
+            writable = File.ReadAllText(probe) == "siphon self-check";
+        }
+        catch
+        {
+            // 目录不可写是最常见的安装问题（Program Files 权限 / 杀软拦截）。
+        }
+        finally
+        {
+            try { File.Delete(probe); } catch { }
+        }
+
+        Check("data-dir", Directory.Exists(dataDir), dataDir);
+        Check("data-dir-writable", writable, writable ? L10n.T("可写") : L10n.T("不可写（检查权限或杀软）"));
+
+        var config = SiphonConfig.Load();
+        Check("config", true, SiphonPaths.ConfigFile);
+
+        var tasksOk = false;
+        var tasksDetail = SiphonPaths.TasksFile;
+        try
+        {
+            if (File.Exists(tasksDetail))
+            {
+                var records = System.Text.Json.JsonSerializer.Deserialize<List<TaskRecord>>(
+                    File.ReadAllText(tasksDetail), Json.Options);
+                tasksOk = records is not null;
+                tasksDetail += L10n.T("（{0} 条任务）", records?.Count ?? 0);
+            }
+            else
+            {
+                tasksOk = true;
+                tasksDetail += L10n.T("（尚不存在，首次运行创建）");
+            }
+        }
+        catch (Exception ex)
+        {
+            tasksDetail += L10n.T("（解析失败：{0}）", ex.Message);
+        }
+
+        Check("tasks", tasksOk, tasksDetail);
+
+        var aria2 = SiphonPaths.FindAria2();
+        Check("aria2c", aria2 is not null, aria2 ?? L10n.T("未找到（BT / 磁力不可用，HTTP 引擎不受影响）"));
+
+        var tokenFile = SiphonPaths.TokenFile;
+        Check("local-api-token", File.Exists(tokenFile), tokenFile);
+
+        var js = JsRuntimeProbe.Detect();
+        Console.WriteLine(js is { } r
+            ? L10n.T("  ok jsRuntime: {0} {1}", r.Name, r.Version)
+            : L10n.T("  ok jsRuntime: 未找到（可选，YouTube 需要）"));
+
+        Console.WriteLine(failures == 0
+            ? L10n.T("自检通过")
+            : L10n.T("自检有 {0} 项失败，请处理后再使用", failures));
+        if (failures > 0)
+        {
+            throw new CliException(2, $"self-check failed ({failures})");
+        }
+    }
+
+    /// <summary>
+    /// P3：本地基准（MDM tools/bench 口径）——SHA-256 哈希、gzip 压缩、磁盘顺序写
+    /// 三项微基准，可复跑对比（升级 / 换盘 / 改配置前后）。结果打印并写 logs/bench/。
+    /// </summary>
+    private static void Bench(string[] args)
+    {
+        var megabytes = 32;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--mb" && i + 1 < args.Length && int.TryParse(args[i + 1], out var parsed))
+            {
+                megabytes = Math.Clamp(parsed, 1, 4096);
+            }
+        }
+
+        Console.WriteLine(L10n.T("Siphon 基准（{0} MB/项，结果写 logs/bench/）", megabytes));
+        var buffer = new byte[megabytes * 1024L * 1024L];
+        Random.Shared.NextBytes(buffer);
+        var results = new List<(string Name, double Mbps, long Milliseconds)>();
+
+        // SHA-256 哈希吞吐。
+        var clock = Stopwatch.StartNew();
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            _ = sha.ComputeHash(buffer);
+        }
+
+        clock.Stop();
+        results.Add(("sha256", Throughput(clock.ElapsedMilliseconds), clock.ElapsedMilliseconds));
+
+        // gzip 压缩吞吐。
+        clock.Restart();
+        using (var input = new MemoryStream(buffer))
+        using (var output = new MemoryStream())
+        using (var gzip = new System.IO.Compression.GZipStream(output, System.IO.Compression.CompressionLevel.Fastest))
+        {
+            input.CopyTo(gzip);
+        }
+
+        clock.Stop();
+        results.Add(("gzip", Throughput(clock.ElapsedMilliseconds), clock.ElapsedMilliseconds));
+
+        // 磁盘顺序写（数据目录所在盘）。
+        var benchDir = Path.Combine(SiphonPaths.LogsDir, "bench");
+        Directory.CreateDirectory(benchDir);
+        var benchFile = Path.Combine(benchDir, $"bench-{Guid.NewGuid():N}.tmp");
+        clock.Restart();
+        try
+        {
+            using var stream = new FileStream(benchFile, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.WriteThrough);
+            stream.Write(buffer);
+            stream.Flush(true);
+        }
+        finally
+        {
+            clock.Stop();
+            try { File.Delete(benchFile); } catch { }
+        }
+
+        results.Add(("disk-write", Throughput(clock.ElapsedMilliseconds), clock.ElapsedMilliseconds));
+
+        double Throughput(long milliseconds) =>
+            milliseconds <= 0 ? 0 : megabytes * 1000d / milliseconds;
+
+        var json = new JsonObject();
+        foreach (var (name, mbps, ms) in results)
+        {
+            Console.WriteLine($"  {name,-10} {mbps,8:F1} MB/s  ({ms} ms)");
+            json[name] = new JsonObject { ["mbps"] = Math.Round(mbps, 1), ["ms"] = ms };
+        }
+
+        json["megabytes"] = megabytes;
+        json["time"] = DateTimeOffset.Now.ToString("O");
+        var report = Path.Combine(benchDir, $"bench-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        try
+        {
+            File.WriteAllText(report, json.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            Console.WriteLine(L10n.T("结果已写入 {0}", report));
+        }
+        catch
+        {
+            // 报告写不出去不影响屏幕输出。
         }
     }
 

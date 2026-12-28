@@ -23,6 +23,8 @@ public sealed partial class DownloadManager : IAsyncDisposable
     private readonly Aria2Bootstrap _aria2Bootstrap;
     private readonly Aria2Engine _aria2;
     private readonly EngineRouter _router;
+    /// <summary>H15：监视文件夹（延迟创建；无目录时为 null）。</summary>
+    private TorrentFolderWatcher? _torrentWatcher;
     private readonly Timer _ticker;
     private readonly Timer _automationTimer;
     private readonly WebhookNotifier _webhook = new();
@@ -71,6 +73,14 @@ public sealed partial class DownloadManager : IAsyncDisposable
         OutboundBinding.Apply(Config);
         // G07：自定义 DNS 快照也要在启动时生效；CLI 进程同样走这里。
         DnsRouting.Apply(Config);
+        // E22：站点自有证书信任表快照。
+        SiteTrust.Apply(Config);
+        // H9：公共 tracker 快照；H15：监视文件夹（新增 .torrent 自动入队）。
+        PublicTrackers.Apply(Config);
+        if (Config.WatchDirectories.Count > 0)
+        {
+            _torrentWatcher = new TorrentFolderWatcher(this, () => Config.WatchDirectories);
+        }
         _store = store ?? new TaskStore();
         _native = new NativeHttpEngine();
         _streaming = new StreamingEngine();
@@ -188,9 +198,19 @@ public sealed partial class DownloadManager : IAsyncDisposable
             _dirty = true;
         }
     }
+    /// <summary>
+    /// H19：BT/磁力任务超过 5 分钟没有任何字节推进（无 peer 或 peer 不发数据）时
+    /// 不再占用全局与队列的并发名额（MDM queue.rs STALL_AFTER 口径）——
+    /// 任务继续在后台找 peer，下一个下载同时开始。
+    /// </summary>
+    private static bool StalledForQueue(DownloadTask task) =>
+        task.State == DownloadState.Downloading &&
+        task.Protocol is "torrent" or "bittorrent" or "magnet" &&
+        task.Speed <= 0 &&
+        DateTimeOffset.Now - task.LastProgressAt > TimeSpan.FromMinutes(5);
+
     private void Schedule()
-    {
-        List<DownloadTask> toStart = new();
+    {        List<DownloadTask> toStart = new();
         lock (_gate)
         {
             if (!Config.QueueRunning)
@@ -204,7 +224,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 return;
             }
 
-            var runningCount = _running.Count;
+            var runningCount = _running.Keys
+                .Select(id => _tasks.TryGetValue(id, out var runningTask) ? runningTask : null)
+                .OfType<DownloadTask>()
+                .Count(t => !StalledForQueue(t));
             var capacity = Config.GlobalConcurrent - runningCount;
             if (capacity <= 0)
             {
@@ -231,6 +254,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 var runningInQueue = _running.Keys
                     .Select(id => _tasks.TryGetValue(id, out var t) ? t : null)
                     .OfType<DownloadTask>()
+                    .Where(t => !StalledForQueue(t))
                     .Count(t => string.IsNullOrWhiteSpace(t.Queue) ? "默认" == group.Key : t.Queue == group.Key);
 
                 Config.QueuePolicies.TryGetValue(group.Key, out var policy);
@@ -279,6 +303,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 current.State = DownloadState.Downloading;
                 current.WasActive = true;
                 current.LastAttemptAt = DateTimeOffset.Now;
+                current.LastProgressAt = DateTimeOffset.Now;
                 current.Error = null;
                 current.Speed = 0;
                 current.SpeedLimitBytes = _effectiveLimitBytes;

@@ -1,0 +1,42 @@
+name: 崩溃报告
+description: Siphon 退出/崩溃时提交此模板（minidump 与报告在本地 logs/crash/）
+labels: ["crash"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。崩溃发生时 Siphon 会在 `%LOCALAPPDATA%\Siphon\logs\crash\` 写出
+        `crash-*.json`（原因/栈）与 `crash-*.modules.txt`（模块索引），并可能生成 minidump（`logs/`）。
+        请把这些文件的关键内容贴在下方（可脱敏路径）。
+  - type: input
+    id: version
+    attributes:
+      label: Siphon 版本
+      placeholder: 例如 0.6.4
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本
+      placeholder: 例如 Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 1. ... 2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: 崩溃报告摘要（logs/crash/crash-*.json）
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息

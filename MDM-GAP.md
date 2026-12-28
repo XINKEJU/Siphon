@@ -1,6 +1,7 @@
 # Siphon × Mister Download Manager 差距清单与重写里程碑
 
 > 基准：MDM `0.5.2`（Rust/egui，27.5 万行，16 crate，GPL-3.0）· Siphon 当前 `main`（Swift/SwiftUI，46,023 行 Swift + 5,989 行测试，MIT）
+> **2026-12-29**：Windows 版对 MDM 0.6.1 的逐行核对见 [windows/MDM-GAP-VERIFIED.md](windows/MDM-GAP-VERIFIED.md)，该轮两轮回填后 Windows 缺失项已清零；本文按 0.5.2 建立、以 macOS 为主，行状态不再随 Windows 批次更新。
 > 口径：只列**可验证的事实**；「MDM」列均指 `../misterdownloadmanager-main/` 下的代码/文档；「Siphon」列均指本仓库。
 > 图例：✅ 已对齐 · ⚠️ 有实现但不达标/半成品 · ❌ 缺失 · — 平台不适用或建议不做
 > 优先级：**P0** 不补齐就不算「遵照 MDM」的核心 · **P1** 高频体验 · **P2** 长尾/生态

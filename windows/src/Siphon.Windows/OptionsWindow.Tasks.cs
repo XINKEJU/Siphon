@@ -281,9 +281,12 @@ public sealed partial class OptionsWindow : Window{
                 .OrderBy(key => key, StringComparer.CurrentCulture))
             {
                 var extensions = string.Join(", ", _manager.Config.CustomCategories[name]);
+                _manager.Config.CustomCategorySites.TryGetValue(name, out var savedSites);
+                var sites = string.Join(", ", savedSites ?? new List<string>());
                 var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -301,7 +304,8 @@ public sealed partial class OptionsWindow : Window{
                 {
                     Text = _manager.Config.CategoryDirectories.TryGetValue(name, out var saved) ? saved : "",
                     PlaceholderText = L10n.T("分类独立保存目录（留空跟随全局）"),
-                    Height = 30
+                    Height = 30,
+                    Width = 230
                 };
                 dirBox.LostFocus += (_, _) =>
                 {
@@ -309,6 +313,30 @@ public sealed partial class OptionsWindow : Window{
                 };
                 Grid.SetColumn(dirBox, 1);
                 row.Children.Add(dirBox);
+
+                // C6：分类限定站点（域名后缀逗号分隔；留空表示来源不限）。
+                var sitesBox = new TextBox
+                {
+                    Text = sites,
+                    PlaceholderText = L10n.T("限定站点，逗号分隔（留空不限）"),
+                    Height = 30,
+                    Width = 190
+                };
+                Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(sitesBox,
+                    L10n.T("来源主机需命中域名后缀之一（github.com 含其子域）；magnet/本地文件不算命中。"));
+                sitesBox.LostFocus += (_, _) =>
+                {
+                    var list = sitesBox.Text
+                        .Split(',', '，', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(site => site.Trim().TrimStart('.'))
+                        .Where(site => site.Length > 0)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    _manager.Config.CustomCategorySites[name] = list;
+                    SaveConfig();
+                };
+                Grid.SetColumn(sitesBox, 2);
+                row.Children.Add(sitesBox);
 
                 var browse = new Button { Content = L10n.T("浏览…") };
                 browse.Click += async (_, _) =>
@@ -324,7 +352,7 @@ public sealed partial class OptionsWindow : Window{
                         _manager.SetCategoryDirectory(name, folder.Path);
                     }
                 };
-                Grid.SetColumn(browse, 2);
+                Grid.SetColumn(browse, 3);
                 row.Children.Add(browse);
 
                 var delete = new Button { Content = L10n.T("删除") };
@@ -334,11 +362,12 @@ public sealed partial class OptionsWindow : Window{
                     var migrated = _manager.MigrateCategory(name);
                     _manager.Config.CustomCategories.Remove(name);
                     _manager.Config.CategoryDirectories.Remove(name);
+                    _manager.Config.CustomCategorySites.Remove(name);
                     SaveConfig();
                     RebuildList();
                     StatusText.Text = L10n.T("已删除自定义分类：{0}（{1} 个任务已迁回通用分类）", name, migrated);
                 };
-                Grid.SetColumn(delete, 3);
+                Grid.SetColumn(delete, 4);
                 row.Children.Add(delete);
                 listPanel.Children.Add(row);
             }

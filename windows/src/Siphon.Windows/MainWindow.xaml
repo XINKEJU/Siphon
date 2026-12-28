@@ -143,6 +143,14 @@
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="校验文件哈希…" Click="Verify_Click" />
+                    <MenuFlyoutItem Text="移动…" Click="MoveMenu_Click">
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="M" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="重命名…" Click="RenameMenu_Click" />
+                    <MenuFlyoutItem Text="刷新下载地址" Click="RefreshAddressMenu_Click" />
+                    <MenuFlyoutItem Text="保存 .torrent…" Click="SaveTorrentMenu_Click" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="从列表移除" Click="Remove_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
@@ -159,6 +167,7 @@
                             <KeyboardAccelerator Modifiers="Control,Shift" Key="Delete" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="删除丢失任务" Click="RemoveMissingMenu_Click" />
                 </MenuBarItem>
 
                 <MenuBarItem Title="查看">
@@ -699,6 +708,7 @@
                         <DataTemplate>
                             <Grid Width="{Binding TotalWidth, Source={StaticResource Columns}}"
                                   MinHeight="38" Padding="14,0" ColumnSpacing="8"
+                                  Opacity="{Binding RowOpacity}"
                                   AutomationProperties.Name="{Binding FileName}"
                                   AutomationProperties.HelpText="{Binding Source}">
                                 <Grid.ColumnDefinitions>

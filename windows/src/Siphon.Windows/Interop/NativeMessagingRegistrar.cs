@@ -1,4 +1,5 @@
 using System.Text;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
@@ -26,6 +27,26 @@ internal static class NativeMessagingRegistrar
 
     /// <summary>由扩展 <c>manifest.json</c> 的 <c>key</c> 钉死的 Chromium 扩展 ID。</summary>
     public const string ChromiumExtensionId = "miekohmodiedgbojhghdcjpoejfgjonl";
+
+    /// <summary>
+    /// K19：Edge Add-ons / Opera 等其他商店自派的扩展 ID（商店上架后由 Partner Center
+    /// 颁发，与 Chrome 商店 ID 不同）。占位值不满足 Chromium ID 格式，不进白名单；
+    /// 上架后把真实 ID 填进来即可生效。
+    /// </summary>
+    public const string EdgeStoreExtensionId = "EDGE_ADDONS_ID_PENDING";
+
+    /// <summary>其他商店占位 ID 列表；与 MDM OTHER_STORE_IDS 同口径。</summary>
+    private static readonly string[] OtherStoreExtensionIds = [EdgeStoreExtensionId];
+
+    /// <summary>Chromium 扩展 ID 格式：32 个 a–p 字母（manifest key 哈希）。</summary>
+    public static bool IsValidChromiumId(string? id) =>
+        id is { Length: 32 } && id.All(ch => ch is >= 'a' and <= 'p');
+
+    /// <summary>Native host 清单允许的全部 Chromium 扩展 ID（本体的 + 各商店的）。</summary>
+    private static string[] ChromiumAllowedIds() =>
+        new[] { ChromiumExtensionId }
+            .Concat(OtherStoreExtensionIds.Where(IsValidChromiumId))
+            .ToArray();
 
     /// <summary>Firefox 系用的附加组件 ID（<c>browser_specific_settings.gecko.id</c>）。</summary>
     public const string FirefoxExtensionId = "siphon-connector@inkeju.com";
@@ -295,7 +316,8 @@ internal static class NativeMessagingRegistrar
         builder.AppendLine(L10n.T("网关：{0}", gateway));
         builder.AppendLine(L10n.T("Chromium 清单：{0}", ChromiumManifestPath));
         builder.AppendLine(L10n.T("Firefox 清单：{0}", FirefoxManifestPath));
-        builder.Append(L10n.T("白名单扩展 ID：{0}（Chromium）/ {1}（Firefox 系）", ChromiumExtensionId, FirefoxExtensionId));
+        builder.Append(L10n.T("白名单扩展 ID：{0}（Chromium）/ {1}（Firefox 系）",
+            string.Join(", ", ChromiumAllowedIds()), FirefoxExtensionId));
         return builder.ToString();
     }
 
@@ -315,7 +337,8 @@ internal static class NativeMessagingRegistrar
         }
         else
         {
-            node["allowed_origins"] = new JsonArray($"chrome-extension://{ChromiumExtensionId}/");
+            node["allowed_origins"] = new JsonArray(
+                ChromiumAllowedIds().Select(id => (JsonNode)$"chrome-extension://{id}/").ToArray());
         }
 
         return node.ToJsonString(JsonOptions) + Environment.NewLine;

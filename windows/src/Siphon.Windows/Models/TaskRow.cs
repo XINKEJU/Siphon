@@ -58,6 +58,7 @@ public sealed class TaskRow : INotifyPropertyChanged
     private string _elapsedText = "";
     private string _avgSpeedText = "";
     private string _seedersText = "";
+    private bool _isMissing;
     private string _categoryKey = "general";
     private string _fileGlyph = GlyphMap.DefaultFile;
     private ImageSource? _thumbnail;
@@ -116,6 +117,29 @@ public sealed class TaskRow : INotifyPropertyChanged
     public string ElapsedText { get => _elapsedText; private set => Set(ref _elapsedText, value); }
     public string AvgSpeedText { get => _avgSpeedText; private set => Set(ref _avgSpeedText, value); }
     public string SeedersText { get => _seedersText; private set => Set(ref _seedersText, value); }
+
+    /// <summary>
+    /// A17：任务已完成但目标文件/目录已不在盘上（被外部删除或移动）。
+    /// 随任务快照刷新时检查；置灰显示，「删除丢失任务」一键清理。
+    /// </summary>
+    public bool IsMissing
+    {
+        get => _isMissing;
+        private set
+        {
+            if (_isMissing == value)
+            {
+                return;
+            }
+
+            _isMissing = value;
+            Raise(nameof(IsMissing));
+            Raise(nameof(RowOpacity));
+        }
+    }
+
+    /// <summary>A17：丢失行整体压暗，正常行不透明。</summary>
+    public double RowOpacity => IsMissing ? 0.45 : 1.0;
     public string CategoryKey { get => _categoryKey; private set => Set(ref _categoryKey, value); }
     public string FileGlyph { get => _fileGlyph; private set => Set(ref _fileGlyph, value); }
 
@@ -171,6 +195,9 @@ public sealed class TaskRow : INotifyPropertyChanged
         ElapsedText = ElapsedSeconds > 0 ? FormatDuration(ElapsedSeconds) : "—";
         AvgSpeedText = AverageBytesPerSecond > 0 ? TaskNaming.FormatBytes((long)AverageBytesPerSecond) + "/s" : "—";
         SeedersText = task.State == DownloadState.Downloading && task.Seeders > 0 ? task.Seeders.ToString() : "—";
+        IsMissing = task.State == DownloadState.Complete
+            && !File.Exists(task.Destination)
+            && !Directory.Exists(task.Destination);
         CategoryKey = TaskNaming.CategoryKey(task.Name, task.Category);
         FileGlyph = GlyphMap.ForExtension(task.Name, CategoryKey);
         Progress = task.ProgressPercent;

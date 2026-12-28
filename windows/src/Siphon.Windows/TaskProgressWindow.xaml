@@ -98,6 +98,8 @@
                             <Button x:Name="LoadFilesButton" Content="加载文件列表" Click="LoadFiles_Click" />
                             <Button x:Name="ApplyFilesButton" Content="应用所选" Click="ApplyFiles_Click" />
                         </StackPanel>
+                        <TextBox x:Name="FilesSearchBox" PlaceholderText="搜索种子内的文件（H17）"
+                                 Header="搜索" TextChanged="FilesSearchBox_TextChanged" />
                         <ListView x:Name="FilesList" SelectionMode="Multiple" Height="320" />
                     </StackPanel>
                 </ScrollViewer>

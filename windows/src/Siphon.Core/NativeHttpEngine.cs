@@ -62,7 +62,15 @@ public sealed class NativeHttpEngine : IDownloadEngine
                 sharedSidecar.LastModified);
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        // K11：表单重放——扩展接管表单提交产生的下载时带表单体，按 POST 重放取文件。
+        using var request = new HttpRequestMessage(
+            string.IsNullOrWhiteSpace(task.PostData) ? HttpMethod.Get : HttpMethod.Post, uri);
+        if (!string.IsNullOrWhiteSpace(task.PostData))
+        {
+            request.Content = new StringContent(task.PostData, System.Text.Encoding.UTF8,
+                "application/x-www-form-urlencoded");
+        }
+
         ApplyHeaders(request, task);
 
         var client = await CreateClientAsync(task, uri, cancellationToken).ConfigureAwait(false);
@@ -361,6 +369,8 @@ public sealed class NativeHttpEngine : IDownloadEngine
     /// <summary>
     /// 0.6.0：按任务代理优先；空值 / system / auto_detect 交给全局代理（规则 → 手动 / 系统）。
     /// direct 表示显式绕过。没有代理需求时复用静态客户端，保留连接池。
+    /// E22：站点在自有证书信任表里时改用带 TLS 回调的 HttpClientHandler
+    /// （回调按 host 查表放行自签证书），代价是这些任务没有自定义 DNS / 出站绑定。
     /// </summary>
     private static async Task<HttpClient> CreateClientAsync(DownloadTask task, Uri uri, CancellationToken cancellationToken)
     {
@@ -368,7 +378,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
 
         if (raw is "direct")
         {
-            return OutboundBinding.CreateClient() ?? Client;
+            return BuildClient(uri, null);
         }
 
         ProxyDecision decision;
@@ -388,14 +398,14 @@ public sealed class NativeHttpEngine : IDownloadEngine
         var proxy = decision.ProxyUrl;
         if (string.IsNullOrWhiteSpace(proxy))
         {
-            return OutboundBinding.CreateClient() ?? Client;
+            return BuildClient(uri, null);
         }
 
         if (!Uri.TryCreate(proxy, UriKind.Absolute, out var proxyUri) ||
             proxyUri.Scheme is not ("http" or "https" or "socks" or "socks4" or "socks5"))
         {
             SiphonLog.Warn(L10n.T("任务 {0} 的代理值无法识别：{1}，按直连处理", task.Name, proxy));
-            return OutboundBinding.CreateClient() ?? Client;
+            return BuildClient(uri, null);
         }
 
         // G01：必须带 Credentials，否则填了用户名/口令也只会拿到 407。
@@ -403,7 +413,7 @@ public sealed class NativeHttpEngine : IDownloadEngine
         if (webProxy is null)
         {
             SiphonLog.Warn(L10n.T("任务 {0} 的代理值无法识别：{1}，按直连处理", task.Name, proxy));
-            return OutboundBinding.CreateClient() ?? Client;
+            return BuildClient(uri, null);
         }
 
         if (!string.IsNullOrEmpty(proxyUri.UserInfo))
@@ -411,11 +421,37 @@ public sealed class NativeHttpEngine : IDownloadEngine
             SiphonLog.Info(L10n.T("任务 {0} 通过需要认证的代理 {1}://{2}:{3}", task.Name, proxyUri.Scheme, proxyUri.Host, proxyUri.Port));
         }
 
-        // B13：出站绑定与代理同时生效（ConnectCallback 对代理连接同样适用）。
-        return new HttpClient(OutboundBinding.CreateHandler(webProxy))
+        return BuildClient(uri, webProxy);
+    }
+
+    /// <summary>统一建客户端：站点在信任表里走带 TLS 回调的 HttpClientHandler，否则按原路径。</summary>
+    private static HttpClient BuildClient(Uri uri, System.Net.WebProxy? webProxy)
+    {
+        // E22：信任表命中的站点——HttpClientHandler 提供 host 感知的 TLS 回调。
+        if (SiteTrust.HasEntry(uri.Host))
         {
-            Timeout = Timeout.InfiniteTimeSpan
-        };
+            var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                MaxAutomaticRedirections = 10,
+                AutomaticDecompression = DecompressionMethods.None,
+                ServerCertificateCustomValidationCallback =
+                    (request, certificate, chain, errors) =>
+                        SiteTrust.Check(request?.RequestUri?.Host, certificate, errors)
+            };
+            if (webProxy is not null)
+            {
+                handler.Proxy = webProxy;
+                handler.UseProxy = true;
+            }
+
+            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        }
+
+        // B13：出站绑定与代理同时生效（ConnectCallback 对代理连接同样适用）。
+        return webProxy is null
+            ? OutboundBinding.CreateClient() ?? Client
+            : new HttpClient(OutboundBinding.CreateHandler(webProxy)) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static long ResolveTotal(HttpResponseMessage response, long existing)

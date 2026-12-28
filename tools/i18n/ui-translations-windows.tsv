@@ -2118,3 +2118,89 @@ pywal 缺少 special.background	pywal is missing special.background
 队列：{0}	Queue: {0}
 （便携模式：数据随程序目录走，整目录拷走即迁移）	(portable mode: data lives next to the program; copy the whole folder to migrate)
 （已截断到 {0}）	(truncated to {0})
+  ok jsRuntime: {0} {1}	  ok jsRuntime: {0} {1}
+  ok jsRuntime: 未找到（可选，YouTube 需要）	  ok jsRuntime: not found (optional, needed for YouTube)
+ · 音轨 {0}	 · audio track {0}
+IPFS 网关	IPFS gateway
+SHA-256 指纹（留空=信任该站任意证书）	SHA-256 fingerprint (leave empty to trust any certificate from this site)
+Siphon 基准（{0} MB/项，结果写 logs/bench/）	Siphon benchmark ({0} MB per item, results written to logs/bench/)
+User-Agent（可空）	User-Agent (optional)
+jsRuntime: 未找到 node / deno / bun（YouTube 部分视频的签名解析需要）	jsRuntime: node / deno / bun not found (needed for signature resolution of some YouTube videos)
+tracker 设置已保存；对之后添加的 BT / 磁力任务生效。	Tracker settings saved; applies to BT / magnet tasks added afterwards.
+udp://tracker.example.com:6969/announce	udp://tracker.example.com:6969/announce
+不可写（检查权限或杀软）	not writable (check permissions or antivirus)
+不限定	Unrestricted
+仅下载字幕（不下载视频）	Download subtitles only (no video)
+代理（可空，跟随全局）	Proxy (optional, falls back to global)
+任务开始下载时自动打开进度窗口	Automatically open the progress window when a task starts downloading
+保存 .torrent…	Save .torrent…
+保存失败：{0}	Save failed: {0}
+信任站点	Trusted sites
+列表文件读取失败：{0}	Failed to read the list file: {0}
+删除丢失任务（{0}）	Remove missing tasks ({0})
+刷新下载地址	Refresh download address
+可写	writable
+导入失败：文件不是有效的 Siphon 设置	Import failed: not a valid Siphon settings file
+导入设置…	Import settings…
+导出失败：{0}	Export failed: {0}
+导出设置…	Export settings…
+已从 {0} 导入	Imported from {0}
+已保存 .torrent：{0}	Saved .torrent: {0}
+已信任站点证书：{0}（之后添加的 http(s) 任务即生效）	Trusted site certificate: {0} (applies to http(s) tasks added afterwards)
+已关闭；框架过渡自动停用，自绘动效将被跳过。	Disabled; system transitions are off and custom animations will be skipped.
+已删除 {0} 个文件丢失的任务	Removed {0} task(s) whose files are missing
+已刷新 {0} 个任务的下载地址	Refreshed download addresses for {0} task(s)
+已刷新 {0} 个，{1} 个失败	Refreshed {0}, {1} failed
+已开启；框架过渡与自绘动效正常播放。	Enabled; system transitions and custom animations play normally.
+已监视 {0} 个文件夹；新出现的 .torrent 会自动入队	Watching {0} folder(s); new .torrent files will be queued automatically
+已移动 {0} 个任务到 {1}	Moved {0} task(s) to {1}
+已移动 {0} 个，{1} 个失败	Moved {0}, {1} failed
+已重命名为：{0}	Renamed to: {0}
+应用 tracker 设置	Apply tracker settings
+应用监视文件夹	Apply watch folders
+把 .torrent 链接作为普通文件下载（不交给 BT 引擎）	Download .torrent links as regular files (not via the BT engine)
+日语	Japanese
+未找到（BT / 磁力不可用，HTTP 引擎不受影响）	not found (BT / magnet unavailable; HTTP engine unaffected)
+来源主机需命中域名后缀之一（github.com 含其子域）；magnet/本地文件不算命中。	The source host must match one of the domain suffixes (github.com includes subdomains); magnet / local files never match.
+没有文件丢失的任务	No tasks with missing files
+注入公共 tracker（H9）	Inject public trackers (H9)
+添加失败：需要站点后缀	Add failed: a site suffix is required
+添加失败：需要站点域名	Add failed: a site domain is required
+留空时用默认公共网关，例如 http://127.0.0.1:8080	Leave empty to use the default public gateway, e.g. http://127.0.0.1:8080
+监视文件夹已清空	Watch folders cleared
+监视文件夹改动立即生效；已存在的 .torrent 不会重复入队。	Watch folder changes take effect immediately; existing .torrent files are not queued twice.
+监视文件夹（H15，每行一个）	Watch folders (H15, one per line)
+目录里出现新的 .torrent 文件即自动入队	New .torrent files appearing in these folders are queued automatically
+移动…	Move…
+站点后缀，如 github.com	Site suffix, e.g. github.com
+站点自有证书（E22）：自签 / 私有 CA 的站点记入这里，原生 HTTP 引擎对命中站点放行 TLS 校验。	Site certificates (E22): register self-signed / private-CA sites here; the native HTTP engine skips TLS validation for matching sites.
+站点规则已保存；之后添加的任务会自动套用。	Site rules saved; tasks added afterwards apply them automatically.
+站点规则（E23）：命中的站点按规则补 User-Agent / 请求头 / 代理；任务自己的值优先。	Site rules (E23): matching sites get the rule's User-Agent / headers / proxy; task-specific values take precedence.
+站点，如 nas.corp.local	Site, e.g. nas.corp.local
+系统动画设置（M13）：{0}	System animation setting (M13): {0}
+结果已写入 {0}	Results written to {0}
+自动打开的进度窗口最小化启动，不抢前台	Auto-opened progress windows start minimized and stay in the background
+自检有 {0} 项失败，请处理后再使用	Self-check has {0} failure(s); resolve them before use
+自检通过	Self-check passed
+英语	English
+补充 tracker（逗号 / 换行分隔）	Extra trackers (comma / newline separated)
+视频选项任务已添加（{0}{1}{2}{3}）	Video-options task added ({0}{1}{2}{3})
+视频选项任务已添加（仅字幕）	Video-options task added (subtitles only)
+设置导出/导入（D13）：导出 config.json 全部设置；导入会覆盖当前设置并落盘。	Settings export / import (D13): export all config.json settings; importing overwrites current settings and persists them.
+设置已导入；引擎与代理等部分设置需要重启应用后完全生效。	Settings imported; some parts (engines, proxy, …) fully apply after restarting the app.
+设置已导出：{0}	Settings exported: {0}
+该任务没有可导出的 .torrent（.torrent 来源或磁力任务需在元数据解析后）	This task has no exportable .torrent (.torrent sources or magnet tasks need metadata resolved first)
+语言码（如 de）	Language code (e.g. de)
+请求头，K: V; K: V	Headers, K: V; K: V
+请选择 http(s) 任务再刷新地址	Select an http(s) task before refreshing the address
+还没有受信任的站点证书。	No trusted site certificates yet.
+还没有站点规则。	No site rules yet.
+重命名	Rename
+重命名…	Rename…
+限定站点，逗号分隔（留空不限）	Restrict to sites, comma separated (empty = all)
+韩语	Korean
+音轨语言	Audio track language
+（RTL）	(RTL)
+（{0} 条任务）	 ({0} tasks)
+（尚不存在，首次运行创建）	 (does not exist yet; created on first run)
+（解析失败：{0}）	 (parse failed: {0})

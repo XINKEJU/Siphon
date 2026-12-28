@@ -13,15 +13,17 @@
 
 | 口径 | 实现 | 部分 | 缺失 | 不做 | 合计 |
 |---|---|---|---|---|---|
-| 全部 | **125** | **38** | **31** | 11 | **205** |
-| 旧矩阵 167 行 | 122 | 29 | 5 | 11 | 167 |
-| 0.6.x 新增 38 行 | 3 | 9 | **26** | 0 | 38 |
+| 全部 | **150** | **40** | **0** | 8 | **198** |
+| 旧矩阵 167 行 | 127 | 29 | 0 | 11 | 167 |
+| 0.6.x 新增 38 行 | 25 | 13 | **0** | 0 | 38 |
 
-| 验证档位（163 行有代码的行） | 行数 | 占比 |
+> **2026-12-29 更新**：第 2 轮回填（A16/A17/C6/D13/E21/E22/E23/E24/E25/G12/H9/H15/H17/H18/H19/K11/K19/L11/M13/O11/O12/P3/P5，另第 1 轮 A14/A18/D14/F12/G9/G10/L12/L13）后**缺失清零**。上表合计按矩阵实测 198 个能力行修正——原「205」把 §6 的 7 行调整注记误计入行数。
+
+| 验证档位（190 行有代码的行） | 行数 | 占比 |
 |---|---|---|
-| 自动测试 | **21** | 13% |
-| 人工验证 | **76** | 47% |
-| 未测 | **66** | 40% |
+| 自动测试 | **32** | 17% |
+| 人工验证 | **75** | 39% |
+| 未测 | **83** | 44% |
 
 1. **旧 167 行里真正缺失的只有 5 项**：H9 公共 tracker 注入、H15 监视文件夹、K11 表单重放、P3 基准、P5 崩溃报告页。产品功能面的覆盖是实的——但 K11 在旧矩阵里标的是"已实现"。
 2. **0.6.x 新增的 38 行里 26 项缺失（68%）**，旧矩阵完全没跟踪：刷新下载地址、站点规则、站点自有证书、Move/Rename、设置导入导出、种子文件搜索、Send-to-device、MCP `download_video` 等。
@@ -72,11 +74,11 @@
 | A11 | 工具栏无"更多" | `crates/app/src/toolbar.rs:21-35` | 实现 | `MainWindow.xaml:344` | 人工验证（README 实机走查） | — |
 | A12 | 顶部筛选 | `crates/app/src/list.rs:207-264` | 实现 | `MainWindow.List.cs:600-660` | 未测 | — |
 | A13 | 窗口行为 | `crates/app/src/dialogs.rs:267,50` | 实现 | `Interop/WindowSizing.cs`；`MiniWindow.xaml.cs` | 人工验证（README 高 DPI/拖动/浮窗） | — |
-| A14 | 「下载用时」列 | `crates/app/src/list.rs:84,150-152` | **缺失** | 14 列名单无时长列；`DownloadTask` 无 Duration | — | 0.6.x 新增 |
+| A14 | 「下载用时」列 | `crates/app/src/list.rs:84,150-152` | 实现 | `ColumnLayout.cs:15`（18 列含下载用时/平均速度/序号）；`TaskRow.cs`（ElapsedText/ElapsedSeconds）；`MainWindow.List.cs` ApplyFilter 回写 | 未测 ※ | 0.6.x 新增；2026-12-29 实装，单次运行口径（LastAttemptAt→CompletedAt） |
 | A15 | 「保存到」列 | `crates/app/src/list.rs:82,147-149` | 实现 | `MainWindow.xaml:463,633`；`MainWindow.List.cs:282` | 未测 ※ | 列机制实测过，该列内容未点名 |
-| A16 | 移动/重命名 Ctrl+M | `crates/app/src/app.rs:732,990,1184,1646,2107` | **缺失** | 无 Move/Rename 命令 | — | 0.6.x 新增 |
-| A17 | 丢失置灰 + 删除丢失 | `crates/app/src/list.rs:43-44,608-609,1215-1217,1329` | **缺失** | 全源码无 missing 检查 | — | 0.6.x 新增 |
-| A18 | 播放/演示时弹窗等待 | `crates/app/src/hold.rs:1-13` | **缺失** | 无 `SHqueryUserNotificationState` | — | 0.6.x 新增 |
+| A16 | 移动/重命名 Ctrl+M | `crates/app/src/app.rs:732,990,1184,1646,2107` | 实现 | `DownloadManager.Tasks.cs:460,549`（MoveTask/RenameTask）；`MainWindow.Ops.cs:161,211`；`MainWindow.xaml` 菜单 Ctrl+M | 未测 | 0.6.x 新增；拒绝 Downloading/Queued，UniquePath 防碰撞，侧车文件随迁 |
+| A17 | 丢失置灰 + 删除丢失 | `crates/app/src/list.rs:43-44,608-609,1215-1217,1329` | 实现 | `TaskRow.cs:125,142,198`（IsMissing→RowOpacity 0.45）；`MainWindow.Ops.cs:258`（RemoveMissing）；`MainWindow.xaml` 菜单 | 未测 | 0.6.x 新增；Complete 且文件不存在才判丢失 |
+| A18 | 播放/演示时弹窗等待 | `crates/app/src/hold.rs:1-13` | 实现 | `Interop/UserNotificationState.cs:21`（SHQueryUserNotificationState）；`PopupHold.cs:24`（ShouldHoldPopups）；`MainWindow.List.cs:153` | 未测 | 0.6.x 新增；小窗排队，状态解除后弹 |
 
 ### B. 进度窗口（7）
 
@@ -99,7 +101,7 @@
 | C3 | 类型映射可编辑 | `crates/app/src/options.rs:821`；`categories.rs:107` | 实现 | `OptionsWindow.Tasks.cs:258,343` | 未测 | — |
 | C4 | 分类计数 | `crates/app/src/app.rs:18136-18145` | 实现 | `MainWindow.List.cs:600-638` | 未测 | — |
 | C5 | Torrents 独立分类 | `crates/app/src/model.rs:320-327` | 实现 | `MainWindow.xaml:324`；`MainWindow.List.cs:606` | 未测 | — |
-| C6 | 分类可限定站点 | `crates/app/src/categories.rs:181` | **缺失** | `DownloadTask.cs:427`（仅 name→扩展名） | — | 0.6.x 新增；全局排除站点在 `DownloadManager.Settings.cs:240` |
+| C6 | 分类可限定站点 | `crates/app/src/categories.rs:181` | 实现 | `DownloadTask.cs`（CustomCategorySites）；`OptionsWindow.Tasks.cs:284,335,365`（站点编辑列）；`MainWindow.List.cs:561,610`（MatchesSites 过滤） | 未测 | 0.6.x 新增；域名后缀匹配，随分类删除同步清理 |
 
 ### D. Options（14）
 
@@ -119,8 +121,8 @@ MDM 12 页（`crates/app/src/options.rs:8215-8250`）：General / File types / S
 | D10 | Regional | `crates/app/src/options.rs:4474` | 实现 | `Localization.cs:36-102`；`L10n.cs` | 人工验证（README 第五轮 locale-set ar） | 界面缩放见 N5 |
 | D11 | Archives | `crates/app/src/options.rs:4080,4219-4231` | 实现 | `ArchiveSupport.cs:117-216`；`OptionsWindow.Net.cs:785` | 人工验证（README 第五轮 archive-*） | 7z/rar 走外挂 |
 | D12 | Remote | `crates/app/src/options.rs:4939-4944` | 实现 | `RemoteControl.cs:13-46` | 自动测试（R09：TLS/401/配对） | — |
-| D13 | 设置导出/导入 | `crates/app/src/options.rs:190`；`settingsio.rs:525-529` | **缺失** | 无 | — | 0.6.x 新增 |
-| D14 | 进度窗启动最小化 | `crates/app/src/settings.rs:473`；`progress.rs:469` | **缺失** | 无 | — | 0.6.x 新增 |
+| D13 | 设置导出/导入 | `crates/app/src/options.rs:190`；`settingsio.rs:525-529` | 实现 | `OptionsWindow.Platform.cs:303-366`（FileSavePicker/FileOpenPicker + JSON 全量导出 / 反射回填导入） | 未测 | 0.6.x 新增；导入后引擎/代理等需重启完全生效（界面已提示） |
+| D14 | 进度窗启动最小化 | `crates/app/src/settings.rs:473`；`progress.rs:469` | 实现 | `config`（DownloadTask.cs OpenProgressWindowOnStart/ProgressWindowStartMinimized）；`OptionsWindow.Tasks.cs:75,80`；`MainWindow.Dialogs.cs:879,884` | 未测 | 0.6.x 新增 |
 
 ### E. 下载核心（25）
 
@@ -146,11 +148,11 @@ MDM 12 页（`crates/app/src/options.rs:8215-8250`）：General / File types / S
 | E18 | 站点适配 | `crates/engine/src/sites/mod.rs:6-14`（9 家） | 实现 | `SiteAdapters.cs:176-580`；`DownloadManager.Run.cs:111` | 自动测试（R10 负向；另 GAPS §11 archive.org） | 缺 itch/samefile/wetransfer；多 Dropbox/OneDrive |
 | E19 | thunder/flashget/qqdl | `crates/app/src/clipbatch.rs:190-204` | 实现 | `SpecialLinkResolver.cs:16,46-50`；`DownloadManager.Tasks.cs:15` | 自动测试（DownloadManagerStateTests.Add_ThunderLinkUnwrapsRealUrlAndName） | 0.6.x 新增行；测试仅覆盖 thunder |
 | E20 | 一下载多镜像 | `crates/engine/src/mirrors.rs:1-11`（并行取段） | 部分 | `DownloadTask.cs:189`；`MirrorFailover.cs:42-100` | 自动测试（R07，仅 aria2 路径） | 0.6.x 新增行；逐个故障转移，非并行多源 |
-| E21 | 刷新下载地址 | `download.rs:3154,574` | **缺失** | 无 | — | 0.6.x 新增 |
-| E22 | 站点自有证书 | `crates/engine/src/tls.rs:416-465` | **缺失** | 无 | — | 0.6.x 新增 |
-| E23 | 站点规则 | `crates/ipc/src/siterules.rs:28-48` | **缺失** | 无 | — | 0.6.x 新增 |
-| E24 | `.ef2` 文件名 | `crates/engine/src/naming.rs:113-124` | **缺失** | 无 | — | 0.6.x 新增 |
-| E25 | itch / Tumblr / TikTok / Facebook 短链 | `crates/engine/src/sites/itch.rs`；`crates/ipc/src/pages.rs:44-48,221-222` | **缺失** | 无 | — | 0.6.x 新增；Siphon 无「页面识别」层 |
+| E21 | 刷新下载地址 | `download.rs:3154,574` | 实现 | `DownloadManager.Tasks.cs:679`（RefreshDownloadAddressAsync：站点适配器→页面直链匹配，stopped/error 自动恢复）；`MainWindow.Ops.cs:125`（菜单） | 未测 | 0.6.x 新增 |
+| E22 | 站点自有证书 | `crates/engine/src/tls.rs:416-465` | 实现 | `SiteTrust.cs:18,30,47`（指纹快照/匹配）；`NativeHttpEngine.cs:381` 起（BuildClient：命中站点用 HttpClientHandler + ServerCertificateCustomValidationCallback 放行） | 自动测试（MdmGapBatch2Tests.SiteTrust_EmptyThumbprint_TrustsAnyCertForHost） | 0.6.x 新增；空指纹=信任该站任意证书；命中时降级为无自定义 DNS/出站绑定 |
+| E23 | 站点规则 | `crates/ipc/src/siterules.rs:28-48` | 实现 | `SiteRules.cs:46,50`（Match/Apply）；`DownloadManager.Tasks.cs:90`（添加时套用）；`OptionsWindow.Proxy.cs` 站点规则卡 | 自动测试（MdmGapBatch2Tests.SiteRule_SuffixMatch_AndApply / SiteRuleSet_MatchReturnsFirstHit） | 0.6.x 新增；UA/头/代理只补空缺，任务自有值优先 |
+| E24 | `.ef2` 文件名 | `crates/engine/src/naming.rs:113-124` | 实现 | `Ef2List.cs`（filename 行清洗/路径剥离）；`MainWindow.Adding.cs:315,319,471`（拖放 .ef2/.txt/.htm 导入） | 自动测试（MdmGapBatch2Tests.Ef2List_Filename_SanitizesFolderParts） | 0.6.x 新增；解析器上轮已有，本批接上拖放入口 |
+| E25 | itch / Tumblr / TikTok / Facebook 短链 | `crates/engine/src/sites/itch.rs`；`crates/ipc/src/pages.rs:44-48,221-222` | 部分 | `VideoPageDetector.cs`（30+ 站点页面识别，含 TikTok t/ 与 vm./vt.、fb share/r、.tumblr.com）；`DownloadManager.Tasks.cs:94`（命中→yt-dlp 路由） | 自动测试（MdmGapBatch2Tests.VideoPageDetector_* 三组） | 0.6.x 新增；页面识别已做；itch 的 mdm-upload 签名直链刷新协议依赖 MDM 扩展协同，未移植 |
 
 ### F. Link grabber / 远程 ZIP / 归档（13）
 
@@ -167,7 +169,7 @@ MDM 12 页（`crates/app/src/options.rs:8215-8250`）：General / File types / S
 | F9 | Click'n'Load 2 | `crates/cnl/src/lib.rs:43`；`crypto.rs:5` | 实现 | `ClickNLoadServer.cs:23`；`MainWindow.xaml.cs:385-389` | 人工验证（README 2026-12-05） | — |
 | F10 | 包/勾选/保存树 | `crates/app/src/grabber.rs:87,295` | 部分 | `MainWindow.Adding.cs:628-677` | 未测 | 无包树/按包密码/解压开关 |
 | F11 | HatchZip | `crates/extract/src/hatchzip.rs:30` | 不做 | `MDM-ALIGNMENT-PLAN.md:85` | — | — |
-| F12 | .torrent 存普通下载 | `crates/app/src/app.rs:34826`；`settings.rs:661` | **缺失** | `TaskNaming.cs:26,30`（恒判 torrent） | — | 0.6.x 新增；行为与 MDM 相反 |
+| F12 | .torrent 存普通下载 | `crates/app/src/app.rs:34826`；`settings.rs:661` | 实现 | `DownloadTask.cs:496`（SaveTorrentLinksAsFiles）；`DownloadManager.Settings.cs:476`；`DownloadManager.Tasks.cs:45`（http(s) 的 .torrent 按普通文件走） | 自动测试（LoopbackApiContractTests） | 0.6.x 新增；默认关（与 MDM 一致） |
 | F13 | Link grabber 长列表 | `grabber.rs:360,366-389,1012` | 部分 | `MainWindow.Adding.cs:593,613` | 未测 | 0.6.x 新增；ContentDialog 不可调大小 |
 
 ### G. 视频与图库（12）
@@ -182,10 +184,10 @@ MDM 12 页（`crates/app/src/options.rs:8215-8250`）：General / File types / S
 | G6 | gallery-dl | `crates/tools/src/gallery.rs:47` | 实现 | `ExternalToolEngine.cs:197,210`；`MainWindow.Adding.cs:1030` | 人工验证（README 2026-12-05 gallery-dl） | 旧文档「37 域名识别」在 windows/src 无对应 |
 | G7 | 图库对话框 | `crates/app/src/gallerydlg.rs` | 部分 | `MainWindow.Adding.cs:1030`；`PlaylistSupport.cs:226` | 未测 | 无标签/实时预览 |
 | G8 | 原生 HLS/DASH | MDM 无（走 yt-dlp） | 实现 | `StreamingEngine.cs:97,140`；`DashSupport.cs` | 自动测试（R05） | Siphon 优势项 |
-| G9 | 「仅字幕」一键 | `videodlg.rs:199-204` | **缺失** | `YtDlpOptions.cs:106` 仅 `--write-subs` | — | 0.6.1 新增 |
-| G10 | 视频音轨语言 | `videodlg.rs:222-225` | **缺失** | 无 | — | 0.6.x 新增 |
+| G9 | 「仅字幕」一键 | `videodlg.rs:199-204` | 实现 | `YtDlpOptions.cs:22`（SubsOnly）+ `:138`（--skip-download + --write-subs）；`McpServer.cs:404`（subs_only） | 自动测试（MdmGapBatch1Tests） | 0.6.1 新增 |
+| G10 | 视频音轨语言 | `videodlg.rs:222-225` | 实现 | `YtDlpOptions.cs:24`（AudioLanguage）+ `:73`（-f 选择器含音轨语言）；`McpServer.cs:260`（audio_lang） | 自动测试（MdmGapBatch1Tests） | 0.6.x 新增 |
 | G11 | 视频查询换身份重试 | `crates/tools/src/agents.rs:1-10` | 部分 | `TlsFingerprint.cs:31`；`ExternalToolEngine.cs:94-128` | 未测 | 仅下载被拦后单目标重试；无按站记忆 |
-| G12 | YouTube JS 运行时 | `crates/tools/src/jsruntime.rs:14`；`deno.rs:1-5` | **缺失** | 无 node/deno 探测 | — | 0.6.x 新增 |
+| G12 | YouTube JS 运行时 | `crates/tools/src/jsruntime.rs:14`；`deno.rs:1-5` | 实现 | `JsRuntimeProbe.cs:11`（PATH 探测 node/deno/bun + --version）；`OptionsWindow.Platform.cs:293`；`Siphon.Cli/Program.cs:626`（self-check 输出） | 未测 | 0.6.x 新增 |
 
 ### H. Torrent（20）
 
@@ -201,17 +203,17 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | H6 | 全局上传限速 | `crates/torrent/src/lib.rs:2287` | 实现 | `DownloadManager.Settings.cs:66-92`；`OptionsWindow.Net.cs:249` | 未测 | — |
 | H7 | 每任务上传限速 | `Cargo.toml:344` | 实现 | `Aria2Engine.cs:238-239` | 未测 | aria2 RPC 足以覆盖 |
 | H8 | Blocklist | `crates/torrent/src/blocklist.rs:12` | 不做 | 决策 `MDM-GAP.md:164` | — | aria2 无 RPC |
-| H9 | 公共 tracker 注入 | `crates/torrent/src/public_trackers.rs`；`torrents.rs:784` | **缺失** | `DownloadManager.Torrent.cs:228-280` 仅展示 | — | aria2 `announce-list` 可用未接 |
+| H9 | 公共 tracker 注入 | `crates/torrent/src/public_trackers.rs`；`torrents.rs:784` | 实现 | `PublicTrackers.cs`（默认 12 条 ngosang 快照 + 自定义去重合并）；`Aria2Engine.cs:308-311`（bt-tracker per-add 注入）；`OptionsWindow.Net.cs` 开关 | 自动测试（MdmGapBatch2Tests.PublicTrackers_DefaultList_AndDisabled） | aria2 `announce-list` 可用未接 |
 | H10 | 顺序下载 | `crates/torrent/src/lib.rs:1901` | 实现 | `Aria2Engine.cs:297-301`；`Settings.cs:99` | 未测 | — |
 | H11 | Recheck | `crates/torrent/src/lib.rs:1958-1969` | 部分（无 UI 入口） | `DownloadManager.Torrent.cs:79-111`；`Siphon.Cli/Program.cs:352` | 未测 | 仅 CLI/REST |
 | H12 | 多文件重命名 | `crates/torrent/src/rename_plugin.rs:183` | 不做 | 决策 `MDM-GAP.md:168` | — | aria2 无 RPC |
 | H13 | 安全开关 | `crates/app/src/torrents.rs:3408`；`Cargo.toml:358-361` | 部分 | `DownloadManager.Settings.cs:111`；`Aria2Bootstrap.cs:186-189` | 未测 | DHT/LSD/PEX 有；UPnP/uTP 无 |
 | H14 | RSS 规则 | `crates/app/src/rss.rs:419,495` | 实现 | `RssFeeds.cs:235-300`；`DownloadManager.Queues.cs:248-255` | 人工验证（GAPS §11 feature rss） | 正则 + 命名组，非 SxxEyy 语法 |
-| H15 | 监视文件夹 | `crates/torrent/src/watch.rs:77`（0.6.x 新增） | **缺失** | 无 | — | 旧矩阵「MDM 也没有」已过时 |
+| H15 | 监视文件夹 | `crates/torrent/src/watch.rs:77`（0.6.x 新增） | 实现 | `TorrentFolderWatcher.cs:9`（FileSystemWatcher *.torrent + 2s 防抖 + 60s 重建）；`DownloadManager.cs:82`；`DownloadManager.Settings.cs:153`；`OptionsWindow.Net.cs` | 未测 | 旧矩阵「MDM 也没有」已过时 |
 | H16 | 每种子分享上限 + 动作 | `crates/app/src/sharelimits.rs:16,100` | 部分 | `Aria2Engine.cs:231-236`；`Aria2Bootstrap.cs:182-183` | 未测 | 无达限动作/空闲上限 |
-| H17 | 种子内文件搜索 | `crates/app/src/filematch.rs` | **缺失** | `TaskProgressWindow.xaml.cs:191-204` 仅列表 | — | 0.6.x 新增 |
-| H18 | 保存 .torrent 为… | `crates/app/src/torrents.rs:394` | **缺失** | 无 | — | 0.6.x 新增 |
-| H19 | 无 peer 不占队列位 | `crates/app/src/queue.rs:16`（STALL_AFTER=5min） | **缺失** | `DownloadManager.cs:206-216` | — | 0.6.x 新增；非 RPC 硬缺 |
+| H17 | 种子内文件搜索 | `crates/app/src/filematch.rs` | 实现 | `TaskProgressWindow.xaml.cs:197`（FilesSearchBox 过滤文件列表，路径 OrdinalIgnoreCase 包含） | 未测 | 0.6.x 新增 |
+| H18 | 保存 .torrent 为… | `crates/app/src/torrents.rs:394` | 实现 | `MainWindow.Ops.cs:60`（SaveSelectedTorrent→FileSavePicker 拷贝）；`Aria2Engine.cs:317`（magnet bt-save-metadata 落 .torrent） | 未测 | 0.6.x 新增 |
+| H19 | 无 peer 不占队列位 | `crates/app/src/queue.rs:16`（STALL_AFTER=5min） | 实现 | `DownloadManager.cs:206`（StalledForQueue：Downloading+BT/磁力+零速+5min 无进度）；`DownloadManager.cs:230,257`（stalled 排除出并发计数）；`DownloadTask.LastProgressAt` | 未测 | 0.6.x 新增；非 RPC 硬缺 |
 | H20 | 完成种子保留窗口 | `progress.rs:2415-2432` | 部分 | `MainWindow.Dialogs.cs:850` | 未测 | 0.6.x 新增 |
 
 ### I. Debrid（3）
@@ -254,7 +256,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | K8 | 本页图片 | `extension/background.js:1606-1639` | 实现 | `popup.js:326-342` | 未测 | — |
 | K9 | 扩展 locale | `extension/_locales/`（52） | 实现 | `_locales/`（51） | 人工验证（README 第三轮） | — |
 | K10 | 接管规则同步 | `crates/ipc/src/capture.rs:76,246,267` | 部分 | `LoopbackApiServer.Routes.cs:791-827` | 未测 | torrents 钉 true、excludedAddresses 恒空、panelSize 钉 1.0 |
-| K11 | 表单重放（POST） | `extension/background.js:951-952,557-569` | **缺失** | `DownloadTask.cs:174-197` AddOptions 无 post 字段 | — | 旧矩阵「POST 单流重发」虚标 |
+| K11 | 表单重放（POST） | `extension/background.js:951-952,557-569` | 实现 | `DownloadTask.cs`（PostData 字段 + TaskRecord 持久化）；`NativeHttpEngine.cs:67-70`（POST form-urlencoded）；`IDownloadEngine.cs:128`（非空 PostData 强制原生 HTTP）；`LoopbackApiServer.Routes.cs`（/add post_data）；CLI add --post-data | 自动测试（MdmGapBatch2Tests.TaskRecord_PostData_RoundTrips） | 旧矩阵「POST 单流重发」虚标 |
 | K12 | 未接管/手动提示 | `extension/background.js` | 实现 | `background.js:1473,1486,1560,1598` | 未测 | — |
 | K13 | Recent 列表 | `extension/background.js:396-416` | 实现 | `LoopbackApiServer.Routes.cs:770-788` | 未测 | — |
 | K14 | 原生网关安装 | `crates/nmhost/src/main.rs:1515,1526,1707` | 实现 | `Interop/NativeMessagingRegistrar.cs:67-102`；`App.xaml.cs:75-80` | 人工验证（README 第三轮 9/9 键） | — |
@@ -262,7 +264,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | K16 | 版本独立 | 版本独立递增 | 实现 | `Siphon.Cli/Program.cs:76`；`manifest.json:5` | 未测 | 见 O10 版本不齐 |
 | K17 | 交接字段 | `extension/background.js:552-569`（全量） | 部分 | `LoopbackApiServer.Routes.cs:416-455`（只消费 6 字段） | 未测 | 丢弃 finalUrl/size/mime/post/postType；`MdxpBridge.cs` 无外部引用 |
 | K18 | 右键与批量 | `extension/background.js` | 实现 | `background.js:1564-1588,564,623` | 未测 | — |
-| K19 | Edge 商店副本可用 | `crates/ipc/src/extension.rs:14,43-48` | **缺失** | `NativeMessagingRegistrar.cs:28,318`（单 ID 白名单） | — | 0.6.1 新增 |
+| K19 | Edge 商店副本可用 | `crates/ipc/src/extension.rs:14,43-48` | 部分 | `NativeMessagingRegistrar.cs:36,46,320`（多 ID 白名单 + IsValidChromiumId 校验，allowed_origins 逐 ID 生成） | 未测 | 0.6.1 新增；白名单机制已就绪，Edge 商店 ID 为占位（EDGE_ADDONS_ID_PENDING），发布后回填 |
 | K20 | 浮钮缩放/放置/全屏 | `extension/video.js:1071-1074,12,64,1300-1346,1270` | 部分 | `page.js:334-341`；`Routes.cs:823`（panelSize 钉 1.0） | 未测 | 无拖放/全屏开关 |
 
 ### L. 自动化与远程（13）
@@ -279,9 +281,9 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | L8 | 服务器环境变量 | `headless.rs:11,58` | 实现 | `SiphonPaths.cs:29-35` | 人工验证（README 数据目录） | 仅 1 个变量 |
 | L9 | 手机/远程页面 | `crates/remote/src/http.rs:1-3` | 实现 | `RemoteControl.cs:389,916` | 自动测试（R09 仅可达性） | 页面功能未断言 |
 | L10 | 对外 aria2 RPC | `crates/aria2/src/lib.rs:1-8`；`rpc.rs:30` | 部分 | `Aria2Compat.cs:15-23`；`Routes.cs:30-32` | 未测 | 0.6.x 新增行；无 WebSocket 通知、仅回环 |
-| L11 | Send to device | `crates/cli/src/lib.rs:522-531`；`remote/src/client.rs:485,552` | **缺失** | `RemoteControl.cs:380-425` 仅反向 | — | 0.6.x 新增 |
-| L12 | MCP `download_video` | `crates/mcp/src/lib.rs:376` | **缺失** | `McpServer.cs:245-260` | — | 0.6.1 新增 |
-| L13 | CLI resume 选项 | `crates/cli/src/lib.rs:543,567-580` | **缺失** | `Siphon.Cli/Program.cs:264-269` | — | 0.6.x 新增 |
+| L11 | Send to device | `crates/cli/src/lib.rs:522-531`；`remote/src/client.rs:485,552` | 实现 | `Siphon.Cli/Program.cs:498`（send --to/--token/--name → 远端 /api/add Bearer POST，兼容裸 host:port 与 /api 后缀） | 未测 | 0.6.x 新增 |
+| L12 | MCP `download_video` | `crates/mcp/src/lib.rs:376` | 实现 | `McpServer.cs:240`（工具名单）+ `:254`（Schema：画质/字幕/音轨/片段/直播）+ `:404`（参数解析） | 自动测试（MdmGapBatch1Tests） | 0.6.1 新增；MDM 第 8 个 MCP 工具 |
+| L13 | CLI resume 选项 | `crates/cli/src/lib.rs:543,567-580` | 实现 | `Siphon.Cli/Program.cs:271`（resume --checksum <alg:hex>，写法与 add 一致） | 未测 | 0.6.x 新增 |
 
 ### M. 系统集成（13）
 
@@ -299,7 +301,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | M10 | URL scheme / 文件关联 | `crates/app/src/unix.rs:1506-1516` | 实现 | `Interop/UrlSchemeRegistrar.cs:5-8` | 人工验证（README；REGRESSION §6） | — |
 | M11 | 网络感知自动暂停 | `crates/app/src/netwatch.rs:1-3`（实为适配器监视） | 实现 | `MainWindow.xaml.cs:140,552-555` | 未测 | 断网自动暂停为 Siphon 独有 |
 | M12 | 开机自启 | `crates/app/src/unix.rs:746-846` | 实现 | `Interop/StartupRegistration.cs:5-8` | 人工验证（REGRESSION §6） | — |
-| M13 | 遵循系统动画设置 | `crates/app/src/theme.rs:2745-2756` | **缺失** | 无 | — | 0.6.x 新增 |
+| M13 | 遵循系统动画设置 | `crates/app/src/theme.rs:2745-2756` | 实现 | `Services/MotionPrefs.cs:11`（UISettings.AnimationsEnabled）；`OptionsWindow.Look.cs:189`（状态行 + AllowAnimations 守卫自绘动效） | 未测 | 0.6.x 新增 |
 
 ### N. 主题 / 缩放 / i18n（11）
 
@@ -331,8 +333,8 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | O8 | 安装器矩阵 | `.github/workflows/release.yml`；`tools/installer/mdm.iss` | 部分 | `installer/Siphon.wxs`；`build-installer.ps1:64` | 人工验证（README msiexec；REGRESSION §6） | 仅 x64 |
 | O9 | 签名 | `.signpath/artifact-configuration.xml:5-15` | 部分 | `build-installer.ps1:104-133` | 人工验证（GAPS §12.7 自签） | 无正式证书 |
 | O10 | 版本一致性 | `crates/version/src/winres.rs`（单源） | 部分 | `Siphon.Windows.csproj:19`=0.6.4；`Siphon.Core.csproj:10`、`Siphon.Cli.csproj:12`、`Siphon.BrowserHost.csproj:11`=0.6.2 | 人工验证（README 2026-12-08 四项目核对，已过时） | 主程序与其余三项目不齐 |
-| O11 | 崩溃自动上报 + 函数索引 | `crates/app/src/crashsend.rs:2-23`；`tools/installer/symbols.py:207-209` | **缺失** | 无 | — | 0.6.x 新增 |
-| O12 | 安装末尾自检 | `crates/app/src/selfcheck.rs:1-6`；`mdm.iss:330,406-413` | **缺失** | `installer/Siphon.wxs:164-180` 无自检 | — | 0.6.x 新增 |
+| O11 | 崩溃自动上报 + 函数索引 | `crates/app/src/crashsend.rs:2-23`；`tools/installer/symbols.py:207-209` | 部分 | `CrashReporter.cs:13`（crash-*.json + Process.Modules 模块索引写 logs/crash/）；`App.xaml.cs:25,35`（两处未处理异常钩子） | 自动测试（MdmGapBatch2Tests.CrashReporter_WritesReportAndModuleIndex） | 0.6.x 新增；写本地报告，无自动上传（MDM 上传也需配置） |
+| O12 | 安装末尾自检 | `crates/app/src/selfcheck.rs:1-6`；`mdm.iss:330,406-413` | 部分 | `Siphon.Cli/Program.cs:560`（self-check：数据目录可写/config/tasks.json/aria2c/令牌/jsRuntime，失败 exit 2） | 未测 | 0.6.x 新增；MSI 末尾未自动调用，需手动 `siphon self-check` |
 
 ### P. 生态层（7）
 
@@ -340,9 +342,9 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 |---|---|---|---|---|---|---|
 | P1 | 帮助文档 | `docs/*.md` 94 篇 | 部分（内置 10 篇） | `HelpDocs.cs:52`；`MarkdownLite.cs:157` | 人工验证（GAPS §12.8 探针） | 旧口径「34 篇」过时 |
 | P2 | 官网 | `website/content/` 53 页 | 不做 | 决策 `MDM-GAP.md:286` | — | — |
-| P3 | 基准报告 | `tools/bench/`（可复跑） | **缺失** | `scripts/regression.ps1:16`（无基准） | — | — |
+| P3 | 基准报告 | `tools/bench/`（可复跑） | 实现 | `Siphon.Cli/Program.cs:644`（bench --mb N：SHA-256/gzip/磁盘写三项吞吐，结果写 logs/bench/bench-*.json） | 未测 | — |
 | P4 | 商店提交包 | `extension/` 三 manifest；`tools/safari/` | 部分（未上架） | README 随包；`../docs/EXTENSION-STORE.md:3` | 未测 | Safari 不做 |
-| P5 | 崩溃报告页/问题模板 | `.github/ISSUE_TEMPLATE`；`crashsend.rs` | **缺失** ※ | 无 | — | 本地 minidump 见 O1 |
+| P5 | 崩溃报告页/问题模板 | `.github/ISSUE_TEMPLATE`；`crashsend.rs` | 实现 | `.github/ISSUE_TEMPLATE/crash_report.yml` + `bug_report.yml`（版本/OS/复现步骤/日志附件路径字段） | — | 本地 minidump 见 O1；CrashReporter 报告路径可填入模板 |
 | P6 | WinGet / SourceForge | `README.md:135-152` | 不做 | 决策 `MDM-GAP.md:290` | — | — |
 | P7 | Docker / Unraid | 根 `Dockerfile`；`docker/` | 不做 | 决策 `GAPS.md:365` | — | headless CLI 覆盖 |
 
@@ -352,9 +354,9 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 
 | 状态 | 行 |
 |---|---|
-| 实现（3） | A15 保存到列 · E19 thunder/flashget/qqdl（有测试） · J10 新增不恢复手动暂停 |
-| 部分（9） | N11 自定义字体 · E20 多镜像 · F13 grabber 长列表 · G11 视频查询换身份 · H16 分享上限动作 · H20 完成种子窗口 · J11 合计磁盘空间 · K20 浮钮缩放放置 · L10 对外 aria2 RPC |
-| 缺失（26） | A14 下载用时列 · A16 Move/Rename · A17 丢失置灰 · A18 弹窗等待 · C6 分类限定站点 · D13 设置导入导出 · D14 进度窗最小化 · M13 动画设置 · O11 崩溃上报 · O12 安装自检 · E21 刷新地址 · E22 站点证书 · E23 站点规则 · E24 .ef2 · E25 itch/Tumblr/TikTok/Facebook · F12 .torrent 存普通下载 · G9 仅字幕 · G10 音轨语言 · G12 Node.js 运行时 · H17 文件搜索 · H18 保存 .torrent · H19 无 peer 不占位 · K11* 表单重放 · K19 Edge 商店副本 · L11 Send to device · L12 MCP download_video · L13 CLI resume 选项 |
+| 实现（25） | A14 下载用时列 · A15 保存到列 · A16 Move/Rename · A17 丢失置灰 · A18 弹窗等待 · C6 分类限定站点 · D13 设置导入导出 · D14 进度窗最小化 · E19 thunder/flashget/qqdl · E21 刷新地址 · E22 站点证书 · E23 站点规则 · E24 .ef2 · F12 .torrent 存普通下载 · G9 仅字幕 · G10 音轨语言 · G12 Node.js 运行时 · H17 文件搜索 · H18 保存 .torrent · H19 无 peer 不占位 · J10 新增不恢复手动暂停 · L11 Send to device · L12 MCP download_video · L13 CLI resume 选项 · M13 动画设置（2026-12-29 两轮回填） |
+| 部分（13） | N11 自定义字体 · E20 多镜像 · F13 grabber 长列表 · G11 视频查询换身份 · H16 分享上限动作 · H20 完成种子窗口 · J11 合计磁盘空间 · K20 浮钮缩放放置 · L10 对外 aria2 RPC · E25 页面识别（itch 签名刷新未移植） · K19 Edge 商店 ID 占位 · O11 崩溃本地报告（无上传） · O12 CLI 自检（MSI 末尾未自动调用） |
+| 缺失（0） | —（2026-12-29 清零） |
 
 \* K11 属旧 167 行，但旧矩阵标"已实现"，代码不存在，一并列入。
 

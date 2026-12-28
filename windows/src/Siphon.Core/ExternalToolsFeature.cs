@@ -23,6 +23,7 @@ public sealed class ExternalToolsFeature : IFeatureService
         }
 
         var config = SiphonConfig.Load();
+        var jsRuntime = JsRuntimeProbe.Detect();
         var result = new JsonObject
         {
             ["ok"] = true,
@@ -30,7 +31,11 @@ public sealed class ExternalToolsFeature : IFeatureService
             {
                 ["yt-dlp"] = await ProbeToolAsync("yt-dlp", config.YtDlpPath, cancellationToken).ConfigureAwait(false),
                 ["gallery-dl"] = await ProbeToolAsync("gallery-dl", config.GalleryDlPath, cancellationToken).ConfigureAwait(false)
-            }
+            },
+            // G12：JS 运行时探测（YouTube 签名挑战需要 node / deno / bun 之一）。
+            ["jsRuntime"] = jsRuntime is { } runtime
+                ? new JsonObject { ["name"] = runtime.Name, ["path"] = runtime.Path, ["version"] = runtime.Version }
+                : null
         };
         return result;
     }

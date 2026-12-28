@@ -190,6 +190,21 @@ public sealed partial class TaskProgressWindow : Window
             (Selected ? L10n.T(" · 已选中") : "");
     }
 
+    /// <summary>H17：最近一次加载的完整文件列表，供搜索框过滤。</summary>
+    private List<TorrentFileRow> _allFileRows = [];
+
+    /// <summary>H17：按关键字过滤种子内文件列表（路径包含匹配）。</summary>
+    private void FilesSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var query = (sender as TextBox)?.Text?.Trim() ?? "";
+        FilesList.Items.Clear();
+        foreach (var row in _allFileRows.Where(row =>
+                     query.Length == 0 || row.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        {
+            FilesList.Items.Add(row);
+        }
+    }
+
     private async void LoadFiles_Click(object sender, RoutedEventArgs e)
     {
         if (_current is null)
@@ -202,14 +217,16 @@ public sealed partial class TaskProgressWindow : Window
         try
         {
             var files = await _manager.GetTorrentFilesAsync(_current.Id);
+            _allFileRows = files.Select(file => new TorrentFileRow(
+                Convert.ToInt32(file["index"]),
+                file["path"]?.ToString() ?? "",
+                Convert.ToInt64(file["length"]),
+                string.Equals(file["selected"]?.ToString(), "true", StringComparison.OrdinalIgnoreCase))).ToList();
+            FilesSearchBox.Text = "";
             FilesList.Items.Clear();
-            foreach (var file in files)
+            foreach (var row in _allFileRows)
             {
-                FilesList.Items.Add(new TorrentFileRow(
-                    Convert.ToInt32(file["index"]),
-                    file["path"]?.ToString() ?? "",
-                    Convert.ToInt64(file["length"]),
-                    string.Equals(file["selected"]?.ToString(), "true", StringComparison.OrdinalIgnoreCase)));
+                FilesList.Items.Add(row);
             }
 
             FilesInfoText.Text = files.Count == 0

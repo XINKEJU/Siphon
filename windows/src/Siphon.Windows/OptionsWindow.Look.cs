@@ -184,7 +184,11 @@ public sealed partial class OptionsWindow : Window{
             StatusText.Text = L10n.T("界面语言：{0}", locale.Current) + (locale.IsRtl ? L10n.T("（RTL）") : "");
         };
 
-        PagePanel.Children.Add(Card(mode, palette, material, zoom, zoomText, apply, customActions, language));
+        PagePanel.Children.Add(Card(mode, palette, material, zoom, zoomText, apply, customActions, language,
+            InfoLine(L10n.T("系统动画设置（M13）：{0}",
+                Services.MotionPrefs.SystemAnimationsEnabled
+                    ? L10n.T("已开启；框架过渡与自绘动效正常播放。")
+                    : L10n.T("已关闭；框架过渡自动停用，自绘动效将被跳过。")))));
 
         BuildDynamicFontCard(mode, palette, zoom);
     }

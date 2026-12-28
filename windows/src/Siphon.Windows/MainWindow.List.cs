@@ -551,7 +551,19 @@ public sealed partial class MainWindow : Window{
                 extensions = configured;
             }
 
-            return MatchesExtensions(task.Name, extensions);
+            if (!MatchesExtensions(task.Name, extensions))
+            {
+                return false;
+            }
+
+            // C6：分类可限定站点——来源主机需命中域名后缀之一；列表为空表示不限。
+            List<string>? sites = null;
+            if (_manager?.Config.CustomCategorySites.TryGetValue(name, out var siteList) == true)
+            {
+                sites = siteList;
+            }
+
+            return MatchesSites(task.Source, sites);
         }
 
         // C3：选中具体队列子节点时只显示该队列的任务（与 macOS selectedQueue 一致）。
@@ -588,6 +600,33 @@ public sealed partial class MainWindow : Window{
 
         return extensions.Any(configured =>
             string.Equals(configured.Trim().TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// C6：任务来源主机是否命中分类的站点限定（域名后缀匹配，"github.com" 覆盖其子域）。
+    /// 站点列表为空表示不限定；无法解析的来源（magnet、本地文件）在不限站点时通过，
+    /// 有限定时不通过。
+    /// </summary>
+    private static bool MatchesSites(string source, List<string>? sites)
+    {
+        if (sites is null || sites.Count == 0)
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) ||
+            string.IsNullOrEmpty(uri.Host))
+        {
+            return false;
+        }
+
+        var host = uri.Host.TrimEnd('.').ToLowerInvariant();
+        return sites.Any(site =>
+        {
+            var domain = site.Trim().TrimStart('.').ToLowerInvariant();
+            return domain.Length > 0 &&
+                   (host == domain || host.EndsWith("." + domain, StringComparison.Ordinal));
+        });
     }
     private void UpdateNavCounts()
     {
@@ -864,21 +903,41 @@ public sealed partial class MainWindow : Window{
             node = VisualTreeHelper.GetParent(node);
         }
 
-        if (node is ListViewItem { Content: TaskRow row } && !TaskList.SelectedItems.Contains(row))
+        TaskRow? tappedRow = null;
+        if (node is ListViewItem { Content: TaskRow tapped } && !TaskList.SelectedItems.Contains(tapped))
         {
-            TaskList.SelectedItem = row;
+            TaskList.SelectedItem = tapped;
+        }
+
+        if (node is ListViewItem { Content: TaskRow content })
+        {
+            tappedRow = content;
         }
 
         var menu = new MenuFlyout();
         menu.Items.Add(ActionItem(L10n.T("继续"), "\uE768", ResumeSelected));
         menu.Items.Add(ActionItem(L10n.T("停止"), "\uE769", StopSelected));
+        menu.Items.Add(ActionItem(L10n.T("移动…"), "\uE8DE", MoveSelected));
+        menu.Items.Add(ActionItem(L10n.T("重命名…"), "\uE8AC", RenameSelected));
         menu.Items.Add(ActionItem(L10n.T("删除"), "\uE74D", RemoveSelected));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(ActionItem(L10n.T("复制下载地址"), "\uE8C8", CopySelectedLink));
+        menu.Items.Add(ActionItem(L10n.T("刷新下载地址"), "\uE72C", RefreshSelectedAddress));
+        if (tappedRow?.Snapshot.TorrentFile is not null ||
+            TaskNaming.DetectProtocol(tappedRow?.Snapshot.Source ?? "") is "torrent" or "magnet")
+        {
+            menu.Items.Add(ActionItem(L10n.T("保存 .torrent…"), "\uE8C5", SaveSelectedTorrent));
+        }
         menu.Items.Add(ActionItem(L10n.T("打开所在文件夹"), "\uE838", OpenSelectedFolder));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(ActionItem(L10n.T("全选"), "\uE8B3", () => TaskList.SelectAll()));
         menu.Items.Add(ActionItem(L10n.T("取消选择"), "\uE8E6", ClearSelection));
+        var missing = _allRows.Count(row => row.IsMissing);
+        if (missing > 0)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(ActionItem(L10n.T("删除丢失任务（{0}）", missing), "\uE74D", RemoveMissing));
+        }
 
         menu.ShowAt(TaskList, e.GetPosition(TaskList));
         e.Handled = true;
