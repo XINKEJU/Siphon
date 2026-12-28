@@ -339,3 +339,18 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | ACL 注意 | Data 目录沿用 EnsureCreated 的 owner-only 收紧；FAT32/exFAT（U 盘）无 ACL 时静默跳过，不影响便携使用 | 既有行为 |
 
 README 明确：删掉 portable.flag 即回安装版数据目录；换目录解压后需在设置 → 浏览器扩展重写原生网关（注册表指向绝对路径）。
+
+### 12.7 O9 代码签名（2026-12-28，阶段三第 8 项）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| 结论 | **签名链路端到端实测通过；正式 CA 证书为外部依赖**（同 macOS O9「脚本就位、需 Developer ID」口径）。凭据到位后零改动出全签名产物 | 本轮自签证书实测 |
+| 骨架（F6 既有） | `build-installer.ps1`：`Get-SignTool`（自动选最新 Windows SDK）、`Invoke-SignFile`（SHA256 双哈希 + RFC3161 时间戳 + 签后 `verify /pa`），MSI 清单 harvest 前签 stage 顶层 exe + Siphon.dll/Siphon.Core.dll，MSI 打包后再签 MSI 本体；便携 zip 与 MSI 共用同一已签暂存目录，zip 内二进制天然带签名 | 实测：exe/dll/MSI 均 `Successfully signed`，`Get-AuthenticodeSignature` 见 SignerCertificate + TimeStamperCertificate |
+| 本轮修复 1 | `Get-SignTool` 版本排序 bug：`Windows Kits\10\bin` 下混有 `x86/x64/arm64` 非版本目录，`[version]"x64"` 抛非终止错误、选号不可靠 → 先按 `^\d+\.\d+\.\d+(\.\d+)?$` 过滤再排序 | 复现错误 → 修复后稳定取 10.0.26100.0 |
+| 本轮修复 2 | 脚本正常完成仍向 CI 透传退出码 1（signtool verify 失败码残留 `$LASTEXITCODE`）→ 末尾显式 `exit 0`（失败路径仍走 throw） | 回归重跑 `ExitCode=0` |
+| CI 凭据 | 新增环境变量回退（命令行参数优先）：`SIPHON_SIGN_PFX` / `SIPHON_SIGN_PFX_PASSWORD` / `SIPHON_SIGN_THUMBPRINT` / `SIPHON_SIGN_TIMESTAMP_URL`，密码不进命令行历史 | 代码审阅 |
+| 自签放行 | `-AllowUntrustedRoot`：自签/内部证书场景 verify /pa 因根不受信必然失败，加开关降级为警告（正式发布必须去掉） | 实测：不加热 throw，加热走警告并继续 |
+| 使用方式 | `-SignPfxPath x.pfx -SignPfxPassword …` 或 `-SignThumbprint …`（CurrentUser\My），二选一；时间戳默认 DigiCert | — |
+| 差异保留 | 与 macOS 相同：不做 EV 证书硬件 token 流程、不做微软商店分发签名；正式证书置备前产物不带签名，SmartScreen 提示照旧 | — |
+
+实测记录：`-SkipPublish -Version 0.6.3 -SignPfxPath <自签测试证书> -AllowUntrustedRoot` 全流程 PASS（MSI 58.2 MB + 便携 zip 71.0 MB 重出）；时间戳服务 RFC3161 打戳成功。测试证书已标注 `NOT for release`，30 天过期，测试 PFX 文件已删除。

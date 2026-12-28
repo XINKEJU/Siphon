@@ -51,6 +51,10 @@ param(
 
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
 
+    # 自签 / 内部证书场景：签名后 verify /pa 因根证书不受信任必然失败，
+    # 加此开关降级为警告放行（仅限内部分发；正式发布必须去掉）。
+    [switch]$AllowUntrustedRoot,
+
     # O6：MSI 之外再产出便携 zip（Siphon-Portable-<arch>-<ver>.zip）——
     # 同一份暂存目录 + portable.flag 标记，数据落在解压目录的 Data\ 下。
     # portable.flag 在 MSI 清单生成之后才写入，不会进入安装包。
@@ -59,6 +63,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# CI 场景可用环境变量替代命令行凭据（避免密码进入命令行历史 / CI 日志）。
+# 命令行参数优先：只有对应参数为空时才回退读环境变量。
+if ($SignPfxPath -eq '' -and $env:SIPHON_SIGN_PFX) { $SignPfxPath = $env:SIPHON_SIGN_PFX }
+if ($SignPfxPassword -eq '' -and $env:SIPHON_SIGN_PFX_PASSWORD) { $SignPfxPassword = $env:SIPHON_SIGN_PFX_PASSWORD }
+if ($SignThumbprint -eq '' -and $env:SIPHON_SIGN_THUMBPRINT) { $SignThumbprint = $env:SIPHON_SIGN_THUMBPRINT }
+if (-not $PSBoundParameters.ContainsKey('TimestampUrl') -and $env:SIPHON_SIGN_TIMESTAMP_URL) {
+    $TimestampUrl = $env:SIPHON_SIGN_TIMESTAMP_URL
+}
 
 $installerDir = $PSScriptRoot
 $windowsDir = Split-Path $installerDir -Parent
@@ -98,7 +111,9 @@ function Get-SignTool {
     }
 
     # 取版本号最大的 SDK 目录，避免硬编码 10.0.xxxxx。
+    # bin 下还有 x86/x64/arm64 等非版本目录，必须先过滤，否则 [version]"x64" 抛错。
     $candidate = Get-ChildItem $kitsRoot -Directory |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+(\.\d+)?$' } |
         Sort-Object { [version]($_.Name) } -Descending |
         ForEach-Object { Join-Path $_.FullName "$archDir\signtool.exe" } |
         Where-Object { Test-Path $_ } |
@@ -156,7 +171,11 @@ function Invoke-SignFile {
     # 签名后必须 verify，避免把「签了但无效」的产物发出去。
     & $script:signTool verify /pa /q $Path
     if ($LASTEXITCODE -ne 0) {
-        throw "签名校验失败（$Path）。若使用自签名证书，请先把根证书导入「受信任的根证书颁发机构」。"
+        if ($AllowUntrustedRoot) {
+            Write-Warning ("签名链根证书不受信任（{0}）——自签/内部证书场景，已按 -AllowUntrustedRoot 放行；正式发布请改用 CA 签发的证书。" -f $Path)
+        } else {
+            throw "签名校验失败（$Path）。若使用自签名证书，请先把根证书导入「受信任的根证书颁发机构」，或临时加 -AllowUntrustedRoot。"
+        }
     }
 }
 
@@ -483,3 +502,7 @@ Siphon 便携版（O6 portable）
     Write-Host ('大小: {0:N1} MB' -f $zipSizeMb)
     Write-Host "SHA256: $zipHash"
 }
+
+# 签名路径上 signtool verify 的退出码会残留到 $LASTEXITCODE；脚本自身判断失败靠
+# throw，走到这里即成功。显式 exit 0，避免 powershell -File 把 1/2 透传给 CI。
+exit 0
