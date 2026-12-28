@@ -28,7 +28,10 @@ public sealed class SegmentHttpEngine : IDownloadEngine
 {
     public const string PartSuffix = ".siphon-seg-part";
     private const int MaxSegments = 64;
-    private const int MaxConnections = 32;
+    // E11：连接数上限从 32 解锁至 128（MDM 契约 E11）。段数切分上限仍是
+    // SegmentAdvisor.MaxSegments=64，两者语义不同：这里限制的是「同时有多少条
+    // 连接在拉」，由 work-stealing 把 64 个初始段分给任意数量的连接。
+    private const int MaxConnections = 128;
     private const int MaxRetries = 3;
     private const int MaxPreemptions = 8;
     private const long MinStealBytes = 4 * 1024 * 1024;
@@ -309,6 +312,20 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         Exception? failure = null;
         long written = 0;
         var fileHandle = File.OpenHandle(partPath, FileMode.Create, FileAccess.Write, FileShare.Read);
+        // E5 稀疏 part：先标稀疏再把逻辑长度扩到最终大小，随机写不必反复扩展文件、
+        // 也不落物理簇；不支持稀疏的卷（FAT32/exFAT/网络盘）静默回退，绝不中断下载。
+        try
+        {
+            if (total > 0 && SparseFile.TryEnableSparse(fileHandle))
+            {
+                RandomAccess.SetLength(fileHandle, total);
+            }
+        }
+        catch
+        {
+            // 预分配失败按普通文件继续。
+        }
+
         var progressWatch = Stopwatch.StartNew();
         long lastReported = 0;
         var progressGate = new object();
@@ -571,9 +588,42 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 }
             }
 
-            var workers = Enumerable.Range(0, Math.Min(concurrency, count))
-                .Select(workerId => Task.Run(() => WorkerLoopAsync(workerId), ct))
-                .ToArray();
+            // E3 单连接起步（对齐 MDM「第一条连接持续流式读，其余并行」）：首条连接
+            // 立即开跑，其余连接按每批 4 个、间隔 500ms 渐进加入。work-stealing 语义
+            // 不变——后加入的连接直接从队列抢单未完成的区间。小文件（<32MB）或
+            // 连接数 <4 时不启用：全部并行收益更大，渐进只会白加延迟。
+            var ramp = total >= 32L * 1024 * 1024 && Math.Min(concurrency, count) >= 4;
+            if (ramp)
+            {
+                reason += "；单连接起步、渐进加连（E3）";
+            }
+
+            var workerCount = Math.Min(concurrency, count);
+            var workers = new List<Task>(workerCount);
+            for (var workerId = 0; workerId < workerCount; workerId++)
+            {
+                var id = workerId;
+                var delay = ramp && workerId > 0
+                    ? TimeSpan.FromMilliseconds(500 * (workerId / 4))
+                    : TimeSpan.Zero;
+                workers.Add(Task.Run(async () =>
+                {
+                    if (delay > TimeSpan.Zero)
+                    {
+                        try
+                        {
+                            await Task.Delay(delay, ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                    }
+
+                    await WorkerLoopAsync(id).ConfigureAwait(false);
+                }, ct));
+            }
+
             await Task.WhenAll(workers).ConfigureAwait(false);
 
             lock (gate)
@@ -622,6 +672,19 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         await using var network = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using var file = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.Read,
             1 << 20, useAsync: true);
+        // E5：单流回退同样做稀疏预分配（total 已由探测得到；未知大小时不预分配）。
+        if (total > 0)
+        {
+            try
+            {
+                SparseFile.Preallocate(file, total);
+            }
+            catch
+            {
+                // 预分配失败按普通文件继续。
+            }
+        }
+
         var buffer = new byte[128 * 1024];
         long downloaded = 0;
         var watch = Stopwatch.StartNew();

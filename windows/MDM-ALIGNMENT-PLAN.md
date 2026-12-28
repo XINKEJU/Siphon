@@ -13,7 +13,7 @@
 - 2026-12-28 本轮已补齐：Dark 标题栏、打开文件/定位目录、网盘解锁（Debrid）、站点登录、归档、全局上传限速、顺序下载、DHT/LSD/PEX、浏览器 UA、网页链接抓取、BT 文件选择页、分组完成通知（详见 GAPS.md 第 9 节）。
 - 2026-12-28 阶段一（11 项）全部落地：I2 直链不下泄、E7 CRC32/Digest（核实为**已实现**，计划初版「现状」过时）、M3 全局热键、D4 重试 UI、D10 区域语言页、B4 任务事件流、B1 多实例进度窗、B7 Peers/Trackers/分片三 tab、J6 休眠/挂断/倒计时、F5/F6 远程 ZIP 升级为多选批量（核实为 UI 已有单条目版）、A8 气泡点击显示全部（详见 GAPS.md 第 10 节）。
 - 2026-12-28 阶段二（14 项）全部落地（其中 E6/L2/L9/J3 核实为已实现补记；B5 升级为「不做」，详见 GAPS.md 第 11 节）。
-- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`），详见 GAPS.md 第 12 节。剩余差距集中在 P2 长尾：E2/E3/E5/E11/E15 下载核心补强、G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
+- 2026-12-28 阶段三启动：E17 TLS 指纹重试完成（决策：借 yt-dlp 的 curl_cffi 桥接，不内置 curl-impersonate）、B3 连接表 geo/RTT 完成（特殊段离线标签 + geo-cache 本地缓存 + ip-api 批量解析 + ICMP 实测 RTT，均接入 Peers tab 两列与 `feature peer-geo`）、E 组核心补强完成（E3 单连接起步渐进加连、E5 稀疏 part 接入分段引擎、E11 连接数解锁 128、E2 核实 curl 路由、E15 决策系统根），详见 GAPS.md 第 12 节。剩余差距集中在 P2 长尾：G2/G4/G6 视频图库、K15/D9/D12/A11、O1/O6/O9/L7、L1/N8/N10/P1。
 - 本计划按三个阶段推进，每阶段可编译、可实测、有验收标准（见第 4 节）。
 
 ---
@@ -52,14 +52,14 @@
 
 | # | 能力 | Windows 现状 | 差距 | 优先级 | 阶段 |
 |---|---|---|---|---|---|
-| E2 | FTP/FTPS | curl 外部工具承担（curl-download/curl-probe feature） | ⚠️ | P2 | 三 |
-| E3 | 探测 + 单连接起步语义 | 有 Range/HEAD 探测；首连接策略与 MDM 不同 | ⚠️ | P2 | 三 |
-| E5 | 稀疏 part 文件 | `sparse-preallocate` feature 已有，分段引擎未接入 | ⚠️ | P2 | 三 |
+| E2 | FTP/FTPS | ✅ 阶段三核实（curl 协议族路由已覆盖 ftp/ftps/sftp 等（`IDownloadEngine.CanHandle` → curl-download）；包抓取 `ftp-list` 支持 ftp/ftps LIST（UNIX/DOS 双格式，阶段二实测解析逻辑）。真机 FTP 下载路径未复测：沙箱 NAT 阻断 21 端口数据通道（与阶段二同口径记录）） | ✅ | P2 | 三 |
+| E3 | 探测 + 单连接起步语义 | ✅ 阶段三完成（分段引擎 worker 渐进启动：首连接立即开跑，其余按每批 4 个、间隔 500ms 渐进加入，work-stealing 语义不变；<32MB 或并发 <4 时不启用以免白加延迟；telemetry 理由标注「单连接起步、渐进加连（E3）」） | ✅ | P2 | 三 |
+| E5 | 稀疏 part 文件 | ✅ 阶段三完成（分段引擎 `RunSegmentedAsync` 打开句柄后 `FSCTL_SET_SPARSE` + `RandomAccess.SetLength`；单流回退 `CopyWholeAsync` 走 `SparseFile.Preallocate`；不支持稀疏的卷静默回退不中断；此前仅 Ed2k/SegmentAssembler 接入） | ✅ | P2 | 三 |
 | E6 | 续传状态 `.json` 侧车 | ✅ **核实为已实现**（计划初版「现状」过时）：`ResumeStateStore` `.siphon-resume.json`（url/total/length/etag/last-modified，原子写）+ RFC 7232 强 ETag 校验（`ResumeValidation`），NativeHttpEngine/SegmentAssembler 全链路消费 | ✅ | P1 | 二 |
 | E7 | CRC32 校验 + 服务器 Digest 头 | ✅ **核实为已实现**（计划初版「现状」过时）：`ChecksumVerifier` 支持 crc32（8 位 hex 归一化）；`NativeHttpEngine` 消费 RFC 3230 `Digest` 头（sha-256/1/md5/crc32）；分段引擎全文件校验。CLI 实测 crc32 往返 PASS | ✅ | P0 | 一 |
 | E9 | 每主机学习上限（观察→限流→衰减） | ✅ 阶段二完成（`HostHealthStore` 失败连击→指数退避冷却 15s→300s；`SegmentHttpEngine.DownloadAsync` 接线：冷却期并发夹紧 1–2 + 失败/成功上报驱动学习曲线） | ✅ | P1 | 二 |
-| E11 | 连接数解锁至 128 | `SetSegmentConcurrency` clamp 1–32 | ⚠️ | P2 | 三 |
-| E15 | 根证书（Mozilla 包） | 系统根 | ⚠️ | P2 | 三 |
+| E11 | 连接数解锁至 128 | ✅ 阶段三完成（`MaxConnections` 32→128 + config 夹紧 1–128 + 设置页 NumberBox 上限 128；段数切分上限保持 SegmentAdvisor 64，连接数与段数语义分离；实测 64 并发 64 段下载 sha256 一致） | ✅ | P2 | 三 |
+| E15 | 根证书（Mozilla 包） | ✅ 决策：**与 macOS 同口径不做**（系统根 Schannel/URLSession 已覆盖主流 CA；MDM 矩阵中 macOS 亦为系统根，Mozilla 包标注「可选」；如未来私有 CA 场景出现，可走 curl `--cacert` 扩展，暂不内置） | 不做 | P2 | — |
 | E17 | browser-like TLS 指纹重试 | ✅ 阶段三完成（`TlsFingerprintSupport`：判定 403/429/Cloudflare 挑战页→借 yt-dlp 的 curl_cffi `--impersonate` 重试一次（yt-dlp 引擎与播放列表枚举两处接线）；不内置 curl-impersonate（与 macOS 同决策，直链引擎 TLS 指纹受限为已知差异）；`feature tls-fingerprint` 状态/判定查询；实测：探测出最新目标 chrome-152、blocked 判定 403/Cloudflare 命中与「Unsupported URL」不误判均 PASS） | ✅ | P2 | 三 |
 | E18 | 站点适配 | ✅ 阶段二完成（新增 archive-org=metadata API 多文件、gofile=wt 令牌+contents API、lulustream=播放器直链提取；archive.org 实测 fav-mallow_mp3 → 5 链接 PASS） | ✅ | P1 | 二 |
 
@@ -221,6 +221,7 @@
 
 1. **E17**：✅ 2026-12-28 完成——决策：不内置 curl-impersonate（多 10–20MB 分发体积 + 一份签名与许可，且 .NET SslStream 无法定制 ClientHello）；改为借本机 yt-dlp 自带的 curl_cffi 桥接（`--impersonate`）做一次性反爬重试，与 macOS / rust 三端同构。落地：`TlsFingerprintSupport`（`--list-impersonate-targets` 探测按二进制路径+修改时间缓存，取最新 Chrome 指纹）、`ExternalToolEngine`/`PlaylistSupport` 失败且 `LooksBlocked`（403/429/cloudflare/captcha/challenge 等模式，与 rust 端一致）时重试一次、设置页高级区说明 + `feature tls-fingerprint` 查询。直链引擎的 TLS 指纹伪装记入 GAPS.md 差异表。
 2. **B3**：✅ 2026-12-28 完成——`PeerGeo.cs`（geo 三层数据源 + ICMP RTT）接 Peers tab 两列 + `feature peer-geo`；实测见 GAPS.md 第 12 节。与 macOS「空字段宁可移除」的决策不同，Windows 用真实数据源补齐了 MDM 的 geo/RTT 契约（geo 为在线批量解析 + 本地缓存，RTT 为 ICMP 实测，均如实标注来源与失败态）。
+3. **E2/E3/E5/E11/E15**：✅ 2026-12-28 完成——E2 核实 curl 路由已覆盖（真机 FTP 待复测）；E3 单连接起步渐进加连；E5 稀疏预分配接入分段引擎（分段 + 单流两路径）；E11 连接数解锁 128；E15 决策「与 macOS 同口径不做（系统根）」。实测见 GAPS.md 第 12.2 节。
 2. **B3**：连接表 geo/RTT（离线 IP 表 + `aria2.getPeers` 速度列先行）。
 3. **E2/E3/E5/E11/E15**：FTP 补强、首连接语义、稀疏预分配接入分段引擎、128 连接解锁、Mozilla 根证书。
 4. **G2/G4/G6**：yt-dlp 章节/片段、live 录制、图库并发。

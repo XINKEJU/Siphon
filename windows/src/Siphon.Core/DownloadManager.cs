@@ -824,7 +824,7 @@ public sealed class DownloadManager : IAsyncDisposable
     {
         lock (_gate)
         {
-            Config.SegmentConcurrency = Math.Clamp(concurrency, 1, 32);
+            Config.SegmentConcurrency = Math.Clamp(concurrency, 1, 128);
             Config.Save();
         }
 

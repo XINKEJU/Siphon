@@ -1,4 +1,4 @@
-2224
+2225
 684	windows\src\Siphon.Windows\OptionsWindow.xaml.cs
 391	windows\src\Siphon.Windows\MainWindow.xaml.cs
 93	windows\src\Siphon.Core\DownloadManager.cs
@@ -17,8 +17,8 @@
 26	windows\src\Siphon.Core\DashSupport.cs
 26	windows\src\Siphon.Core\RemoteZip.cs
 23	windows\src\Siphon.Core\SiteAdapters.cs
+22	windows\src\Siphon.Core\SegmentHttpEngine.cs
 21	windows\src\Siphon.Core\McpServer.cs
-21	windows\src\Siphon.Core\SegmentHttpEngine.cs
 21	windows\src\Siphon.Core\StreamingEngine.cs
 21	windows\src\Siphon.Core\SystemCurlEngine.cs
 21	windows\src\Siphon.Windows\Interop\UiWatchdog.cs

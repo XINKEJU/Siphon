@@ -278,12 +278,12 @@ public sealed partial class OptionsWindow : Window
         };
 
         // 分段引擎同时连接数：段数只是切分上限，真正并行的是这个值。
-        // 旧实现硬编码 4，多核机器上大文件吃不满带宽；默认 8，可调到 32。
+        // 旧实现硬编码 4，多核机器上大文件吃不满带宽；默认 8，E11 解锁至 128。
         var segmentConcurrency = new NumberBox
         {
             Value = _manager.Config.SegmentConcurrency,
             Minimum = 1,
-            Maximum = 32,
+            Maximum = 128,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
             Width = 160
         };

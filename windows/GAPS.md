@@ -270,3 +270,15 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\regression.ps1
 | 构建 / i18n | Debug 0 警告 0 错误；基线 2224 条 / 81 文件，双平台 `--check` **PASS** |
 
 已知限制：geo 依赖 ip-api.com 免费接口（HTTPS 需付费 key，故走 HTTP 明文——只上传 peer IP 本身，不含用户数据；离线时只显示缓存与特殊段标签，不影响下载）。
+
+### 12.2 E 组下载核心补强：E3 / E5 / E11 / E2 / E15（2026-12-28，阶段三第 3 项）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| E3 单连接起步 | 分段引擎 worker 渐进启动：首连接立即，其余每批 4 个、间隔 500ms（`RunSegmentedAsync`）；<32MB 或并发 <4 不启用；telemetry 理由带「单连接起步、渐进加连（E3）」标记 | 本地 Range 服务器（127.0.0.1:18080，40MB 随机文件）8 段 8 连接：sha256 与源一致 **PASS** |
+| E5 稀疏 part | 分段路径：`FSCTL_SET_SPARSE` + `RandomAccess.SetLength`（total 已知时）；单流回退：`SparseFile.Preallocate`（此前仅 Ed2k/SegmentAssembler 接入）；失败静默回退不中断 | 50MB 单流下载 `fsutil sparse queryflag` = **已设为稀疏**；40MB 8 段下载同样 **已设为稀疏**；sha256 一致 **PASS** |
+| E11 连接数 128 | `SegmentHttpEngine.MaxConnections` 32→128；config 加载/`SetSegmentConcurrency` 夹紧 1–128；设置页 NumberBox 上限 128；段数上限保持 SegmentAdvisor 64（语义分离） | 64 段 64 并发下载 40MB：sha256 一致 **PASS**（旧版会在 32 处截断） |
+| E2 FTP/FTPS | 核实：curl 协议族路由（`IDownloadEngine.CanHandle` → curl-download）与 `PackageGrabber.ListFtpAsync`（ftp/ftps LIST）均已就位 | 真机 FTP 下载未复测：沙箱 NAT 阻断 21 端口数据通道（`speedtest.tele2.net` 连接建立后数据通道无返回），与阶段二口径一致 |
+| E15 根证书 | 决策：**与 macOS 同口径不做**——系统根（Schannel）已覆盖主流 CA；MDM 矩阵中 macOS 亦为系统根、Mozilla 包标注「可选」；未来私有 CA 场景可走 curl `--cacert` 扩展 | 决策记录 |
+
+外部源实测备注：公网多连接测试源在沙箱内不可用（Hetzner 对并行 Range 严格 429、OVH SSL 被代理拦截、thinkbroadband HTTP 502 / HTTPS SSL 失败、GitHub latest/download 资产名 404），改用本地 Range HTTP 服务器完成端到端验证（40MB 随机文件，源哈希 b29aaa…cddde）。构建 Debug 0 警告 0 错误；i18n 基线 2225 条 / 81 文件，双平台 `--check` **PASS**。

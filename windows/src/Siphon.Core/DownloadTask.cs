@@ -449,7 +449,7 @@ public sealed class SiphonConfig
     /// 分段引擎的同时连接数（默认 8）。段数是按文件大小/核数/带宽规划的上限，
     /// 这里决定「同时有多少条连接在拉」。旧实现硬编码 4，多核机器上吃不满带宽；
     /// 提高到 8 后配合 work-stealing 才能让 1 MB/段以上的大文件真正并行。
-    /// 服务端单 IP 限速时开太多也不会更快，故上限 32（与 SegmentHttpEngine.MaxConnections 对齐）。
+    /// E11：上限从 32 解锁至 128（与 SegmentHttpEngine.MaxConnections 对齐）。
     /// </summary>
     public int SegmentConcurrency { get; set; } = 8;
 
@@ -535,8 +535,8 @@ public sealed class SiphonConfig
                     }
 
                     loaded.GlobalConcurrent = Math.Clamp(loaded.GlobalConcurrent, 1, 32);
-                    // 旧 config.json 没有该键时反序列化得到默认 8；越界值夹回 1–32。
-                    loaded.SegmentConcurrency = Math.Clamp(loaded.SegmentConcurrency, 1, 32);
+                    // 旧 config.json 没有该键时反序列化得到默认 8；越界值夹回 1–128（E11）。
+                    loaded.SegmentConcurrency = Math.Clamp(loaded.SegmentConcurrency, 1, 128);
                     loaded.UiScale = loaded.UiScale is > 0 and var scale ? Math.Clamp(scale, 1.0, 2.0) : 1.0;
                     loaded.OverrideTextScale = loaded.OverrideTextScale is > 0 and var textScale
                         ? Math.Clamp(textScale, 1.0, 2.0)
