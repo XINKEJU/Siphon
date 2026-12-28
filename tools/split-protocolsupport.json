@@ -1,0 +1,29 @@
+{
+  "using_count": 8,
+  "namespace": "namespace Siphon.Core;\n",
+  "delete_source": true,
+  "file_map": {
+    "DataUriPayload": "DataUriCodec",
+    "DataUriCodec": "DataUriCodec",
+    "DataDecodeService": "DataUriCodec",
+    "LocalFileEngine": "LocalFileEngine",
+    "ToolResult": "ScpRsyncEngine",
+    "ScpRsyncEngine": "ScpRsyncEngine",
+    "SpecialLinkResolver": "SpecialLinkResolver",
+    "SpecialLinkService": "SpecialLinkResolver",
+    "WebDavEntry": "WebDavClient",
+    "WebDavClient": "WebDavClient",
+    "WebDavListService": "WebDavClient",
+    "S3SignRequest": "S3Signer",
+    "S3Signer": "S3Signer",
+    "S3SignService": "S3Signer",
+    "S3SelfTestService": "S3Signer",
+    "PlaylistEntry": "PlaylistImporter",
+    "PlaylistImporter": "PlaylistImporter",
+    "PlaylistParseService": "PlaylistImporter",
+    "IpfsResolver": "IpfsResolver",
+    "IpfsResolveService": "IpfsResolver",
+    "LocalCopyService": "TransferServices",
+    "TransferRunService": "TransferServices"
+  }
+}

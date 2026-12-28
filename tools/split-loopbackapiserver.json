@@ -1,0 +1,73 @@
+{
+  "using_count": 7,
+  "namespace": "namespace Siphon.Core;",
+  "declaration": "public sealed partial class LoopbackApiServer : IDisposable",
+  "skeleton": "Main",
+  "file_prefix": "LoopbackApiServer.",
+  "ranges": {
+    "Main": [
+      [
+        1,
+        77
+      ],
+      [
+        1732,
+        1755
+      ]
+    ]
+  },
+  "names": {
+    "Main": [
+      "AcceptLoopAsync",
+      "HandleClientAsync"
+    ],
+    "Routes": [
+      "DispatchAsync",
+      "RouteAsync",
+      "IsSiteExcluded",
+      "PerformAction"
+    ],
+    "Payloads": [
+      "ConfigPayload",
+      "TaskSummary",
+      "TaskDetail",
+      "MaskProxy",
+      "StateText",
+      "IsTorrentProtocol",
+      "Ok",
+      "Error",
+      "BrowserVideoFailure",
+      "IsHttpUrl",
+      "FirstPlayableUrl",
+      "static"
+    ],
+    "Json": [
+      "ParseBody",
+      "GetString",
+      "GetBool",
+      "GetInt",
+      "GetDouble",
+      "GetHeaders",
+      "ReadMirrors",
+      "ReadIds",
+      "IsLocalHost",
+      "ParseQuery"
+    ],
+    "Http": [
+      "ReadRequestAsync",
+      "FindHeaderEnd",
+      "GetIdempotencyKey",
+      "Fingerprint",
+      "StoreIdempotency",
+      "HandleEventsAsync",
+      "WriteSseFrameAsync",
+      "WriteResponseAsync"
+    ]
+  },
+  "replace_in_header": [
+    {
+      "from": "public sealed class LoopbackApiServer : IDisposable",
+      "to": "public sealed partial class LoopbackApiServer : IDisposable"
+    }
+  ]
+}

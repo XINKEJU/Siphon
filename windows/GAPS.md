@@ -378,4 +378,12 @@ README 明确：删掉 portable.flag 即回安装版数据目录；换目录解�
 
 **行为零变化**：纯搬移（不改任何语句、顺序、文案）。验证：`dotnet build` 0 警告 0 错误；GUI 启动存活；CLI `api-status/list/schema/feature` 经 REST 全链路 PASS。
 
-**后续阈值约定**：单文件 > 2000 行即拆；ProtocolSupport（1779，协议判定表）与 LoopbackApiServer（1755，REST 端点集）内部高度内聚，暂不拆；再次增长越过阈值时同法处理。
+**后续阈值约定**：单文件 > 2000 行即拆。
+
+**第二轮（同日）**：ProtocolSupport（1779）与 LoopbackApiServer（1755）也完成拆分，windows/src 单文件最大行数降至约 1400：
+
+| 文件（原行数） | 拆分后 | 方式 |
+| --- | --- | --- |
+| LoopbackApiServer.cs（1755） | `LoopbackApiServer.cs` 182（骨架：监听生命周期/Accept/客户端处理/Dispose/嵌套 record）+ Routes 943（Dispatch/Route 端点集/排除规则/动作）+ Payloads 164（配置与任务摘要投影）+ Json 227（请求体解析 helper）+ Http 235（HTTP 读取/SSE/响应写出/幂等） | partial class 按协议层分文件 |
+| ProtocolSupport.cs（1779） | 删除原杂烩文件，19 个类型按域归位 9 个文件：DataUriCodec 159、LocalFileEngine 177、ScpRsyncEngine 442、SpecialLinkResolver 219、WebDavClient 180、S3Signer 295、PlaylistImporter 256、IpfsResolver 89、TransferServices 76（record 与对应 feature 服务随宿主类同文件） | 一类型一文件（非 partial，多类型杂烩按域重组） |
+| 工具 | 新增 `tools/split_types.py` + `split-protocolsupport.json`（类型→文件映射，未分配类型断言失败）；`split_partial.py` 增补元组返回签名提取修正 | 与第一轮同约定：先写全部输出、最后动源文件 |
