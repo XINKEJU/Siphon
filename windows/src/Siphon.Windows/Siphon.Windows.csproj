@@ -54,7 +54,7 @@
 
   <ItemGroup>
     <!-- G10：站点解析包随应用分发，SitePackRegistry 从 <exe 目录>\features 加载。 -->
-    <None Include="..\features\**\manifest.json"
+    <None Include="..\..\features\**\manifest.json"
           Link="features\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
