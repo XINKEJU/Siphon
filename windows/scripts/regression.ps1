@@ -546,11 +546,11 @@ function Invoke-R01Surface {
         Set-QueueParent -Queue "R01队列/子" -Parent ""
     }
 
-    # 静态检查：设置页 16 项、G16 的死字段确实删了、WONTFIX 文案还在。
+    # 静态检查：设置页 21 项（2026-12-29 由 16 更新：新增 RSS / 区域语言等 5 页）、G16 的死字段确实删了、WONTFIX 文案还在。
     # 注意 -Encoding UTF8：Windows PowerShell 5.1 默认按 ANSI 读文件，中文会被读坏。
     $xaml = Get-Content (Join-Path $RepoRoot "windows\src\Siphon.Windows\OptionsWindow.xaml") -Raw -Encoding UTF8
     $navCount = ([regex]::Matches($xaml, 'Tag="')).Count
-    Assert-Equal $navCount 16 "设置页导航项数量"
+    Assert-Equal $navCount 21 "设置页导航项数量"
 
     $sources = Get-ChildItem (Join-Path $RepoRoot "windows\src") -Recurse -Filter *.cs |
         Get-Content -Raw -Encoding UTF8

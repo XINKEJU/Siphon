@@ -909,6 +909,114 @@ public sealed partial class OptionsWindow : Window{
                 Children = { certHost, certThumb, addCert }
             },
             certPanel));
+
+        // ---------------- G6：站点级 TLS 指纹 ----------------
+        var fpPanel = new StackPanel { Spacing = 4 };
+        var fpSite = new TextBox { Width = 200, Height = 30, PlaceholderText = L10n.T("站点，如 example.com") };
+        var fpTarget = new TextBox { Width = 220, Height = 30, PlaceholderText = L10n.T("impersonate 目标（留空=默认）") };
+
+        void RebuildFingerprints()
+        {
+            fpPanel.Children.Clear();
+            if (config.SiteFingerprints.Count == 0)
+            {
+                fpPanel.Children.Add(InfoLine(L10n.T("还没有指纹站点。命中的站点直接走浏览器指纹通道下载。")));
+                return;
+            }
+
+            for (var index = 0; index < config.SiteFingerprints.Count; index++)
+            {
+                var raw = config.SiteFingerprints[index];
+                var eq = raw.IndexOf('=');
+                var site = eq >= 0 ? raw[..eq] : raw;
+                var target = eq >= 0 ? raw[(eq + 1)..] : "";
+                var siteIndex = index;
+
+                var siteBox = new TextBox { Text = site, Width = 200, Height = 30 };
+                var targetBox = new TextBox { Text = target, Width = 220, Height = 30 };
+                var del = new Button { Content = L10n.T("删除") };
+                del.Click += (_, _) =>
+                {
+                    config.SiteFingerprints.RemoveAt(siteIndex);
+                    SiteFingerprintPolicy.Apply(config);
+                    SaveConfig();
+                    RebuildFingerprints();
+                };
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                line.Children.Add(siteBox);
+                line.Children.Add(targetBox);
+                line.Children.Add(del);
+                fpPanel.Children.Add(line);
+            }
+        }
+
+        var addFingerprint = new Button
+        {
+            Content = L10n.T("添加指纹站点"),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        addFingerprint.Click += (_, _) =>
+        {
+            var site = fpSite.Text.Trim().ToLowerInvariant();
+            if (site.Length == 0)
+            {
+                StatusText.Text = L10n.T("添加失败：需要站点域名");
+                return;
+            }
+
+            config.SiteFingerprints.Add(
+                site + (fpTarget.Text.Trim().Length > 0 ? "=" + fpTarget.Text.Trim() : ""));
+            SiteFingerprintPolicy.Apply(config);
+            SaveConfig();
+            RebuildFingerprints();
+            fpSite.Text = "";
+            fpTarget.Text = "";
+            StatusText.Text = L10n.T("已保存指纹站点：{0}（http(s) 任务从此直接走浏览器指纹通道）", site);
+        };
+
+        RebuildFingerprints();
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("站点级 TLS 指纹（G6）：反复被 403/429 拦截的站点记入这里，下载从第一跑就带浏览器指纹（需本机 yt-dlp）。")),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { fpSite, fpTarget, addFingerprint }
+            },
+            fpPanel));
+
+        // ---------------- G4：GitHub / HuggingFace 加速 ----------------
+        var githubToggle = new CheckBox
+        {
+            Content = L10n.T("GitHub / HuggingFace 镜像加速"),
+            IsChecked = config.GitHubAccelerate
+        };
+        var githubMirrors = new TextBox
+        {
+            Height = 96,
+            Width = 560,
+            AcceptsReturn = true,
+            Text = string.Join("\n", config.GitHubMirrors),
+            PlaceholderText = L10n.T("每行一个镜像前缀（以 / 结尾）；留空用内置默认清单")
+        };
+        var githubApply = new Button { Content = L10n.T("保存加速设置") };
+        githubApply.Click += (_, _) =>
+        {
+            var mirrors = githubMirrors.Text
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            _manager.SetGitHubAccelerate(githubToggle.IsChecked == true, mirrors);
+            StatusText.Text = L10n.T("加速设置已保存；命中 GitHub/HF 的任务将按镜像竞速选路，全部失败回落原站。");
+        };
+
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("GitHub / HF 加速（G4）：release / raw / codeload / LFS 链接按镜像清单频闪竞速选路，结果缓存 10 分钟；")
+                     + L10n.T("默认关闭——镜像由第三方运营，仅在你信任的清单上开启。")),
+            new StackPanel
+            {
+                Spacing = 8,
+                Children = { githubToggle, githubMirrors, githubApply }
+            }));
     }
 
     // ------------------------------------------------------------------

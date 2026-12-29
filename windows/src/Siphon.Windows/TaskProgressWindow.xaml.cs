@@ -193,13 +193,15 @@ public sealed partial class TaskProgressWindow : Window
     /// <summary>H17：最近一次加载的完整文件列表，供搜索框过滤。</summary>
     private List<TorrentFileRow> _allFileRows = [];
 
-    /// <summary>H17：按关键字过滤种子内文件列表（路径包含匹配）。</summary>
+    /// <summary>
+    /// H17：按查询过滤种子内文件列表。空=全部；含 * ? = 按文件名通配；/…/ = 正则；其余=路径子串
+    /// （三种模式的判定在 Core 的 TorrentFileFilter，与 MDM 的名称/通配/正则口径一致）。
+    /// </summary>
     private void FilesSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var query = (sender as TextBox)?.Text?.Trim() ?? "";
+        var query = (sender as TextBox)?.Text;
         FilesList.Items.Clear();
-        foreach (var row in _allFileRows.Where(row =>
-                     query.Length == 0 || row.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        foreach (var row in TorrentFileFilter.Apply(query, _allFileRows, row => row.FilePath))
         {
             FilesList.Items.Add(row);
         }

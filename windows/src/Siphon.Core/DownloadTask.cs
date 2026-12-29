@@ -588,6 +588,21 @@ public sealed class SiphonConfig
     /// <summary>H15：监视文件夹列表；目录里出现新的 .torrent 自动入队。</summary>
     public List<string> WatchDirectories { get; set; } = new();
 
+    /// <summary>
+    /// G4：GitHub / HuggingFace 镜像加速开关。开启后命中 GitHub 系与 HF 系的
+    /// 下载地址按镜像清单频闪竞速选路，全部失败自动回落原站；默认关闭（第三方镜像）。
+    /// </summary>
+    public bool GitHubAccelerate { get; set; }
+
+    /// <summary>G4：自定义镜像前缀清单（每行一个，须以 / 结尾）；空 = 用内置默认清单。</summary>
+    public List<string> GitHubMirrors { get; set; } = new();
+
+    /// <summary>
+    /// G6：站点级 TLS 指纹表（"站点域名=impersonate 目标" 每行一条，目标可空 =
+    /// 用 yt-dlp 桥接的默认目标）。命中站点直接走浏览器指纹通道，不再等 403 后重试。
+    /// </summary>
+    public List<string> SiteFingerprints { get; set; } = new();
+
     /// <summary>E16：新建任务默认使用系统默认浏览器的 User-Agent（探测失败回退 Siphon UA）。</summary>
     public bool DefaultBrowserUserAgent { get; set; }
 

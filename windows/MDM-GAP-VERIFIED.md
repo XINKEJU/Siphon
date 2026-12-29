@@ -211,7 +211,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | H14 | RSS 规则 | `crates/app/src/rss.rs:419,495` | 实现 | `RssFeeds.cs:235-300`；`DownloadManager.Queues.cs:248-255` | 人工验证（GAPS §11 feature rss） | 正则 + 命名组，非 SxxEyy 语法 |
 | H15 | 监视文件夹 | `crates/torrent/src/watch.rs:77`（0.6.x 新增） | 实现 | `TorrentFolderWatcher.cs:9`（FileSystemWatcher *.torrent + 2s 防抖 + 60s 重建）；`DownloadManager.cs:82`；`DownloadManager.Settings.cs:153`；`OptionsWindow.Net.cs` | 未测 | 旧矩阵「MDM 也没有」已过时 |
 | H16 | 每种子分享上限 + 动作 | `crates/app/src/sharelimits.rs:16,100` | 部分 | `Aria2Engine.cs:231-236`；`Aria2Bootstrap.cs:182-183` | 未测 | 无达限动作/空闲上限 |
-| H17 | 种子内文件搜索 | `crates/app/src/filematch.rs` | 实现 | `TaskProgressWindow.xaml.cs:197`（FilesSearchBox 过滤文件列表，路径 OrdinalIgnoreCase 包含） | 未测 | 0.6.x 新增 |
+| H17 | 种子内文件搜索 | `crates/app/src/filematch.rs` | 实现 | `TorrentFileFilter.cs:10`（空=全部 / 子串 / `*?` 文件名通配 / `/…/` 正则三模式）；`TaskProgressWindow.xaml.cs:197`（FilesSearchBox 走三模式过滤） | 自动测试（TorrentFileFilterTests 6 例：空/子串/通配/正则/非法正则/字面量） | 0.6.x 新增 |
 | H18 | 保存 .torrent 为… | `crates/app/src/torrents.rs:394` | 实现 | `MainWindow.Ops.cs:60`（SaveSelectedTorrent→FileSavePicker 拷贝）；`Aria2Engine.cs:317`（magnet bt-save-metadata 落 .torrent） | 未测 | 0.6.x 新增 |
 | H19 | 无 peer 不占队列位 | `crates/app/src/queue.rs:16`（STALL_AFTER=5min） | 实现 | `DownloadManager.cs:206`（StalledForQueue：Downloading+BT/磁力+零速+5min 无进度）；`DownloadManager.cs:230,257`（stalled 排除出并发计数）；`DownloadTask.LastProgressAt` | 未测 | 0.6.x 新增；非 RPC 硬缺 |
 | H20 | 完成种子保留窗口 | `progress.rs:2415-2432` | 部分 | `MainWindow.Dialogs.cs:850` | 未测 | 0.6.x 新增 |
@@ -332,7 +332,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 | O7 | 单实例 | `crates/ipc/src/lib.rs:719-721` | 实现 | `Interop/SingleInstance.cs:11-33` | 人工验证（README siphon://show） | — |
 | O8 | 安装器矩阵 | `.github/workflows/release.yml`；`tools/installer/mdm.iss` | 部分 | `installer/Siphon.wxs`；`build-installer.ps1:64` | 人工验证（README msiexec；REGRESSION §6） | 仅 x64 |
 | O9 | 签名 | `.signpath/artifact-configuration.xml:5-15` | 部分 | `build-installer.ps1:104-133` | 人工验证（GAPS §12.7 自签） | 无正式证书 |
-| O10 | 版本一致性 | `crates/version/src/winres.rs`（单源） | 部分 | `Siphon.Windows.csproj:19`=0.6.4；`Siphon.Core.csproj:10`、`Siphon.Cli.csproj:12`、`Siphon.BrowserHost.csproj:11`=0.6.2 | 人工验证（README 2026-12-08 四项目核对，已过时） | 主程序与其余三项目不齐 |
+| O10 | 版本一致性 | `crates/version/src/winres.rs`（单源） | 实现 | 四个 csproj `<Version>` 均为 0.6.4（2026-12-29 对齐，原先 Core/Cli/BrowserHost 停在 0.6.2）；`Siphon.Cli/Program.cs:76` 的 `--version` 字符串同步 | 人工验证（csproj 逐个核对） | CLI `--version` 仍是硬编码字符串，非单源 |
 | O11 | 崩溃自动上报 + 函数索引 | `crates/app/src/crashsend.rs:2-23`；`tools/installer/symbols.py:207-209` | 部分 | `CrashReporter.cs:13`（crash-*.json + Process.Modules 模块索引写 logs/crash/）；`App.xaml.cs:25,35`（两处未处理异常钩子） | 自动测试（MdmGapBatch2Tests.CrashReporter_WritesReportAndModuleIndex） | 0.6.x 新增；写本地报告，无自动上传（MDM 上传也需配置） |
 | O12 | 安装末尾自检 | `crates/app/src/selfcheck.rs:1-6`；`mdm.iss:330,406-413` | 部分 | `Siphon.Cli/Program.cs:560`（self-check：数据目录可写/config/tasks.json/aria2c/令牌/jsRuntime，失败 exit 2） | 未测 | 0.6.x 新增；MSI 末尾未自动调用，需手动 `siphon self-check` |
 
@@ -342,7 +342,7 @@ MDM 内核：librqbit fork（`Cargo.toml:376`，`anefzaoui/rqbit` rev 8b3065ba�
 |---|---|---|---|---|---|---|
 | P1 | 帮助文档 | `docs/*.md` 94 篇 | 部分（内置 10 篇） | `HelpDocs.cs:52`；`MarkdownLite.cs:157` | 人工验证（GAPS §12.8 探针） | 旧口径「34 篇」过时 |
 | P2 | 官网 | `website/content/` 53 页 | 不做 | 决策 `MDM-GAP.md:286` | — | — |
-| P3 | 基准报告 | `tools/bench/`（可复跑） | 实现 | `Siphon.Cli/Program.cs:644`（bench --mb N：SHA-256/gzip/磁盘写三项吞吐，结果写 logs/bench/bench-*.json） | 未测 | — |
+| P3 | 基准报告 | `tools/bench/`（可复跑） | 实现 | `Siphon.Cli/Program.cs:644`（bench --mb N：SHA-256/gzip/磁盘写三项吞吐，结果写 logs/bench/bench-*.json）；`scripts/bench.ps1`（端到端变体：本地 Range 服务器 + 真实下载链路按轮报 MB/s） | 未测（两个脚本语法均已校验；需装好的 Siphon 运行中才能出数） | — |
 | P4 | 商店提交包 | `extension/` 三 manifest；`tools/safari/` | 部分（未上架） | README 随包；`../docs/EXTENSION-STORE.md:3` | 未测 | Safari 不做 |
 | P5 | 崩溃报告页/问题模板 | `.github/ISSUE_TEMPLATE`；`crashsend.rs` | 实现 | `.github/ISSUE_TEMPLATE/crash_report.yml` + `bug_report.yml`（版本/OS/复现步骤/日志附件路径字段） | — | 本地 minidump 见 O1；CrashReporter 报告路径可填入模板 |
 | P6 | WinGet / SourceForge | `README.md:135-152` | 不做 | 决策 `MDM-GAP.md:290` | — | — |

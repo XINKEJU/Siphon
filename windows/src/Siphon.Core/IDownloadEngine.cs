@@ -32,6 +32,7 @@ public sealed class EngineRouter
     private readonly ScpRsyncEngine _system;
     private readonly SystemCurlEngine _curl = new();
     private readonly Func<bool> _segmentEnabled;
+    private readonly Func<string> _ytDlpPath;
 
     // B14：HTTP 引擎统一套一层健康度记录；有镜像时再套故障转移。
     private readonly IDownloadEngine _nativeWithHealth;
@@ -45,13 +46,17 @@ public sealed class EngineRouter
         Func<bool>? segmentEnabled = null,
         Func<int>? segmentConcurrency = null,
         Func<bool>? mirrorFailoverEnabled = null,
-        Func<int>? mirrorTimeoutSeconds = null)
+        Func<int>? mirrorTimeoutSeconds = null,
+        Func<string>? ytDlpPath = null,
+        Func<bool>? githubAccelerateEnabled = null,
+        Func<IReadOnlyList<string>>? githubMirrorsProvider = null)
     {
         _native = native;
         // 未显式注入引擎时按配置建默认分段引擎，并把段并发接进来：
         // 旧写法 new SegmentHttpEngine() 会永久用 4 条连接，大文件吃不满带宽。
         _segment = segment ?? new SegmentHttpEngine(null, segmentConcurrency);
         _segmentEnabled = segmentEnabled ?? (() => false);
+        _ytDlpPath = ytDlpPath ?? (() => "");
         _aria2 = aria2;
         _streaming = streaming;
         _external = external;
@@ -59,8 +64,14 @@ public sealed class EngineRouter
         _local = local ?? new LocalFileEngine();
         _system = system ?? new ScpRsyncEngine();
 
-        _nativeWithHealth = new MirrorHttpEngine(_native);
-        _segmentWithHealth = new MirrorHttpEngine(_segment);
+        // G4：GitHub / HF 加速竞速内嵌在健康度记录的内层——镜像胜出改写
+        // task.Source 后，MirrorHttpEngine 记账的是真实使用的地址。
+        var githubEnabled = githubAccelerateEnabled ?? (() => false);
+        var githubMirrors = githubMirrorsProvider ?? (() => Array.Empty<string>());
+        _nativeWithHealth = new MirrorHttpEngine(
+            new GitHubAcceleratorEngine(_native, githubEnabled, githubMirrors));
+        _segmentWithHealth = new MirrorHttpEngine(
+            new GitHubAcceleratorEngine(_segment, githubEnabled, githubMirrors));
         _nativeFailover = new MirrorFailoverEngine(_nativeWithHealth, mirrorFailoverEnabled, mirrorTimeoutSeconds);
         _segmentFailover = new MirrorFailoverEngine(_segmentWithHealth, mirrorFailoverEnabled, mirrorTimeoutSeconds);
     }
@@ -128,6 +139,15 @@ public sealed class EngineRouter
         if (!string.IsNullOrEmpty(task.PostData))
         {
             return PickHttp(_nativeWithHealth, _nativeFailover, task);
+        }
+
+        // G6：站点级 TLS 指纹——指纹表命中且本机桥接可用的站点，
+        // 从一开始就走 yt-dlp 浏览器指纹通道，不等 403 后重试。
+        if (task.Protocol is "http" or "https" &&
+            SiteFingerprintPolicy.Lookup(task.Source) is not null &&
+            TlsFingerprintSupport.ImpersonationTarget(_ytDlpPath()) is not null)
+        {
+            return _external;
         }
 
         if (TaskNaming.RequiresAria2(task.Protocol, task.Source))

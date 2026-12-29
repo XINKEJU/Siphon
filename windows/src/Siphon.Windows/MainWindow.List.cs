@@ -923,6 +923,7 @@ public sealed partial class MainWindow : Window{
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(ActionItem(L10n.T("复制下载地址"), "\uE8C8", CopySelectedLink));
         menu.Items.Add(ActionItem(L10n.T("刷新下载地址"), "\uE72C", RefreshSelectedAddress));
+        menu.Items.Add(ActionItem(L10n.T("浏览压缩包…"), "\uE8B7", BrowseSelectedZip));
         if (tappedRow?.Snapshot.TorrentFile is not null ||
             TaskNaming.DetectProtocol(tappedRow?.Snapshot.Source ?? "") is "torrent" or "magnet")
         {

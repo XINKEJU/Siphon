@@ -729,6 +729,29 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             return L10n.T("原始地址上没有找到与「{0}」匹配的新链接", task.Name);
         }
 
+        // G2 运行中 relink：正在排队/下载的任务换源前必须先验证新地址——
+        // 探测 Range 与总长，总长不一致直接拒绝，防止把错字节续进半成品。
+        if (task.State is DownloadState.Downloading or DownloadState.Queued)
+        {
+            try
+            {
+                var (_, total) = await new SegmentHttpEngine()
+                    .ProbeAsync(refreshed, task.Headers, cancellationToken).ConfigureAwait(false);
+                if (task.Total > 0 && total > 0 && total != task.Total)
+                {
+                    return L10n.T("新地址文件大小与任务不一致（{0} ≠ {1}），已拒绝热切换", total, task.Total);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return L10n.T("新地址探测失败：{0}", ex.Message);
+            }
+        }
+
         lock (_gate)
         {
             task.Source = refreshed;
@@ -746,6 +769,18 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         RaiseChanged();
         SaveSoon();
         SiphonLog.Info(L10n.T("已刷新下载地址：{0}", task.Name));
+
+        if (task.State is DownloadState.Downloading)
+        {
+            // G2：分段引擎在下一次分段边界自动换新地址（引擎每次请求重新取址），
+            // 进度无损；单流引擎持有旧连接，暂停→恢复一次立即生效（.siphon-part 续传）。
+            var engineName = _router.Resolve(task, task.PreferredEngine).Name;
+            if (!string.Equals(engineName, "segment-http", StringComparison.Ordinal))
+            {
+                Pause(id);
+                Resume(id);
+            }
+        }
 
         if (task.State is DownloadState.Stopped or DownloadState.Error)
         {

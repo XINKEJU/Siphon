@@ -75,6 +75,8 @@ public sealed partial class DownloadManager : IAsyncDisposable
         DnsRouting.Apply(Config);
         // E22：站点自有证书信任表快照。
         SiteTrust.Apply(Config);
+        // G6：站点级 TLS 指纹表快照。
+        SiteFingerprintPolicy.Apply(Config);
         // H9：公共 tracker 快照；H15：监视文件夹（新增 .torrent 自动入队）。
         PublicTrackers.Apply(Config);
         if (Config.WatchDirectories.Count > 0)
@@ -104,7 +106,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
             segmentEnabled: () => Config.SegmentDownloadEnabled,
             segmentConcurrency: () => Config.SegmentConcurrency,
             mirrorFailoverEnabled: () => Config.MirrorFailoverEnabled,
-            mirrorTimeoutSeconds: () => Config.MirrorAttemptTimeoutSeconds);
+            mirrorTimeoutSeconds: () => Config.MirrorAttemptTimeoutSeconds,
+            ytDlpPath: () => Config.YtDlpPath,
+            githubAccelerateEnabled: () => Config.GitHubAccelerate,
+            githubMirrorsProvider: () => Config.GitHubMirrors);
         _ticker = new Timer(_ => Tick(), null, 500, 500);
         _automationTimer = new Timer(_ => AutomationTick(), null, 1000, 1000);
         _rssManager = new RssManager(this);

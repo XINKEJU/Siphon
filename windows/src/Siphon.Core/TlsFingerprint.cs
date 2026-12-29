@@ -168,6 +168,74 @@ public static class TlsFingerprintSupport
     }
 }
 
+/// <summary>
+/// G6 —— 站点级 TLS 指纹表（静态快照，仿 SiteTrust 模式）：
+///
+/// 用户为反复被指纹拦截的站点配置 `"域名=impersonate 目标"`（目标可空 = 用
+/// yt-dlp 桥接的默认目标）。命中的站点下载时直接走 curl_cffi 伪装通道，
+/// 不再「先挨一次 403 再桥接重试」；域名按后缀匹配（含子域）。
+/// </summary>
+public static class SiteFingerprintPolicy
+{
+    private static readonly object Lock = new();
+    private static List<(string Site, string Target)> _entries = new();
+
+    /// <summary>解析 `站点=目标` 配置并建快照；站点按域名后缀匹配（含子域）。</summary>
+    public static void Apply(SiphonConfig config)
+    {
+        var entries = new List<(string Site, string Target)>();
+        foreach (var raw in config.SiteFingerprints)
+        {
+            var line = raw?.Trim();
+            if (string.IsNullOrEmpty(line))
+            {
+                continue;
+            }
+
+            var eq = line.IndexOf('=');
+            var site = (eq >= 0 ? line[..eq] : line).Trim().ToLowerInvariant();
+            var target = eq >= 0 ? line[(eq + 1)..].Trim() : "";
+            if (site.Length == 0)
+            {
+                continue;
+            }
+
+            entries.Add((site, target));
+        }
+
+        lock (Lock)
+        {
+            _entries = entries;
+        }
+    }
+
+    /// <summary>
+    /// 命中站点时返回目标（空串 = 用桥接默认目标）；未命中返回 null。
+    /// </summary>
+    public static string? Lookup(string url)
+    {
+        if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var host = uri.Host.TrimEnd('.').ToLowerInvariant();
+        lock (Lock)
+        {
+            foreach (var (site, target) in _entries)
+            {
+                if (host.Equals(site, StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith("." + site, StringComparison.OrdinalIgnoreCase))
+                {
+                    return target;
+                }
+            }
+        }
+
+        return null;
+    }
+}
+
 // MARK: - IFeatureService 服务
 
 /// <summary>

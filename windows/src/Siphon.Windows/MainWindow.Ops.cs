@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window{
     private void RemoveMissingMenu_Click(object sender, RoutedEventArgs e) => RemoveMissing();
     private void RefreshAddressMenu_Click(object sender, RoutedEventArgs e) => RefreshSelectedAddress();
     private void SaveTorrentMenu_Click(object sender, RoutedEventArgs e) => SaveSelectedTorrent();
+    private void BrowseZipMenu_Click(object sender, RoutedEventArgs e) => BrowseSelectedZip();
 
     /// <summary>H18：导出任务的 .torrent 文件（本地 .torrent 来源，或 aria2 bt-save-metadata 的产物）。</summary>
     private async void SaveSelectedTorrent()
@@ -119,6 +120,161 @@ public sealed partial class MainWindow : Window{
         {
             CommandHint.Text = L10n.T("保存失败：{0}", ex.Message);
         }
+    }
+
+    /// <summary>
+    /// G5 一期：边下边看——对 zip 任务远程拉中央目录列出条目，
+    /// 已落盘的条目可直接导出（STORED 原样、DEFLATED 解流）。
+    /// </summary>
+    private async void BrowseSelectedZip()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        var row = _selected;
+        if (row is null)
+        {
+            CommandHint.Text = L10n.T("请先选择一个任务");
+            return;
+        }
+
+        var task = row.Snapshot;
+        if (task.Protocol is not ("http" or "https") || task.Total <= 0)
+        {
+            CommandHint.Text = L10n.T("浏览压缩包需要已知大小的 http(s) 任务");
+            return;
+        }
+
+        IReadOnlyList<ZipEntryInfo> entries;
+        try
+        {
+            entries = await ZipBrowseSupport.BrowseAsync(
+                task.Source, task.Total, task.Headers, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            CommandHint.Text = L10n.T("无法读取压缩包目录：{0}", ex.Message);
+            return;
+        }
+
+        var partPath = task.Destination + NativeHttpEngine.PartSuffix;
+        var partSize = File.Exists(partPath) ? new FileInfo(partPath).Length
+            : File.Exists(task.Destination) ? new FileInfo(task.Destination).Length : 0;
+        var ready = entries.Count(entry => entry.Downloaded(partSize));
+
+        var list = new ListView { MaxHeight = 420, SelectionMode = ListViewSelectionMode.None };
+        var rows = new List<(ZipEntryInfo Entry, CheckBox Box, TextBlock Status)>();
+        foreach (var entry in entries)
+        {
+            var box = new CheckBox { IsEnabled = entry.Downloaded(partSize) };
+            var status = new TextBlock
+            {
+                Text = entry.Downloaded(partSize)
+                    ? L10n.T("可提取")
+                    : L10n.T("未下载"),
+                Opacity = entry.Downloaded(partSize) ? 1.0 : 0.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var name = new TextBlock
+            {
+                Text = entry.Name,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var size = new TextBlock
+            {
+                Text = entry.UncompressedSize > 0 ? FormatBytes(entry.UncompressedSize) : "?",
+                Opacity = 0.7,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 8, 0)
+            };
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            panel.Children.Add(box);
+            panel.Children.Add(name);
+            panel.Children.Add(size);
+            panel.Children.Add(status);
+            list.Items.Add(panel);
+            rows.Add((entry, box, status));
+        }
+
+        var summary = new TextBlock
+        {
+            Text = L10n.T("共 {0} 项，已可提取 {1} 项（数据已落盘）", entries.Count, ready),
+            Opacity = 0.8,
+            Margin = new Thickness(0, 4, 0, 8)
+        };
+        var content = new StackPanel { Spacing = 0 };
+        content.Children.Add(summary);
+        content.Children.Add(list);
+
+        var dialog = new ContentDialog
+        {
+            Title = L10n.T("浏览压缩包（边下边看）"),
+            Content = content,
+            PrimaryButtonText = L10n.T("导出所选…"),
+            CloseButtonText = L10n.T("关闭"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var chosen = rows.Where(item => item.Box.IsChecked == true).Select(item => item.Entry).ToList();
+        if (chosen.Count == 0)
+        {
+            CommandHint.Text = L10n.T("未选择要导出的条目");
+            return;
+        }
+
+        var folder = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads
+        };
+        WinRT.Interop.InitializeWithWindow.Initialize(folder,
+            WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var target = await folder.PickSingleFolderAsync();
+        if (target is null)
+        {
+            return;
+        }
+
+        var ok = 0;
+        var failedMessages = new List<string>();
+        foreach (var entry in chosen)
+        {
+            var safeName = entry.Name.Replace("..", "_").Replace(':', '_');
+            var outFile = Path.Combine(target.Path, safeName.Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                await ZipBrowseSupport.ExtractAsync(partPath, entry, outFile, CancellationToken.None)
+                    .ConfigureAwait(true);
+                ok++;
+            }
+            catch (Exception ex)
+            {
+                failedMessages.Add($"{entry.Name}: {ex.Message}");
+            }
+        }
+
+        CommandHint.Text = failedMessages.Count == 0
+            ? L10n.T("已导出 {0} 个条目到 {1}", ok, target.Path)
+            : L10n.T("导出 {0} 个，失败 {1} 个：{2}", ok, failedMessages.Count, failedMessages[0]);
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        return bytes switch
+        {
+            >= 1L << 30 => $"{bytes / (double)(1L << 30):F1} GB",
+            >= 1L << 20 => $"{bytes / (double)(1L << 20):F1} MB",
+            >= 1L << 10 => $"{bytes / (double)(1L << 10):F1} KB",
+            _ => $"{bytes} B"
+        };
     }
 
     /// <summary>E21：签名链接过期后按 Origin 重新解析下载地址，成功即自动恢复任务。</summary>

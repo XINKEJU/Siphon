@@ -38,6 +38,12 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     private const long SlowRateBytesPerSecond = 64 * 1024;
     private const double SlowGraceSeconds = 3;
     private const double ReportIntervalMs = 200;
+    // G3（对标 Ghost-Downloader-3 STALL_TAKEOVER_SECONDS=5）：曾有进展的分段
+    // 停滞超过该秒数（最后写入后一个字节都没来）即被看门狗取消连接，剩余区间
+    // 释放回队列由任意连接重新领取。兜底的 CancelAfter（≥600s）只留给从未
+    // 出进展的连接（握手/首字节阶段），不再让死连接占住区间几分钟。
+    private const int StalledTakeoverSeconds = 5;
+    private const int WatchdogIntervalMs = 1000;
 
     private static readonly HttpClient Client = CreateClient();
 
@@ -130,7 +136,8 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             headers: task.Headers,
             overwrite: string.Equals(task.ConflictPolicy, "overwrite", StringComparison.OrdinalIgnoreCase),
             progress: progress,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken,
+            urlProvider: () => task.Source).ConfigureAwait(false);
 
         if (result.FinalPath is not null)
         {
@@ -157,6 +164,12 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     }
 
     /// <summary>多段并发下载入口（service 与引擎共用）。</summary>
+    /// <remarks>
+    /// G2 relink：<paramref name="urlProvider"/> 每条新 Range 请求都重新取址
+    /// （引擎持有 <see cref="DownloadTask"/> 引用时传 <c>() =&gt; task.Source</c>），
+    /// 运行中换源在下一次分段边界无缝生效，已下进度不丢。校验（新地址总长与
+    /// Range 支持）由调用方在换址前完成——这里只按当前地址尽力请求。
+    /// </remarks>
     public async Task<SegmentHttpResult> DownloadAsync(string url, string destination,
         int segments = 0,
         int concurrency = 4,
@@ -165,13 +178,15 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         long minFreeBytes = 0,
         bool overwrite = false,
         IProgress<TransferProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string>? urlProvider = null)
     {
         if (string.IsNullOrWhiteSpace(destination))
         {
             throw new ArgumentException(L10n.T("destination 不能为空"), nameof(destination));
         }
 
+        var urlGetter = urlProvider ?? (() => url);
         var (rangeSupported, total) = await ProbeAsync(url, headers, cancellationToken).ConfigureAwait(false);
 
         // 借鉴 FluxDown segment_advisor：0 表示自动分段，按文件大小、逻辑核数与该主机的
@@ -223,13 +238,13 @@ public sealed class SegmentHttpEngine : IDownloadEngine
             {
                 SegmentTelemetry.Report(url, destination, total, 1, adaptive, advice.Reason,
                     new[] { new SegmentSlice(0, Math.Max(total - 1, 0), 0) });
-                await CopyWholeAsync(url, partPath, total, headers, progress, cancellationToken)
+                await CopyWholeAsync(urlGetter, partPath, total, headers, progress, cancellationToken)
                     .ConfigureAwait(false);
                 usedSegments = 1;
             }
             else
             {
-                usedSegments = await RunSegmentedAsync(url, partPath, destination, total,
+                usedSegments = await RunSegmentedAsync(urlGetter, partPath, destination, total,
                     Math.Clamp(effectiveSegments, 1, MaxSegments),
                     effectiveSegments, adaptive, advice.Reason,
                     Math.Clamp(learned, 1, MaxConnections),
@@ -279,14 +294,17 @@ public sealed class SegmentHttpEngine : IDownloadEngine
         public long End;         // 当前归属区间的包含端
         public bool Claimed;
         public int Preemptions;
+        public DateTimeOffset? LastProgressUtc; // G3：最后一次成功写入的时刻；null = 尚无进展
         public CancellationTokenSource? Cts;
     }
 
-    private async Task<int> RunSegmentedAsync(string url, string partPath, string destination,
+    private async Task<int> RunSegmentedAsync(Func<string> urlProvider, string partPath, string destination,
         long total, int segments, int plannedSegments, bool adaptive, string reason,
         int concurrency, IReadOnlyDictionary<string, string>? headers, int slowSegmentSeconds,
         IProgress<TransferProgress>? progress, CancellationToken ct)
     {
+        // 代理解析与界面标识用首地址；后续每条请求的实际地址由 urlProvider 现取（G2 relink）。
+        var url = urlProvider();
         // B13：分段请求必须走同一个代理客户端，否则每个分段都会直连。
         var http = await ResolveClientAsync(url, ct).ConfigureAwait(false);
         using var ownedHttp = ReferenceEquals(http, _http) ? null : http;
@@ -379,32 +397,46 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                     cursorLocal = state.Cursor;
                     endLocal = state.End;
                     state.Cts = cts;
+                    state.LastProgressUtc = null; // 新领取：停滞计时从首个字节重新起算
                 }
 
                 var attemptWatch = Stopwatch.StartNew();
                 try
                 {
-                    for (var attempt = 0; attempt <= MaxRetries; attempt++)
+                for (var attempt = 0; attempt <= MaxRetries; attempt++)
+                {
+                    try
                     {
-                        try
+                        // G2 relink：每次新请求（重试 / 抢占后重新领取）都重新取址，
+                        // 运行中换源在下一条连接无缝生效；校验由换址方负责。
+                        var requestUrl = urlProvider();
+                        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(requestUrl));
+                        request.Headers.Range = new RangeHeaderValue(cursorLocal, endLocal);
+                        ApplyHeaders(request, headers);
+                        using var response = await http.SendAsync(request,
+                            HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                        if ((int)response.StatusCode is < 200 or >= 300)
                         {
-                            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
-                            request.Headers.Range = new RangeHeaderValue(cursorLocal, endLocal);
-                            ApplyHeaders(request, headers);
-                            using var response = await http.SendAsync(request,
-                                HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                            if ((int)response.StatusCode is < 200 or >= 300)
-                            {
-                                throw new HttpRequestException(
-                                    L10n.T("分段 {0} 返回 HTTP {1}", state.Id, (int)response.StatusCode));
-                            }
+                            throw new HttpRequestException(
+                                L10n.T("分段 {0} 返回 HTTP {1}", state.Id, (int)response.StatusCode));
+                        }
 
-                            var expected = endLocal - cursorLocal + 1;
-                            if (response.Content.Headers.ContentLength is { } length && length != expected)
-                            {
-                                throw new InvalidDataException(
-                                    L10n.T("分段 {0} 长度不符：期望 {1}，响应 {2}", state.Id, expected, length));
-                            }
+                        var expected = endLocal - cursorLocal + 1;
+                        if (response.Content.Headers.ContentLength is { } length && length != expected)
+                        {
+                            throw new InvalidDataException(
+                                L10n.T("分段 {0} 长度不符：期望 {1}，响应 {2}", state.Id, expected, length));
+                        }
+
+                        // RFC 9110 §14.4（对标 Ghost matchRange）：206 回包必须与请求的
+                        // Range 区间一致，防止代理/镜像偷换内容后把错误字节写进正确偏移。
+                        if (response.StatusCode == HttpStatusCode.PartialContent &&
+                            response.Content.Headers.ContentRange?.From is { } from && from != cursorLocal)
+                        {
+                            throw new InvalidDataException(
+                                L10n.T("分段 {0} Content-Range 区间不匹配：请求起点 {1}，响应起点 {2}",
+                                    state.Id, cursorLocal, from));
+                        }
 
                             await using var network = await response.Content
                                 .ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
@@ -452,6 +484,7 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                                 lock (gate)
                                 {
                                     state.Cursor = offset; // 只有写入成功后才发布推进
+                                    state.LastProgressUtc = DateTimeOffset.UtcNow; // G3：供看门狗判定停滞
                                 }
 
                                 Report(Interlocked.Read(ref written));
@@ -624,7 +657,67 @@ public sealed class SegmentHttpEngine : IDownloadEngine
                 }, ct));
             }
 
+            // G3 看门狗：与 worker 并行巡检，发现「曾有进展但停滞超过
+            // StalledTakeoverSeconds」的分段即取消其连接——连接内的读操作抛出
+            // 取消后走既有的抢占路径释放剩余区间，由任意空闲连接重新领取。
+            // 只取消、不记账：Preemptions 由连接自身的 OCE 分支统一维护。
+            var watchdogDone = new CancellationTokenSource();
+            var watchdog = Task.Run(async () =>
+            {
+                while (!watchdogDone.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(WatchdogIntervalMs, watchdogDone.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+
+                    var victims = new List<SegmentState>();
+                    lock (gate)
+                    {
+                        if (failure is not null)
+                        {
+                            return;
+                        }
+
+                        foreach (var state in states)
+                        {
+                            if (state.Claimed && state.LastProgressUtc is { } last &&
+                                state.Preemptions <= MaxPreemptions &&
+                                DateTimeOffset.UtcNow - last > TimeSpan.FromSeconds(StalledTakeoverSeconds))
+                            {
+                                victims.Add(state);
+                            }
+                        }
+                    }
+
+                    // 锁外取消：取消回调可能内联执行并再次竞争同一把锁。
+                    foreach (var victimState in victims)
+                    {
+                        CancellationTokenSource? victimCts;
+                        lock (gate)
+                        {
+                            victimCts = victimState.Cts;
+                        }
+
+                        victimCts?.Cancel();
+                    }
+                }
+            }, watchdogDone.Token);
+
             await Task.WhenAll(workers).ConfigureAwait(false);
+            watchdogDone.Cancel();
+            try
+            {
+                await watchdog.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 巡检循环在取消时退出，无异常需要上报。
+            }
 
             lock (gate)
             {
@@ -654,11 +747,12 @@ public sealed class SegmentHttpEngine : IDownloadEngine
     // 单流回退与公共辅助
     // ------------------------------------------------------------------
 
-    private async Task CopyWholeAsync(string url, string partPath, long total,
+    private async Task CopyWholeAsync(Func<string> urlProvider, string partPath, long total,
         IReadOnlyDictionary<string, string>? headers, IProgress<TransferProgress>? progress,
         CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
+        var url = urlProvider();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(urlProvider()));
         ApplyHeaders(request, headers);
         var http = await ResolveClientAsync(url, ct).ConfigureAwait(false);
         using var ownedHttp = ReferenceEquals(http, _http) ? null : http;

@@ -149,6 +149,32 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         RaiseChanged();
     }
 
+    /// <summary>G4：GitHub / HuggingFace 镜像加速开关与镜像清单（空 = 用内置默认）。</summary>
+    public void SetGitHubAccelerate(bool enabled, IReadOnlyList<string>? mirrors)
+    {
+        lock (_gate)
+        {
+            Config.GitHubAccelerate = enabled;
+            Config.GitHubMirrors = mirrors?.Where(m => !string.IsNullOrWhiteSpace(m)).ToList() ?? new List<string>();
+            Config.Save();
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>G6：站点级 TLS 指纹表（"站点=目标" 每行一条，目标可空）。</summary>
+    public void SetSiteFingerprints(IReadOnlyList<string> entries)
+    {
+        lock (_gate)
+        {
+            Config.SiteFingerprints = entries.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
+            Config.Save();
+        }
+
+        SiteFingerprintPolicy.Apply(Config);
+        RaiseChanged();
+    }
+
     /// <summary>H15：监视文件夹列表；空列表关闭监听。</summary>
     public void SetWatchDirectories(IReadOnlyList<string> directories)
     {
@@ -438,6 +464,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
 
         GlobalProxy.Apply(Config);
         SiteTrust.Apply(Config);
+        SiteFingerprintPolicy.Apply(Config);
         PublicTrackers.Apply(Config);
         // H15：目录表变化时重建监听（TorrentFolderWatcher 自身也会周期性重建）。
         if (Config.WatchDirectories.Count == 0)

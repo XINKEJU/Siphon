@@ -2204,3 +2204,57 @@ udp://tracker.example.com:6969/announce	udp://tracker.example.com:6969/announce
 （{0} 条任务）	 ({0} tasks)
 （尚不存在，首次运行创建）	 (does not exist yet; created on first run)
 （解析失败：{0}）	 (parse failed: {0})
+GitHub / HuggingFace 镜像加速	GitHub / HuggingFace mirror acceleration
+[tls-fp] 站点 {0} 命中指纹表，首跑即伪装：--impersonate {1}	[tls-fp] Site {0} matched the fingerprint table; impersonating from the first run: --impersonate {1}
+impersonate 目标（留空=默认）	Impersonate target (empty = default)
+中央目录 Range 请求返回 HTTP {0}	Central directory range request returned HTTP {0}
+中央目录区间无效	Invalid central directory range
+任务没有已知的文件总长，无法定位中央目录	Unknown total size; cannot locate the ZIP central directory
+保存加速设置	Save acceleration settings
+共 {0} 项，已可提取 {1} 项（数据已落盘）	{0} entries, {1} ready to extract (bytes already on disk)
+分段 {0} Content-Range 区间不匹配：请求起点 {1}，响应起点 {2}	Segment {0}: Content-Range mismatch: requested start {1}, response start {2}
+加速设置已保存；命中 GitHub/HF 的任务将按镜像竞速选路，全部失败回落原站。	Acceleration settings saved; GitHub/HF tasks race mirrors for the fastest route and fall back to the origin when all fail.
+可提取	Ready
+导出 {0} 个，失败 {1} 个：{2}	Exported {0}, failed {1}: {2}
+导出所选…	Export selected…
+尾部没有找到 ZIP 中央目录标记（不是标准 zip？）	No ZIP central directory marker at the tail (not a standard zip?)
+已保存指纹站点：{0}（http(s) 任务从此直接走浏览器指纹通道）	Saved fingerprint site: {0} (http(s) tasks now go straight to the browser-fingerprint channel)
+已导出 {0} 个条目到 {1}	Exported {0} entries to {1}
+新地址探测失败：{0}	Failed to probe the new URL: {0}
+新地址文件大小与任务不一致（{0} ≠ {1}），已拒绝热切换	New URL size mismatch ({0} ≠ {1}); hot swap rejected
+无法读取压缩包目录：{0}	Cannot read the archive directory: {0}
+未下载	Pending
+未选择要导出的条目	No entries selected for export
+条目「{0}」本地头不完整	Incomplete local header for entry "{0}"
+条目「{0}」本地头签名不对	Bad local header signature for entry "{0}"
+条目「{0}」用了暂不支持的压缩方法 {1}（BZIP2/LZMA/ZSTD）	Entry "{0}" uses unsupported compression method {1} (BZIP2/LZMA/ZSTD)
+条目「{0}」的数据还没有下载到本地	Entry "{0}" has not been downloaded yet
+条目「{0}」还差 {1} 字节未下载，等进度覆盖后再提取	Entry "{0}" still needs {1} bytes; wait for progress to cover it before extracting
+每行一个镜像前缀（以 / 结尾）；留空用内置默认清单	One mirror prefix per line (ending with /); empty = built-in defaults
+浏览压缩包…	Browse archive…
+浏览压缩包需要已知大小的 http(s) 任务	Browsing an archive requires an http(s) task with a known total size
+浏览压缩包（边下边看）	Browse archive (browse while downloading)
+添加指纹站点	Add fingerprint site
+站点级 TLS 指纹（G6）：反复被 403/429 拦截的站点记入这里，下载从第一跑就带浏览器指纹（需本机 yt-dlp）。	Site-level TLS fingerprint (G6): sites repeatedly blocked with 403/429 go here; downloads carry a browser fingerprint from the first run (requires local yt-dlp).
+站点，如 example.com	Site, e.g. example.com
+还没有指纹站点。命中的站点直接走浏览器指纹通道下载。	No fingerprint sites yet. Matched sites download through the browser-fingerprint channel.
+GitHub / HF 加速（G4）：release / raw / codeload / LFS 链接按镜像清单频闪竞速选路，结果缓存 10 分钟；	GitHub / HF acceleration (G4): release / raw / codeload / LFS links race mirrors with a staggered start, cached for 10 minutes;
+默认关闭——镜像由第三方运营，仅在你信任的清单上开启。	off by default - mirrors are third-party, enable only with a list you trust.
+任务正在下载，先停止再移动	Task is downloading; stop it before moving
+任务正在下载，先停止再重命名	Task is downloading; stop it before renaming
+任务没有原始页面地址，无法刷新	Task has no origin page; cannot refresh
+任务目标路径无效：{0}	Invalid task destination: {0}
+任务还没有目标路径	Task has no destination yet
+分片文件不存在	Part file not found
+刷新失败：{0}	Refresh failed: {0}
+原始地址上没有找到与「{0}」匹配的新链接	No new link matching "{0}" found on the origin page
+同名文件已存在：{0}	A file with the same name already exists: {0}
+已刷新下载地址：{0}	Download address refreshed: {0}
+已移动：{0} → {1}	Moved: {0} → {1}
+已重命名：{0} → {1}	Renamed: {0} → {1}
+文件名不能为空	File name cannot be empty
+文件名包含非法字符	File name contains illegal characters
+目标目录为空	Target directory is empty
+目标目录无效：{0}	Invalid target directory: {0}
+移动失败：{0}	Move failed: {0}
+重命名失败：{0}	Rename failed: {0}

@@ -94,6 +94,21 @@ public sealed class ExternalToolEngine : IDownloadEngine
         // 借 yt-dlp 自带的 curl_cffi 桥接（--impersonate）重跑一次；伪装也失败
         // 才把原始 stderr 报上去，不掩盖真正原因。与 macOS / rust 同语义。
         string? impersonate = null;
+        // G6：站点级指纹表命中的站点从第一跑就伪装，不等 403 教训。
+        var siteTarget = SiteFingerprintPolicy.Lookup(task.Source);
+        if (siteTarget is { } wanted)
+        {
+            var configured = wanted.Length > 0
+                ? wanted
+                : TlsFingerprintSupport.ImpersonationTarget(_config().YtDlpPath);
+            if (configured is not null)
+            {
+                SiphonLog.Info(L10n.T("[tls-fp] 站点 {0} 命中指纹表，首跑即伪装：--impersonate {1}",
+                    new Uri(task.Source).Host, configured));
+                impersonate = configured;
+            }
+        }
+
         (int ExitCode, string Error) outcome;
         while (true)
         {

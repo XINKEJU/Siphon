@@ -151,6 +151,7 @@
                     <MenuFlyoutItem Text="重命名…" Click="RenameMenu_Click" />
                     <MenuFlyoutItem Text="刷新下载地址" Click="RefreshAddressMenu_Click" />
                     <MenuFlyoutItem Text="保存 .torrent…" Click="SaveTorrentMenu_Click" />
+                    <MenuFlyoutItem Text="浏览压缩包…" Click="BrowseZipMenu_Click" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="从列表移除" Click="Remove_Click">
                         <MenuFlyoutItem.KeyboardAccelerators>
