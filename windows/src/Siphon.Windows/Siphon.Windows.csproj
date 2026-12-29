@@ -16,7 +16,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <!-- 与 macOS 0.6.2 同版本号；更新检查按程序集版本比较新旧。 -->
-    <Version>0.6.4</Version>
+    <Version>0.6.5</Version>
     <AssemblyName>Siphon</AssemblyName>
     <ApplicationTitle>Siphon</ApplicationTitle>
     <!-- 程序图标：由 macOS 的 AppIcon.iconset 转出的多尺寸 ICO（16/32/64/128/256）。
