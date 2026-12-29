@@ -76,6 +76,13 @@ public sealed class ExternalToolEngine : IDownloadEngine
         // G2/G4：画质档位、字幕、章节/片段、直播录制——展开任务上带的扩展选项。
         baseArguments.AddRange(YtDlpOptionsBuilder.BuildArguments(YtDlpTaskOptions.FromJson(task.YtDlpOptions)));
 
+        // G7：片段截取（--download-sections）与字幕嵌入需要 ffmpeg；本机有则显式告知 yt-dlp。
+        if (FindFfmpeg() is { } ffmpegPath)
+        {
+            baseArguments.Add("--ffmpeg-location");
+            baseArguments.Add(ffmpegPath);
+        }
+
         // B13：全局代理也要覆盖 yt-dlp，否则系统代理只对 aria2 / 原生引擎生效。
         if (await ResolveProxyForTaskAsync(task, cancellationToken).ConfigureAwait(false) is { } proxy)
         {
@@ -537,4 +544,26 @@ public sealed class ExternalToolEngine : IDownloadEngine
             return null;
         }
     }
+
+    /// <summary>G7：从 PATH 与 yt-dlp 同目录定位 ffmpeg.exe（片段截取/字幕嵌入依赖）。</summary>
+    private static string? FindFfmpeg() => FfmpegPath.Value;
+
+    private static readonly Lazy<string?> FfmpegPath = new(() =>
+    {
+        var probe = new[] { "ffmpeg.exe", "ffmpeg" };
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "")
+                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var name in probe)
+            {
+                var candidate = Path.Combine(dir.Trim(), name);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }, LazyThreadSafetyMode.PublicationOnly);
 }

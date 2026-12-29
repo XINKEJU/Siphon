@@ -327,8 +327,14 @@
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = IDLE_LABEL;
-    button.title = t("page_btnTitle", "把此视频的媒体流发送到 Siphon");
+    button.title = t("page_btnTitle", "把此视频的媒体流发送到 Siphon")
+      + " · " + t("page_btnMediaHint", "右键查看本页全部媒体");
     button.dataset.state = "idle";
+    button.addEventListener("contextmenu", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      try { api.runtime.sendMessage({ type: "openMediaPanel" }); } catch (_) {}
+    });
     root.appendChild(style);
     root.appendChild(button);
     // Options → General → Download panels: the app's scale for the button.

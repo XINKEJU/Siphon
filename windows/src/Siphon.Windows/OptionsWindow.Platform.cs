@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Siphon.Core;
 using Siphon.Windows.Controls;
 using Siphon.Windows.Interop;
@@ -817,6 +818,130 @@ public sealed partial class OptionsWindow : Window{
             historyPanel,
             InfoLine(L10n.T("自更新在替换前会把当前可执行文件备份为 .bak；回滚优先直接覆盖，正在运行时改为等待本进程退出的回滚脚本。"))));
 
+        // G11：手机推送链接到 PC（Android 端暂不做的轻替代）——HTTPS 自签 + 8 位短码 + 二维码配对页。
+        var remoteStatus = InfoLine("");
+        var remoteToggle = new Button { Content = L10n.T("启动手机推送") };
+        var remoteCopy = new Button { Content = L10n.T("复制配对链接"), IsEnabled = false };
+        var qrCanvas = new Canvas
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Visibility = Visibility.Collapsed
+        };
+        void RefreshRemote()
+        {
+            var status = RemoteControlServer.Shared.Status;
+            remoteToggle.Content = status.Running ? L10n.T("停止手机推送") : L10n.T("启动手机推送");
+            remoteCopy.IsEnabled = status.Running;
+            qrCanvas.Children.Clear();
+            if (status.Running)
+            {
+                remoteStatus.Text = L10n.T("配对码：{0} · 地址：{1}", status.PairCode, status.Url)
+                    + "\n" + L10n.T("证书指纹：{0}", status.Fingerprint);
+                try
+                {
+                    DrawQr(qrCanvas, QrEncoder.Encode(RemoteControlServer.Shared.PairUrl()));
+                    qrCanvas.Visibility = Visibility.Visible;
+                }
+                catch
+                {
+                    qrCanvas.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                remoteStatus.Text = L10n.T("未启动：手机与电脑在同一 Wi-Fi 下扫码配对后，即可把链接推送到 PC 下载。");
+                qrCanvas.Visibility = Visibility.Collapsed;
+            }
+        }
+        remoteToggle.Click += async (_, _) =>
+        {
+            remoteToggle.IsEnabled = false;
+            try
+            {
+                if (RemoteControlServer.Shared.Status.Running)
+                {
+                    await RemoteControlServer.Shared.StopAsync();
+                }
+                else
+                {
+                    await RemoteControlServer.Shared.StartAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                remoteStatus.Text = L10n.T("手机推送启动失败：{0}", ex.Message);
+            }
+            finally
+            {
+                remoteToggle.IsEnabled = true;
+                RefreshRemote();
+            }
+        };
+        remoteCopy.Click += (_, _) =>
+        {
+            var url = RemoteControlServer.Shared.PairUrl();
+            var package = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(url);
+            global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            remoteStatus.Text = L10n.T("配对链接已复制：{0}", url);
+        };
+        RefreshRemote();
+
+        var remoteRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        remoteRow.Children.Add(remoteToggle);
+        remoteRow.Children.Add(remoteCopy);
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("手机推送链接到 PC（G11）：扫码打开配对页，输入 8 位短码后粘贴链接即可批量推送；自签证书首次访问需核对指纹后继续。")),
+            remoteRow,
+            qrCanvas,
+            remoteStatus));
+
+        // G13：bootstrap 清单订阅与可写目录自更新状态。
+        var bootstrapBox = new TextBox
+        {
+            Header = L10n.T("Bootstrap 清单订阅（每行 名称=https://...）"),
+            AcceptsReturn = true,
+            Height = 88,
+            Text = string.Join("\n", _manager.Config.BootstrapUrls)
+        };
+        var bootstrapApply = new Button { Content = L10n.T("应用并刷新清单") };
+        var bootstrapStatus = InfoLine("");
+        void RefreshBootstrapStatus()
+        {
+            var lines = BootstrapLists.List().Select(s =>
+                $"{s.Name}：{(s.Cached ? L10n.T("已缓存 {0} 条", s.Entries) : L10n.T("未缓存（使用内置快照）"))}");
+            bootstrapStatus.Text = string.Join("\n", lines)
+                + "\n" + L10n.T("程序内自更新：{0}", UpdateChecker.CanSelfUpdate()
+                    ? L10n.T("当前安装目录可写，支持应用内自替换")
+                    : L10n.T("当前安装目录不可写，请使用 MSI 安装包升级"));
+        }
+        bootstrapApply.Click += async (_, _) =>
+        {
+            bootstrapApply.IsEnabled = false;
+            bootstrapStatus.Text = L10n.T("正在后台刷新 bootstrap 清单…");
+            try
+            {
+                var entries = bootstrapBox.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                _manager.SetBootstrapUrls(entries);
+                await BootstrapLists.RefreshAsync(true);
+                RefreshBootstrapStatus();
+            }
+            catch (Exception ex)
+            {
+                bootstrapStatus.Text = L10n.T("刷新失败：{0}", ex.Message);
+            }
+            finally
+            {
+                bootstrapApply.IsEnabled = true;
+            }
+        };
+        RefreshBootstrapStatus();
+        PagePanel.Children.Add(Card(
+            InfoLine(L10n.T("Bootstrap 清单由应用经代理后台拉取并缓存（TTL 1 天），引擎只读本地缓存；离线或失败时回落到内置快照，不阻塞启动与下载。")),
+            bootstrapBox,
+            bootstrapApply,
+            bootstrapStatus));
+
         var version = UpdateChecker.CurrentVersion;
         PagePanel.Children.Add(Card(
             InfoLine(L10n.T("版本：{0}", version)),
@@ -830,5 +955,35 @@ public sealed partial class OptionsWindow : Window{
         AddNotImplemented(
             L10n.T("DRM 解密（需 CDM；与 macOS 同级，遇到 ContentProtection / SAMPLE-AES 明确拒绝而不是产出坏文件）"),
             L10n.T("Liquid Glass 的折射与透镜效果（Windows 无等价 API，glass 材质做亚克力 + 高光近似）"));
+    }
+
+    /// <summary>G11：把二维码矩阵绘制到 Canvas（WinUI 无内置 SVG 控件）。</summary>
+    private static void DrawQr(Canvas canvas, QrCodeMatrix matrix)
+    {
+        const int scale = 4;
+        const int border = 4;
+        var brush = new SolidColorBrush(Microsoft.UI.Colors.Black);
+        canvas.Width = matrix.Size * scale + border * 2;
+        canvas.Height = matrix.Size * scale + border * 2;
+        for (var y = 0; y < matrix.Size; y++)
+        {
+            for (var x = 0; x < matrix.Size; x++)
+            {
+                if (!matrix.GetModule(x, y))
+                {
+                    continue;
+                }
+
+                var rect = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = scale,
+                    Height = scale,
+                    Fill = brush
+                };
+                Canvas.SetLeft(rect, border + x * scale);
+                Canvas.SetTop(rect, border + y * scale);
+                canvas.Children.Add(rect);
+            }
+        }
     }
 }

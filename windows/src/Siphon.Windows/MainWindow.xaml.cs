@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly List<TaskRow> _allRows = new();
     private readonly Dictionary<Guid, TaskRow> _rowMap = new();
     private DownloadManager? _manager;
+    private readonly ConflictQueue _conflictQueue = new();
     private LoopbackApiServer? _server;
     private McpServer? _mcp;
     private ClickNLoadServer? _clickNLoad;
@@ -340,6 +341,9 @@ public sealed partial class MainWindow : Window
                 TrySetBackdrop();
             });
             _manager.Initialize();
+
+            // G13：bootstrap 清单后台刷新（TTL 1 天、经全局代理、失败静默，不阻塞启动）。
+            _ = Task.Run(() => BootstrapLists.RefreshAsync(false, CancellationToken.None));
 
             // E2/E5：重启后恢复上次选择的主题与界面缩放。
             ApplyThemeSelection(_manager.Config.ThemeId, _manager.Config.ThemeMode, _manager.Config.UiScale);

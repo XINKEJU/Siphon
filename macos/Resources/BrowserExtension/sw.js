@@ -1910,6 +1910,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })();
     return true;
   }
+  // G8：从视频跟随浮层按钮打开本页媒体列表面板（勾选发送/类型筛选）。
+  if (msg?.type === "openMediaPanel") {
+    try {
+      if (chrome.action && typeof chrome.action.openPopup === "function") {
+        chrome.action.openPopup();
+      } else {
+        chrome.windows.create({ url: "popup.html", type: "popup", width: 380, height: 560 });
+      }
+    } catch (_) {}
+    reply({ ok: true });
+    return true;
+  }
   // Floating video button (page.js): the stream the page loaded, else the
   // video's own page for the app to resolve with yt-dlp. A player that plays
   // from a blob: (MSE) has no address of its own — everything the network saw

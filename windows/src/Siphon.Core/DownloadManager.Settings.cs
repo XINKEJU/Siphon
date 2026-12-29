@@ -149,6 +149,19 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         RaiseChanged();
     }
 
+    /// <summary>G13：bootstrap 清单订阅（每行 "名称=https://..."）；保存后可在后台刷新。</summary>
+    public void SetBootstrapUrls(IReadOnlyList<string>? entries)
+    {
+        lock (_gate)
+        {
+            Config.BootstrapUrls = entries?.Where(e => !string.IsNullOrWhiteSpace(e)).ToList() ?? new List<string>();
+            Config.Save();
+        }
+
+        BootstrapLists.Apply(Config);
+        RaiseChanged();
+    }
+
     /// <summary>G4：GitHub / HuggingFace 镜像加速开关与镜像清单（空 = 用内置默认）。</summary>
     public void SetGitHubAccelerate(bool enabled, IReadOnlyList<string>? mirrors)
     {

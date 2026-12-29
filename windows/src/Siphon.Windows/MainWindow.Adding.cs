@@ -211,14 +211,17 @@ public sealed partial class MainWindow : Window{
             var explicitName = string.IsNullOrWhiteSpace(nameBox.Text) ? null : nameBox.Text.Trim();
             var dir = string.IsNullOrWhiteSpace(dirBox.Text) ? null : dirBox.Text.Trim();
             var added = 0;
+            _conflictQueue.ResetBulkPolicy();
             foreach (var candidate in urls)
             {
-                _manager.Add(candidate, new AddOptions
+                if (await AddOneWithConflictAsync(candidate, new AddOptions
+                    {
+                        Name = urls.Count == 1 ? explicitName : null,
+                        Directory = dir
+                    }))
                 {
-                    Name = urls.Count == 1 ? explicitName : null,
-                    Directory = dir
-                });
-                added++;
+                    added++;
+                }
             }
 
             CommandHint.Text = added == 1
@@ -287,7 +290,7 @@ public sealed partial class MainWindow : Window{
             return false;
         }
     }
-    private void AddLinks(IReadOnlyCollection<string> links, string prefix)
+    private async void AddLinks(IReadOnlyCollection<string> links, string prefix)
     {
         if (_manager is null || links.Count == 0)
         {
@@ -296,12 +299,15 @@ public sealed partial class MainWindow : Window{
 
         var added = 0;
         var errors = new List<string>();
+        _conflictQueue.ResetBulkPolicy();
         foreach (var link in links)
         {
             try
             {
-                _manager.Add(link);
-                added++;
+                if (await AddOneWithConflictAsync(link, new AddOptions()))
+                {
+                    added++;
+                }
             }
             catch (Exception ex)
             {
@@ -311,6 +317,92 @@ public sealed partial class MainWindow : Window{
 
         var suffix = errors.Count > 0 ? L10n.T("，{0} 个失败：{1}", errors.Count, errors[0]) : "";
         CommandHint.Text = L10n.T("{0} {1} 个任务{2}", prefix, added, suffix);
+    }
+
+    /// <summary>G9：按磁盘实况逐条裁决名称冲突（覆盖 / 重命名 / 跳过 / 全选策略）。</summary>
+    private static string InferNameForConflict(string url, AddOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.Name))
+        {
+            return TaskNaming.SanitizeFileName(options.Name.Trim());
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return "download";
+        }
+
+        var leaf = Uri.UnescapeDataString(uri.LocalPath.TrimEnd('/').Split('/').LastOrDefault() ?? "");
+        return TaskNaming.SanitizeFileName(string.IsNullOrWhiteSpace(leaf) ? uri.Host + ".download" : leaf);
+    }
+
+    private async Task<bool> AddOneWithConflictAsync(string url, AddOptions options)
+    {
+        if (_manager is null)
+        {
+            return false;
+        }
+
+        if (!string.Equals(_manager.Config.ConflictPolicy, "ask", StringComparison.OrdinalIgnoreCase))
+        {
+            _manager.Add(url, options);
+            return true;
+        }
+
+        var directory = SiphonPaths.NormalizePath(
+            options.Directory ?? _manager.Config.DownloadDirectory, _manager.Config.DownloadDirectory);
+        var name = InferNameForConflict(url, options);
+        var hit = _conflictQueue.Enqueue(directory, name, "ask");
+        if (hit is not null)
+        {
+            var decision = await AskConflictAsync(hit);
+            if (decision == ConflictResolution.Skip)
+            {
+                return false;
+            }
+
+            options.ConflictPolicy = hit.ConflictPolicyFor(decision);
+        }
+
+        _manager.Add(url, options);
+        return true;
+    }
+
+    private async Task<ConflictResolution> AskConflictAsync(ConflictHit hit)
+    {
+        if (_conflictQueue.NextDecision() is { } bulk)
+        {
+            return bulk;
+        }
+
+        var detail = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Text = L10n.T("目标已存在：{0}", hit.Candidate) + "\n"
+                + L10n.T("现有文件：{0}（{1}，{2}）", hit.ExistingPath,
+                    hit.IsDirectory ? L10n.T("文件夹") : TaskNaming.FormatBytes(hit.Size),
+                    hit.ModifiedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))
+        };
+        var applyAll = new CheckBox { Content = L10n.T("应用到本次全部冲突") };
+        var panel = new StackPanel { Spacing = 10, Children = { detail, applyAll } };
+        var dialog = new ContentDialog
+        {
+            Title = L10n.T("文件名冲突"),
+            Content = panel,
+            PrimaryButtonText = L10n.T("覆盖"),
+            SecondaryButtonText = L10n.T("重命名"),
+            CloseButtonText = L10n.T("跳过"),
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootLayout.XamlRoot
+        };
+        var result = await dialog.ShowAsync();
+        var decision = result == ContentDialogResult.Primary
+            ? ConflictResolution.Overwrite
+            : result == ContentDialogResult.Secondary
+                ? ConflictResolution.Rename
+                : ConflictResolution.Skip;
+        _conflictQueue.Decide(decision, applyAll.IsChecked == true);
+        return decision;
     }
     private bool AddLinksFromText(string text, string prefix)
     {
@@ -1390,5 +1482,148 @@ public sealed partial class MainWindow : Window{
         };
 
         await dialog.ShowAsync();
+    }
+
+    /// <summary>
+    /// G7：B 站深度包——分 P / 合集批量入队、弹幕（ASS/XML）落盘、
+    /// 片段截取（复用 yt-dlp --download-sections + ffmpeg --ffmpeg-location）。
+    /// </summary>
+    private async void BiliPack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_manager is null)
+        {
+            CommandHint.Text = L10n.T("引擎尚未就绪");
+            return;
+        }
+
+        var urlBox = new TextBox { Header = L10n.T("B 站视频 / 合集地址"), PlaceholderText = "https://www.bilibili.com/video/BV…", Width = 460 };
+        var status = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        var parseButton = new Button { Content = L10n.T("解析分 P") };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, Height = 260, Visibility = Visibility.Collapsed };
+        var startBox = new TextBox { PlaceholderText = L10n.T("片段起点（如 00:01:30，可空）"), Width = 200 };
+        var endBox = new TextBox { PlaceholderText = L10n.T("片段终点（可空）"), Width = 200 };
+        var danmakuBox = new ComboBox { Header = L10n.T("弹幕"), Width = 160, SelectedIndex = 0 };
+        danmakuBox.Items.Add(new ComboBoxItem { Content = L10n.T("不下载"), Tag = "" });
+        danmakuBox.Items.Add(new ComboBoxItem { Content = "ASS", Tag = "ass" });
+        danmakuBox.Items.Add(new ComboBoxItem { Content = "XML", Tag = "xml" });
+
+        var panel = new StackPanel { Spacing = 8, Width = 520 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(parseButton);
+        panel.Children.Add(status);
+        panel.Children.Add(list);
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { startBox, endBox, danmakuBox }
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = L10n.T("B 站分 P / 弹幕 / 片段"),
+            Content = panel,
+            PrimaryButtonText = L10n.T("添加选中"),
+            CloseButtonText = L10n.T("取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
+            XamlRoot = RootLayout.XamlRoot
+        };
+
+        IReadOnlyList<BiliPage>? pages = null;
+        string bvid = "";
+        parseButton.Click += async (_, _) =>
+        {
+            bvid = BilibiliDeepPack.TryParseBvid(urlBox.Text.Trim()) ?? "";
+            if (bvid.Length == 0)
+            {
+                status.Text = L10n.T("未在地址中找到 BV 号（如 BV1xx411c7mD）");
+                return;
+            }
+
+            parseButton.IsEnabled = false;
+            status.Text = L10n.T("正在解析分 P…");
+            list.Items.Clear();
+            list.Visibility = Visibility.Collapsed;
+            try
+            {
+                var (title, found) = await BilibiliDeepPack.Shared.FetchViewAsync(bvid);
+                pages = found;
+                foreach (var page in found)
+                {
+                    var label = $"P{page.Page:00} · {page.Part}"
+                        + (page.Duration > 0 ? $"  ({TimeSpan.FromSeconds(page.Duration):hh\\:mm\\:ss})" : "");
+                    list.Items.Add(new ComboBoxItem { Content = label, Tag = page });
+                }
+
+                list.Visibility = Visibility.Visible;
+                if (found.Count <= 100)
+                {
+                    list.SelectAll();
+                }
+
+                status.Text = L10n.T("《{0}》共 {1} 个分 P，勾选后添加。", title, found.Count);
+                dialog.IsPrimaryButtonEnabled = found.Count > 0;
+            }
+            catch (Exception ex)
+            {
+                status.Text = L10n.T("解析失败：{0}", ex.Message);
+            }
+            finally
+            {
+                parseButton.IsEnabled = true;
+            }
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || pages is null)
+        {
+            return;
+        }
+
+        var selected = list.SelectedItems.OfType<ComboBoxItem>()
+            .Select(item => item.Tag as BiliPage).OfType<BiliPage>().ToList();
+        if (selected.Count == 0)
+        {
+            CommandHint.Text = L10n.T("B 站分 P：没有选择条目");
+            return;
+        }
+
+        var start = startBox.Text.Trim() is { Length: > 0 } s ? s : null;
+        var end = endBox.Text.Trim() is { Length: > 0 } t ? t : null;
+        var danmakuFormat = (danmakuBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        var yt = start is not null || end is not null
+            ? new YtDlpTaskOptions { SectionStart = start, SectionEnd = end }.ToJson()
+            : null;
+        var added = 0;
+        var danmakuCount = 0;
+        foreach (var page in selected)
+        {
+            try
+            {
+                _manager.Add(page.Url(bvid), new AddOptions
+                {
+                    Name = TaskNaming.SanitizeFileName($"{bvid} P{page.Page:00} {page.Part}"),
+                    Engine = "ytdlp",
+                    Category = L10n.T("视频"),
+                    YtDlpOptions = yt,
+                    Note = L10n.T("B 站分 P")
+                });
+                added++;
+                if (danmakuFormat.Length > 0)
+                {
+                    var dest = Path.Combine(_manager.Config.DownloadDirectory,
+                        TaskNaming.SanitizeFileName($"{bvid} P{page.Page:00} {page.Part}") + ".mp4");
+                    await BilibiliDeepPack.Shared.FetchDanmakuAsync(page.Cid, dest, danmakuFormat);
+                    danmakuCount++;
+                }
+            }
+            catch (Exception ex)
+            {
+                CommandHint.Text = L10n.T("B 站分 P 添加失败：{0}", ex.Message);
+            }
+        }
+
+        CommandHint.Text = L10n.T("B 站已添加 {0} 个分 P{1}", added,
+            danmakuCount > 0 ? L10n.T("，弹幕 {0} 个", danmakuCount) : "");
     }
 }

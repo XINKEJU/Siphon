@@ -107,6 +107,8 @@ const listEl = document.getElementById("list");
 const sendAllBtn = document.getElementById("sendAll");
 const refreshBtn = document.getElementById("refresh");
 const clearBtn = document.getElementById("clear");
+const mediaFilterEl = document.getElementById("mediaFilter");
+const toggleMediaPickBtn = document.getElementById("toggleMediaPick");
 const resetStatsBtn = document.getElementById("resetStats");
 const saveConfigBtn = document.getElementById("saveConfig");
 const minFileSizeEl = document.getElementById("minFileSize");
@@ -707,10 +709,21 @@ function mediaKind(item) {
   return t("popup_kindMedia", "媒体");
 }
 
+function mediaType(item) {
+  const kind = String(item.kind || "").toLowerCase();
+  if (kind === "hls" || /\.m3u8(\?|#|$)/i.test(String(item.url || ""))) return "hls";
+  if (kind === "dash" || /\.mpd(\?|#|$)/i.test(String(item.url || ""))) return "dash";
+  if (kind === "audio" || String(item.mime || item.type || "").toLowerCase().startsWith("audio/")) return "audio";
+  return "video";
+}
+
 function render(items) {
-  currentItems = items || [];
+  const seen = new Set();
+  currentItems = (items || []).filter(it => it && it.url && !seen.has(it.url) && seen.add(it.url));
+  const filter = mediaFilterEl ? mediaFilterEl.value : "all";
+  const visible = currentItems.filter(it => filter === "all" || mediaType(it) === filter);
   listEl.textContent = "";
-  if (!currentItems.length) {
+  if (!visible.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
     empty.textContent = t("popup_noMedia", "未嗅探到媒体链接。播放视频后再打开此弹窗。");
@@ -719,9 +732,16 @@ function render(items) {
     return;
   }
   sendAllBtn.disabled = false;
-  for (const item of currentItems) {
+  for (const item of visible) {
     const row = document.createElement("div");
     row.className = "item";
+
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "pick";
+    pick.checked = true;
+    pick.title = item.url;
+    row.appendChild(pick);
 
     const meta = document.createElement("div");
     meta.className = "meta";
@@ -772,12 +792,20 @@ async function refreshList() {
 
 sendAllBtn.addEventListener("click", async () => {
   sendAllBtn.disabled = true;
-  const buttons = Array.from(listEl.querySelectorAll(".item button"));
-  for (let i = 0; i < currentItems.length; i++) {
-    const btn = buttons[i];
-    if (btn) await sendOne(currentItems[i].url, btn);
+  const rows = Array.from(listEl.querySelectorAll(".item"));
+  for (let i = 0; i < rows.length; i++) {
+    const pick = rows[i].querySelector(".pick");
+    const btn = rows[i].querySelector("button");
+    if (pick && pick.checked && btn) await sendOne(currentItems[i].url, btn);
   }
   sendAllBtn.disabled = false;
+});
+
+if (mediaFilterEl) mediaFilterEl.addEventListener("change", () => render(currentItems));
+if (toggleMediaPickBtn) toggleMediaPickBtn.addEventListener("click", () => {
+  const picks = Array.from(listEl.querySelectorAll(".item .pick"));
+  const allChecked = picks.length > 0 && picks.every(p => p.checked);
+  picks.forEach(p => { p.checked = !allChecked; });
 });
 
 refreshBtn.addEventListener("click", refreshList);

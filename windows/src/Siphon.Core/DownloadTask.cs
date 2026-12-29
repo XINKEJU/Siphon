@@ -213,6 +213,9 @@ public sealed class AddOptions
 
     /// <summary>K11：表单重放（POST）体；空 = GET。见 <see cref="DownloadTask.PostData"/>。</summary>
     public string? PostData { get; set; }
+
+    /// <summary>G9：冲突裁决结果（overwrite / rename / skip）；空 = 使用全局冲突策略。</summary>
+    public string? ConflictPolicy { get; set; }
 }
 
 /// <summary>全局配置，持久化到 %LOCALAPPDATA%\Siphon\config.json。</summary>
@@ -602,6 +605,9 @@ public sealed class SiphonConfig
     /// 用 yt-dlp 桥接的默认目标）。命中站点直接走浏览器指纹通道，不再等 403 后重试。
     /// </summary>
     public List<string> SiteFingerprints { get; set; } = new();
+
+    /// <summary>G13：bootstrap 清单订阅（每行 "名称=https://..."），应用后台拉取并缓存，内置快照兜底。</summary>
+    public List<string> BootstrapUrls { get; set; } = new();
 
     /// <summary>E16：新建任务默认使用系统默认浏览器的 User-Agent（探测失败回退 Siphon UA）。</summary>
     public bool DefaultBrowserUserAgent { get; set; }

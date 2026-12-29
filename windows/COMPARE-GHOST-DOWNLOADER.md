@@ -12,6 +12,16 @@
 > - **G6** ✅ `SiteFingerprintPolicy`（"站点=目标" 快照，仿 SiteTrust）：命中站点路由直接走 yt-dlp 桥接并首跑即 `--impersonate`，不再等 403 后重试；设置页可添加/删除指纹站点。
 > - **G5 一期** ✅ `ZipBrowseSupport`：两次小 Range 请求拉中央目录（EOCD/ZIP64 定位 + 目录块），条目列表标注「可提取/未下载」；已落盘条目支持 STORED 原样导出与 DEFLATED 解流导出（右键菜单「浏览压缩包…」）。二期 SparseView 按需下载未做。
 > - 测试：新增 7 条纯逻辑测试（竞速变换/指纹表/ZIP 解析与截断提取），全量 265/265；构建 0 错 0 警；i18n 审计回到基线 5。
+>
+> **2026-12-30 第二批（G7–G13）**：
+> - **G7** ✅ `BilibiliDeepPack`：弹幕 protobuf（`DmSegMobileReply.elems`）/ XML 解析 → ASS/XML 落盘；`/x/web-interface/view` 分 P 与合集解析、勾选批量入队；片段截取复用 `YtDlpOptions` + 本机 `ffmpeg --ffmpeg-location`。UI：主菜单「B 站分 P / 弹幕 / 片段…」；feature `bili-pages`。
+> - **G8** ✅ 复核发现扩展 `page.js` 视频跟随浮层按钮与 `popup.html`「本页媒体」面板已存在（初判落后）；本次增强：媒体列表去重 + 类型筛选（HLS/DASH/视频/音频）+ 勾选发送 + 浮层按钮右键联动打开列表面板，扩展版本 0.6.3。
+> - **G9** ✅ `ConflictQueue` 按磁盘实况排队裁决（覆盖/重命名/跳过/全选策略），设置页新增「冲突时逐个询问」，`AddOptions.ConflictPolicy` 承接裁决结果；feature `conflict-check`。
+> - **G10** ✅ `windows/features/<pack>/manifest.json` 站点解析包目录约定 + `SitePackRegistry` 加载/匹配/应用（内置 bilibili、youtube 两包），随应用分发；插件市场后置；feature `site-packs`。
+> - **G11** ✅ Android 端不做，轻替代落地：`RemoteControlServer` 手机友好配对页（按请求 Host 生成二维码 SVG + 8 位短码自动配对 + 多行链接批量推送 + 任务列表），设置页「手机推送」卡一键启动、Canvas 二维码与复制配对链接；feature `remote-qr`。
+> - **G12** ✅ `windows/docs/adr/0001–0007` 七篇决策记录（直写与停滞接管、运行中 relink、镜像竞速默认关、站点指纹桥接、冲突队列、手机配对页、bootstrap 清单与可写目录自更新）。
+> - **G13** ✅ `BootstrapLists`：应用经全局代理后台拉取 bootstrap 清单并缓存（TTL 24h、2MB 上限、内容校验、原子替换），内置快照兜底，H9 公共 tracker 优先消费缓存；`UpdateChecker.CanSelfUpdate()` 可写目录探针守卫；设置页订阅卡与 feature `bootstrap-refresh`。
+> - 测试：新增 6 条纯逻辑测试（B 站 BV/分 P/弹幕 protobuf/ASS、冲突队列、站点包、bootstrap 校验），全量 271/271；构建 0 错 0 警；i18n +59 键、92 语言目录重生成、审计回到基线 5。
 
 ---
 
@@ -78,4 +88,5 @@
 2. **G3 停滞段区间转移 + G2 运行中 relink**（同一批引擎改动，测试可共享）
 3. **G4 GitHub/HF 加速 + G6 站点级指纹**（一批站点体验项）
 4. **G5 ZIP 边下边看**（UI 工作量大，可拆两期：先中央目录浏览，后 SparseView 按需下载）
-5. G7/G8/G9 按用户反馈排期
+5. G7/G8/G9 按用户反馈排期（✅ 已落地，见顶部第二批状态）
+6. G10/G11 轻替代/G12/G13 已落地；下一阶段可做 G5 二期 SparseView 按需下载、G10 插件市场与 L10 aria2 RPC 差异补齐

@@ -211,6 +211,30 @@ public sealed class RemoteControlServer : IAsyncDisposable
         return code;
     }
 
+    /// <summary>G11：手机推送配对链接（含 8 位短码），host 为空时用本机局域网地址。</summary>
+    public string PairUrl(string? host = null)
+    {
+        int port;
+        string code;
+        lock (_gate) { port = _port; code = _pairCode; }
+        return $"https://{host ?? GetLocalAddress()}:{(port > 0 ? port : DefaultPort)}/?code={code}";
+    }
+
+    /// <summary>G11：配对二维码 SVG（供配对页与设置窗口显示）。</summary>
+    public string PairQrSvg(string? host = null) => QrEncoder.Encode(PairUrl(host)).ToSvg(2);
+
+    private static string TryQrSvg(string url)
+    {
+        try
+        {
+            return QrEncoder.Encode(url).ToSvg(2);
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
     // MARK: - certificate
 
     /// <summary>
@@ -395,9 +419,17 @@ public sealed class RemoteControlServer : IAsyncDisposable
 
         if (path == "/" && method == "GET")
         {
-            string fingerprint;
-            lock (_gate) { fingerprint = _fingerprint; }
-            return (Http("200 OK", WebPage.Replace("__FINGERPRINT__", fingerprint), "text/html; charset=utf-8"), path);
+            string fingerprint, code;
+            int port;
+            lock (_gate) { fingerprint = _fingerprint; code = _pairCode; port = _port; }
+            // 用客户端实际访问的 Host 生成二维码/配对链接，手机扫本机局域网 IP 才不会指错地址。
+            var pairUrl = $"https://{host}/?code={code}";
+            var page = WebPage
+                .Replace("__FINGERPRINT__", fingerprint)
+                .Replace("__PAIR_CODE__", code)
+                .Replace("__PAIR_URL__", pairUrl)
+                .Replace("__QR__", TryQrSvg(pairUrl));
+            return (Http("200 OK", page, "text/html; charset=utf-8"), path);
         }
 
         if (path.StartsWith("/api/", StringComparison.Ordinal))
@@ -928,71 +960,135 @@ public sealed class RemoteControlServer : IAsyncDisposable
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Siphon Remote</title>
+          <title>Siphon 手机推送</title>
           <style>
-            body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f5f5f7;color:#1d1d1f}
-            h1{font-size:20px}
-            button{background:#0a84ff;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
-            input{padding:8px;border:1px solid #d2d2d7;border-radius:6px;font-size:14px}
-            .card{background:#fff;border-radius:10px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+            :root{color-scheme:light dark}
+            body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#f5f5f7;color:#1d1d1f;line-height:1.5}
+            h1{font-size:20px;margin:0 0 4px}
+            button{background:#0a84ff;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:14px;cursor:pointer}
+            button.sec{background:#e5e5ea;color:#1d1d1f}
+            button:disabled{opacity:.5}
+            input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d2d2d7;border-radius:8px;font-size:15px;font-family:inherit}
+            textarea{min-height:110px;resize:vertical}
+            .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
             .muted{color:#6e6e73;font-size:12px;overflow-wrap:anywhere}
-            .row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+            .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+            .qr{width:160px;height:160px;flex:none}
+            .qr svg{width:100%;height:100%;display:block;background:#fff;border:1px solid #e5e5ea;border-radius:8px}
+            .pair{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+            .pair .fields{flex:1;min-width:180px}
             code{font-size:12px;overflow-wrap:anywhere}
+            .ok{color:#248a3d;font-weight:600}
+            .err{color:#c0342b}
+            @media (prefers-color-scheme:dark){
+              body{background:#1c1c1e;color:#f2f2f7}
+              .card{background:#2c2c2e;box-shadow:none}
+              button.sec{background:#3a3a3c;color:#f2f2f7}
+              input,textarea{border-color:#3a3a3c;background:#1c1c1e;color:#f2f2f7}
+            }
           </style>
         </head>
         <body>
-          <h1>Siphon Remote</h1>
-          <p class="muted">
-            证书指纹 SHA-256：<code id="fp">__FINGERPRINT__</code></p>
-          <p class="muted" id="conn">未连接</p>
-          <p class="muted">配对：把控制台上显示的 8 位配对码提交到 <code>/api/pair</code> 获取 token。</p>
-          <div class="row">
-            <input id="url" placeholder="https://example.com/file.zip" style="flex:1;min-width:200px">
-            <button onclick="add()">添加任务</button>
+          <h1>Siphon 手机推送</h1>
+          <p class="muted">__LBL_INTRO__<code id="fp">__FINGERPRINT__</code></p>
+          <div class="card" id="pairCard">
+            <div class="pair">
+              <div class="qr" id="qr">__QR__</div>
+              <div class="fields">
+                <p class="muted">扫码打开本页，或输入电脑屏幕上的 8 位配对码：</p>
+                <input id="code" maxlength="8" inputmode="numeric" placeholder="__LBL_CODE__" value="__PAIR_CODE__">
+                <div class="row">
+                  <button id="pairBtn">配对并连接</button>
+                  <button class="sec" id="copyBtn">复制配对链接</button>
+                </div>
+                <p class="muted" id="pairMsg">__PAIR_URL__</p>
+              </div>
+            </div>
+            <p class="muted" style="margin-top:10px">首次访问自签 HTTPS 会提示证书不受信任，核对上方指纹后点「继续前往」即可。</p>
+          </div>
+          <div class="card">
+            <p class="muted" id="conn">未连接</p>
+            <textarea id="urls" placeholder="__LBL_URLS__"></textarea>
+            <div class="row">
+              <button id="pushBtn">推送到电脑</button>
+              <button class="sec" id="clearBtn">清空</button>
+            </div>
+            <p class="muted" id="pushMsg"></p>
           </div>
           <div id="tasks"></div>
           <script>
             const FP = '__FINGERPRINT__';
+            const PAIR_URL = '__PAIR_URL__';
             let token = localStorage.getItem('siphon-remote-token') || '';
-            const pairCode = new URLSearchParams(location.search).get('code');
-            async function autoPair(){
-              try{
-                const r = await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},
-                  body:JSON.stringify({code:pairCode,name:'Remote device'})});
-                const d = await r.json();
-                if(d.ok){ token = d.token; localStorage.setItem('siphon-remote-token', token); }
-              }catch(e){}
-              refresh();
-            }
-            if(!token && pairCode){ autoPair(); }
-            else if(!token){ token = prompt('请输入配对后获得的 token') || ''; localStorage.setItem('siphon-remote-token', token); }
-            const headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
+            const pairCode = new URLSearchParams(location.search).get('code') || '__PAIR_CODE__';
+            document.getElementById('code').value = pairCode;
             function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
             function fmt(n){if(!n)return'0 B';const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
-            async function refresh(){
+            async function pair(){
+              const code = document.getElementById('code').value.trim();
+              if(code.length !== 8){ document.getElementById('pairMsg').textContent='请输入 8 位配对码'; return; }
               try{
-                const r=await fetch('/api/tasks',{headers});
-                if(!r.ok)throw new Error('unauthorized');
+                const r=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({code,name:navigator.userAgent.slice(0,40) || 'Mobile'})});
+                const d=await r.json();
+                if(d.ok && d.token){ token=d.token; localStorage.setItem('siphon-remote-token',token);
+                  document.getElementById('pairCard').style.display='none';
+                  document.getElementById('pairMsg').textContent='配对成功';
+                }else{ document.getElementById('pairMsg').textContent='配对失败：'+(d.error || '配对码错误或已过期'); }
+              }catch(e){ document.getElementById('pairMsg').textContent='配对失败：'+e.message }
+              refresh();
+            }
+            document.getElementById('pairBtn').addEventListener('click',pair);
+            document.getElementById('copyBtn').addEventListener('click',async()=>{
+              try{ await navigator.clipboard.writeText(PAIR_URL); document.getElementById('pairMsg').textContent='配对链接已复制'; }
+              catch(e){ document.getElementById('pairMsg').textContent='请手动复制：'+PAIR_URL }
+            });
+            function headers(){return {'Authorization':'Bearer '+token,'Content-Type':'application/json'}}
+            async function push(){
+              const raw=document.getElementById('urls').value;
+              const urls=raw.split(/[\r\n\s]+/).map(s=>s.trim()).filter(s=>/^https?:\/\//i.test(s));
+              if(!urls.length){ document.getElementById('pushMsg').textContent='没有找到 http(s) 链接'; return; }
+              document.getElementById('pushBtn').disabled=true;
+              let ok=0,fail=0;
+              for(const url of urls){
+                try{
+                  const r=await fetch('/api/add',{method:'POST',headers:headers(),body:JSON.stringify({url})});
+                  const d=await r.json();
+                  if(d.ok)ok++; else fail++;
+                }catch(e){fail++}
+              }
+              document.getElementById('pushMsg').textContent='已推送 '+ok+' 条'+(fail?'，失败 '+fail+' 条':'');
+              if(ok)document.getElementById('urls').value='';
+              document.getElementById('pushBtn').disabled=false;
+              refresh();
+            }
+            document.getElementById('pushBtn').addEventListener('click',push);
+            document.getElementById('clearBtn').addEventListener('click',()=>{document.getElementById('urls').value='';document.getElementById('pushMsg').textContent=''});
+            async function act(a,id){await fetch('/api/'+a,{method:'POST',headers:headers(),body:JSON.stringify({id:id})});refresh()}
+            async function refresh(){
+              if(!token){ document.getElementById('conn').textContent='未连接（请先配对）'; return; }
+              try{
+                const r=await fetch('/api/tasks',{headers:headers()});
+                if(!r.ok)throw new Error('配对已失效，请重新输入配对码');
                 const d=await r.json();
                 document.getElementById('conn').textContent='已连接 · 指纹 '+FP;
                 const list=(d.tasks||[]).map(t=>'<div class="card"><strong>'+esc(t.name)+'</strong>'+
                   '<div class="muted">'+esc(t.state)+' · '+fmt(t.downloaded)+' / '+fmt(t.total)+'</div>'+
-                  '<div class="row" style="margin-top:8px">'+
-                  '<button onclick="act(\'pause\',\''+esc(t.id)+'\')">暂停</button>'+
-                  '<button onclick="act(\'resume\',\''+esc(t.id)+'\')">继续</button>'+
-                  '<button onclick="act(\'remove\',\''+esc(t.id)+'\')">移除</button></div></div>').join('');
+                  '<div class="row"><button class="sec" onclick="act(\'pause\',\''+esc(t.id)+'\')">暂停</button>'+
+                  '<button class="sec" onclick="act(\'resume\',\''+esc(t.id)+'\')">继续</button>'+
+                  '<button class="sec" onclick="act(\'remove\',\''+esc(t.id)+'\')">移除</button></div></div>').join('');
                 document.getElementById('tasks').innerHTML=list;
               }catch(e){document.getElementById('conn').textContent='未连接：'+e.message}
             }
-            async function add(){const u=document.getElementById('url').value;if(!u)return;
-              await fetch('/api/add',{method:'POST',headers,body:JSON.stringify({url:u})});
-              document.getElementById('url').value='';refresh()}
-            async function act(a,id){await fetch('/api/'+a,{method:'POST',headers,body:JSON.stringify({id:id})});refresh()}
-            setInterval(refresh,3000);refresh();
+            if(token){ document.getElementById('pairCard').style.display='none'; }
+            else if(new URLSearchParams(location.search).get('code')){ pair(); }
+            setInterval(refresh,4000);refresh();
           </script>
         </body>
         </html>
-        """;
+        """.Replace("__LBL_INTRO__", L10n.T("在同一 Wi-Fi 下用手机扫码配对，即可把链接直接推到电脑下载。证书指纹 SHA-256："))
+           .Replace("__LBL_CODE__", L10n.T("8 位配对码"))
+           .Replace("__LBL_URLS__", L10n.T("粘贴一个或多个下载地址，每行一个（也支持分享文本里的链接）"));
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 }
@@ -1061,11 +1157,49 @@ public sealed class RemoteStatusService : IFeatureService
                 node["url"] = status.Url;
                 node["paired"] = status.Paired;
                 node["fingerprint"] = status.Fingerprint;
+                node["pairCode"] = status.PairCode;
             }));
         }
         catch (Exception ex)
         {
             return Task.FromResult(FeatureResult.FromException(ex));
+        }
+    }
+}
+
+/// <summary>G11：手机推送链接到 PC 的配对信息（短码、二维码 SVG、配对链接）。</summary>
+public sealed class RemoteQrService : IFeatureService
+{
+    public string Name => "remote-qr";
+    public string Description => L10n.T("G11：获取手机推送配对页的短码、链接与二维码 SVG");
+
+    public async Task<JsonObject> InvokeAsync(JsonObject args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var server = RemoteControlServer.Shared;
+            var status = server.Status;
+            if (!status.Running)
+            {
+                var port = FeatureResult.Int(args, "port", RemoteControlServer.DefaultPort);
+                status = await server.StartAsync(port, null, cancellationToken).ConfigureAwait(false);
+            }
+
+            var host = FeatureResult.String(args, "host");
+            var pairUrl = server.PairUrl(host);
+            return FeatureResult.Ok(node =>
+            {
+                node["url"] = status.Url;
+                node["pairUrl"] = pairUrl;
+                node["pairCode"] = status.PairCode;
+                node["fingerprint"] = status.Fingerprint;
+                node["qrSvg"] = server.PairQrSvg(host);
+                node["qrText"] = QrEncoder.Encode(pairUrl).ToConsoleText();
+            });
+        }
+        catch (Exception ex)
+        {
+            return FeatureResult.FromException(ex);
         }
     }
 }

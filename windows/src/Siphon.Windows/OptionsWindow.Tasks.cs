@@ -42,10 +42,12 @@ public sealed partial class OptionsWindow : Window{
         policy.Items.Add(new ComboBoxItem { Content = L10n.T("自动重命名（追加 (n)）"), Tag = "rename" });
         policy.Items.Add(new ComboBoxItem { Content = L10n.T("覆盖已有文件"), Tag = "overwrite" });
         policy.Items.Add(new ComboBoxItem { Content = L10n.T("跳过已存在目标"), Tag = "skip" });
+        policy.Items.Add(new ComboBoxItem { Content = L10n.T("冲突时逐个询问（G9）"), Tag = "ask" });
         policy.SelectedIndex = _manager.Config.ConflictPolicy switch
         {
             "overwrite" => 1,
             "skip" => 2,
+            "ask" => 3,
             _ => 0
         };
 

@@ -79,6 +79,11 @@ public sealed partial class DownloadManager : IAsyncDisposable
         SiteFingerprintPolicy.Apply(Config);
         // H9：公共 tracker 快照；H15：监视文件夹（新增 .torrent 自动入队）。
         PublicTrackers.Apply(Config);
+        // G13：bootstrap 清单快照（内置兜底 + 本地缓存）。
+        BootstrapLists.Apply(Config);
+        // G7 / G11：B 站深度包与手机推送服务注册管理器实例。
+        BilibiliDeepPack.Shared.RegisterManager(this);
+        RemoteControlServer.Shared.RegisterManager(this);
         if (Config.WatchDirectories.Count > 0)
         {
             _torrentWatcher = new TorrentFolderWatcher(this, () => Config.WatchDirectories);

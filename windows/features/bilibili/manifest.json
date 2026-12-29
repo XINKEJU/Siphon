@@ -1,0 +1,11 @@
+{
+  "name": "bilibili",
+  "version": "1.0.0",
+  "description": "G7：B 站视频/合集/分 P 解析，走 yt-dlp 引擎；弹幕与分 P 批量由 BilibiliDeepPack 提供",
+  "domains": ["bilibili.com", "b23.tv", "bilivideo.com", "bilibiliapi.com"],
+  "engine": "ytdlp",
+  "category": "视频",
+  "ytDlpOptions": {
+    "embedSubs": true
+  }
+}

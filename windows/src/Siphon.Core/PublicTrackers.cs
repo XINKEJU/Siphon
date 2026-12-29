@@ -33,9 +33,15 @@ public static class PublicTrackers
                 return "";
             }
 
+            // G13：优先用 bootstrap 缓存清单；无缓存或离线时回落到内置快照。
+            var bootstrap = BootstrapLists.Get(BootstrapLists.PublicTrackersName);
+            var sources = !string.IsNullOrWhiteSpace(bootstrap)
+                ? SplitList(bootstrap).Concat(DefaultTrackers)
+                : DefaultTrackers.AsEnumerable();
+
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var list = new List<string>();
-            foreach (var tracker in DefaultTrackers.Concat(SplitList(_custom)))
+            foreach (var tracker in sources.Concat(SplitList(_custom)))
             {
                 if (seen.Add(tracker))
                 {

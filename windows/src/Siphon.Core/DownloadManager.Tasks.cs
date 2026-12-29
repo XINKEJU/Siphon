@@ -55,7 +55,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
             ?? SiphonPaths.NormalizePath(Config.DownloadDirectory, SiphonPaths.DefaultDownloadDirectory);
         var name = TaskNaming.SanitizeFileName(
             string.IsNullOrWhiteSpace(options.Name) ? InferTaskName(source, protocol) : options.Name.Trim());
-        var policy = NormalizeConflictPolicy(Config.ConflictPolicy);
+        var policy = NormalizeConflictPolicy(options.ConflictPolicy ?? Config.ConflictPolicy);
         var destination = ResolveDestination(directory, name, policy);
 
         var task = new DownloadTask
@@ -95,6 +95,8 @@ public sealed partial class DownloadManager : IAsyncDisposable{
         {
             task.PreferredEngine = "ytdlp";
         }
+        // G10：站点解析包目录约定（补引擎/yt-dlp 选项/分类，不覆盖用户显式值）。
+        SitePackRegistry.Apply(task, SitePackRegistry.Shared.Match(task.Source));
 
         AddTaskInternal(task, options.Later);
         return task.Clone();
@@ -943,6 +945,7 @@ public sealed partial class DownloadManager : IAsyncDisposable{
     {
         "overwrite" => "overwrite",
         "skip" => "skip",
+        "ask" => "ask",
         _ => "rename"
     };
     private static string ResolveDestination(string directory, string name, string policy)

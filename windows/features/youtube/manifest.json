@@ -1,0 +1,8 @@
+{
+  "name": "youtube",
+  "version": "1.0.0",
+  "description": "YouTube / youtu.be 视频与播放列表，走 yt-dlp 引擎；可配合 G6 站点级 TLS 指纹",
+  "domains": ["youtube.com", "youtu.be", "youtube-nocookie.com"],
+  "engine": "ytdlp",
+  "category": "视频"
+}

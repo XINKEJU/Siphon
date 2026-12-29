@@ -134,6 +134,7 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="包抓取（Hugging Face / GitHub / 目录）…" Click="PackageGrab_Click" />
                     <MenuFlyoutItem Text="视频选项下载（画质/字幕/章节/直播）…" Click="VideoOptions_Click" />
+                    <MenuFlyoutItem Text="B 站分 P / 弹幕 / 片段…" Click="BiliPack_Click" />
                     <MenuFlyoutItem Text="播放列表选集…" Click="Playlist_Click" />
                     <MenuFlyoutItem Text="图库抓取…" Click="Gallery_Click" />
                     <MenuFlyoutSeparator />

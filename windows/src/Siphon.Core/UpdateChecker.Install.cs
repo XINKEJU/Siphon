@@ -56,6 +56,11 @@ public sealed partial class UpdateChecker{
     private async Task<UpdateInstallResult> InstallAssetAsync(
         string version, UpdateAsset asset, bool dryRun, CancellationToken cancellationToken)
     {
+        if (!CanSelfUpdate())
+        {
+            throw new InvalidOperationException(L10n.T("当前安装目录不可写，程序内自更新不可用；请下载 MSI 安装包升级"));
+        }
+
         var assetUrl = TrustedUrl(asset.Url)
             ?? throw new InvalidOperationException(L10n.T("更新资产地址必须是可信 HTTPS 地址"));
         if (!string.Equals(Path.GetExtension(asset.Name), ".exe", StringComparison.OrdinalIgnoreCase))
@@ -248,6 +253,34 @@ public sealed partial class UpdateChecker{
     private static void TryDeleteDirectory(string path)
     {
         try { Directory.Delete(path, recursive: true); } catch { /* 清理失败不影响错误传播 */ }
+    }
+
+    /// <summary>G13 / ADR 0037：仅当应用目录对当前用户可写时允许程序内自替换；否则回退 MSI 升级。</summary>
+    public static bool CanSelfUpdate()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+        {
+            return false;
+        }
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(exe));
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            return false;
+        }
+
+        var probe = Path.Combine(dir, ".siphon-write-probe-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
 
